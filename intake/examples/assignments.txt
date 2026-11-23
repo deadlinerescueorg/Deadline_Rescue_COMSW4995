@@ -1,0 +1,6 @@
+COMS W4111
+Problem Set 3 due November 29, 2026 at 5:00 PM
+Submit the SQL queries and a short explanation.
+COMS W4995
+Project checkpoint due next Friday
+Bring the working upload screen to class.

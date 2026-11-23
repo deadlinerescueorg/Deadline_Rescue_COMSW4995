@@ -1,0 +1,52 @@
+# Deadline Rescue · Assignment intake
+
+Person 1's Nov 22–29 deliverable. Students can paste instructions or upload a selectable-text PDF, compare draft assignments with the source, correct them, supply effort estimates, and explicitly confirm the batch. Calendar imports populate fixed commitments for a selected 14-day window.
+
+## Run locally
+
+From the directory containing the `intake/` package, use Python 3.11+ and Node 22.12+.
+
+```sh
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r intake/requirements.txt
+npm ci --prefix intake/ui
+npm run build --prefix intake/ui
+python -m uvicorn intake.api:app --reload
+```
+
+Open http://127.0.0.1:8000. The built React interface and API use the same origin. No model key is required. Set `DEADLINE_DB` to choose the SQLite path. The default is `deadline.sqlite3` in the working directory. Browser workspaces use an HTTP-only cookie. For HTTPS deployment set `COOKIE_SECURE=1` and use the team's authenticated session dependency.
+
+## Try the development example
+
+1. Upload `intake/examples/assignments.pdf`, or paste the contents of the matching text file. Choose America/New_York.
+2. Compare each draft with its excerpt. Problem Set 3 is due November 29, 2026 at 5 PM. The checkpoint says “next Friday,” so supply a specific date and time. Enter each effort estimate and confirm.
+3. Import `intake/examples/classes.ics` with November 22, 2026 as the first day. Expect three 10:00–11:15 AM meetings on November 23, November 30 and December 2. November 25 is excluded.
+4. Reload the page. Confirmed tasks and busy intervals persist in the same browser workspace.
+
+## Team integration
+
+Person 3 can mount `intake.api.router` with `app.include_router(router)` and override the `workspace` dependency with the team's authenticated user identifier. Call `intake.documents.extract(pages, source)` for evidence-linked drafts and `intake.calendars.busy_intervals(data, start_date, timezone_name)` for recurring calendar imports. These pure functions do not modify memory.
+
+Person 2 can read `planning_inputs(owner)` with the trusted identifier supplied by the server, or use the workspace endpoint in the same browser session. `tasks[].due` and busy `start/end` are UTC ISO 8601 strings. Busy intervals are half-open. Intervals from different files can overlap. Effort is in minutes. The scheduler should filter by its own horizon and round required work up to 30-minute blocks.
+
+| Method and path under /api/intake | Input | Result |
+| --- | --- | --- |
+| POST /parse/text | JSON with text | Editable candidate list |
+| POST /parse/pdf | Multipart file | Candidates with filename, page and excerpt |
+| POST /confirm | JSON with timezone and reviewed tasks | Atomic upsert by workspace and candidate UUID |
+| POST /calendar | Multipart file, start (YYYY-MM-DD), timezone | Replaces the same filename's busy intervals after successful parsing |
+| GET /workspace | Workspace cookie | Confirmed tasks and busy intervals |
+
+The offline extractor recognizes common assignment headings, due cues, course codes and explicit English month or ISO dates with a local time. Relative dates, missing years/times, and conflicting dates require review. Scans need pasted text. Complex layouts can require manual corrections. Raw uploads and calendar descriptions are discarded. The saved source excerpt remains visible to the student.
+
+Calendar support includes weekly/daily recurrence, exclusions, exceptions, all-day events, floating times in the chosen zone, and time-zone-aware events. Transparent/canceled events do not block time. Subdaily recurrence rules are rejected. Reimport the calendar when the planning window moves.
+
+## Run regression tests
+
+```sh
+python -m pip install 'httpx>=0.27,<0.29'
+python -m unittest discover -v -s intake/tests
+```
+
+These development tests cover source evidence, both upload formats, ambiguity, atomic confirmation, repeat submissions, browser-workspace isolation, calendar reimport, recurrence exclusions, transparency and daylight-saving transitions. The team's later 24-bundle extraction evaluation is a separate milestone.
