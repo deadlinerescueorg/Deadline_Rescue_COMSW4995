@@ -26,12 +26,14 @@ export default function App() {
   const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
   const [ready, setReady] = useState(false);
+  // Incremented by "Try again" to rerun the initial workspace load.
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const review = useRef(null);
   /** Reload saved tasks and busy times after a successful write. */
   async function refresh() {
     setSaved(await api("/workspace"));
   }
-  // Load the workspace once on mount; ignore the reply if already unmounted.
+  // Load the workspace on mount (and on retry); ignore stale replies.
   useEffect(() => {
     let active = true;
     api("/workspace").then(
@@ -45,7 +47,11 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadAttempt]);
+  function retryLoad() {
+    setError("");
+    setLoadAttempt((n) => n + 1);
+  }
   async function run(fn) {
     setWorking(true);
     setError("");
@@ -157,6 +163,14 @@ export default function App() {
         {error && (
           <div className="error" role="alert">
             {error}
+            {!ready && (
+              <>
+                {" "}
+                <button type="button" className="link" onClick={retryLoad}>
+                  Try again
+                </button>
+              </>
+            )}
           </div>
         )}
         <fieldset disabled={working || !ready}>
