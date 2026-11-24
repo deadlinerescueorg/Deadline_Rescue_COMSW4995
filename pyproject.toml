@@ -1,0 +1,78 @@
+# Tooling configuration for the Deadline Rescue Python code.
+#
+# Runtime dependencies live in intake/requirements.txt and development tools in
+# requirements-dev.txt. This file only configures ruff, mypy, pytest and
+# coverage so every developer and CI job runs the same checks.
+
+[project]
+name = "deadline-rescue"
+version = "0.1.0"
+description = "Deadline Rescue: assignment intake and planning for students (COMS W4995)."
+readme = "README.md"
+requires-python = ">=3.11"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+extend-exclude = ["intake/ui"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "N",        # pep8-naming
+    "D",        # pydocstyle
+    "UP",       # pyupgrade
+    "B",        # flake8-bugbear
+    "S",        # flake8-bandit (security)
+    "ANN",      # type annotations
+    "C4",       # comprehensions
+    "DTZ",      # timezone-naive datetimes
+    "SIM",      # simplifications
+    "RET",      # return statements
+    "PTH",      # prefer pathlib
+    "PL",       # pylint
+    "RUF",      # ruff-specific
+]
+# Assignment text uses en dashes ("Due – Friday"), so they are intentional.
+allowed-confusables = ["–"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# The test suite uses unittest.TestCase; its assertion methods and literal
+# expected values are idiomatic there.
+"intake/tests/**" = ["PT009", "PLR2004", "S101"]
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+pretty = true
+files = ["intake"]
+exclude = ["intake/ui/"]
+
+# recurring-ical-events ships no type information (no py.typed or stubs).
+[[tool.mypy.overrides]]
+module = ["recurring_ical_events"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["intake/tests"]
+addopts = "-ra --strict-markers --strict-config"
+
+[tool.coverage.run]
+source = ["intake"]
+omit = ["intake/tests/*"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 94
+show_missing = true
+skip_covered = true
+exclude_also = ['if __name__ == "__main__":']
