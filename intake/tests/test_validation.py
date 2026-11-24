@@ -118,14 +118,43 @@ class ApiValidationTests(unittest.TestCase):
         self.assertEqual(res.status_code, 422)
         self.assertEqual(len(self.client.get(BASE + "/workspace").json()["tasks"]), 30)
 
-    def test_calendar_invalid_timezone(self) -> None:
-        """Calendar import validates the zone before touching storage."""
-        res = self.client.post(
+    def test_zone_like_names_are_client_errors(self) -> None:
+        """Zone directories and over-long names are 422s, not server errors."""
+        for name in ("America", "Europe"):
+            with self.subTest(name=name):
+                for res in (
+                    self.confirm(task(), tz=name),
+                    self.import_calendar(tz=name),
+                ):
+                    self.assertEqual(res.status_code, 422)
+                    self.assertIn("IANA", res.json()["detail"])
+        long_name = "x" * 5000  # rejected by field limits or by the OS
+        self.assertEqual(self.confirm(task(), tz=long_name).status_code, 422)
+        self.assertEqual(self.import_calendar(tz=long_name).status_code, 422)
+
+    def test_out_of_range_dates_are_client_errors(self) -> None:
+        """Deadlines and windows at the edge of datetime's range are 422s."""
+        res = self.confirm(task(due="9999-12-31T23:00"))
+        self.assertEqual(res.status_code, 422)
+        self.assertIn("deadline", res.json()["detail"])
+        for start, tz in (("9999-12-31", NY), ("0001-01-01", "Etc/GMT-14")):
+            with self.subTest(start=start):
+                res = self.import_calendar(start=start, tz=tz)
+                self.assertEqual(res.status_code, 422)
+                self.assertIn("start date", res.json()["detail"])
+
+    def import_calendar(self, start: str = "2026-11-22", tz: str = NY) -> Response:
+        """POST an empty calendar for the window starting ``start``."""
+        res: Response = self.client.post(
             BASE + "/calendar",
-            data={"start": "2026-11-22", "timezone": "Not/AZone"},
+            data={"start": start, "timezone": tz},
             files={"file": ("c.ics", ics())},
         )
-        self.assertEqual(res.status_code, 422)
+        return res
+
+    def test_calendar_invalid_timezone(self) -> None:
+        """Calendar import validates the zone before touching storage."""
+        self.assertEqual(self.import_calendar(tz="Not/AZone").status_code, 422)
 
 
 class CalendarTests(unittest.TestCase):
@@ -238,6 +267,15 @@ class DocumentTests(unittest.TestCase):
             pdf_pages(b"hello")
         with self.assertRaisesRegex(ValueError, "could not be read"):
             pdf_pages(b"%PDF-1.4 truncated")
+
+    def test_pdf_library_value_errors_are_replaced(self) -> None:
+        """Library ValueErrors from pypdf never reach the student verbatim."""
+        boom = ValueError("internal detail")
+        with (
+            patch("intake.documents.PdfReader", side_effect=boom),
+            self.assertRaisesRegex(ValueError, "^The PDF could not be read"),
+        ):
+            pdf_pages(b"%PDF-1.4")
 
 
 if __name__ == "__main__":

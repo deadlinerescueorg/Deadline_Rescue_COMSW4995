@@ -243,8 +243,9 @@ def confirm(body: Confirmation, owner: Owner) -> Confirmed:
     """Atomically upsert reviewed tasks, converting deadlines to UTC.
 
     Raises:
-        HTTPException: 422 for an invalid zone, an offset-qualified or
-            DST-ambiguous deadline, or exceeding the workspace task limit.
+        HTTPException: 422 for an invalid zone, an offset-qualified,
+            DST-ambiguous or out-of-range deadline, or exceeding the
+            workspace task limit.
     """
     try:
         tz = zone(body.timezone)
@@ -266,13 +267,19 @@ def confirm(body: Confirmation, owner: Owner) -> Confirmed:
                 "Deadline falls in a skipped or repeated clock hour. "
                 "Choose an unambiguous time.",
             )
+        try:
+            due = aware.astimezone(UTC).isoformat()
+        except OverflowError as exc:
+            raise HTTPException(
+                422, "Choose a deadline within the supported date range."
+            ) from exc
         records.append(
             (
                 owner,
                 str(task.id),
                 task.title,
                 task.course,
-                aware.astimezone(UTC).isoformat(),
+                due,
                 body.timezone,
                 task.minutes,
                 task.priority,
@@ -315,7 +322,7 @@ def import_calendar(
     data = upload_bytes(file, ".ics", MAX_ICS_BYTES)
     try:
         spans = busy_intervals(data, start, tz_name)
-    except (CalendarError, OverflowError) as exc:
+    except CalendarError as exc:
         raise HTTPException(422, str(exc)) from exc
     source = filename(file)
     with database() as db:
