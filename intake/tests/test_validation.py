@@ -16,7 +16,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
-from httpx import Response
+from httpx2 import Response
 
 from intake.api import app
 from intake.calendars import busy_intervals

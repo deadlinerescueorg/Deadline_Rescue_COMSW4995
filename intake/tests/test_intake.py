@@ -13,7 +13,7 @@ from typing import Any
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from httpx import Response
+from httpx2 import Response
 
 from intake.api import app
 from intake.calendars import busy_intervals
