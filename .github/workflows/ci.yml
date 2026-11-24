@@ -43,6 +43,9 @@ jobs:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
       - name: pre-commit (ruff, formatting, file hygiene, actionlint)
+        # The UI job runs Prettier and ESLint with its own node_modules.
+        env:
+          SKIP: ui-prettier,ui-eslint
         run: pre-commit run --all-files --show-diff-on-failure --color=always
       - name: mypy --strict
         run: mypy
