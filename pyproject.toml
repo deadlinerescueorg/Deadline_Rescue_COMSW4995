@@ -64,6 +64,7 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["intake/tests"]
+pythonpath = ["."]
 addopts = "-ra --strict-markers --strict-config"
 
 [tool.coverage.run]
