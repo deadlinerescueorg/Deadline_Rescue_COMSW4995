@@ -5,4 +5,4 @@ pypdf>=6.2,<7
 icalendar>=7.0,<8
 recurring-ical-events>=3.8,<4
 python-dateutil>=2.9,<3
-typing-extensions>=4.12,<5
+typing-extensions>=4.16.0,<5
