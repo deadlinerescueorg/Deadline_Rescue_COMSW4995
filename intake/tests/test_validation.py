@@ -10,6 +10,7 @@ import os
 import tempfile
 import unittest
 from datetime import date
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -17,6 +18,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from httpx2 import Response
+from pypdf import PageObject, PdfWriter
 
 from intake.api import app
 from intake.calendars import busy_intervals
@@ -30,6 +32,18 @@ def ics(*events: str) -> bytes:
     """Wrap VEVENT bodies in a minimal VCALENDAR document."""
     body = "".join(f"BEGIN:VEVENT\n{e.strip()}\nEND:VEVENT\n" for e in events)
     return f"BEGIN:VCALENDAR\nVERSION:2.0\n{body}END:VCALENDAR\n".encode()
+
+
+def blank_pdf(pages: int, *, locked: bool = False) -> bytes:
+    """Build an in-memory PDF of blank pages, optionally password-locked."""
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(width=612, height=792)
+    if locked:
+        writer.encrypt("test-only", algorithm="RC4-128")
+    out = BytesIO()
+    writer.write(out)
+    return out.getvalue()
 
 
 def task(**overrides: object) -> dict[str, Any]:
@@ -267,6 +281,20 @@ class DocumentTests(unittest.TestCase):
             pdf_pages(b"hello")
         with self.assertRaisesRegex(ValueError, "could not be read"):
             pdf_pages(b"%PDF-1.4 truncated")
+
+    def test_pdf_limits(self) -> None:
+        """Locked, oversized, text-heavy and scanned PDFs get specific guidance."""
+        with self.assertRaisesRegex(ValueError, "unlocked PDF"):
+            pdf_pages(blank_pdf(1, locked=True))
+        with self.assertRaisesRegex(ValueError, "at most 50 pages"):
+            pdf_pages(blank_pdf(51))
+        with self.assertRaisesRegex(ValueError, "No selectable text"):
+            pdf_pages(blank_pdf(2))
+        with (
+            patch.object(PageObject, "extract_text", return_value="x" * 40_001),
+            self.assertRaisesRegex(ValueError, "shorter PDF"),
+        ):
+            pdf_pages(blank_pdf(2))
 
     def test_pdf_library_value_errors_are_replaced(self) -> None:
         """Library ValueErrors from pypdf never reach the student verbatim."""
