@@ -8,11 +8,15 @@ a message that is safe to show to the student.
 
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
-from typing import Any, TypedDict
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import recurring_ical_events
 from icalendar import Calendar
+
+# Pydantic needs typing_extensions.TypedDict on Python < 3.12 to build
+# response schemas from TypedDict return annotations.
+from typing_extensions import TypedDict
 
 WINDOW_DAYS = 14
 MAX_EVENTS = 1500

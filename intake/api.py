@@ -19,7 +19,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Annotated, Literal, TypedDict, cast
+from typing import Annotated, Literal, cast
 from uuid import UUID
 
 from fastapi import (
@@ -35,6 +35,10 @@ from fastapi import (
 )
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
+
+# Pydantic needs typing_extensions.TypedDict on Python < 3.12 to build
+# response schemas from TypedDict return annotations.
+from typing_extensions import TypedDict
 
 from .calendars import BusyInterval, CalendarError, busy_intervals, zone
 from .documents import Candidate, DocumentError, extract, pdf_pages

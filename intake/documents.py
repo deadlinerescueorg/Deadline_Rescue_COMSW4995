@@ -10,11 +10,14 @@ empty and ``note`` explains what the student must check.
 import re
 from collections.abc import Sequence
 from io import BytesIO
-from typing import TypedDict
 from uuid import uuid4
 
 from dateutil.parser import parse
 from pypdf import PdfReader
+
+# Pydantic needs typing_extensions.TypedDict on Python < 3.12 to build
+# response schemas from TypedDict return annotations.
+from typing_extensions import TypedDict
 
 MAX_TEXT = 80_000
 MAX_PAGES = 50
