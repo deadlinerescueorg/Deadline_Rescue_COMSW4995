@@ -43,7 +43,9 @@ def zone(name: str) -> ZoneInfo:
     """
     try:
         return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError) as exc:
+    # Directory names such as "America" raise IsADirectoryError and over-long
+    # names raise OSError, so both count as an unknown zone too.
+    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
         raise CalendarError(
             "Choose a valid IANA time zone, such as America/New_York."
         ) from exc
@@ -115,7 +117,11 @@ def busy_intervals(data: bytes | str, start: date, tz_name: str) -> list[BusyInt
             uses unsupported features.
     """
     tz = zone(tz_name)
-    lo, hi = (instant(d, tz) for d in (start, start + timedelta(days=WINDOW_DAYS)))
+    try:
+        lo = instant(start, tz)
+        hi = instant(start + timedelta(days=WINDOW_DAYS), tz)
+    except OverflowError as exc:
+        raise CalendarError("Choose a start date within the supported range.") from exc
     try:
         cal = Calendar.from_ical(data)
         if cal.name != "VCALENDAR":

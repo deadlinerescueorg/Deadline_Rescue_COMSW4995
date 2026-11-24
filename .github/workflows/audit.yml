@@ -41,7 +41,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Audit runtime requirements
-        run: uvx pip-audit --requirement intake/requirements.txt --progress-spinner off
+        run: uvx --from 'pip-audit>=2.7,<3' pip-audit --requirement intake/requirements.txt --progress-spinner off
 
   npm:
     name: npm audit

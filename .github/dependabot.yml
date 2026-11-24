@@ -1,18 +1,26 @@
-# Dependabot version updates. Minor/patch bumps are grouped per ecosystem to
-# keep PR noise low; major bumps arrive individually so they can be reviewed.
+# Dependabot version updates, weekly on Mondays. Python updates arrive as one
+# grouped PR, only when a release falls outside a requirement's range. npm
+# minor/patch bumps are grouped and npm majors arrive as separate PRs. React
+# packages and GitHub Actions are always grouped (majors included) because
+# they are upgraded together.
 version: 2
 updates:
   - package-ecosystem: pip
-    directories: ["/", "/intake"]
+    # requirements-dev.txt includes intake/requirements.txt via -r, which
+    # Dependabot follows, so the root directory covers both files.
+    directory: /
     schedule:
       interval: weekly
       day: monday
+    # Requirements use compatible ranges (e.g. >=7.0,<8), so only open a PR
+    # when a release falls outside them instead of raising every lower bound.
+    versioning-strategy: increase-if-necessary
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(deps)"
     groups:
-      python-minor:
-        update-types: [minor, patch]
+      python:
+        patterns: ["*"]
 
   - package-ecosystem: npm
     directory: /intake/ui
