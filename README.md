@@ -3,3 +3,23 @@
 ## Assignment intake
 
 The Week 1 intake module imports assignments and calendar commitments, lets students review deadlines, and saves confirmed records for scheduling. See the [setup instructions, sample walkthrough, tests, and team API](intake/README.md).
+
+## Development
+
+CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request. Run the same checks locally before pushing:
+
+```sh
+uv venv && source .venv/bin/activate      # or: python -m venv .venv
+uv pip install -r requirements-dev.txt    # or: python -m pip install -r requirements-dev.txt
+pre-commit install                        # ruff, formatting and YAML checks on each commit
+
+ruff check . && ruff format --check .     # Python lint and format
+mypy                                      # strict type checking
+pytest --cov                              # tests, fails below 94% coverage
+
+cd intake/ui && npm ci
+npm run lint && npm run format:check      # ESLint and Prettier
+npm test && npm run build                 # Vitest and the production build
+```
+
+`.github/workflows/audit.yml` audits Python and npm dependencies weekly. Dependabot opens grouped update PRs every Monday, and CodeRabbit reviews pull requests once its GitHub App is installed (settings in `.coderabbit.yaml`).
