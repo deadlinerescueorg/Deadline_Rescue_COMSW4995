@@ -16,7 +16,7 @@ pre-commit install                        # ruff, Prettier, ESLint and YAML chec
 
 ruff check . && ruff format --check .     # Python lint and format
 mypy                                      # strict type checking
-pytest --cov                              # tests, fails below 94% coverage
+pytest --cov                              # tests, fails below 96% coverage
 
 cd intake/ui
 npm run lint && npm run format:check      # ESLint and Prettier
