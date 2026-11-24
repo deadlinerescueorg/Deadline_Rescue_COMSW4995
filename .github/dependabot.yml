@@ -1,0 +1,44 @@
+# Dependabot version updates. Minor/patch bumps are grouped per ecosystem to
+# keep PR noise low; major bumps arrive individually so they can be reviewed.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directories: ["/", "/intake"]
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      python-minor:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /intake/ui
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      react:
+        patterns: ["react", "react-dom"]
+      npm-dev-minor:
+        dependency-type: development
+        update-types: [minor, patch]
+      npm-prod-minor:
+        dependency-type: production
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: "ci(deps)"
+    groups:
+      actions:
+        patterns: ["*"]

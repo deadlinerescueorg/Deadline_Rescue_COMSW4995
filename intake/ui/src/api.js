@@ -1,0 +1,49 @@
+/**
+ * Thin client for the intake API (`/api/intake`).
+ *
+ * Every call resolves to the parsed JSON body or rejects with an `Error`
+ * whose message is safe to show to the student.
+ */
+
+export const BASE = "/api/intake";
+
+const SERVER_ERROR =
+  "The server could not complete the request. Please try again.";
+
+/**
+ * Fetch `BASE + path` and return its JSON body.
+ *
+ * @param {string} path Endpoint path below `/api/intake`, e.g. `/workspace`.
+ * @param {RequestInit} [options] Standard `fetch` options.
+ * @returns {Promise<any>} Parsed JSON response.
+ * @throws {Error} With the server's `detail` message, or a generic one.
+ */
+export async function api(path, options) {
+  const res = await fetch(BASE + path, options);
+  // Proxies and server crashes can answer with HTML or plain text, so a
+  // body that is not JSON must not turn into a cryptic SyntaxError.
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw Error(failure(res.status, body));
+  if (body === null) throw Error(SERVER_ERROR);
+  return body;
+}
+
+/** Choose a student-facing message for a failed response. */
+function failure(status, body) {
+  if (typeof body?.detail === "string") return body.detail;
+  if (status === 413) return "The file is too large to upload.";
+  if (status >= 500) return SERVER_ERROR;
+  return "Check the required fields and try again.";
+}
+
+/**
+ * Build `fetch` options for a JSON POST.
+ *
+ * @param {unknown} data Value to serialize as the request body.
+ * @returns {RequestInit}
+ */
+export const json = (data) => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(data),
+});

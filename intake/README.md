@@ -4,7 +4,7 @@ Person 1's Nov 22–29 deliverable. Students can paste instructions or upload a 
 
 ## Run locally
 
-From the directory containing the `intake/` package, use Python 3.11+ and Node 22.12+.
+From the directory containing the `intake/` package, use Python 3.11+ and Node 22.13+ (`intake/ui/.nvmrc` pins Node 24).
 
 ```sh
 python -m venv .venv
@@ -45,8 +45,9 @@ Calendar support includes weekly/daily recurrence, exclusions, exceptions, all-d
 ## Run regression tests
 
 ```sh
-python -m pip install 'httpx>=0.27,<0.29'
-python -m unittest discover -v -s intake/tests
+python -m pip install -r requirements-dev.txt
+python -m pytest --cov          # or: python -m unittest discover -v -s intake/tests
+npm test --prefix intake/ui     # API client unit tests (Vitest)
 ```
 
 These development tests cover source evidence, both upload formats, ambiguity, atomic confirmation, repeat submissions, browser-workspace isolation, calendar reimport, recurrence exclusions, transparency and daylight-saving transitions. The team's later 24-bundle extraction evaluation is a separate milestone.

@@ -1,0 +1,61 @@
+# Dependency vulnerability audit for the runtime Python and npm packages.
+#
+# Runs when dependency manifests change and weekly, so newly published
+# advisories are caught even when the code is idle. Dependabot opens the
+# upgrade PRs; this job makes a vulnerable lockfile fail loudly.
+name: Dependency audit
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "intake/requirements.txt"
+      - "requirements-dev.txt"
+      - "intake/ui/package.json"
+      - "intake/ui/package-lock.json"
+      - ".github/workflows/audit.yml"
+  pull_request:
+    paths:
+      - "intake/requirements.txt"
+      - "requirements-dev.txt"
+      - "intake/ui/package.json"
+      - "intake/ui/package-lock.json"
+      - ".github/workflows/audit.yml"
+  schedule:
+    - cron: "0 13 * * 1" # Mondays 13:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: pip-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+      - name: Audit runtime requirements
+        run: uvx pip-audit --requirement intake/requirements.txt --progress-spinner off
+
+  npm:
+    name: npm audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: intake/ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: intake/ui/.nvmrc
+      - name: Audit all packages (high severity and above)
+        run: npm audit --audit-level=high
