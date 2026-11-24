@@ -11,13 +11,14 @@ CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull requ
 ```sh
 uv venv && source .venv/bin/activate      # or: python -m venv .venv
 uv pip install -r requirements-dev.txt    # or: python -m pip install -r requirements-dev.txt
-pre-commit install                        # ruff, formatting and YAML checks on each commit
+npm ci --prefix intake/ui                 # UI packages (also used by the UI pre-commit hooks)
+pre-commit install                        # ruff, Prettier, ESLint and YAML checks on each commit
 
 ruff check . && ruff format --check .     # Python lint and format
 mypy                                      # strict type checking
 pytest --cov                              # tests, fails below 94% coverage
 
-cd intake/ui && npm ci
+cd intake/ui
 npm run lint && npm run format:check      # ESLint and Prettier
 npm test && npm run build                 # Vitest and the production build
 ```

@@ -1,7 +1,7 @@
 # Development and CI tooling. Install with:
 #   uv pip install -r requirements-dev.txt
 -r intake/requirements.txt
-httpx>=0.27,<0.29
+httpx2>=2.0,<3  # Starlette's TestClient backend (the successor to httpx)
 pytest>=8.3,<10
 pytest-cov>=6.0,<8
 mypy>=1.13,<3
