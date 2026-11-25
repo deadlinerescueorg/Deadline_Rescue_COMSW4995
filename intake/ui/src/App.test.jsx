@@ -16,6 +16,12 @@ import App from "./App.jsx";
 const EMPTY = { tasks: [], busy: [] };
 const START = "2026-11-25";
 const ZONE = "America/New_York";
+const REVISION_ID = "draft-a";
+const REVISION_PATH = `/api/scheduling/versions/${REVISION_ID}`;
+const APPROVED = {
+  version_id: REVISION_ID,
+  approved_at: "2026-11-25T15:00:00Z",
+};
 const WORKSPACE = {
   tasks: [
     {
@@ -34,6 +40,7 @@ const WORKSPACE = {
 const DRAFT = {
   start_date: START,
   timezone: ZONE,
+  version_id: REVISION_ID,
   excluded_task_ids: ["outside"],
   result: {
     status: "feasible",
@@ -70,6 +77,7 @@ const form = () => screen.getByRole("group");
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -220,5 +228,132 @@ describe("App scheduling drafts", () => {
     expect(
       screen.queryByRole("region", { name: "Weekly schedule" }),
     ).toBeNull();
+  });
+
+  it("downloads a calendar for the exact version the user approved", async () => {
+    const calendar = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n";
+    const fetchMock = stubFetch(
+      reply(200, WORKSPACE),
+      reply(200, DRAFT),
+      reply(200, APPROVED),
+      new Response(calendar, {
+        headers: { "Content-Type": "text/calendar; charset=utf-8" },
+      }),
+    );
+    const createObjectURL = vi.fn(() => "blob:calendar");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal(
+      "URL",
+      Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }),
+    );
+    const save = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+
+    const approve = await screen.findByRole("button", { name: "Approve plan" });
+    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+    await userEvent.click(approve);
+    const download = await screen.findByRole("button", {
+      name: "Download .ics",
+    });
+    expect(screen.getByText("Plan approved.")).toBeTruthy();
+    expect(fetchMock.mock.calls[2]).toEqual([
+      `${REVISION_PATH}/approve`,
+      { method: "POST" },
+    ]);
+    await userEvent.click(download);
+
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(fetchMock.mock.calls[3][0]).toBe(`${REVISION_PATH}/calendar.ics`);
+    expect(save.mock.contexts[0].download).toBe("deadline-rescue.ics");
+    expect(await createObjectURL.mock.calls[0][0].text()).toBe(calendar);
+    await waitFor(() =>
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:calendar"),
+    );
+  });
+
+  it("gives a later draft its own approval action", async () => {
+    stubFetch(
+      reply(200, WORKSPACE),
+      reply(200, DRAFT),
+      reply(200, APPROVED),
+      reply(200, { ...DRAFT, version_id: "draft-b" }),
+    );
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Approve plan" }),
+    );
+    await screen.findByRole("button", { name: "Download .ics" });
+    await generate();
+
+    await screen.findByRole("button", { name: "Approve plan" });
+    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+  });
+
+  it("keeps a denied approval as a draft", async () => {
+    const detail = "Workspace inputs changed. Generate a new draft.";
+    stubFetch(reply(200, WORKSPACE), reply(200, DRAFT), reply(409, { detail }));
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Approve plan" }),
+    );
+
+    expect((await screen.findByRole("alert")).textContent).toBe(detail);
+    expect(screen.getByText("Draft ready for review.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+  });
+
+  it("keeps export locked if the approval receipt names another version", async () => {
+    stubFetch(
+      reply(200, WORKSPACE),
+      reply(200, DRAFT),
+      reply(200, { ...APPROVED, version_id: "draft-b" }),
+    );
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Approve plan" }),
+    );
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The server did not confirm approval for this version.",
+    );
+    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+  });
+
+  it("shows a blocked download response alongside the approved plan", async () => {
+    const detail = "Download the latest approved version.";
+    stubFetch(
+      reply(200, WORKSPACE),
+      reply(200, DRAFT),
+      reply(200, APPROVED),
+      reply(409, { detail }),
+    );
+    const save = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Approve plan" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Download .ics" }),
+    );
+
+    expect((await screen.findByRole("alert")).textContent).toBe(detail);
+    expect(
+      screen.getByRole("region", { name: "Weekly schedule" }),
+    ).toBeTruthy();
+    expect(save).not.toHaveBeenCalled();
   });
 });

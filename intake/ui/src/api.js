@@ -1,8 +1,7 @@
 /**
  * Thin client for the workspace APIs.
  *
- * Every call resolves to the parsed JSON body or rejects with an `Error`
- * whose message is safe to show to the student.
+ * Calls return data or reject with an `Error` that the interface can display.
  */
 
 export const BASE = "/api/intake";
@@ -24,13 +23,32 @@ export function api(path, options) {
  * @throws {Error} With the server's `detail` message, or a generic one.
  */
 export async function requestJson(path, options) {
-  const res = await fetch(path, options);
-  // Proxies and server crashes can answer with HTML or plain text, so a
-  // body that is not JSON must not turn into a cryptic SyntaxError.
-  const body = await res.json().catch(() => null);
-  if (!res.ok) throw Error(failure(res.status, body));
+  const res = await checkedResponse(path, options);
+  const body = await responseJson(res);
   if (body === null) throw Error(SERVER_ERROR);
   return body;
+}
+
+/** Fetch a calendar attachment using the same workspace session. */
+export async function requestCalendar(path) {
+  const res = await checkedResponse(path);
+  const contentType = res.headers.get("Content-Type")?.split(";")[0];
+  if (contentType?.trim().toLowerCase() !== "text/calendar") {
+    throw Error("The server did not return a calendar file.");
+  }
+  return res.blob();
+}
+
+async function checkedResponse(path, options) {
+  const res = await fetch(path, options);
+  if (!res.ok) throw Error(failure(res.status, await responseJson(res)));
+  return res;
+}
+
+function responseJson(res) {
+  // Proxies and server crashes can answer with HTML or plain text, so a
+  // body that is not JSON must not turn into a cryptic SyntaxError.
+  return res.json().catch(() => null);
 }
 
 /** Choose a student-facing message for a failed response. */

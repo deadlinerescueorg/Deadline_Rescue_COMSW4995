@@ -1,6 +1,6 @@
 /** Unit tests for the intake API client. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, json } from "./api.js";
+import { api, json, requestCalendar } from "./api.js";
 
 /** Stub `fetch` to answer with `body` (a string is sent verbatim). */
 function respond(status, body, contentType = "application/json") {
@@ -58,5 +58,14 @@ describe("json", () => {
       headers: { "Content-Type": "application/json" },
       body: '{"text":"hi"}',
     });
+  });
+});
+
+describe("requestCalendar", () => {
+  it("rejects a successful response with a different content type", async () => {
+    respond(200, "<html>Sign in</html>", "text/html");
+    await expect(requestCalendar("/calendar.ics")).rejects.toThrow(
+      "The server did not return a calendar file.",
+    );
   });
 });

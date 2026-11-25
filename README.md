@@ -13,7 +13,9 @@ npm run build --prefix intake/ui
 python -m uvicorn scheduling.api:app --reload
 ```
 
-Open [the local workspace](http://127.0.0.1:8000). Confirm assignments, import your busy times if applicable, and use **Generate draft** to see the weekly schedule. Calendar imports cover the date range selected at import. Reimport your calendars when the planning window or time zone changes.
+Open [the local workspace](http://127.0.0.1:8000). Confirm assignments, import your busy times if applicable, and use **Generate draft** to see the weekly schedule. Review the draft, select **Approve plan**, then select **Download .ics**. Calendar imports cover the date range selected at import. Reimport your calendars when the planning window or time zone changes.
+
+The combined server stores schedule versions in `deadline-plans.sqlite3`. Set `DEADLINE_PLAN_DB` to choose a different path.
 
 ## Development
 
