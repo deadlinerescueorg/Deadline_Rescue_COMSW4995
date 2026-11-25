@@ -19,6 +19,8 @@ The combined server stores schedule versions in `deadline-plans.sqlite3`. Set `D
 
 After updating assignments or busy times, select **Replan schedule** to keep usable blocks from the previous plan and review the highlighted moves.
 
+See the [P2 scheduling handoff](docs/p2-scheduling.md) for the API contract, a replanning walkthrough, and the 60-scenario evaluation.
+
 ## Development
 
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request. Run the same checks locally before pushing:
