@@ -8,7 +8,7 @@ from math import isfinite
 
 from ortools.sat.python import cp_model
 
-from .models import BLOCK, SECOND, ScheduleRequest, Session, as_utc
+from .models import BLOCK, SECOND, ScheduleRequest, Session, normalize_future_sessions
 from .validation import Violation, validate_schedule
 
 DEFAULT_TIME_LIMIT_SECONDS = 5.0
@@ -92,13 +92,10 @@ def _retention_variables(
     """Match previous future blocks by task ID and UTC start."""
     if not previous:
         return []
-    future: set[tuple[str, datetime]] = set()
-    for session in previous:
-        start, end = as_utc(session.start), as_utc(session.end)
-        if end - start != BLOCK:
-            raise ValueError("A previous session must be a 30-minute block.")
-        if start >= now:
-            future.add((session.task_id, start))
+    future = {
+        (session.task_id, session.start)
+        for session in normalize_future_sessions(previous, now)
+    }
     return [
         selected
         for start, candidates in placements.items()

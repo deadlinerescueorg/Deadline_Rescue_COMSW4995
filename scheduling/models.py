@@ -1,6 +1,6 @@
 """Scheduling inputs and work sessions, independent of storage and OR-Tools."""
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from graphlib import CycleError, TopologicalSorter
@@ -105,6 +105,20 @@ class Session:
     task_id: str
     start: datetime
     end: datetime
+
+
+def normalize_future_sessions(
+    sessions: Iterable[Session], now: datetime
+) -> frozenset[Session]:
+    """Return unique previous blocks starting at or after the cutoff, in UTC."""
+    future: set[Session] = set()
+    for session in sessions:
+        start, end = as_utc(session.start), as_utc(session.end)
+        if end - start != BLOCK:
+            raise ValueError("A previous session must be a 30-minute block.")
+        if start >= now:
+            future.add(Session(session.task_id, start, end))
+    return frozenset(future)
 
 
 def _completed_intervals(

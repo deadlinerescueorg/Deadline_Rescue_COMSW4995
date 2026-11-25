@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from ortools.sat.python import cp_model
 
 from scheduling.models import BusyInterval, ScheduleRequest, Session, Task, TimeInterval
-from scheduling.replan import replan_schedule
+from scheduling.replan import MovedSession, PlanDiff, replan_schedule
 from scheduling.solver import SolveStatus
 from scheduling.validation import Violation, ViolationCode, validate_schedule
 
@@ -49,6 +49,7 @@ class ReplanTests(unittest.TestCase):
         self.assertIs(result.completed_sessions[0], self.completed)
         self.assertEqual(result.schedule.status, SolveStatus.FEASIBLE)
         self.assertEqual(result.schedule.sessions, (self.future,))
+        self.assertEqual(result.changes, PlanDiff(added=(self.future,)))
         self.assertEqual(validate_schedule(self.request, (self.future,)), ())
 
     def test_completed_work_uses_same_day_capacity_even_for_an_old_task(self) -> None:
@@ -57,10 +58,11 @@ class ReplanTests(unittest.TestCase):
         request = replace(
             self.request, completed_sessions=(completed,), daily_max_minutes=30
         )
-        result = replan_schedule(request)
+        result = replan_schedule(request, previous_sessions=(self.future,))
         self.assertEqual(result.schedule.status, SolveStatus.INFEASIBLE)
         self.assertEqual(result.schedule.sessions, ())
         self.assertEqual(result.completed_sessions, (completed,))
+        self.assertIsNone(result.changes)
         self.assertEqual(
             validate_schedule(request, (self.future,)),
             (Violation(ViolationCode.DAILY_LIMIT, day=date(2026, 11, 25)),),
@@ -92,10 +94,13 @@ class ReplanTests(unittest.TestCase):
 
     def test_preserves_history_if_the_search_is_unresolved(self) -> None:
         """A zero solver budget still returns the completed records."""
-        result = replan_schedule(self.request, time_limit_seconds=0)
+        result = replan_schedule(
+            self.request, previous_sessions=(self.future,), time_limit_seconds=0
+        )
         self.assertEqual(result.schedule.status, SolveStatus.UNRESOLVED)
         self.assertEqual(result.schedule.sessions, ())
         self.assertEqual(result.completed_sessions, (self.completed,))
+        self.assertIsNone(result.changes)
 
     def test_keeps_as_many_future_blocks_as_the_revised_constraints_allow(self) -> None:
         """Move the conflicting block while keeping the two usable old blocks."""
@@ -123,6 +128,9 @@ class ReplanTests(unittest.TestCase):
         self.assertEqual(result.schedule.solver_status, "OPTIMAL")
         self.assertEqual(result.schedule.sessions, (self.future, old_essay, old_lab))
         self.assertEqual(result.completed_sessions, (self.completed,))
+        self.assertEqual(
+            result.changes, PlanDiff(moved=(MovedSession(previous[1], self.future),))
+        )
         self.assertEqual(validate_schedule(request, result.schedule.sessions), ())
 
     def test_replans_when_original_work_is_past_or_absent(self) -> None:
@@ -133,6 +141,60 @@ class ReplanTests(unittest.TestCase):
         )
         self.assertEqual(result.schedule.status, SolveStatus.FEASIBLE)
         self.assertEqual(result.schedule.sessions, (self.future,))
+        self.assertEqual(
+            result.changes, PlanDiff(added=(self.future,), removed=(removed,))
+        )
+
+    def test_changes_match_remaining_blocks_by_task_in_time_order(self) -> None:
+        """Match moves chronologically and leave surplus old blocks as removed."""
+        request = replace(
+            self.request,
+            study_windows=(TimeInterval(instant(15, 30), instant(17)),),
+            tasks=(
+                Task("lab", instant(16, 30), 60),
+                Task("essay", instant(17), 30, prerequisite_ids=("lab",)),
+            ),
+            daily_max_minutes=120,
+        )
+        first_old = Session("lab", instant(15), instant(15, 30))
+        second_old = Session("lab", instant(17), instant(17, 30))
+        third_old = Session("lab", instant(17, 30), instant(18))
+        missed = Session("lab", instant(14, 30), instant(15))
+        removed = Session("removed", instant(18), instant(18, 30))
+        result = replan_schedule(
+            request,
+            previous_sessions=(
+                removed,
+                third_old,
+                self.completed,
+                second_old,
+                missed,
+                first_old,
+            ),
+        )
+        self.assertEqual(
+            result.changes,
+            PlanDiff(
+                moved=(
+                    MovedSession(first_old, self.future),
+                    MovedSession(
+                        second_old, Session("lab", instant(16), instant(16, 30))
+                    ),
+                ),
+                added=(Session("essay", instant(16, 30), instant(17)),),
+                removed=(third_old, removed),
+            ),
+        )
+
+    def test_zero_future_work_can_remove_an_old_block(self) -> None:
+        """A feasible empty result produces changes and deduplicates old blocks."""
+        request = replace(self.request, tasks=())
+        result = replan_schedule(
+            request, previous_sessions=(self.future, self.completed, self.future)
+        )
+        self.assertEqual(result.schedule.status, SolveStatus.FEASIBLE)
+        self.assertEqual(result.schedule.sessions, ())
+        self.assertEqual(result.changes, PlanDiff(removed=(self.future,)))
 
     def test_feasible_replan_without_optimality_proof(self) -> None:
         """Keep the candidate while reporting that optimality was unproven."""
@@ -148,6 +210,7 @@ class ReplanTests(unittest.TestCase):
             result = replan_schedule(self.request, previous_sessions=(self.future,))
         self.assertEqual(result.schedule.status, SolveStatus.FEASIBLE)
         self.assertEqual(result.schedule.solver_status, "FEASIBLE")
+        self.assertEqual(result.changes, PlanDiff())
         self.assertEqual(validate_schedule(self.request, result.schedule.sessions), ())
 
     def test_rejects_a_previous_session_with_invalid_duration(self) -> None:
