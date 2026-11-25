@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from graphlib import CycleError, TopologicalSorter
 from itertools import pairwise
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -64,6 +65,7 @@ class Task:
     id: str
     due: datetime
     remaining_minutes: int
+    prerequisite_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """Validate the task identifier, effort and deadline."""
@@ -79,12 +81,31 @@ class Task:
         return (self.remaining_minutes + BLOCK_MINUTES - 1) // BLOCK_MINUTES
 
 
+def _validate_task_graph(tasks: tuple[Task, ...]) -> None:
+    """Require unique task IDs, known dependencies and an acyclic graph."""
+    prerequisites = {task.id: task.prerequisite_ids for task in tasks}
+    if len(prerequisites) != len(tasks):
+        raise ValueError("Task identifiers must be unique.")
+    for task_id, ids in prerequisites.items():
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"Prerequisite IDs for task {task_id} must be unique.")
+        for prerequisite_id in ids:
+            if prerequisite_id not in prerequisites:
+                raise ValueError(f"Unknown prerequisite task: {prerequisite_id}.")
+    try:
+        TopologicalSorter(prerequisites).prepare()
+    except CycleError as exc:
+        raise ValueError("Task prerequisites must not contain a cycle.") from exc
+
+
 @dataclass(frozen=True)
 class ScheduleRequest:
     """Confirmed hard inputs for the 14 local days beginning on start_date.
 
     Study windows are absolute intervals. None allows any unoccupied time and
     an empty tuple allows no study time. An absent daily limit is unrestricted.
+    Prerequisites refer to tasks in this request. Zero remaining minutes mark
+    work that is already complete.
     """
 
     start_date: date
@@ -112,8 +133,7 @@ class ScheduleRequest:
             raise ValueError(
                 "Choose a supported planning date and IANA time zone."
             ) from exc
-        if len({task.id for task in self.tasks}) != len(self.tasks):
-            raise ValueError("Task identifiers must be unique.")
+        _validate_task_graph(self.tasks)
         limit = self.daily_max_minutes
         if limit is not None and (
             not isinstance(limit, int) or isinstance(limit, bool) or limit < 0

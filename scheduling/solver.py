@@ -74,7 +74,7 @@ def solve_schedule(
 
 
 def _build_model(request: ScheduleRequest) -> tuple[cp_model.CpModel, _SlotPlacements]:
-    """Encode task effort, exclusivity and daily capacity."""
+    """Encode task effort, prerequisites, exclusivity and daily capacity."""
     model = cp_model.CpModel()
     placements: _SlotPlacements = {start: [] for start in _free_block_starts(request)}
     for task in sorted(request.tasks, key=lambda task: (task.due, task.id)):
@@ -96,6 +96,7 @@ def _build_model(request: ScheduleRequest) -> tuple[cp_model.CpModel, _SlotPlace
     for candidates in placements.values():
         if len(candidates) > 1:
             model.add_at_most_one(selected for _, selected in candidates)
+    _add_prerequisites(model, request, placements)
     if request.daily_max_minutes is not None:
         _add_daily_limits(
             model, request, placements, request.daily_max_minutes * SECONDS_PER_MINUTE
@@ -141,3 +142,29 @@ def _add_daily_limits(
             model.add(
                 cp_model.LinearExpr.weighted_sum(variables, weights) <= limit_seconds
             )
+
+
+def _add_prerequisites(
+    model: cp_model.CpModel, request: ScheduleRequest, placements: _SlotPlacements
+) -> None:
+    """Require every prerequisite's chosen blocks to precede dependent blocks."""
+    prerequisites = {
+        task.id: task.prerequisite_ids
+        for task in request.tasks
+        if task.prerequisite_ids
+    }
+    if not prerequisites:
+        return
+    prerequisite_ids = {task_id for ids in prerequisites.values() for task_id in ids}
+    finishes = {
+        task_id: model.new_int_var(0, len(placements), f"finish:{task_id}")
+        for task_id in sorted(prerequisite_ids)
+    }
+    # A finish cutoff is bounded below by the end of each chosen prerequisite
+    # block and bounded above by the start of each chosen dependent block.
+    for index, candidates in enumerate(placements.values()):
+        for task_id, selected in candidates:
+            if task_id in finishes:
+                model.add(finishes[task_id] >= index + 1).only_enforce_if(selected)
+            for prerequisite_id in prerequisites.get(task_id, ()):
+                model.add(finishes[prerequisite_id] <= index).only_enforce_if(selected)

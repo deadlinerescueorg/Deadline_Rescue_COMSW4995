@@ -1,6 +1,6 @@
 """Verify candidate plans independently of the scheduling solver."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -29,6 +29,7 @@ class ViolationCode(StrEnum):
     BUSY = "busy"
     OUTSIDE_STUDY_WINDOWS = "outside_study_windows"
     DAILY_LIMIT = "daily_limit"
+    PREREQUISITE = "prerequisite"
     DEADLINE = "deadline"
     EFFORT = "effort"
 
@@ -40,6 +41,7 @@ class Violation:
     code: ViolationCode
     task_id: str | None = None
     day: date | None = None
+    prerequisite_id: str | None = None
 
 
 def validate_schedule(
@@ -75,6 +77,7 @@ def validate_schedule(
     for task in request.tasks:
         if blocks[task.id] != task.required_blocks:
             issues.append(Violation(ViolationCode.EFFORT, task.id))
+    issues.extend(_prerequisite_violations(tasks, normalized, blocks))
     issues.extend(_daily_violations(request, normalized))
     return tuple(issues)
 
@@ -123,3 +126,26 @@ def _daily_violations(
         )
         if seconds > limit * SECONDS_PER_MINUTE:
             yield Violation(ViolationCode.DAILY_LIMIT, day=day)
+
+
+def _prerequisite_violations(
+    tasks: dict[str, Task], sessions: Sequence[Session], blocks: Counter[str]
+) -> Iterator[Violation]:
+    """Verify complete prerequisite work before the first dependent session."""
+    by_task: dict[str, list[Session]] = defaultdict(list)
+    for session in sessions:
+        by_task[session.task_id].append(session)
+    for task in tasks.values():
+        if not task.prerequisite_ids or task.id not in by_task:
+            continue
+        first_start = min(session.start for session in by_task[task.id])
+        for prerequisite_id in task.prerequisite_ids:
+            required = tasks[prerequisite_id].required_blocks
+            if required == 0:
+                continue
+            if blocks[prerequisite_id] < required or any(
+                session.end > first_start for session in by_task[prerequisite_id]
+            ):
+                yield Violation(
+                    ViolationCode.PREREQUISITE, task.id, prerequisite_id=prerequisite_id
+                )
