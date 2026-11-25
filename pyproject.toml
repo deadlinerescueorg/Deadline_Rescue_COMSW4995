@@ -1,8 +1,8 @@
 # Tooling configuration for the Deadline Rescue Python code.
 #
-# Runtime dependencies live in intake/requirements.txt and development tools in
-# requirements-dev.txt. This file only configures ruff, mypy, pytest and
-# coverage so every developer and CI job runs the same checks.
+# Runtime dependencies live in the intake and scheduling requirements files.
+# requirements-dev.txt adds the tooling configured here so developers and CI
+# run the same checks.
 
 [project]
 name = "deadline-rescue"

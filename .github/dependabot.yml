@@ -6,8 +6,8 @@
 version: 2
 updates:
   - package-ecosystem: pip
-    # requirements-dev.txt includes intake/requirements.txt via -r, which
-    # Dependabot follows, so the root directory covers both files.
+    # Dependabot follows the intake and scheduling requirements included in
+    # requirements-dev.txt, so a single entry covers the Python packages.
     directory: /
     schedule:
       interval: weekly
