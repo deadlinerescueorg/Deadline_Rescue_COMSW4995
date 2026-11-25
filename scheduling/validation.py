@@ -9,7 +9,6 @@ from enum import StrEnum
 from .models import (
     BLOCK,
     SECOND,
-    SECONDS_PER_MINUTE,
     ScheduleRequest,
     Session,
     Task,
@@ -115,16 +114,13 @@ def _session_violations(
 def _daily_violations(
     request: ScheduleRequest, sessions: Sequence[Session]
 ) -> Iterator[Violation]:
-    """Check actual elapsed work in each local day."""
-    limit = request.daily_max_minutes
-    if limit is None:
-        return
-    for day, start, end in request.local_days():
+    """Check elapsed future work against what remains of each daily limit."""
+    for day, start, end, limit in request.daily_capacity():
         seconds = sum(
             max(0, (min(end, session.end) - max(start, session.start)) // SECOND)
             for session in sessions
         )
-        if seconds > limit * SECONDS_PER_MINUTE:
+        if seconds > limit:
             yield Violation(ViolationCode.DAILY_LIMIT, day=day)
 
 

@@ -99,13 +99,41 @@ def _validate_task_graph(tasks: tuple[Task, ...]) -> None:
 
 
 @dataclass(frozen=True)
+class Session:
+    """One work block whose values will be checked against its role in a plan."""
+
+    task_id: str
+    start: datetime
+    end: datetime
+
+
+def _completed_intervals(
+    sessions: tuple[Session, ...], now: datetime
+) -> tuple[TimeInterval, ...]:
+    """Normalize recorded blocks from this or an earlier planning window."""
+    intervals: list[TimeInterval] = []
+    for session in sessions:
+        interval = TimeInterval(session.start, session.end)
+        if not session.task_id.strip():
+            raise ValueError("A completed session must identify a task.")
+        if interval.end - interval.start != BLOCK or interval.end > now:
+            raise ValueError("A completed session must be a past 30-minute block.")
+        intervals.append(interval)
+    intervals.sort(key=lambda interval: interval.start)
+    if any(later.start < earlier.end for earlier, later in pairwise(intervals)):
+        raise ValueError("Completed sessions cannot overlap.")
+    return tuple(intervals)
+
+
+@dataclass(frozen=True)
 class ScheduleRequest:
     """Confirmed hard inputs for the 14 local days beginning on start_date.
 
     Study windows are absolute intervals. None allows any unoccupied time and
     an empty tuple allows no study time. An absent daily limit is unrestricted.
     Prerequisites refer to tasks in this request. Zero remaining minutes mark
-    work that is already complete.
+    work that is already complete. Completed sessions count against the
+    daily budget. Tasks carry remaining effort after recorded progress.
     """
 
     start_date: date
@@ -115,9 +143,11 @@ class ScheduleRequest:
     busy: tuple[BusyInterval, ...] = ()
     study_windows: tuple[TimeInterval, ...] | None = None
     daily_max_minutes: int | None = None
+    completed_sessions: tuple[Session, ...] = ()
     window_start: datetime = field(init=False)
     window_end: datetime = field(init=False)
     _day_boundaries: tuple[datetime, ...] = field(init=False, repr=False)
+    _completed_work: tuple[TimeInterval, ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         """Resolve local day boundaries, study windows and daily capacity."""
@@ -143,7 +173,11 @@ class ScheduleRequest:
             object.__setattr__(
                 self, "study_windows", _merge_windows(self.study_windows)
             )
-        object.__setattr__(self, "now", as_utc(self.now))
+        now = as_utc(self.now)
+        object.__setattr__(self, "now", now)
+        object.__setattr__(
+            self, "_completed_work", _completed_intervals(self.completed_sessions, now)
+        )
         object.__setattr__(self, "window_start", boundaries[0])
         object.__setattr__(self, "window_end", boundaries[-1])
         object.__setattr__(self, "_day_boundaries", boundaries)
@@ -153,11 +187,14 @@ class ScheduleRequest:
         for offset, (start, end) in enumerate(pairwise(self._day_boundaries)):
             yield self.start_date + timedelta(days=offset), start, end
 
-
-@dataclass(frozen=True)
-class Session:
-    """One proposed work block whose values will be checked by the validator."""
-
-    task_id: str
-    start: datetime
-    end: datetime
+    def daily_capacity(self) -> Iterator[tuple[date, datetime, datetime, int]]:
+        """Yield each bounded local day and its remaining capacity in seconds."""
+        if self.daily_max_minutes is None:
+            return
+        limit = self.daily_max_minutes * SECONDS_PER_MINUTE
+        for day, start, end in self.local_days():
+            spent = sum(
+                max(0, (min(end, record.end) - max(start, record.start)) // SECOND)
+                for record in self._completed_work
+            )
+            yield day, start, end, max(0, limit - spent)

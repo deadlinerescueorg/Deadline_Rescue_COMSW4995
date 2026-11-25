@@ -8,7 +8,7 @@ from math import isfinite
 
 from ortools.sat.python import cp_model
 
-from .models import BLOCK, SECOND, SECONDS_PER_MINUTE, ScheduleRequest, Session
+from .models import BLOCK, SECOND, ScheduleRequest, Session
 from .validation import Violation, validate_schedule
 
 DEFAULT_TIME_LIMIT_SECONDS = 5.0
@@ -97,10 +97,7 @@ def _build_model(request: ScheduleRequest) -> tuple[cp_model.CpModel, _SlotPlace
         if len(candidates) > 1:
             model.add_at_most_one(selected for _, selected in candidates)
     _add_prerequisites(model, request, placements)
-    if request.daily_max_minutes is not None:
-        _add_daily_limits(
-            model, request, placements, request.daily_max_minutes * SECONDS_PER_MINUTE
-        )
+    _add_daily_limits(model, request, placements)
     return model, placements
 
 
@@ -127,10 +124,9 @@ def _add_daily_limits(
     model: cp_model.CpModel,
     request: ScheduleRequest,
     placements: _SlotPlacements,
-    limit_seconds: int,
 ) -> None:
-    """Constrain each local day's elapsed study time, splitting across midnight."""
-    for _, day_start, day_end in request.local_days():
+    """Constrain future work to remaining capacity on each local day."""
+    for _, day_start, day_end, limit_seconds in request.daily_capacity():
         variables: list[cp_model.IntVar] = []
         weights: list[int] = []
         for start, candidates in placements.items():
