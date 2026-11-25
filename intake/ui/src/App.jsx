@@ -8,6 +8,7 @@
  */
 import React, { useEffect, useRef, useState } from "react";
 import { api, json } from "./api.js";
+import ScheduleDraft from "./ScheduleDraft.jsx";
 
 const localToday = new Date().toLocaleDateString("en-CA");
 
@@ -26,11 +27,13 @@ export default function App() {
   const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
   const [ready, setReady] = useState(false);
+  const [workspaceRevision, setWorkspaceRevision] = useState(0);
   // Incremented by "Try again" to rerun the initial workspace load.
   const [loadAttempt, setLoadAttempt] = useState(0);
   const review = useRef(null);
   /** Reload saved tasks and busy times after a successful write. */
   async function refresh() {
+    setWorkspaceRevision((current) => current + 1);
     setSaved(await api("/workspace"));
   }
   // Load the workspace on mount (and on retry); ignore stale replies.
@@ -378,6 +381,15 @@ export default function App() {
             </ul>
           )}
         </section>
+        {ready && saved.tasks.length > 0 && (
+          <ScheduleDraft
+            key={`${workspaceRevision}:${start}:${tz}`}
+            startDate={start}
+            timeZone={tz}
+            tasks={saved.tasks}
+            disabled={working}
+          />
+        )}
       </main>
     </>
   );

@@ -4,6 +4,17 @@
 
 The Week 1 intake module imports assignments and calendar commitments, lets students review deadlines, and saves confirmed records for scheduling. See the [setup instructions, sample walkthrough, tests, and team API](intake/README.md).
 
+## Scheduling preview
+
+After installing the development dependencies and UI packages, build the UI and start the combined server from the repository root.
+
+```sh
+npm run build --prefix intake/ui
+python -m uvicorn scheduling.api:app --reload
+```
+
+Open [the local workspace](http://127.0.0.1:8000). Confirm assignments, import your busy times if applicable, and use **Generate draft** to see the weekly schedule. Calendar imports cover the date range selected at import. Reimport your calendars when the planning window or time zone changes.
+
 ## Development
 
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request. Run the same checks locally before pushing:
