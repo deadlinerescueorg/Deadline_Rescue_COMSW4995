@@ -23,6 +23,7 @@ class StoredPlanVersion:
     sessions: tuple[Session, ...]
     titles: tuple[tuple[str, str], ...] = ()
     approved_at: datetime | None = None
+    input_revision: str | None = None
 
 
 def export_plan_ics(plan: StoredPlanVersion, *, owner: str, version_id: str) -> bytes:

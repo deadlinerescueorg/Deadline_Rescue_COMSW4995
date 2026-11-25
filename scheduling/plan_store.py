@@ -47,12 +47,18 @@ class PlanStore:
         sessions: Sequence[Session],
         *,
         titles: Mapping[str, str],
+        input_revision: str | None = None,
     ) -> StoredPlanVersion:
         """Save a new independently validated version for the trusted owner."""
         if not owner.strip():
             raise ValueError("A workspace is required before saving a draft.")
         plan = StoredPlanVersion(
-            owner, uuid4().hex, request, tuple(sessions), tuple(sorted(titles.items()))
+            owner,
+            uuid4().hex,
+            request,
+            tuple(sessions),
+            tuple(sorted(titles.items())),
+            input_revision=input_revision,
         )
         if validate_schedule(plan.request, plan.sessions):
             raise ValueError("The draft failed independent validation.")

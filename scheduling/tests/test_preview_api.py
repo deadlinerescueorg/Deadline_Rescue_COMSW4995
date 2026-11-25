@@ -3,13 +3,15 @@
 import os
 import tempfile
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from intake.api import COOKIE_NAME
 from scheduling.api import app, planning_time
+from scheduling.plan_store import PlanStore
 from scheduling.solver import SolveResult, SolveStatus
 
 ZONE = "America/New_York"
@@ -47,8 +49,11 @@ class PreviewApiTests(unittest.TestCase):
         """Use a fixed server clock and a database created for each test."""
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
+        self.plan_path = Path(self.folder.name) / "plans.sqlite3"
         environment = patch.dict(
-            os.environ, DEADLINE_DB=str(Path(self.folder.name) / "workspace.sqlite3")
+            os.environ,
+            DEADLINE_DB=str(Path(self.folder.name) / "workspace.sqlite3"),
+            DEADLINE_PLAN_DB=str(self.plan_path),
         )
         environment.start()
         self.addCleanup(environment.stop)
@@ -63,6 +68,15 @@ class PreviewApiTests(unittest.TestCase):
         self.client.post(
             "/api/intake/confirm", json={"timezone": ZONE, "tasks": tasks}
         ).raise_for_status()
+
+    def draft(self) -> str:
+        """Create a nonempty draft whose first block starts at the fixed clock."""
+        self.confirm(task(ASSIGNMENT_ID, "2026-11-25T10:30:00"))
+        response = self.client.post("/api/scheduling/preview", json=PREVIEW)
+        response.raise_for_status()
+        version_id: str = response.json()["version_id"]
+        self.assertTrue(version_id)
+        return version_id
 
     def test_preview_uses_confirmed_tasks_and_busy_times(self) -> None:
         """Return an effective schedule based on the workspace's stored input."""
@@ -82,6 +96,12 @@ class PreviewApiTests(unittest.TestCase):
         self.assertEqual(preview["timezone"], ZONE)
         self.assertEqual(preview["excluded_task_ids"], [OUTSIDE_ID])
         self.assertEqual(preview["result"]["status"], "feasible")
+        version = PlanStore(self.plan_path).get(
+            self.client.cookies[COOKIE_NAME], preview["version_id"]
+        )
+        assert version is not None
+        self.assertIsNone(version.approved_at)
+        self.assertEqual(version.titles, ((ASSIGNMENT_ID, "Lab report"),))
         sessions = preview["result"]["sessions"]
         self.assertEqual([item["task_id"] for item in sessions], [ASSIGNMENT_ID] * 3)
         self.assertEqual(
@@ -97,6 +117,7 @@ class PreviewApiTests(unittest.TestCase):
             response = other.post("/api/scheduling/preview", json=PREVIEW)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["result"]["sessions"], [])
+        self.assertIsNone(response.json()["version_id"])
         self.assertNotIn(ASSIGNMENT_ID, response.text)
 
     def test_does_not_take_client_supplied_workspace_or_clock(self) -> None:
@@ -124,6 +145,7 @@ class PreviewApiTests(unittest.TestCase):
         ):
             response = self.client.post("/api/scheduling/preview", json=PREVIEW)
         self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["version_id"])
         self.assertEqual(
             response.json()["result"],
             {
@@ -133,3 +155,70 @@ class PreviewApiTests(unittest.TestCase):
                 "violations": [],
             },
         )
+
+    def test_explicit_approval_applies_only_to_the_selected_version(self) -> None:
+        """Return a server-timestamped receipt and keep later drafts unapproved."""
+        revision = self.draft()
+        endpoint = f"/api/scheduling/versions/{revision}/approve"
+        result = self.client.post(endpoint)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()["version_id"], revision)
+        self.assertEqual(datetime.fromisoformat(result.json()["approved_at"]), NOW)
+        with patch.dict(
+            app.dependency_overrides,
+            {planning_time: lambda: NOW + timedelta(minutes=1)},
+        ):
+            self.assertEqual(self.client.post(endpoint).json(), result.json())
+
+        new = self.draft()
+        self.assertNotEqual(new, revision)
+        store = PlanStore(self.plan_path)
+        owner = self.client.cookies[COOKIE_NAME]
+        earlier, later = store.get(owner, revision), store.get(owner, new)
+        assert earlier is not None and later is not None
+        self.assertEqual(earlier.approved_at, NOW)
+        self.assertIsNone(later.approved_at)
+
+    def test_another_workspace_cannot_approve_a_version(self) -> None:
+        """Unknown and cross-workspace version IDs return the same status."""
+        revision = self.draft()
+        with TestClient(app) as other:
+            response = other.post(f"/api/scheduling/versions/{revision}/approve")
+        self.assertEqual(response.status_code, 404)
+        plan = PlanStore(self.plan_path).get(self.client.cookies[COOKIE_NAME], revision)
+        assert plan is not None
+        self.assertIsNone(plan.approved_at)
+
+    def test_workspace_edits_require_a_fresh_draft(self) -> None:
+        """Changes to confirmed tasks and busy times stale an earlier draft."""
+        revision = self.draft()
+        changed = task(ASSIGNMENT_ID, "2026-11-25T10:30:00")
+        changed["minutes"] = 30
+        self.confirm(changed)
+        self.assertEqual(
+            self.client.post(
+                f"/api/scheduling/versions/{revision}/approve"
+            ).status_code,
+            409,
+        )
+
+        revision = self.draft()
+        self.client.post(
+            "/api/intake/calendar",
+            data={"timezone": ZONE, "start": PREVIEW["start_date"]},
+            files={"file": ("classes.ics", CALENDAR, "text/calendar")},
+        ).raise_for_status()
+        response = self.client.post(f"/api/scheduling/versions/{revision}/approve")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("inputs changed", response.json()["detail"])
+
+    def test_unapproved_draft_cannot_start_in_the_past(self) -> None:
+        """Check time again before the first explicit approval."""
+        revision = self.draft()
+        with patch.dict(
+            app.dependency_overrides,
+            {planning_time: lambda: NOW + timedelta(minutes=1)},
+        ):
+            response = self.client.post(f"/api/scheduling/versions/{revision}/approve")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("already started", response.json()["detail"])
