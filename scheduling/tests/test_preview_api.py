@@ -8,11 +8,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from icalendar import Calendar
 
 from intake.api import COOKIE_NAME
 from scheduling.api import app, planning_time
 from scheduling.plan_store import PlanStore
 from scheduling.solver import SolveResult, SolveStatus
+from scheduling.validation import Violation, ViolationCode
 
 ZONE = "America/New_York"
 NOW = datetime(2026, 11, 25, 14, tzinfo=UTC)
@@ -69,9 +71,9 @@ class PreviewApiTests(unittest.TestCase):
             "/api/intake/confirm", json={"timezone": ZONE, "tasks": tasks}
         ).raise_for_status()
 
-    def draft(self) -> str:
-        """Create a nonempty draft whose first block starts at the fixed clock."""
-        self.confirm(task(ASSIGNMENT_ID, "2026-11-25T10:30:00"))
+    def draft(self, due: str = "2026-11-25T10:30:00") -> str:
+        """Create a nonempty draft with the selected deadline."""
+        self.confirm(task(ASSIGNMENT_ID, due))
         response = self.client.post("/api/scheduling/preview", json=PREVIEW)
         response.raise_for_status()
         version_id: str = response.json()["version_id"]
@@ -222,3 +224,86 @@ class PreviewApiTests(unittest.TestCase):
             response = self.client.post(f"/api/scheduling/versions/{revision}/approve")
         self.assertEqual(response.status_code, 409)
         self.assertIn("already started", response.json()["detail"])
+
+    def test_download_exports_the_exact_approved_snapshot(self) -> None:
+        """Serve calendar bytes and headers after independent validation."""
+        revision = self.draft()
+        path = f"/api/scheduling/versions/{revision}"
+        self.client.post(path + "/approve").raise_for_status()
+        response = self.client.get(path + "/calendar.ics")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.headers["content-type"].startswith("text/calendar"))
+        self.assertEqual(
+            response.headers["content-disposition"],
+            'attachment; filename="deadline-rescue.ics"',
+        )
+        self.assertIn("no-store", response.headers["cache-control"])
+        events = Calendar.from_ical(response.content).walk("VEVENT")
+        plan = PlanStore(self.plan_path).get(self.client.cookies[COOKIE_NAME], revision)
+        assert plan is not None
+        self.assertEqual(
+            [(event.decoded("DTSTART"), event.decoded("DTEND")) for event in events],
+            [(session.start, session.end) for session in plan.sessions],
+        )
+        self.assertNotIn(b"Private source passage", response.content)
+
+    def test_download_rejects_a_draft_and_a_different_workspace(self) -> None:
+        """A stored ID alone confers neither approval nor workspace access."""
+        revision = self.draft()
+        path = f"/api/scheduling/versions/{revision}"
+        denied = self.client.get(path + "/calendar.ics")
+        self.assertEqual(denied.status_code, 409)
+        self.assertIn("Approve", denied.json()["detail"])
+        self.client.post(path + "/approve").raise_for_status()
+        with TestClient(app) as other:
+            response = other.get(path + "/calendar.ics")
+        self.assertEqual(response.status_code, 404)
+
+    def test_new_draft_preserves_current_export_until_separately_approved(self) -> None:
+        """Keep the latest approval eligible across later drafts."""
+        due = "2026-11-25T11:00:00"
+        first = self.draft(due)
+        earlier = f"/api/scheduling/versions/{first}"
+        self.client.post(earlier + "/approve").raise_for_status()
+        with patch.dict(
+            app.dependency_overrides,
+            {planning_time: lambda: NOW + timedelta(minutes=1)},
+        ):
+            second = self.draft(due)
+            later = f"/api/scheduling/versions/{second}"
+            self.assertEqual(
+                self.client.get(earlier + "/calendar.ics").status_code, 200
+            )
+            self.assertEqual(self.client.get(later + "/calendar.ics").status_code, 409)
+            self.client.post(later + "/approve").raise_for_status()
+
+        stale = self.client.get(earlier + "/calendar.ics")
+        self.assertEqual(stale.status_code, 409)
+        self.assertIn("latest approved version", stale.json()["detail"])
+        self.assertEqual(self.client.get(later + "/calendar.ics").status_code, 200)
+
+    def test_download_rejects_approved_version_after_workspace_edit(self) -> None:
+        """A change to saved input blocks export of the stale approval."""
+        revision = self.draft()
+        path = f"/api/scheduling/versions/{revision}"
+        self.client.post(path + "/approve").raise_for_status()
+        changed = task(ASSIGNMENT_ID, "2026-11-25T10:30:00")
+        changed["minutes"] = 30
+        self.confirm(changed)
+        response = self.client.get(path + "/calendar.ics")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("inputs changed", response.json()["detail"])
+
+    def test_download_blocks_an_approved_snapshot_that_fails_validation(self) -> None:
+        """Run the independent validator before serving any attachment."""
+        revision = self.draft()
+        path = f"/api/scheduling/versions/{revision}"
+        self.client.post(path + "/approve").raise_for_status()
+        with patch(
+            "scheduling.export.validate_schedule",
+            return_value=(Violation(ViolationCode.BUSY, ASSIGNMENT_ID),),
+        ):
+            response = self.client.get(path + "/calendar.ics")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("validation", response.json()["detail"])
+        self.assertNotIn("content-disposition", response.headers)

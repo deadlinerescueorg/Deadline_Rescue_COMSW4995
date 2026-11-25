@@ -87,6 +87,20 @@ class PlanStore:
         with self._database() as database:
             return _read_version(database, owner, version_id)
 
+    def latest_approved(self, owner: str) -> StoredPlanVersion | None:
+        """Read the owner's latest approval, using draft order for timestamp ties."""
+        with self._database() as database:
+            row = database.execute(
+                "SELECT version_id, snapshot, approved_at FROM plan_versions"
+                " WHERE owner = ? AND approved_at IS NOT NULL"
+                " ORDER BY approved_at DESC, rowid DESC LIMIT 1",
+                (owner,),
+            ).fetchone()
+        if row is None:
+            return None
+        version_id, snapshot, stamp = row
+        return _restore_version(owner, version_id, snapshot, stamp)
+
     def approve(
         self, owner: str, version_id: str, approved_at: datetime
     ) -> StoredPlanVersion:
@@ -121,6 +135,13 @@ def _read_version(
     if row is None:
         return None
     snapshot, stamp = row
+    return _restore_version(owner, version_id, snapshot, stamp)
+
+
+def _restore_version(
+    owner: str, version_id: str, snapshot: bytes, stamp: str | None
+) -> StoredPlanVersion:
+    """Decode the version and verify that it belongs to the requested owner."""
     plan = _PLAN_TYPE.validate_json(snapshot)
     if (plan.owner, plan.version_id) != (owner, version_id):
         raise ValueError("The stored plan identity is inconsistent.")

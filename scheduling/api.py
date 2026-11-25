@@ -1,4 +1,4 @@
-"""Generate and approve versioned drafts for the current intake workspace."""
+"""Generate, approve, and export versions for the current intake workspace."""
 
 import json
 import os
@@ -8,12 +8,13 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, cast
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Response
 from pydantic import BaseModel, ConfigDict
 
 from intake.api import Owner, PlanningInputs, Short, planning_inputs
 from intake.api import app as intake_app
 
+from .export import StoredPlanVersion, export_plan_ics
 from .intake_adapter import request_from_intake
 from .plan_store import PlanStore
 from .solver import SolveResult, SolveStatus, solve_schedule
@@ -79,6 +80,18 @@ def _input_revision(inputs: PlanningInputs) -> str:
     return sha256(json.dumps((tasks, busy)).encode()).hexdigest()
 
 
+def _current_version(
+    owner: str, version_id: str, store: PlanStore
+) -> StoredPlanVersion:
+    """Find an owned version whose source inputs still match the workspace."""
+    plan = store.get(owner, version_id)
+    if plan is None:
+        raise HTTPException(404, "The requested plan version is unavailable.")
+    if plan.input_revision != _input_revision(planning_inputs(owner)):
+        raise HTTPException(409, "Workspace inputs changed. Generate a new draft.")
+    return plan
+
+
 @router.post("/preview")
 def preview_schedule(
     body: PreviewRequest, owner: Owner, now: PlanningTime, store: PlanStorage
@@ -120,11 +133,7 @@ def approve_version(
     version_id: str, owner: Owner, now: PlanningTime, store: PlanStorage
 ) -> ApprovalReceipt:
     """Explicitly approve the exact validated draft in this workspace."""
-    plan = store.get(owner, version_id)
-    if plan is None:
-        raise HTTPException(404, "The requested plan version is unavailable.")
-    if plan.input_revision != _input_revision(planning_inputs(owner)):
-        raise HTTPException(409, "Workspace inputs changed. Generate a new draft.")
+    plan = _current_version(owner, version_id, store)
     if plan.approved_at is None and any(
         session.start < now for session in plan.sessions
     ):
@@ -137,6 +146,29 @@ def approve_version(
         raise HTTPException(409, str(error)) from error
     # A successful approval returns the stored or newly recorded timestamp.
     return ApprovalReceipt(approved.version_id, cast("datetime", approved.approved_at))
+
+
+@router.get("/versions/{version_id}/calendar.ics", response_class=Response)
+def download_calendar(version_id: str, owner: Owner, store: PlanStorage) -> Response:
+    """Download the latest approved version while its source inputs agree."""
+    plan = _current_version(owner, version_id, store)
+    if plan.approved_at is None:
+        raise HTTPException(409, "Approve this plan version before downloading.")
+    latest = store.latest_approved(owner)
+    if latest is None or latest.version_id != plan.version_id:
+        raise HTTPException(409, "Download the latest approved version.")
+    try:
+        calendar = export_plan_ics(latest, owner=owner, version_id=version_id)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    return Response(
+        calendar,
+        media_type="text/calendar",
+        headers={
+            "Content-Disposition": 'attachment; filename="deadline-rescue.ics"',
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 app = FastAPI(title="Deadline Rescue · Scheduling preview")

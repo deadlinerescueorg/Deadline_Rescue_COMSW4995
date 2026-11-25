@@ -69,6 +69,7 @@ class PlanStoreTests(unittest.TestCase):
     def test_approval_and_export_apply_to_the_exact_saved_version(self) -> None:
         """A new draft keeps an earlier approval and needs its own approval."""
         first = self.draft()
+        self.assertIsNone(self.store.latest_approved(self.owner))
         approved = self.store.approve(self.owner, first.version_id, instant(14, 31))
         second = self.draft()
         self.assertNotEqual(first.version_id, second.version_id)
@@ -76,6 +77,8 @@ class PlanStoreTests(unittest.TestCase):
             PlanStore(self.path).get(self.owner, first.version_id), approved
         )
         self.assertEqual(approved.approved_at, instant(14, 31))
+        self.assertEqual(self.store.latest_approved(self.owner), approved)
+        self.assertIsNone(self.store.latest_approved("workspace-b"))
         self.assertEqual(approved.sessions, first.sessions)
         exported = export_plan_ics(
             approved, owner=self.owner, version_id=first.version_id
