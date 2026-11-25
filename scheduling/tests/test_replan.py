@@ -3,7 +3,10 @@
 import unittest
 from dataclasses import replace
 from datetime import UTC, date, datetime
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
+
+from ortools.sat.python import cp_model
 
 from scheduling.models import BusyInterval, ScheduleRequest, Session, Task, TimeInterval
 from scheduling.replan import replan_schedule
@@ -93,6 +96,65 @@ class ReplanTests(unittest.TestCase):
         self.assertEqual(result.schedule.status, SolveStatus.UNRESOLVED)
         self.assertEqual(result.schedule.sessions, ())
         self.assertEqual(result.completed_sessions, (self.completed,))
+
+    def test_keeps_as_many_future_blocks_as_the_revised_constraints_allow(self) -> None:
+        """Move the conflicting block while keeping the two usable old blocks."""
+        zone = ZoneInfo("America/New_York")
+        request = replace(
+            self.request,
+            study_windows=(TimeInterval(instant(15), instant(17)),),
+            tasks=(Task("lab", instant(17), 60), Task("essay", instant(17), 30)),
+            daily_max_minutes=120,
+        )
+        old_lab = Session("lab", instant(16, 30), instant(17))
+        old_essay = Session("essay", instant(16), instant(16, 30))
+        previous = (
+            self.completed,
+            Session("lab", instant(15), instant(15, 30)),
+            replace(
+                old_essay,
+                start=old_essay.start.astimezone(zone),
+                end=old_essay.end.astimezone(zone),
+            ),
+            old_lab,
+        )
+        result = replan_schedule(request, previous_sessions=previous)
+        self.assertEqual(result.schedule.status, SolveStatus.OPTIMAL)
+        self.assertEqual(result.schedule.solver_status, "OPTIMAL")
+        self.assertEqual(result.schedule.sessions, (self.future, old_essay, old_lab))
+        self.assertEqual(result.completed_sessions, (self.completed,))
+        self.assertEqual(validate_schedule(request, result.schedule.sessions), ())
+
+    def test_replans_when_original_work_is_past_or_absent(self) -> None:
+        """Past and vanished tasks need no match in the new future plan."""
+        removed = replace(self.future, task_id="removed")
+        result = replan_schedule(
+            self.request, previous_sessions=(self.completed, removed)
+        )
+        self.assertEqual(result.schedule.status, SolveStatus.FEASIBLE)
+        self.assertEqual(result.schedule.sessions, (self.future,))
+
+    def test_feasible_replan_without_optimality_proof(self) -> None:
+        """Keep the candidate while reporting that optimality was unproven."""
+        solve = cp_model.CpSolver.solve
+
+        def solve_without_certificate(
+            solver: cp_model.CpSolver, model: cp_model.CpModel
+        ) -> cp_model.CpSolverStatus:
+            solve(solver, model)
+            return cp_model.FEASIBLE
+
+        with patch.object(cp_model.CpSolver, "solve", solve_without_certificate):
+            result = replan_schedule(self.request, previous_sessions=(self.future,))
+        self.assertEqual(result.schedule.status, SolveStatus.FEASIBLE)
+        self.assertEqual(result.schedule.solver_status, "FEASIBLE")
+        self.assertEqual(validate_schedule(self.request, result.schedule.sessions), ())
+
+    def test_rejects_a_previous_session_with_invalid_duration(self) -> None:
+        """Validate the input timestamps before using them as preferences."""
+        short = replace(self.future, end=instant(15, 45))
+        with self.assertRaisesRegex(ValueError, "30-minute"):
+            replan_schedule(self.request, previous_sessions=(short,))
 
     def test_rejects_malformed_and_overlapping_history(self) -> None:
         """Allow only disjoint, timestamped blocks completed by the new cutoff."""

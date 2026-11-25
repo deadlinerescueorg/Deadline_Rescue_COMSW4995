@@ -1,5 +1,6 @@
 """Replan remaining work while preserving recorded completed sessions."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from .models import ScheduleRequest, Session
@@ -15,8 +16,15 @@ class ReplanResult:
 
 
 def replan_schedule(
-    request: ScheduleRequest, *, time_limit_seconds: float = DEFAULT_TIME_LIMIT_SECONDS
+    request: ScheduleRequest,
+    *,
+    previous_sessions: Sequence[Session] = (),
+    time_limit_seconds: float = DEFAULT_TIME_LIMIT_SECONDS,
 ) -> ReplanResult:
-    """Solve a revised snapshot using the caller's confirmed remaining effort."""
-    schedule = solve_schedule(request, time_limit_seconds=time_limit_seconds)
+    """Solve remaining work while favoring sessions from the previous plan."""
+    schedule = solve_schedule(
+        request,
+        time_limit_seconds=time_limit_seconds,
+        preferred_sessions=previous_sessions,
+    )
     return ReplanResult(schedule, request.completed_sessions)

@@ -1,6 +1,6 @@
 """Find a feasible schedule with OR-Tools CP-SAT."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -8,7 +8,7 @@ from math import isfinite
 
 from ortools.sat.python import cp_model
 
-from .models import BLOCK, SECOND, ScheduleRequest, Session
+from .models import BLOCK, SECOND, ScheduleRequest, Session, as_utc
 from .validation import Violation, validate_schedule
 
 DEFAULT_TIME_LIMIT_SECONDS = 5.0
@@ -19,6 +19,7 @@ class SolveStatus(StrEnum):
     """Outcome of a feasibility search and independent validation."""
 
     FEASIBLE = "feasible"
+    OPTIMAL = "optimal"
     INFEASIBLE = "infeasible"
     UNRESOLVED = "unresolved"
     SOLVER_ERROR = "solver_error"
@@ -36,17 +37,24 @@ class SolveResult:
 
 
 def solve_schedule(
-    request: ScheduleRequest, *, time_limit_seconds: float = DEFAULT_TIME_LIMIT_SECONDS
+    request: ScheduleRequest,
+    *,
+    time_limit_seconds: float = DEFAULT_TIME_LIMIT_SECONDS,
+    preferred_sessions: Sequence[Session] = (),
 ) -> SolveResult:
-    """Find a complete plan for the tasks and fixed commitments in request.
+    """Find a complete plan and maximize retained future blocks when supplied.
 
     The limit applies to the CP-SAT search. A zero-second budget is allowed
-    and can return an unresolved result immediately.
+    and can return an unresolved result immediately. OPTIMAL certifies an
+    active retention objective. FEASIBLE certifies the hard constraints.
     """
     if not isfinite(time_limit_seconds) or time_limit_seconds < 0:
         raise ValueError("The time limit must be finite and nonnegative.")
 
     model, placements = _build_model(request)
+    retained = _retention_variables(placements, preferred_sessions, request.now)
+    if retained:
+        model.maximize(cp_model.LinearExpr.sum(retained))
     solver = cp_model.CpSolver()
     solver.parameters.num_workers = 1
     solver.parameters.max_time_in_seconds = time_limit_seconds
@@ -70,7 +78,33 @@ def solve_schedule(
         return SolveResult(
             SolveStatus.INVALID_PLAN, solver_status, violations=violations
         )
-    return SolveResult(SolveStatus.FEASIBLE, solver_status, sessions)
+    status = (
+        SolveStatus.OPTIMAL
+        if retained and code == cp_model.OPTIMAL
+        else SolveStatus.FEASIBLE
+    )
+    return SolveResult(status, solver_status, sessions)
+
+
+def _retention_variables(
+    placements: _SlotPlacements, previous: Sequence[Session], now: datetime
+) -> list[cp_model.IntVar]:
+    """Match previous future blocks by task ID and UTC start."""
+    if not previous:
+        return []
+    future: set[tuple[str, datetime]] = set()
+    for session in previous:
+        start, end = as_utc(session.start), as_utc(session.end)
+        if end - start != BLOCK:
+            raise ValueError("A previous session must be a 30-minute block.")
+        if start >= now:
+            future.add((session.task_id, start))
+    return [
+        selected
+        for start, candidates in placements.items()
+        for task_id, selected in candidates
+        if (task_id, start) in future
+    ]
 
 
 def _build_model(request: ScheduleRequest) -> tuple[cp_model.CpModel, _SlotPlacements]:
