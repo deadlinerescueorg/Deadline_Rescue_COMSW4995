@@ -3,15 +3,17 @@
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from icalendar import Calendar
+from icalendar import Calendar, Event
 
 from intake.api import COOKIE_NAME
 from scheduling.api import app, planning_time
+from scheduling.models import Session, TimeInterval
 from scheduling.plan_store import PlanStore
 from scheduling.solver import SolveResult, SolveStatus
 from scheduling.validation import Violation, ViolationCode
@@ -80,17 +82,21 @@ class PreviewApiTests(unittest.TestCase):
         self.assertTrue(version_id)
         return version_id
 
+    def import_busy(self, calendar: bytes = CALENDAR) -> None:
+        """Import busy intervals in the selected workspace window."""
+        self.client.post(
+            "/api/intake/calendar",
+            data={"timezone": ZONE, "start": PREVIEW["start_date"]},
+            files={"file": ("classes.ics", calendar, "text/calendar")},
+        ).raise_for_status()
+
     def test_preview_uses_confirmed_tasks_and_busy_times(self) -> None:
         """Return an effective schedule based on the workspace's stored input."""
         self.confirm(
             task(ASSIGNMENT_ID, "2026-11-25T11:00:00"),
             task(OUTSIDE_ID, "2026-12-12T11:00:00"),
         )
-        self.client.post(
-            "/api/intake/calendar",
-            data={"timezone": ZONE, "start": PREVIEW["start_date"]},
-            files={"file": ("classes.ics", CALENDAR, "text/calendar")},
-        ).raise_for_status()
+        self.import_busy()
         response = self.client.post("/api/scheduling/preview", json=PREVIEW)
         self.assertEqual(response.status_code, 200)
         preview = response.json()
@@ -307,3 +313,102 @@ class PreviewApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertIn("validation", response.json()["detail"])
         self.assertNotIn("content-disposition", response.headers)
+
+    def test_replan_moves_a_conflicted_block_and_creates_an_unapproved_version(
+        self,
+    ) -> None:
+        """Read changed busy inputs while retaining usable blocks from the baseline."""
+        revision = self.draft("2026-11-25T11:30:00")
+        path = f"/api/scheduling/versions/{revision}"
+        self.client.post(path + "/approve").raise_for_status()
+        store = PlanStore(self.plan_path)
+        owner = self.client.cookies[COOKIE_NAME]
+        previous = store.get(owner, revision)
+        assert previous is not None
+        blocked = previous.sessions[0]
+        calendar = Calendar()
+        calendar.add("prodid", "-//Scheduling Test//EN")
+        calendar.add("version", "2.0")
+        event = Event()
+        event.add("uid", "conflict")
+        event.add("dtstart", blocked.start)
+        event.add("dtend", blocked.end)
+        calendar.add_component(event)
+        self.import_busy(bytes(calendar.to_ical()))
+
+        response = self.client.post(path + "/replan", json=PREVIEW)
+        self.assertEqual(response.status_code, 200)
+        current = response.json()
+        self.assertEqual(current["result"]["status"], "optimal")
+        self.assertNotEqual(current["version_id"], revision)
+        self.assertEqual(current["changes"]["added"], [])
+        self.assertEqual(current["changes"]["removed"], [])
+        self.assertEqual(len(current["changes"]["moved"]), 1)
+        move = current["changes"]["moved"][0]
+        self.assertEqual(
+            datetime.fromisoformat(move["previous"]["start"]), blocked.start
+        )
+        self.assertNotEqual(
+            datetime.fromisoformat(move["current"]["start"]), blocked.start
+        )
+        stored = store.get(owner, current["version_id"])
+        assert stored is not None
+        self.assertIsNone(stored.approved_at)
+        self.assertEqual(store.get(owner, revision), previous)
+
+    def test_infeasible_replan_keeps_the_previous_approved_snapshot(self) -> None:
+        """An unsuccessful search has no new draft or changes."""
+        revision = self.draft()
+        path = f"/api/scheduling/versions/{revision}"
+        self.client.post(path + "/approve").raise_for_status()
+        store = PlanStore(self.plan_path)
+        owner = self.client.cookies[COOKIE_NAME]
+        previous = store.get(owner, revision)
+        self.import_busy()
+
+        response = self.client.post(path + "/replan", json=PREVIEW)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["result"]["status"], "infeasible")
+        self.assertIsNone(response.json()["changes"])
+        self.assertIsNone(response.json()["version_id"])
+        self.assertEqual(store.latest_approved(owner), previous)
+
+    def test_other_workspace_cannot_read_a_replan_baseline(self) -> None:
+        """The path's version must belong to the current workspace."""
+        revision = self.draft()
+        with TestClient(app) as other:
+            response = other.post(
+                f"/api/scheduling/versions/{revision}/replan", json=PREVIEW
+            )
+        self.assertEqual(response.status_code, 404)
+
+    def test_replan_preserves_recorded_work_and_hard_limits(self) -> None:
+        """Include completed blocks in the new daily capacity calculation."""
+        revision = self.draft()
+        store = PlanStore(self.plan_path)
+        owner = self.client.cookies[COOKIE_NAME]
+        previous = store.get(owner, revision)
+        assert previous is not None
+        history = (Session("earlier-task", NOW - timedelta(minutes=30), NOW),)
+        windows = (TimeInterval(NOW, NOW + timedelta(minutes=90)),)
+        with_progress = store.create_draft(
+            owner,
+            replace(
+                previous.request,
+                study_windows=windows,
+                daily_max_minutes=120,
+                completed_sessions=history,
+            ),
+            previous.sessions,
+            titles=dict(previous.titles),
+            input_revision=previous.input_revision,
+        )
+        response = self.client.post(
+            f"/api/scheduling/versions/{with_progress.version_id}/replan", json=PREVIEW
+        )
+        self.assertEqual(response.status_code, 200)
+        item = store.get(owner, response.json()["version_id"])
+        assert item is not None
+        self.assertEqual(item.request.completed_sessions, history)
+        self.assertEqual(item.request.daily_max_minutes, 120)
+        self.assertEqual(item.request.study_windows, windows)

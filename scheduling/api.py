@@ -1,8 +1,8 @@
-"""Generate, approve, and export versions for the current intake workspace."""
+"""Generate, revise, approve, and export workspace schedule versions."""
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -15,8 +15,9 @@ from intake.api import Owner, PlanningInputs, Short, planning_inputs
 from intake.api import app as intake_app
 
 from .export import StoredPlanVersion, export_plan_ics
-from .intake_adapter import request_from_intake
+from .intake_adapter import IntakeScheduleRequest, request_from_intake
 from .plan_store import PlanStore
+from .replan import PlanDiff, replan_schedule
 from .solver import SolveResult, SolveStatus, solve_schedule
 
 router = APIRouter(prefix="/api/scheduling")
@@ -39,6 +40,7 @@ class SchedulePreview:
     result: SolveResult
     excluded_task_ids: tuple[str, ...]
     version_id: str | None
+    changes: PlanDiff | None = None
 
 
 @dataclass(frozen=True)
@@ -80,31 +82,44 @@ def _input_revision(inputs: PlanningInputs) -> str:
     return sha256(json.dumps((tasks, busy)).encode()).hexdigest()
 
 
-def _current_version(
-    owner: str, version_id: str, store: PlanStore
-) -> StoredPlanVersion:
-    """Find an owned version whose source inputs still match the workspace."""
+def _owned_version(owner: str, version_id: str, store: PlanStore) -> StoredPlanVersion:
+    """Find a version belonging to the current workspace."""
     plan = store.get(owner, version_id)
     if plan is None:
         raise HTTPException(404, "The requested plan version is unavailable.")
+    return plan
+
+
+def _current_version(
+    owner: str, version_id: str, store: PlanStore
+) -> StoredPlanVersion:
+    """Check that an owned version still matches the current inputs."""
+    plan = _owned_version(owner, version_id, store)
     if plan.input_revision != _input_revision(planning_inputs(owner)):
         raise HTTPException(409, "Workspace inputs changed. Generate a new draft.")
     return plan
 
 
-@router.post("/preview")
-def preview_schedule(
-    body: PreviewRequest, owner: Owner, now: PlanningTime, store: PlanStorage
-) -> SchedulePreview:
-    """Solve confirmed work against the saved busy intervals in this workspace."""
-    inputs = planning_inputs(owner)
+def _adapt_workspace(
+    inputs: PlanningInputs, body: PreviewRequest, now: datetime
+) -> IntakeScheduleRequest:
+    """Apply the requested planning window to the current saved inputs."""
     try:
-        adapted = request_from_intake(
+        return request_from_intake(
             inputs, start_date=body.start_date, timezone=body.timezone, now=now
         )
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
-    result = solve_schedule(adapted.request)
+
+
+def _draft_response(
+    adapted: IntakeScheduleRequest,
+    inputs: PlanningInputs,
+    owner: str,
+    store: PlanStore,
+    result: SolveResult,
+) -> SchedulePreview:
+    """Save a validated outcome as a new draft and prepare its response."""
     version_id = None
     if result.sessions and result.status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL):
         titles = {
@@ -120,12 +135,58 @@ def preview_schedule(
             input_revision=_input_revision(inputs),
         ).version_id
     return SchedulePreview(
-        body.start_date,
-        body.timezone,
+        adapted.request.start_date,
+        adapted.request.timezone,
         result,
         adapted.excluded_task_ids,
         version_id,
     )
+
+
+@router.post("/preview")
+def preview_schedule(
+    body: PreviewRequest, owner: Owner, now: PlanningTime, store: PlanStorage
+) -> SchedulePreview:
+    """Solve confirmed work against the saved busy intervals in this workspace."""
+    inputs = planning_inputs(owner)
+    adapted = _adapt_workspace(inputs, body, now)
+    return _draft_response(
+        adapted, inputs, owner, store, solve_schedule(adapted.request)
+    )
+
+
+@router.post("/versions/{version_id}/replan")
+def replan_version(
+    version_id: str,
+    body: PreviewRequest,
+    owner: Owner,
+    now: PlanningTime,
+    store: PlanStorage,
+) -> SchedulePreview:
+    """Revise a prior workspace plan using current confirmed work and busy times."""
+    previous = _owned_version(owner, version_id, store)
+    inputs = planning_inputs(owner)
+    adapted = _adapt_workspace(inputs, body, now)
+    old_request = previous.request
+    prerequisites = {task.id: task.prerequisite_ids for task in old_request.tasks}
+    try:
+        request = replace(
+            adapted.request,
+            tasks=tuple(
+                replace(task, prerequisite_ids=prerequisites.get(task.id, ()))
+                for task in adapted.request.tasks
+            ),
+            study_windows=old_request.study_windows,
+            daily_max_minutes=old_request.daily_max_minutes,
+            completed_sessions=old_request.completed_sessions,
+        )
+        outcome = replan_schedule(request, previous_sessions=previous.sessions)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    draft = _draft_response(
+        replace(adapted, request=request), inputs, owner, store, outcome.schedule
+    )
+    return replace(draft, changes=outcome.changes)
 
 
 @router.post("/versions/{version_id}/approve")
