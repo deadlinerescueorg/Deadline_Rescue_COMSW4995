@@ -51,7 +51,7 @@ def replan_schedule(
     )
     changes = None
     if schedule.status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL):
-        changes = _plan_diff(previous, schedule.sessions, request.now)
+        changes = plan_changes(previous, schedule.sessions, request.now)
     return ReplanResult(schedule, request.completed_sessions, changes)
 
 
@@ -60,12 +60,12 @@ def _session_order(session: Session) -> tuple[datetime, str]:
     return session.start, session.task_id
 
 
-def _plan_diff(
+def plan_changes(
     previous: Sequence[Session], current: Sequence[Session], now: datetime
 ) -> PlanDiff:
     """Keep exact matches and pair the remaining blocks of each task by time."""
     before = normalize_future_sessions(previous, now)
-    after = set(current)
+    after = normalize_future_sessions(current, now)
     unmatched: dict[str, deque[Session]] = defaultdict(deque)
     for session in sorted(before - after, key=_session_order):
         unmatched[session.task_id].append(session)
