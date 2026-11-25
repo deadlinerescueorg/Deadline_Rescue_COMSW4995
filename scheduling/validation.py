@@ -3,10 +3,18 @@
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 
-from .models import BLOCK, ScheduleRequest, Session, Task, as_utc
+from .models import (
+    BLOCK,
+    SECOND,
+    SECONDS_PER_MINUTE,
+    ScheduleRequest,
+    Session,
+    Task,
+    as_utc,
+)
 
 
 class ViolationCode(StrEnum):
@@ -19,16 +27,19 @@ class ViolationCode(StrEnum):
     TIME_GRID = "time_grid"
     OVERLAP = "overlap"
     BUSY = "busy"
+    OUTSIDE_STUDY_WINDOWS = "outside_study_windows"
+    DAILY_LIMIT = "daily_limit"
     DEADLINE = "deadline"
     EFFORT = "effort"
 
 
 @dataclass(frozen=True)
 class Violation:
-    """One failing constraint and the affected task identifier."""
+    """One failing constraint and the affected task or local day."""
 
     code: ViolationCode
-    task_id: str
+    task_id: str | None = None
+    day: date | None = None
 
 
 def validate_schedule(
@@ -64,6 +75,7 @@ def validate_schedule(
     for task in request.tasks:
         if blocks[task.id] != task.required_blocks:
             issues.append(Violation(ViolationCode.EFFORT, task.id))
+    issues.extend(_daily_violations(request, normalized))
     return tuple(issues)
 
 
@@ -85,7 +97,29 @@ def _session_violations(
         session.start < busy.end and busy.start < session.end for busy in request.busy
     ):
         yield Violation(ViolationCode.BUSY, task_id)
+    windows = request.study_windows
+    if windows is not None and not any(
+        window.start <= session.start and session.end <= window.end
+        for window in windows
+    ):
+        yield Violation(ViolationCode.OUTSIDE_STUDY_WINDOWS, task_id)
     if task is None:
         yield Violation(ViolationCode.UNKNOWN_TASK, task_id)
     elif session.end > task.due:
         yield Violation(ViolationCode.DEADLINE, task_id)
+
+
+def _daily_violations(
+    request: ScheduleRequest, sessions: Sequence[Session]
+) -> Iterator[Violation]:
+    """Check actual elapsed work in each local day."""
+    limit = request.daily_max_minutes
+    if limit is None:
+        return
+    for day, start, end in request.local_days():
+        seconds = sum(
+            max(0, (min(end, session.end) - max(start, session.start)) // SECOND)
+            for session in sessions
+        )
+        if seconds > limit * SECONDS_PER_MINUTE:
+            yield Violation(ViolationCode.DAILY_LIMIT, day=day)

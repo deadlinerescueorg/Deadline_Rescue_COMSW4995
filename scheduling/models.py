@@ -1,12 +1,16 @@
 """Scheduling inputs and work sessions, independent of storage and OR-Tools."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import pairwise
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 WINDOW_DAYS = 14
 BLOCK_MINUTES = 30
 BLOCK = timedelta(minutes=BLOCK_MINUTES)
+SECOND = timedelta(seconds=1)
+SECONDS_PER_MINUTE = 60
 
 
 def as_utc(value: datetime) -> datetime:
@@ -21,8 +25,8 @@ def as_utc(value: datetime) -> datetime:
 
 
 @dataclass(frozen=True)
-class BusyInterval:
-    """A fixed commitment as a half-open UTC interval."""
+class TimeInterval:
+    """A nonempty half-open UTC interval."""
 
     start: datetime
     end: datetime
@@ -31,9 +35,26 @@ class BusyInterval:
         """Normalize both instants and reject empty or reversed intervals."""
         start, end = as_utc(self.start), as_utc(self.end)
         if end <= start:
-            raise ValueError("A busy interval must end after it starts.")
+            raise ValueError("An interval must end after it starts.")
         object.__setattr__(self, "start", start)
         object.__setattr__(self, "end", end)
+
+
+@dataclass(frozen=True)
+class BusyInterval(TimeInterval):
+    """An interval occupied by a fixed commitment."""
+
+
+def _merge_windows(windows: tuple[TimeInterval, ...]) -> tuple[TimeInterval, ...]:
+    """Combine overlapping or adjacent study windows."""
+    merged: list[TimeInterval] = []
+    for window in sorted(windows, key=lambda window: window.start):
+        if merged and window.start <= merged[-1].end:
+            previous = merged[-1]
+            merged[-1] = TimeInterval(previous.start, max(previous.end, window.end))
+        else:
+            merged.append(window)
+    return tuple(merged)
 
 
 @dataclass(frozen=True)
@@ -60,32 +81,57 @@ class Task:
 
 @dataclass(frozen=True)
 class ScheduleRequest:
-    """Confirmed hard inputs for the 14 local days beginning on start_date."""
+    """Confirmed hard inputs for the 14 local days beginning on start_date.
+
+    Study windows are absolute intervals. None allows any unoccupied time and
+    an empty tuple allows no study time. An absent daily limit is unrestricted.
+    """
 
     start_date: date
     timezone: str
     now: datetime
     tasks: tuple[Task, ...]
     busy: tuple[BusyInterval, ...] = ()
+    study_windows: tuple[TimeInterval, ...] | None = None
+    daily_max_minutes: int | None = None
     window_start: datetime = field(init=False)
     window_end: datetime = field(init=False)
+    _day_boundaries: tuple[datetime, ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        """Resolve the local boundaries in UTC and validate task uniqueness."""
+        """Resolve local day boundaries, study windows and daily capacity."""
         try:
             zone = ZoneInfo(self.timezone)
-            last_day = self.start_date + timedelta(days=WINDOW_DAYS)
-            start = datetime.combine(self.start_date, time.min, zone).astimezone(UTC)
-            end = datetime.combine(last_day, time.min, zone).astimezone(UTC)
+            boundaries = tuple(
+                datetime.combine(
+                    self.start_date + timedelta(days=offset), time.min, zone
+                ).astimezone(UTC)
+                for offset in range(WINDOW_DAYS + 1)
+            )
         except (ZoneInfoNotFoundError, OSError, OverflowError, ValueError) as exc:
             raise ValueError(
                 "Choose a supported planning date and IANA time zone."
             ) from exc
         if len({task.id for task in self.tasks}) != len(self.tasks):
             raise ValueError("Task identifiers must be unique.")
+        limit = self.daily_max_minutes
+        if limit is not None and (
+            not isinstance(limit, int) or isinstance(limit, bool) or limit < 0
+        ):
+            raise ValueError("The daily study limit must be a nonnegative integer.")
+        if self.study_windows is not None:
+            object.__setattr__(
+                self, "study_windows", _merge_windows(self.study_windows)
+            )
         object.__setattr__(self, "now", as_utc(self.now))
-        object.__setattr__(self, "window_start", start)
-        object.__setattr__(self, "window_end", end)
+        object.__setattr__(self, "window_start", boundaries[0])
+        object.__setattr__(self, "window_end", boundaries[-1])
+        object.__setattr__(self, "_day_boundaries", boundaries)
+
+    def local_days(self) -> Iterator[tuple[date, datetime, datetime]]:
+        """Yield each local date and its corresponding UTC start and end."""
+        for offset, (start, end) in enumerate(pairwise(self._day_boundaries)):
+            yield self.start_date + timedelta(days=offset), start, end
 
 
 @dataclass(frozen=True)

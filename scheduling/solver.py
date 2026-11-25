@@ -8,10 +8,11 @@ from math import isfinite
 
 from ortools.sat.python import cp_model
 
-from .models import BLOCK, ScheduleRequest, Session
+from .models import BLOCK, SECOND, SECONDS_PER_MINUTE, ScheduleRequest, Session
 from .validation import Violation, validate_schedule
 
 DEFAULT_TIME_LIMIT_SECONDS = 5.0
+_SlotPlacements = dict[datetime, list[tuple[str, cp_model.IntVar]]]
 
 
 class SolveStatus(StrEnum):
@@ -45,30 +46,7 @@ def solve_schedule(
     if not isfinite(time_limit_seconds) or time_limit_seconds < 0:
         raise ValueError("The time limit must be finite and nonnegative.")
 
-    model = cp_model.CpModel()
-    placements: dict[datetime, list[tuple[str, cp_model.IntVar]]] = {
-        start: [] for start in _free_block_starts(request)
-    }
-    for task in sorted(request.tasks, key=lambda task: (task.due, task.id)):
-        required_blocks = task.required_blocks
-        if required_blocks == 0:
-            continue
-        choices = []
-        for start, candidates in placements.items():
-            if start + BLOCK > task.due:
-                break
-            selected = model.new_bool_var(f"{task.id}@{start.isoformat()}")
-            choices.append(selected)
-            candidates.append((task.id, selected))
-        if required_blocks > len(choices):
-            # Encode the contradiction without passing a possibly oversized count.
-            model.add(False)
-            break
-        model.add(cp_model.LinearExpr.sum(choices) == required_blocks)
-    for candidates in placements.values():
-        if len(candidates) > 1:
-            model.add_at_most_one(selected for _, selected in candidates)
-
+    model, placements = _build_model(request)
     solver = cp_model.CpSolver()
     solver.parameters.num_workers = 1
     solver.parameters.max_time_in_seconds = time_limit_seconds
@@ -95,12 +73,71 @@ def solve_schedule(
     return SolveResult(SolveStatus.FEASIBLE, solver_status, sessions)
 
 
+def _build_model(request: ScheduleRequest) -> tuple[cp_model.CpModel, _SlotPlacements]:
+    """Encode task effort, exclusivity and daily capacity."""
+    model = cp_model.CpModel()
+    placements: _SlotPlacements = {start: [] for start in _free_block_starts(request)}
+    for task in sorted(request.tasks, key=lambda task: (task.due, task.id)):
+        required_blocks = task.required_blocks
+        if required_blocks == 0:
+            continue
+        choices = []
+        for start, candidates in placements.items():
+            if start + BLOCK > task.due:
+                break
+            selected = model.new_bool_var(f"{task.id}@{start.isoformat()}")
+            choices.append(selected)
+            candidates.append((task.id, selected))
+        if required_blocks > len(choices):
+            # Encode the contradiction without passing a possibly oversized count.
+            model.add(False)
+            break
+        model.add(cp_model.LinearExpr.sum(choices) == required_blocks)
+    for candidates in placements.values():
+        if len(candidates) > 1:
+            model.add_at_most_one(selected for _, selected in candidates)
+    if request.daily_max_minutes is not None:
+        _add_daily_limits(
+            model, request, placements, request.daily_max_minutes * SECONDS_PER_MINUTE
+        )
+    return model, placements
+
+
 def _free_block_starts(request: ScheduleRequest) -> Iterator[datetime]:
-    """Yield whole, future 30-minute blocks clear of fixed commitments."""
+    """Yield whole blocks inside study windows and clear of fixed commitments."""
+    windows = request.study_windows
     start = request.window_start
     while (end := start + BLOCK) <= request.window_end:
-        if start >= request.now and all(
-            end <= busy.start or busy.end <= start for busy in request.busy
+        if (
+            start >= request.now
+            and all(end <= busy.start or busy.end <= start for busy in request.busy)
+            and (
+                windows is None
+                or any(
+                    window.start <= start and end <= window.end for window in windows
+                )
+            )
         ):
             yield start
         start = end
+
+
+def _add_daily_limits(
+    model: cp_model.CpModel,
+    request: ScheduleRequest,
+    placements: _SlotPlacements,
+    limit_seconds: int,
+) -> None:
+    """Constrain each local day's elapsed study time, splitting across midnight."""
+    for _, day_start, day_end in request.local_days():
+        variables: list[cp_model.IntVar] = []
+        weights: list[int] = []
+        for start, candidates in placements.items():
+            seconds = (min(day_end, start + BLOCK) - max(day_start, start)) // SECOND
+            if seconds > 0:
+                variables.extend(selected for _, selected in candidates)
+                weights.extend([seconds] * len(candidates))
+        if sum(weights) > limit_seconds:
+            model.add(
+                cp_model.LinearExpr.weighted_sum(variables, weights) <= limit_seconds
+            )
