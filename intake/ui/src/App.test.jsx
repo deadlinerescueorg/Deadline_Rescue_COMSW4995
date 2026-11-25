@@ -2,6 +2,7 @@
 /** Component tests for workspace loading and scheduling drafts. */
 import React from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -53,6 +54,21 @@ const DRAFT = {
       },
     ],
     violations: [],
+  },
+};
+const MOVED_BLOCK = {
+  task_id: "lab",
+  start: "2026-11-25T15:00:00Z",
+  end: "2026-11-25T15:30:00Z",
+};
+const REPLANNED = {
+  ...DRAFT,
+  version_id: "draft-b",
+  result: { ...DRAFT.result, status: "optimal", sessions: [MOVED_BLOCK] },
+  changes: {
+    moved: [{ previous: DRAFT.result.sessions[0], current: MOVED_BLOCK }],
+    added: [],
+    removed: [],
   },
 };
 
@@ -193,7 +209,7 @@ describe("App scheduling drafts", () => {
     ).toBe(false);
   });
 
-  it("clears the draft after importing a new calendar", async () => {
+  it("replans from the previous version after importing a new calendar", async () => {
     const fetchMock = stubFetch(
       reply(200, WORKSPACE),
       reply(200, DRAFT),
@@ -208,6 +224,7 @@ describe("App scheduling drafts", () => {
           },
         ],
       }),
+      reply(200, REPLANNED),
     );
     render(<App />);
     selectPlanningWindow();
@@ -227,6 +244,83 @@ describe("App scheduling drafts", () => {
     await screen.findByText("1 busy interval(s) imported from classes.ics.");
     expect(
       screen.queryByRole("region", { name: "Weekly schedule" }),
+    ).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Replan schedule" }),
+    );
+    const calendar = await screen.findByRole("region", {
+      name: "Weekly schedule",
+    });
+    expect(within(calendar).getByText(/Moved from/).textContent).toContain(
+      "10:30 EST",
+    );
+    expect(screen.getByRole("button", { name: "Approve plan" })).toBeTruthy();
+    expect(fetchMock.mock.calls[4][0]).toBe(`${REVISION_PATH}/replan`);
+    expect(JSON.parse(fetchMock.mock.calls[4][1].body)).toEqual({
+      start_date: START,
+      timezone: ZONE,
+    });
+  });
+
+  it("preserves the approved plan when a replan is unresolved", async () => {
+    const unresolved = {
+      ...DRAFT,
+      result: {
+        status: "unresolved",
+        solver_status: "UNKNOWN",
+        sessions: [],
+        violations: [],
+      },
+      changes: null,
+      version_id: null,
+    };
+    stubFetch(
+      reply(200, WORKSPACE),
+      reply(200, DRAFT),
+      reply(200, APPROVED),
+      reply(200, unresolved),
+    );
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Approve plan" }),
+    );
+    await screen.findByRole("button", { name: "Download .ics" });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Replan schedule" }),
+    );
+
+    expect((await screen.findByRole("alert")).textContent).toMatch(/timed out/);
+    expect(
+      screen.getByText("Showing the previous approved plan."),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Download .ics" })).toBeTruthy();
+  });
+
+  it("discards a late draft reply after the planning inputs change", async () => {
+    let finish;
+    const response = new Promise((resolve) => {
+      finish = resolve;
+    });
+    const fetchMock = stubFetch(reply(200, WORKSPACE), response);
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+
+    fireEvent.change(screen.getByLabelText("First day of the 14-day window"), {
+      target: { value: "2026-11-26" },
+    });
+    expect(fetchMock.mock.calls[1][1].signal.aborted).toBe(true);
+    await act(async () => {
+      finish(reply(200, DRAFT));
+    });
+
+    expect(
+      screen.queryByRole("region", { name: "Weekly schedule" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Replan schedule" }),
     ).toBeNull();
   });
 
@@ -260,10 +354,8 @@ describe("App scheduling drafts", () => {
       name: "Download .ics",
     });
     expect(screen.getByText("Plan approved.")).toBeTruthy();
-    expect(fetchMock.mock.calls[2]).toEqual([
-      `${REVISION_PATH}/approve`,
-      { method: "POST" },
-    ]);
+    expect(fetchMock.mock.calls[2][0]).toBe(`${REVISION_PATH}/approve`);
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({ method: "POST" });
     await userEvent.click(download);
 
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));

@@ -30,8 +30,8 @@ export async function requestJson(path, options) {
 }
 
 /** Fetch a calendar attachment using the same workspace session. */
-export async function requestCalendar(path) {
-  const res = await checkedResponse(path);
+export async function requestCalendar(path, options) {
+  const res = await checkedResponse(path, options);
   const contentType = res.headers.get("Content-Type")?.split(";")[0];
   if (contentType?.trim().toLowerCase() !== "text/calendar") {
     throw Error("The server did not return a calendar file.");

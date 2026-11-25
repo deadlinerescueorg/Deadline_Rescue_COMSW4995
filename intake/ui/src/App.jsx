@@ -28,6 +28,7 @@ export default function App() {
   const [working, setWorking] = useState(false);
   const [ready, setReady] = useState(false);
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
+  const [previousVersion, setPreviousVersion] = useState(null);
   // Incremented by "Try again" to rerun the initial workspace load.
   const [loadAttempt, setLoadAttempt] = useState(0);
   const review = useRef(null);
@@ -388,6 +389,8 @@ export default function App() {
             timeZone={tz}
             tasks={saved.tasks}
             disabled={working}
+            previousVersion={previousVersion}
+            onDraftVersion={setPreviousVersion}
           />
         )}
       </main>

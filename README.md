@@ -17,6 +17,8 @@ Open [the local workspace](http://127.0.0.1:8000). Confirm assignments, import y
 
 The combined server stores schedule versions in `deadline-plans.sqlite3`. Set `DEADLINE_PLAN_DB` to choose a different path.
 
+After updating assignments or busy times, select **Replan schedule** to keep usable blocks from the previous plan and review the highlighted moves.
+
 ## Development
 
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request. Run the same checks locally before pushing:

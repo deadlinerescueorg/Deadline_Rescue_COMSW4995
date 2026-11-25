@@ -1,11 +1,12 @@
-/** Generate, review, and export workspace schedule versions. */
-import React, { useId, useState } from "react";
+/** Generate, replan, approve, and export workspace schedule versions. */
+import React, { useEffect, useId, useRef, useState } from "react";
 import { json, requestCalendar, requestJson } from "./api.js";
 import WeeklySchedule from "./WeeklySchedule.jsx";
 
 const FAILED_DRAFT = "Could not generate a schedule draft. Try again.";
 const PROGRESS = {
   generate: "Generating draft…",
+  replan: "Replanning schedule…",
   approve: "Approving plan…",
   download: "Downloading calendar…",
 };
@@ -23,69 +24,101 @@ export default function ScheduleDraft({
   timeZone,
   tasks,
   disabled,
+  previousVersion,
+  onDraftVersion,
 }) {
   const titleId = useId();
   const [draft, setDraft] = useState(null);
   const [approvedVersion, setApprovedVersion] = useState(null);
   const [pending, setPending] = useState(null);
   const [error, setError] = useState(null);
+  const activeRequest = useRef(null);
   const version = draft?.version_id;
   const versionPath = version
     ? `/api/scheduling/versions/${encodeURIComponent(version)}`
     : null;
   const approved = Boolean(version && version === approvedVersion);
 
-  async function run(action, work) {
+  useEffect(() => () => activeRequest.current?.abort(), []);
+
+  async function run(action, request, onSuccess) {
+    if (activeRequest.current) return;
+    const controller = new AbortController();
+    activeRequest.current = controller;
     setPending(action);
     setError(null);
     try {
-      await work();
+      const result = await request(controller.signal);
+      if (!controller.signal.aborted) onSuccess(result);
     } catch (error) {
-      setError({
-        action,
-        message: error.message || "The request failed. Try again.",
-      });
+      if (!controller.signal.aborted) {
+        setError({
+          action,
+          message: error.message || "The request failed. Try again.",
+        });
+      }
     } finally {
-      setPending(null);
+      if (activeRequest.current === controller) {
+        activeRequest.current = null;
+        if (!controller.signal.aborted) setPending(null);
+      }
     }
   }
 
-  function generate() {
-    return run("generate", async () => {
-      const preview = await requestJson(
-        "/api/scheduling/preview",
-        json({ start_date: startDate, timezone: timeZone }),
-      );
-      const status = preview.result?.status;
-      if (status !== "feasible" && status !== "optimal") {
-        throw Error(OUTCOMES.get(status) ?? FAILED_DRAFT);
-      }
-      setDraft(preview);
-      setApprovedVersion(null);
-    });
+  function schedule(action) {
+    const endpoint =
+      action === "replan"
+        ? `/api/scheduling/versions/${encodeURIComponent(previousVersion)}/replan`
+        : "/api/scheduling/preview";
+    return run(
+      action,
+      (signal) =>
+        requestJson(endpoint, {
+          ...json({ start_date: startDate, timezone: timeZone }),
+          signal,
+        }),
+      (preview) => {
+        const status = preview.result?.status;
+        if (status !== "feasible" && status !== "optimal") {
+          throw Error(OUTCOMES.get(status) ?? FAILED_DRAFT);
+        }
+        setDraft(preview);
+        setApprovedVersion(null);
+        if (preview.version_id) onDraftVersion(preview.version_id);
+      },
+    );
   }
 
   function approve() {
-    return run("approve", async () => {
-      const receipt = await requestJson(`${versionPath}/approve`, {
-        method: "POST",
-      });
-      if (receipt.version_id !== version || !receipt.approved_at) {
-        throw Error("The server did not confirm approval for this version.");
-      }
-      setApprovedVersion(version);
-    });
+    return run(
+      "approve",
+      (signal) =>
+        requestJson(`${versionPath}/approve`, { method: "POST", signal }),
+      (receipt) => {
+        if (receipt.version_id !== version || !receipt.approved_at) {
+          throw Error("The server did not confirm approval for this version.");
+        }
+        setApprovedVersion(version);
+      },
+    );
   }
 
   function download() {
-    return run("download", async () => {
-      saveCalendar(await requestCalendar(`${versionPath}/calendar.ics`));
-    });
+    return run(
+      "download",
+      (signal) => requestCalendar(`${versionPath}/calendar.ics`, { signal }),
+      saveCalendar,
+    );
   }
 
   const locked = disabled || pending !== null;
+  const planningDisabled = locked || !startDate || !timeZone.trim();
   let draftStatus = approved ? "Plan approved." : "Draft ready for review.";
-  if (pending === "generate" || error?.action === "generate") {
+  if (
+    [pending, error?.action].some(
+      (action) => action === "generate" || action === "replan",
+    )
+  ) {
     draftStatus = approved
       ? "Showing the previous approved plan."
       : "Showing the previous draft.";
@@ -99,11 +132,21 @@ export default function ScheduleDraft({
           <div className="row">
             <button
               type="button"
-              disabled={locked || !startDate || !timeZone.trim()}
-              onClick={generate}
+              disabled={planningDisabled}
+              onClick={() => schedule("generate")}
             >
               Generate draft
             </button>
+            {previousVersion && (
+              <button
+                type="button"
+                className="secondary"
+                disabled={planningDisabled}
+                onClick={() => schedule("replan")}
+              >
+                Replan schedule
+              </button>
+            )}
             {versionPath && (
               <button
                 type="button"
@@ -137,6 +180,7 @@ export default function ScheduleDraft({
           timeZone={draft.timezone}
           tasks={tasks}
           sessions={draft.result.sessions}
+          changes={draft.changes}
         />
       )}
     </>
