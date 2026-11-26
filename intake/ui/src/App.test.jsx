@@ -60,3 +60,44 @@ describe("App workspace loading", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
+
+it("logs partial progress and shows the refreshed checklist and historical session", async () => {
+  const task = {
+    id: "abc",
+    title: "Field report",
+    due: "2026-12-02T14:00:00Z",
+    source: "Field.pdf",
+    course: "COMS W4995",
+    minutes: 45,
+    estimated_minutes: 45,
+    completed_minutes: 0,
+  };
+  const plan = {
+    version: 1,
+    recorded: task.due,
+    sessions: [
+      {
+        title: "Prepare notes",
+        start: "2026-12-01T10:00:00Z",
+        end: "2026-12-01T10:30:00Z",
+      },
+    ],
+  };
+  const mock = stubFetch(
+    reply(200, { tasks: [task], busy: [], plans: [plan] }),
+    reply(200, { logged_minutes: 30 }),
+    reply(200, {
+      tasks: [{ ...task, minutes: 15, completed_minutes: 30 }],
+      busy: [],
+      plans: [plan],
+    }),
+  );
+  render(<App />);
+  await screen.findByText("Field report");
+  await userEvent.click(
+    screen.getByRole("button", { name: "Log completed work" }),
+  );
+  await screen.findByText("30 of 45 minutes completed");
+  expect(JSON.parse(mock.mock.calls[1][1].body).minutes).toBe(30);
+  expect(screen.getByText(/Prepare notes/)).toBeTruthy();
+});

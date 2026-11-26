@@ -316,7 +316,14 @@ export default function App() {
                       </select>
                     </label>
                   </div>
-                  {d.note && <p>{d.note}</p>}
+                  {d.note && (
+                    <p>
+                      {d.needs_date_review && !d.due && (
+                        <strong>Deadline needs clarification. </strong>
+                      )}
+                      {d.note}
+                    </p>
+                  )}
                   {d.excerpt && (
                     <details open>
                       <summary>
@@ -339,7 +346,7 @@ export default function App() {
         </fieldset>
         <section>
           <h2>
-            Confirmed assignments <small>{saved.tasks.length}</small>
+            Remaining-work checklist <small>{saved.tasks.length}</small>
           </h2>
           {saved.tasks.length === 0 ? (
             <p>No assignments saved yet.</p>
@@ -348,9 +355,51 @@ export default function App() {
               <article key={t.id}>
                 <strong>{t.title}</strong>
                 <p>
-                  {t.course} · Due {time(t.due)} · {t.minutes} min ·{" "}
+                  {t.course} · Due {time(t.due)} · {t.minutes} min remaining ·{" "}
                   {t.priority} priority
                 </p>
+                <p>
+                  {t.completed_minutes ?? 0} of{" "}
+                  {t.estimated_minutes ?? t.minutes} minutes completed
+                </p>
+                {t.minutes === 0 ? (
+                  <strong>✓ Complete</strong>
+                ) : (
+                  <form
+                    key={t.minutes}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const form = e.currentTarget;
+                      const minutes = Number(new FormData(form).get("minutes"));
+                      const key = String(minutes);
+                      if (form.dataset.amount !== key) {
+                        form.dataset.entry = crypto.randomUUID();
+                        form.dataset.amount = key;
+                      }
+                      run(async () => {
+                        await api(
+                          "/tasks/" + t.id + "/work",
+                          json({ entry_id: form.dataset.entry, minutes }),
+                        );
+                        await refresh();
+                        setMessage("Progress saved.");
+                      });
+                    }}
+                  >
+                    <label>
+                      Minutes worked on {t.title}
+                      <input
+                        name="minutes"
+                        required
+                        type="number"
+                        min="1"
+                        max={t.minutes}
+                        defaultValue={Math.min(30, t.minutes)}
+                      />
+                    </label>
+                    <button disabled={working}>Log completed work</button>
+                  </form>
+                )}
                 <details>
                   <summary>
                     {t.source}
@@ -360,6 +409,27 @@ export default function App() {
                 </details>
               </article>
             ))
+          )}
+        </section>
+        <section>
+          <h2>Plan history</h2>
+          {saved.plans?.length ? (
+            saved.plans.map((plan) => (
+              <details key={plan.version}>
+                <summary>
+                  Version {plan.version} · {time(plan.recorded)}
+                </summary>
+                <ol>
+                  {plan.sessions.map((slot, i) => (
+                    <li key={i}>
+                      {slot.title} · {time(slot.start)} – {time(slot.end)}
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            ))
+          ) : (
+            <p>No validated schedules saved yet.</p>
           )}
         </section>
         <section>

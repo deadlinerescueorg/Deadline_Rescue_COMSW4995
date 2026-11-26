@@ -1,0 +1,398 @@
+[
+  {
+    "bundle": 1,
+    "split": "development",
+    "format": "text",
+    "document": "COMS W4111\nProblem Set 2 due Nov 26, 2026 at 5 PM",
+    "tasks": [
+      {
+        "title": "Problem Set 2",
+        "course": "COMS W4111",
+        "due": "2026-11-26T17:00",
+        "excerpt": "Problem Set 2 due Nov 26, 2026 at 5 PM"
+      }
+    ],
+    "calendar": "weekly"
+  },
+  {
+    "bundle": 2,
+    "split": "development",
+    "format": "pdf",
+    "document": "HIST UN2001\nEssay outline deadline: November 27, 2026 11:59 PM",
+    "tasks": [
+      {
+        "title": "Essay outline",
+        "course": "HIST UN2001",
+        "due": "2026-11-27T23:59",
+        "excerpt": "Essay outline deadline: November 27, 2026 11:59 PM"
+      }
+    ],
+    "calendar": "transparent"
+  },
+  {
+    "bundle": 3,
+    "split": "development",
+    "format": "text",
+    "document": "BIOL UN3000\nLab notebook due 2026-11-30T16:30\nMATH UN2010\nPractice quiz due Nov 24, 2026 at 7 PM",
+    "tasks": [
+      {
+        "title": "Lab notebook",
+        "course": "BIOL UN3000",
+        "due": "2026-11-30T16:30",
+        "excerpt": "Lab notebook due 2026-11-30T16:30"
+      },
+      {
+        "title": "Practice quiz",
+        "course": "MATH UN2010",
+        "due": "2026-11-24T19:00",
+        "excerpt": "Practice quiz due Nov 24, 2026 at 7 PM"
+      }
+    ],
+    "calendar": "all-day"
+  },
+  {
+    "bundle": 4,
+    "split": "development",
+    "format": "pdf",
+    "document": "ENGL UN3100\nResearch draft due next Wednesday",
+    "tasks": [
+      {
+        "title": "Research draft",
+        "course": "ENGL UN3100",
+        "due": "",
+        "excerpt": "Research draft due next Wednesday"
+      }
+    ],
+    "calendar": "overlap"
+  },
+  {
+    "bundle": 5,
+    "split": "development",
+    "format": "text",
+    "document": "COMS W4111\nQuiz 3 due 11/29/2026 at 8 AM",
+    "tasks": [
+      {
+        "title": "Quiz 3",
+        "course": "COMS W4111",
+        "due": "2026-11-29T08:00",
+        "excerpt": "Quiz 3 due 11/29/2026 at 8 AM"
+      }
+    ],
+    "calendar": "floating"
+  },
+  {
+    "bundle": 6,
+    "split": "development",
+    "format": "pdf",
+    "document": "HIST UN2001\nFinal paper due 12/02/2026 at 3 PM",
+    "tasks": [
+      {
+        "title": "Final paper",
+        "course": "HIST UN2001",
+        "due": "",
+        "excerpt": "Final paper due 12/02/2026 at 3 PM"
+      }
+    ],
+    "calendar": "exception"
+  },
+  {
+    "bundle": 7,
+    "split": "development",
+    "format": "text",
+    "document": "BIOL UN3000\nDesign checkpoint submit by Dec 1, 2026 at 09:00\nMATH UN2010\nPractice quiz due Nov 24, 2026 at 7 PM",
+    "tasks": [
+      {
+        "title": "Design checkpoint",
+        "course": "BIOL UN3000",
+        "due": "2026-12-01T09:00",
+        "excerpt": "Design checkpoint submit by Dec 1, 2026 at 09:00"
+      },
+      {
+        "title": "Practice quiz",
+        "course": "MATH UN2010",
+        "due": "2026-11-24T19:00",
+        "excerpt": "Practice quiz due Nov 24, 2026 at 7 PM"
+      }
+    ],
+    "calendar": "weekly"
+  },
+  {
+    "bundle": 8,
+    "split": "development",
+    "format": "pdf",
+    "document": "ENGL UN3100\nGroup presentation due December 3 at 10 AM",
+    "tasks": [
+      {
+        "title": "Group presentation",
+        "course": "ENGL UN3100",
+        "due": "",
+        "excerpt": "Group presentation due December 3 at 10 AM"
+      }
+    ],
+    "calendar": "transparent"
+  },
+  {
+    "bundle": 9,
+    "split": "development",
+    "format": "text",
+    "document": "COMS W4111\nWorksheet A due November 25, 2026 at 10:15 am",
+    "tasks": [
+      {
+        "title": "Worksheet A",
+        "course": "COMS W4111",
+        "due": "2026-11-25T10:15",
+        "excerpt": "Worksheet A due November 25, 2026 at 10:15 am"
+      }
+    ],
+    "calendar": "all-day"
+  },
+  {
+    "bundle": 10,
+    "split": "development",
+    "format": "pdf",
+    "document": "HIST UN2001\nPortfolio\nDue: 2026-11-28 14:00",
+    "tasks": [
+      {
+        "title": "Portfolio",
+        "course": "HIST UN2001",
+        "due": "2026-11-28T14:00",
+        "excerpt": "Portfolio\nDue: 2026-11-28 14:00"
+      }
+    ],
+    "calendar": "overlap"
+  },
+  {
+    "bundle": 11,
+    "split": "development",
+    "format": "text",
+    "document": "BIOL UN3000\nHistory essay due November 30, 2026 at 11 PM PST\nMATH UN2010\nPractice quiz due Nov 24, 2026 at 7 PM",
+    "tasks": [
+      {
+        "title": "History essay",
+        "course": "BIOL UN3000",
+        "due": "",
+        "excerpt": "History essay due November 30, 2026 at 11 PM PST"
+      },
+      {
+        "title": "Practice quiz",
+        "course": "MATH UN2010",
+        "due": "2026-11-24T19:00",
+        "excerpt": "Practice quiz due Nov 24, 2026 at 7 PM"
+      }
+    ],
+    "calendar": "floating"
+  },
+  {
+    "bundle": 12,
+    "split": "development",
+    "format": "pdf",
+    "document": "ENGL UN3100\nReflection due November 27, 2026 or November 28, 2026",
+    "tasks": [
+      {
+        "title": "Reflection",
+        "course": "ENGL UN3100",
+        "due": "",
+        "excerpt": "Reflection due November 27, 2026 or November 28, 2026"
+      }
+    ],
+    "calendar": "exception"
+  },
+  {
+    "bundle": 13,
+    "split": "held-out",
+    "format": "text",
+    "document": "COMS W4111\nField report due Dec. 2, 2026 at 9:45 AM",
+    "tasks": [
+      {
+        "title": "Field report",
+        "course": "COMS W4111",
+        "due": "2026-12-02T09:45",
+        "excerpt": "Field report due Dec. 2, 2026 at 9:45 AM"
+      }
+    ],
+    "calendar": "weekly"
+  },
+  {
+    "bundle": 14,
+    "split": "held-out",
+    "format": "pdf",
+    "document": "HIST UN2001\nStudio critique submit by November 24, 2026 at 4 PM",
+    "tasks": [
+      {
+        "title": "Studio critique",
+        "course": "HIST UN2001",
+        "due": "2026-11-24T16:00",
+        "excerpt": "Studio critique submit by November 24, 2026 at 4 PM"
+      }
+    ],
+    "calendar": "transparent"
+  },
+  {
+    "bundle": 15,
+    "split": "held-out",
+    "format": "text",
+    "document": "BIOL UN3000\nProblem Set 7\nDue date: 2026-11-29 23:15\nMATH UN2010\nPractice quiz due Nov 24, 2026 at 7 PM",
+    "tasks": [
+      {
+        "title": "Problem Set 7",
+        "course": "BIOL UN3000",
+        "due": "2026-11-29T23:15",
+        "excerpt": "Problem Set 7\nDue date: 2026-11-29 23:15"
+      },
+      {
+        "title": "Practice quiz",
+        "course": "MATH UN2010",
+        "due": "2026-11-24T19:00",
+        "excerpt": "Practice quiz due Nov 24, 2026 at 7 PM"
+      }
+    ],
+    "calendar": "all-day"
+  },
+  {
+    "bundle": 16,
+    "split": "held-out",
+    "format": "pdf",
+    "document": "ENGL UN3100\nTranslation deadline: November 30, 2026, 7:30 pm",
+    "tasks": [
+      {
+        "title": "Translation",
+        "course": "ENGL UN3100",
+        "due": "2026-11-30T19:30",
+        "excerpt": "Translation deadline: November 30, 2026, 7:30 pm"
+      }
+    ],
+    "calendar": "overlap"
+  },
+  {
+    "bundle": 17,
+    "split": "held-out",
+    "format": "text",
+    "document": "COMS W4111\nLab 4 due Friday after section",
+    "tasks": [
+      {
+        "title": "Lab 4",
+        "course": "COMS W4111",
+        "due": "",
+        "excerpt": "Lab 4 due Friday after section"
+      }
+    ],
+    "calendar": "floating"
+  },
+  {
+    "bundle": 18,
+    "split": "held-out",
+    "format": "pdf",
+    "document": "HIST UN2001\nProject abstract due 11/28/2026 18:00",
+    "tasks": [
+      {
+        "title": "Project abstract",
+        "course": "HIST UN2001",
+        "due": "2026-11-28T18:00",
+        "excerpt": "Project abstract due 11/28/2026 18:00"
+      }
+    ],
+    "calendar": "exception"
+  },
+  {
+    "bundle": 19,
+    "split": "held-out",
+    "format": "text",
+    "document": "BIOL UN3000\nSeminar paper due 2026-12-01\nMATH UN2010\nPractice quiz due Nov 24, 2026 at 7 PM",
+    "tasks": [
+      {
+        "title": "Seminar paper",
+        "course": "BIOL UN3000",
+        "due": "",
+        "excerpt": "Seminar paper due 2026-12-01"
+      },
+      {
+        "title": "Practice quiz",
+        "course": "MATH UN2010",
+        "due": "2026-11-24T19:00",
+        "excerpt": "Practice quiz due Nov 24, 2026 at 7 PM"
+      }
+    ],
+    "calendar": "weekly"
+  },
+  {
+    "bundle": 20,
+    "split": "held-out",
+    "format": "pdf",
+    "document": "ENGL UN3100\nReading response hand in by December 3rd, 2026 at 8 am",
+    "tasks": [
+      {
+        "title": "Reading response",
+        "course": "ENGL UN3100",
+        "due": "2026-12-03T08:00",
+        "excerpt": "Reading response hand in by December 3rd, 2026 at 8 am"
+      }
+    ],
+    "calendar": "transparent"
+  },
+  {
+    "bundle": 21,
+    "split": "held-out",
+    "format": "text",
+    "document": "COMS W4111\nWorksheet B due Dec 2, 2026 at 3 PM or Dec 3, 2026 at 4 PM",
+    "tasks": [
+      {
+        "title": "Worksheet B",
+        "course": "COMS W4111",
+        "due": "",
+        "excerpt": "Worksheet B due Dec 2, 2026 at 3 PM or Dec 3, 2026 at 4 PM"
+      }
+    ],
+    "calendar": "all-day"
+  },
+  {
+    "bundle": 22,
+    "split": "held-out",
+    "format": "pdf",
+    "document": "HIST UN2001\nPeer review due 2026-12-04T12:30",
+    "tasks": [
+      {
+        "title": "Peer review",
+        "course": "HIST UN2001",
+        "due": "2026-12-04T12:30",
+        "excerpt": "Peer review due 2026-12-04T12:30"
+      }
+    ],
+    "calendar": "overlap"
+  },
+  {
+    "bundle": 23,
+    "split": "held-out",
+    "format": "text",
+    "document": "BIOL UN3000\nMidterm exam due November 25, 2026 at 9 AM ET\nMATH UN2010\nPractice quiz due Nov 24, 2026 at 7 PM",
+    "tasks": [
+      {
+        "title": "Midterm exam",
+        "course": "BIOL UN3000",
+        "due": "",
+        "excerpt": "Midterm exam due November 25, 2026 at 9 AM ET"
+      },
+      {
+        "title": "Practice quiz",
+        "course": "MATH UN2010",
+        "due": "2026-11-24T19:00",
+        "excerpt": "Practice quiz due Nov 24, 2026 at 7 PM"
+      }
+    ],
+    "calendar": "floating"
+  },
+  {
+    "bundle": 24,
+    "split": "held-out",
+    "format": "pdf",
+    "document": "ENGL UN3100\nDesign memo due 2026-11-30 15:45",
+    "tasks": [
+      {
+        "title": "Design memo",
+        "course": "ENGL UN3100",
+        "due": "2026-11-30T15:45",
+        "excerpt": "Design memo due 2026-11-30 15:45"
+      }
+    ],
+    "calendar": "exception"
+  }
+]

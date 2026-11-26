@@ -1,6 +1,6 @@
 # Deadline Rescue · Assignment intake
 
-Person 1's Nov 22–29 deliverable. Students can paste instructions or upload a selectable-text PDF, compare draft assignments with the source, correct them, supply effort estimates, and explicitly confirm the batch. Calendar imports populate fixed commitments for a selected 14-day window.
+Students can paste instructions or upload a selectable-text PDF, compare draft assignments with the source, correct them, supply effort estimates, and explicitly confirm the batch. Calendar imports populate fixed commitments for a selected 14-day window.
 
 ## Run locally
 
@@ -36,7 +36,9 @@ Person 2 can read `planning_inputs(owner)` with the trusted identifier supplied 
 | POST /parse/pdf | Multipart file | Candidates with filename, page and excerpt |
 | POST /confirm | JSON with timezone and reviewed tasks | Atomic upsert by workspace and candidate UUID |
 | POST /calendar | Multipart file, start (YYYY-MM-DD), timezone | Replaces the same filename's busy intervals after successful parsing |
-| GET /workspace | Workspace cookie | Confirmed tasks and busy intervals |
+| POST /tasks/{task_id}/work | JSON with entry_id (retry UUID) and minutes | Log partial or completed work |
+| GET /workspace | Workspace cookie | Tasks with remaining effort, busy intervals and plan versions |
+| GET /search | q and optional course | Ranked task IDs matching title or source evidence |
 
 The offline extractor recognizes common assignment headings, due cues, course codes and explicit English month or ISO dates with a local time. Relative dates, missing years/times, and conflicting dates require review. Scans need pasted text. Complex layouts can require manual corrections. Raw uploads and calendar descriptions are discarded. The saved source excerpt remains visible to the student.
 
@@ -50,4 +52,4 @@ python -m pytest --cov          # or: python -m unittest discover -v -s intake/t
 npm test --prefix intake/ui     # API client unit tests (Vitest)
 ```
 
-These development tests cover source evidence, both upload formats, ambiguity, atomic confirmation, repeat submissions, browser-workspace isolation, calendar reimport, recurrence exclusions, transparency and daylight-saving transitions. The team's later 24-bundle extraction evaluation is a separate milestone.
+These development tests cover source evidence, both upload formats, ambiguity, atomic confirmation, repeat submissions, browser-workspace isolation, calendar reimport, recurrence exclusions, transparency and daylight-saving transitions. See the [24-bundle results](../evaluation/intake/README.md) and [memory design, history integration and upload transcript](DESIGN.md).

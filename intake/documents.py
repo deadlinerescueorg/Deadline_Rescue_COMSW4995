@@ -23,7 +23,7 @@ MAX_TEXT = 80_000
 MAX_PAGES = 50
 MAX_CANDIDATES = 100
 MAX_TITLE = 200
-COURSE = re.compile(r"\b[A-Z]{2,6}\s*[A-Z]?\d{3,4}[A-Z]?\b")
+COURSE = re.compile(r"\b[A-Z]{2,6}\s*[A-Z]{0,2}\d{3,4}[A-Z]?\b")
 TASK = re.compile(
     r"\b(?:problem set|assignment|homework|lab|essay|report|project|quiz|exam"
     r"|draft|worksheet|presentation|reflection|paper|pset|hw)\b",
@@ -91,6 +91,7 @@ class Candidate(TypedDict):
     page: int
     excerpt: str
     note: str
+    needs_date_review: bool
 
 
 def pdf_pages(data: bytes) -> list[str]:
@@ -174,6 +175,7 @@ def candidate(lines: list[str], course: str, source: str, page: int) -> Candidat
         "page": page,
         "excerpt": excerpt,
         "note": note,
+        "needs_date_review": not bool(when),
     }
 
 

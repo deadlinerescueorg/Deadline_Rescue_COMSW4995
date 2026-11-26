@@ -11,6 +11,7 @@ Confirmed tasks and busy intervals are stored per *workspace* in SQLite:
 expected to override with its authenticated user identifier.
 """
 
+import json
 import os
 import re
 import secrets
@@ -58,6 +59,13 @@ CREATE TABLE IF NOT EXISTS intake_tasks (
 CREATE TABLE IF NOT EXISTS intake_busy (
     owner TEXT, source TEXT, start TEXT, end TEXT,
     PRIMARY KEY(owner,source,start,end));
+CREATE TABLE IF NOT EXISTS intake_work (
+    owner TEXT, entry TEXT, task TEXT, minutes INTEGER, recorded TEXT,
+    PRIMARY KEY(owner,entry));
+CREATE INDEX IF NOT EXISTS work_by_task ON intake_work(owner,task);
+CREATE TABLE IF NOT EXISTS intake_plans (
+    version INTEGER PRIMARY KEY, owner TEXT, request TEXT, recorded TEXT,
+    sessions TEXT, UNIQUE(owner,request));
 """
 
 router = APIRouter(prefix="/api/intake")
@@ -148,6 +156,9 @@ class SavedTask(TypedDict):
     page: int
     excerpt: str
 
+    completed_minutes: int
+    estimated_minutes: int
+
 
 class SavedBusy(BusyInterval):
     """A stored busy interval and the calendar file it came from."""
@@ -155,11 +166,36 @@ class SavedBusy(BusyInterval):
     source: str
 
 
+class Session(BaseModel):
+    """One session from the solver's independently validated output."""
+
+    task_id: UUID
+    title: Short
+    start: datetime
+    end: datetime
+
+
+class PlanVersion(TypedDict):
+    """Immutable schedule snapshot with its creation time."""
+
+    version: int
+    recorded: str
+    sessions: list[Session]
+
+
+class WorkEntry(BaseModel):
+    """One completed work increment. Reuse entry_id when retrying."""
+
+    entry_id: UUID
+    minutes: int = Field(gt=0, le=20160)
+
+
 class PlanningInputs(TypedDict):
     """Everything the scheduler needs for one workspace."""
 
     tasks: list[SavedTask]
     busy: list[SavedBusy]
+    plans: list[PlanVersion]
 
 
 class Confirmed(TypedDict):
@@ -216,10 +252,15 @@ def parse_pdf(file: Annotated[UploadFile, File()]) -> list[Candidate]:
 def planning_inputs(owner: str) -> PlanningInputs:
     """Return confirmed tasks and busy intervals for a trusted ``owner`` id."""
     with database() as db:
+        db.execute("BEGIN")
         tasks = db.execute(
-            "SELECT id, title, course, due, timezone, minutes, priority, source,"
-            " page, excerpt FROM intake_tasks WHERE owner=? ORDER BY due, title",
-            (owner,),
+            "SELECT id,title,course,due,timezone,t.minutes AS estimated_minutes,"
+            " COALESCE(w.done,0) AS completed_minutes,"
+            " MAX(0,t.minutes-COALESCE(w.done,0)) AS minutes,priority,source,"
+            " page,excerpt FROM intake_tasks t LEFT JOIN"
+            " (SELECT task,SUM(minutes) AS done FROM intake_work WHERE owner=?"
+            " GROUP BY task) w ON t.id=w.task WHERE t.owner=? ORDER BY due,title",
+            (owner, owner),
         )
         # Rows mirror the SELECT column lists and the column types in SCHEMA.
         saved = cast("list[SavedTask]", [dict(row) for row in tasks])
@@ -229,7 +270,125 @@ def planning_inputs(owner: str) -> PlanningInputs:
             (owner,),
         )
         busy = cast("list[SavedBusy]", [dict(row) for row in spans])
-        return {"tasks": saved, "busy": busy}
+        plans = db.execute(
+            "SELECT version, recorded, sessions FROM intake_plans "
+            "WHERE owner=? ORDER BY version DESC",
+            (owner,),
+        )
+        return {
+            "tasks": saved,
+            "busy": busy,
+            "plans": [
+                PlanVersion(
+                    version=r["version"],
+                    recorded=r["recorded"],
+                    sessions=[
+                        Session.model_validate(v) for v in json.loads(r["sessions"])
+                    ],
+                )
+                for r in plans
+            ],
+        }
+
+
+def search_tasks(owner: str, query: str, course: str = "") -> list[str]:
+    """Retrieve task IDs by literal words across titles and supporting passages.
+
+    Build a workspace-local full-text index for this small academic workload.
+    Quoting tokens keeps student input out of the FTS query language.
+    """
+    words = re.findall(r"\w+", query[:200])
+    if not words:
+        return []
+    with database() as db:
+        db.execute(
+            "CREATE VIRTUAL TABLE temp.lookup USING fts5(id UNINDEXED,title,excerpt)"
+        )
+        db.execute(
+            "INSERT INTO lookup SELECT id,title,excerpt FROM intake_tasks"
+            " WHERE owner=? AND (?='' OR course=?)",
+            (owner, course, course),
+        )
+        rows = db.execute(
+            "SELECT id FROM lookup WHERE lookup MATCH ? ORDER BY rank,id",
+            (" AND ".join(f'"{word}"' for word in words),),
+        )
+        return [row[0] for row in rows]
+
+
+@router.get("/search")
+def search_workspace(owner: Owner, q: Short, course: str = "") -> list[str]:
+    """Return matching saved assignment IDs, ranked within this workspace."""
+    return search_tasks(owner, q, course)
+
+
+@router.post("/tasks/{task_id}/work")
+def record_work(task_id: UUID, body: WorkEntry, owner: Owner) -> dict[str, int]:
+    """Log completed minutes once, within the remaining estimate."""
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        entry = db.execute(
+            "SELECT task,minutes FROM intake_work WHERE owner=? AND entry=?",
+            (owner, str(body.entry_id)),
+        ).fetchone()
+        if entry:
+            if tuple(entry) != (str(task_id), body.minutes):
+                raise HTTPException(
+                    409, "Work entry already used for a different update."
+                )
+            return {"logged_minutes": body.minutes}
+        args = (owner, str(task_id))
+        task = db.execute(
+            "SELECT minutes FROM intake_tasks WHERE owner=? AND id=?", args
+        ).fetchone()
+        if task is None:
+            raise HTTPException(404, "Assignment not found.")
+        done = db.execute(
+            "SELECT COALESCE(SUM(minutes),0) FROM intake_work WHERE owner=? AND task=?",
+            args,
+        ).fetchone()[0]
+        if done + body.minutes > task[0]:
+            raise HTTPException(
+                409, "Remaining work changed. Refresh before logging progress."
+            )
+        db.execute(
+            "INSERT INTO intake_work VALUES (?,?,?,?,?)",
+            (
+                owner,
+                str(body.entry_id),
+                str(task_id),
+                body.minutes,
+                datetime.now(UTC).isoformat(),
+            ),
+        )
+
+    return {"logged_minutes": body.minutes}
+
+
+def save_validated_plan(owner: str, request_id: UUID, sessions: list[Session]) -> int:
+    """Archive a successful solver/validator result from trusted backend code."""
+    for slot in sessions:
+        if (
+            slot.start.utcoffset() is None
+            or slot.end.utcoffset() is None
+            or slot.start.timestamp() >= slot.end.timestamp()
+        ):
+            raise ValueError("Plan sessions require ordered, offset-qualified times.")
+    payload = json.dumps([v.model_dump(mode="json") for v in sessions], sort_keys=True)
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            "INSERT INTO intake_plans(owner,request,recorded,sessions) VALUES (?,?,?,?)"
+            " ON CONFLICT(owner,request) DO NOTHING",
+            (owner, str(request_id), datetime.now(UTC).isoformat(), payload),
+        )
+        row = db.execute(
+            "SELECT version,sessions FROM intake_plans WHERE owner=? AND request=?",
+            (owner, str(request_id)),
+        ).fetchone()
+        if row[1] != payload:
+            raise ValueError("Plan request id already identifies a different snapshot.")
+        return int(row[0])
 
 
 @router.get("/workspace")
@@ -300,6 +459,14 @@ def confirm(body: Confirmation, owner: Owner) -> Confirmed:
             raise HTTPException(
                 422, f"A workspace supports up to {MAX_TASKS} confirmed tasks."
             )
+        completed = dict(
+            db.execute(
+                "SELECT task,SUM(minutes) FROM intake_work WHERE owner=? GROUP BY task",
+                (owner,),
+            )
+        )
+        if any(r[6] < completed.get(r[1], 0) for r in records):
+            raise HTTPException(409, "Estimate is below the work already completed.")
         db.executemany(
             "INSERT OR REPLACE INTO intake_tasks VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             records,
