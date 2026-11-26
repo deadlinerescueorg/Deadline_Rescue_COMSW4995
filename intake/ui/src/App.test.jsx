@@ -125,6 +125,35 @@ describe("App workspace loading", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it.each([
+    { status: 404, detail: "Not Found", alert: null },
+    {
+      status: 503,
+      detail: "Service temporarily unavailable.",
+      alert:
+        "Could not restore the approved plan. Service temporarily unavailable.",
+    },
+  ])(
+    "keeps intake usable when approval recovery returns $status",
+    async ({ status, detail, alert }) => {
+      const fetchMock = vi.fn(async (path) =>
+        path === LATEST_APPROVAL
+          ? reply(status, { detail })
+          : reply(200, WORKSPACE),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      render(<App />);
+
+      expect(await screen.findByText("Lab report")).toBeTruthy();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Add manually" }),
+      );
+      expect(screen.getByRole("heading", { name: "Candidate 1" })).toBeTruthy();
+      expect(fetchMock).toHaveBeenCalledWith(LATEST_APPROVAL, undefined);
+      expect(screen.queryByRole("alert")?.textContent ?? null).toBe(alert);
+    },
+  );
+
   it("offers a retry when the first load fails", async () => {
     const fetchMock = stubFetch(
       reply(503, { detail: "Service temporarily unavailable." }),
