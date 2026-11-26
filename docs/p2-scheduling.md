@@ -42,9 +42,11 @@ def solve_schedule(
     preferred_sessions: Sequence[Session] = (),
 ) -> SolveResult: ...
 
+
 def validate_schedule(
     request: ScheduleRequest, sessions: Sequence[Session]
 ) -> tuple[Violation, ...]: ...
+
 
 def replan_schedule(
     request: ScheduleRequest,
@@ -52,6 +54,7 @@ def replan_schedule(
     previous_sessions: Sequence[Session] = (),
     time_limit_seconds: float = 5.0,
 ) -> ReplanResult: ...
+
 
 def export_plan_ics(
     plan: StoredPlanVersion, *, owner: str, version_id: str
@@ -63,22 +66,24 @@ The combined app at `scheduling.api:app` mounts the existing intake application 
 | HTTP route under `/api/scheduling` | Response or action |
 | --- | --- |
 | `POST /preview` | Returns `start_date`, `timezone`, `result`, `excluded_task_ids`, `version_id`, and `changes`. Creates a draft ID when a validated schedule has study blocks. |
-| `POST /versions/{version_id}/replan` | Loads the owned baseline and current confirmed inputs, then returns the same shape with `changes.moved`, `changes.added`, and `changes.removed` when planning succeeds. |
+| `POST /versions/{version_id}/replan` | Loads the owned baseline and current confirmed inputs. A successful replan returns a new draft version and `changes.moved`, `changes.added`, and `changes.removed`, including when zero study sessions remain. |
 | `POST /versions/{version_id}/approve` | Records approval of the exact stored draft. Returns `version_id` and the server's `approved_at` timestamp. |
-| `GET /versions/{version_id}/calendar.ics` | Returns `text/calendar` for the latest approved, independently validated version in the current workspace while its input fingerprint matches. |
+| `GET /versions/latest-approved` | Returns `{ "plan": null }` or the workspace's latest independently validated approval with `version_id`, `approved_at`, `start_date`, `timezone`, `sessions`, `titles`, and `inputs_changed`. The browser uses it to restore the calendar and planning settings on refresh. |
+| `GET /versions/{version_id}/calendar.ics` | Returns `text/calendar` for the latest approved, independently validated version with study sessions in the current workspace while its input fingerprint matches. |
 
-The server derives `owner` from the intake workspace cookie. The scheduling sidecar selected by `DEADLINE_PLAN_DB` stores plan snapshots and approval timestamps. Replanning writes a new draft while preserving the old snapshot. Each draft requires its own approval. A changed input fingerprint makes old versions ineligible for approval or download. Calendar events use UTC timestamps and stable IDs derived from workspace, task, and block start. Event summaries use confirmed titles. Source document content stays in intake.
+The server derives `owner` from the intake workspace cookie. The scheduling sidecar selected by `DEADLINE_PLAN_DB` stores plan snapshots and approval timestamps. Replanning writes a new draft while preserving the old snapshot. Each draft requires its own approval. A changed input fingerprint makes old versions ineligible for approval or download. After a refresh, an approval with changed inputs is available as a replan baseline and marked accordingly. An approved empty version has no downloadable calendar events. Calendar events use UTC timestamps and stable IDs derived from workspace, task, and block start. Event summaries use confirmed titles. Source document content stays in intake.
 
 ## Replanning walkthrough
 
-This transcript is from a run of the combined app's HTTP endpoints with its clock fixed at 09:00 on November 25, 2026, in `America/New_York`. The [root README](../README.md#scheduling-preview) has the browser startup steps.
+This walkthrough was verified in Chrome against the combined app and in its HTTP integration tests. The server clock was fixed at 09:00 on November 25, 2026, in `America/New_York`. See the [browser startup steps](../README.md#scheduling-preview).
 
 | Turn | Action | Observed result |
 | --- | --- | --- |
-| 1 | Confirm a 90-minute lab report due at 11:30, generate a draft, and approve it. | Study blocks at 09:00–09:30, 09:30–10:00, and 10:00–10:30. |
-| 2 | Import a calendar event at 09:00–09:30 and select **Replan schedule**. | The result is `optimal`. The conflicting block moves to 10:30–11:00. The other two stay in place. The UI highlights the move. |
+| 1 | Confirm a 90-minute lab report due at 11:30, generate a draft, approve it, and download the calendar. Reload the page. | The approval and planning window return. Both downloads contain the same three study blocks at 09:00–09:30, 09:30–10:00, and 10:00–10:30. |
+| 2 | Import a calendar event at 09:00–09:30, reload, and select **Replan schedule**. | The earlier approval is available as a baseline. The result is `optimal`. The conflicting block moves to 10:30–11:00. The UI highlights the move. The other two blocks stay in place. |
 | 3 | Try downloading the new draft before approval. | HTTP 409 requests approval. The original snapshot remains stored, and its download also returns HTTP 409 because the calendar changed. |
-| 4 | Approve the new draft and select **Download .ics**. | HTTP 200 returns exactly three events at 09:30–10:00, 10:00–10:30, and 10:30–11:00. |
+| 4 | Approve the new draft and select **Download .ics**. | HTTP 200 returns exactly three events at 09:30–10:00, 10:00–10:30, and 10:30–11:00. The retained events keep their calendar IDs. |
+| 5 | Move the due date outside the window and replan, approve, and reload again. | The new approved version has zero study sessions. It returns after reload and has no download action. |
 
 ## Evaluation
 
@@ -108,6 +113,6 @@ The OpenRouter comparison is recorded as `not_run`. This run had no OpenRouter c
 
 ## Verification and team integration
 
-- Python 3.11, 3.12, and 3.13 each passed 121 tests with 98.81% combined branch-enabled coverage for `intake` and `scheduling`. Coverage within `scheduling` was 99.17% on Python 3.13. Ruff and strict mypy passed. Node 24 passed ESLint, Prettier, all 25 UI tests, and the Vite production build.
-- The current P1 data provides confirmed estimates and stored busy intervals. Its browser workflow has no saved completion records, study windows, daily caps, or dependencies. The Python planner accepts those constraints explicitly. P1 and P3 still need to agree on which component persists them and on the meaning of remaining minutes. Calendar imports cover their selected window. Reimport after a date or time zone change because intake does not expose saved coverage metadata.
-- P3 still owns the chat and tool wiring, including mapping trusted identity to the workspace and exposing explicit approval through that interface. The walkthrough above exercises the combined app with the existing intake workspace identity.
+- Python 3.11, 3.12, and 3.13 each passed 124 tests with 98.84% combined branch-enabled coverage for `intake` and `scheduling`. Coverage within `scheduling` was 99.19% on Python 3.13. Ruff, pre-commit, and strict mypy passed. Node 24 passed ESLint, Prettier, all 29 UI tests, and the Vite production build.
+- **P1** needs to agree on the source of truth for remaining minutes, completed blocks, study windows, daily caps, and prerequisites. The Python planner accepts these fields. The standalone adapter currently receives confirmed estimates and stored busy intervals. It also needs saved calendar coverage metadata to detect gaps. Reimport calendars after changing the planning date or time zone.
+- **P3** owns the chat and tool wiring. It needs to map authenticated identity to the same owner for intake, approval recovery, replanning, and export. It also needs to obtain explicit user approval for the exact version and route export through the server checks. The combined app currently exercises those paths with the existing intake workspace cookie.
