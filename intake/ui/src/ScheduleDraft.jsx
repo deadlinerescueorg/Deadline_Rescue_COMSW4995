@@ -38,6 +38,7 @@ export default function ScheduleDraft({
     ? `/api/scheduling/versions/${encodeURIComponent(version)}`
     : null;
   const approved = Boolean(version && version === approvedVersion);
+  const hasSessions = Boolean(draft?.result.sessions.length);
 
   useEffect(() => () => activeRequest.current?.abort(), []);
 
@@ -147,7 +148,7 @@ export default function ScheduleDraft({
                 Replan schedule
               </button>
             )}
-            {versionPath && (
+            {versionPath && (!approved || hasSessions) && (
               <button
                 type="button"
                 className="secondary"
@@ -167,6 +168,9 @@ export default function ScheduleDraft({
           </p>
         )}
         {draft && <p>{draftStatus}</p>}
+        {draft && !hasSessions && (
+          <p>No remaining study sessions in this window.</p>
+        )}
         {excluded > 0 && (
           <p>
             {excluded === 1 ? "1 assignment is" : `${excluded} assignments are`}{" "}

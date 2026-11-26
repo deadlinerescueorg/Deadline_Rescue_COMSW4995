@@ -373,6 +373,37 @@ class PreviewApiTests(unittest.TestCase):
         self.assertIsNone(response.json()["version_id"])
         self.assertEqual(store.latest_approved(owner), previous)
 
+    def test_empty_replan_can_replace_an_approved_version(self) -> None:
+        """Approve a validated plan with no work remaining in its window."""
+        revision = self.draft()
+        old_path = f"/api/scheduling/versions/{revision}"
+        self.client.post(old_path + "/approve").raise_for_status()
+        self.confirm(task(ASSIGNMENT_ID, "2026-12-12T11:00:00"))
+
+        response = self.client.post(old_path + "/replan", json=PREVIEW)
+        response.raise_for_status()
+        draft = response.json()
+        self.assertEqual(draft["result"]["status"], "feasible")
+        self.assertEqual(draft["result"]["sessions"], [])
+        self.assertEqual(len(draft["changes"]["removed"]), 3)
+        self.assertTrue(draft["version_id"])
+        self.assertNotEqual(draft["version_id"], revision)
+
+        path = f"/api/scheduling/versions/{draft['version_id']}"
+        self.assertEqual(self.client.get(path + "/calendar.ics").status_code, 409)
+        receipt = self.client.post(path + "/approve")
+        receipt.raise_for_status()
+        self.assertEqual(receipt.json()["version_id"], draft["version_id"])
+        approved = PlanStore(self.plan_path).latest_approved(
+            self.client.cookies[COOKIE_NAME]
+        )
+        assert approved is not None
+        self.assertEqual(approved.version_id, draft["version_id"])
+        self.assertEqual(approved.sessions, ())
+        export = self.client.get(path + "/calendar.ics")
+        self.assertEqual(export.status_code, 409)
+        self.assertIn("no study sessions", export.json()["detail"])
+
     def test_other_workspace_cannot_read_a_replan_baseline(self) -> None:
         """The path's version must belong to the current workspace."""
         revision = self.draft()

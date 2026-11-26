@@ -298,6 +298,35 @@ describe("App scheduling drafts", () => {
     expect(screen.getByRole("button", { name: "Download .ics" })).toBeTruthy();
   });
 
+  it("approves an empty replan and offers no calendar download", async () => {
+    const empty = {
+      ...REPLANNED,
+      result: { ...DRAFT.result, sessions: [] },
+      changes: { moved: [], added: [], removed: DRAFT.result.sessions },
+    };
+    const fetchMock = stubFetch(
+      reply(200, WORKSPACE),
+      reply(200, DRAFT),
+      reply(200, empty),
+      reply(200, { ...APPROVED, version_id: empty.version_id }),
+    );
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+    await screen.findByRole("button", { name: "Approve plan" });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Replan schedule" }),
+    );
+    await screen.findByText("No remaining study sessions in this window.");
+    await userEvent.click(screen.getByRole("button", { name: "Approve plan" }));
+
+    await screen.findByText("Plan approved.");
+    expect(fetchMock.mock.calls[3][0]).toBe(
+      `/api/scheduling/versions/${empty.version_id}/approve`,
+    );
+    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+  });
+
   it("discards a late draft reply after the planning inputs change", async () => {
     let finish;
     const response = new Promise((resolve) => {
