@@ -19,6 +19,7 @@ const START = "2026-11-25";
 const ZONE = "America/New_York";
 const REVISION_ID = "draft-a";
 const REVISION_PATH = `/api/scheduling/versions/${REVISION_ID}`;
+const LATEST_APPROVAL = "/api/scheduling/versions/latest-approved";
 const APPROVED = {
   version_id: REVISION_ID,
   approved_at: "2026-11-25T15:00:00Z",
@@ -71,6 +72,14 @@ const REPLANNED = {
     removed: [],
   },
 };
+const SAVED_APPROVAL = {
+  ...APPROVED,
+  start_date: START,
+  timezone: ZONE,
+  sessions: DRAFT.result.sessions,
+  titles: { lab: "Lab report" },
+  inputs_changed: false,
+};
 
 /** Build a JSON `Response` like the API would send. */
 function reply(status, body) {
@@ -82,9 +91,18 @@ function reply(status, body) {
 
 /** Stub `fetch` to return the given responses in order. */
 function stubFetch(...responses) {
+  return stubWorkspace(null, ...responses);
+}
+
+/** Serve approval recovery separately from the requests made by each test. */
+function stubWorkspace(plan, ...responses) {
   const fetchMock = vi.fn();
   for (const r of responses) fetchMock.mockResolvedValueOnce(r);
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", (path, options) =>
+    path === LATEST_APPROVAL
+      ? Promise.resolve(reply(200, { plan }))
+      : fetchMock(path, options),
+  );
   return fetchMock;
 }
 
@@ -142,6 +160,63 @@ describe("App scheduling drafts", () => {
       target: { value: START },
     });
   }
+
+  it("restores the approved version and planning settings when the page opens", async () => {
+    stubWorkspace(SAVED_APPROVAL, reply(200, WORKSPACE));
+    render(<App />);
+
+    const calendar = await screen.findByRole("region", {
+      name: "Weekly schedule",
+    });
+    expect(within(calendar).getByText("Lab report")).toBeTruthy();
+    expect(screen.getByLabelText("Workspace time zone").value).toBe(ZONE);
+    expect(screen.getByLabelText("First day of the 14-day window").value).toBe(
+      START,
+    );
+    expect(screen.getByText("Plan approved.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Download .ics" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve plan" })).toBeNull();
+  });
+
+  it("uses a stale snapshot as a replan baseline with download unavailable", async () => {
+    const fetchMock = stubWorkspace(
+      { ...SAVED_APPROVAL, inputs_changed: true },
+      reply(200, EMPTY),
+      reply(200, REPLANNED),
+    );
+    render(<App />);
+
+    const calendar = await screen.findByRole("region", {
+      name: "Weekly schedule",
+    });
+    expect(within(calendar).getByText("Lab report")).toBeTruthy();
+    expect(
+      screen.getByText(/Workspace inputs changed since approval/),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Replan schedule" }),
+    );
+    await screen.findByRole("button", { name: "Approve plan" });
+    expect(fetchMock.mock.calls[1][0]).toBe(`${REVISION_PATH}/replan`);
+    expect(
+      screen.queryByText(/Workspace inputs changed since approval/),
+    ).toBeNull();
+  });
+
+  it("restores an approved empty schedule in an empty workspace", async () => {
+    stubWorkspace({ ...SAVED_APPROVAL, sessions: [] }, reply(200, EMPTY));
+    render(<App />);
+
+    await screen.findByText("Plan approved.");
+    expect(
+      screen.getByText("No remaining study sessions in this window."),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Replan schedule" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+  });
 
   it("sends calendar settings and displays the validated draft", async () => {
     const fetchMock = stubFetch(reply(200, WORKSPACE), reply(200, DRAFT));

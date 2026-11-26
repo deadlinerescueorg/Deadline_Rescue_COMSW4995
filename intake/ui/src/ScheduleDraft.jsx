@@ -25,6 +25,7 @@ export default function ScheduleDraft({
   tasks,
   disabled,
   previousVersion,
+  restoredPlan,
   onDraftVersion,
 }) {
   const titleId = useId();
@@ -33,12 +34,21 @@ export default function ScheduleDraft({
   const [pending, setPending] = useState(null);
   const [error, setError] = useState(null);
   const activeRequest = useRef(null);
-  const version = draft?.version_id;
+  const plan = draft ?? restoredPlan;
+  const version = plan?.version_id;
   const versionPath = version
     ? `/api/scheduling/versions/${encodeURIComponent(version)}`
     : null;
-  const approved = Boolean(version && version === approvedVersion);
-  const hasSessions = Boolean(draft?.result.sessions.length);
+  const approved = Boolean(
+    version &&
+    (version === approvedVersion || version === restoredPlan?.version_id),
+  );
+  const sessions = draft?.result.sessions ?? restoredPlan?.sessions;
+  const hasSessions = Boolean(sessions?.length);
+  const stale = !draft && restoredPlan?.inputs_changed;
+  const calendarTasks = stale
+    ? Object.entries(restoredPlan.titles).map(([id, title]) => ({ id, title }))
+    : tasks;
 
   useEffect(() => () => activeRequest.current?.abort(), []);
 
@@ -148,7 +158,7 @@ export default function ScheduleDraft({
                 Replan schedule
               </button>
             )}
-            {versionPath && (!approved || hasSessions) && (
+            {versionPath && (!approved || (hasSessions && !stale)) && (
               <button
                 type="button"
                 className="secondary"
@@ -167,8 +177,14 @@ export default function ScheduleDraft({
             {error.message}
           </p>
         )}
-        {draft && <p>{draftStatus}</p>}
-        {draft && !hasSessions && (
+        {plan && <p>{draftStatus}</p>}
+        {stale && (
+          <p>
+            Workspace inputs changed since approval. Replan using the current
+            inputs.
+          </p>
+        )}
+        {plan && !hasSessions && (
           <p>No remaining study sessions in this window.</p>
         )}
         {excluded > 0 && (
@@ -178,13 +194,13 @@ export default function ScheduleDraft({
           </p>
         )}
       </section>
-      {draft && (
+      {plan && (
         <WeeklySchedule
-          startDate={draft.start_date}
-          timeZone={draft.timezone}
-          tasks={tasks}
-          sessions={draft.result.sessions}
-          changes={draft.changes}
+          startDate={plan.start_date}
+          timeZone={plan.timezone}
+          tasks={calendarTasks}
+          sessions={sessions}
+          changes={draft?.changes}
         />
       )}
     </>

@@ -41,7 +41,10 @@ export async function requestCalendar(path, options) {
 
 async function checkedResponse(path, options) {
   const res = await fetch(path, options);
-  if (!res.ok) throw Error(failure(res.status, await responseJson(res)));
+  if (!res.ok) {
+    const message = failure(res.status, await responseJson(res));
+    throw Object.assign(Error(message), { status: res.status });
+  }
   return res;
 }
 
