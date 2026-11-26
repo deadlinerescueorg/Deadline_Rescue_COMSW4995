@@ -6,6 +6,7 @@ import unittest
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import cast
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -21,6 +22,7 @@ from scheduling.validation import Violation, ViolationCode
 ZONE = "America/New_York"
 NOW = datetime(2026, 11, 25, 14, tzinfo=UTC)
 PREVIEW = {"start_date": "2026-11-25", "timezone": ZONE}
+LATEST_APPROVAL = "/api/scheduling/versions/latest-approved"
 ASSIGNMENT_ID = "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01"
 OUTSIDE_ID = "43c1c4f4-5bd4-44a0-abfa-795e77d78002"
 CALENDAR = (
@@ -89,6 +91,31 @@ class PreviewApiTests(unittest.TestCase):
             data={"timezone": ZONE, "start": PREVIEW["start_date"]},
             files={"file": ("classes.ics", calendar, "text/calendar")},
         ).raise_for_status()
+
+    def import_busy_at(self, block: Session) -> None:
+        """Import a calendar that conflicts with an exact planned block."""
+        calendar = Calendar()
+        calendar.add("prodid", "-//Scheduling Test//EN")
+        calendar.add("version", "2.0")
+        event = Event()
+        event.add("uid", "conflict")
+        event.add("dtstart", block.start)
+        event.add("dtend", block.end)
+        calendar.add_component(event)
+        self.import_busy(bytes(calendar.to_ical()))
+
+    def exported_events(self, path: str, expected: tuple[Session, ...]) -> list[Event]:
+        """Read an approved calendar and check the exact stored time blocks."""
+        response = self.client.get(path + "/calendar.ics")
+        response.raise_for_status()
+        events = cast(
+            "list[Event]", Calendar.from_ical(response.content).walk("VEVENT")
+        )
+        self.assertEqual(
+            [(event.decoded("DTSTART"), event.decoded("DTEND")) for event in events],
+            [(session.start, session.end) for session in expected],
+        )
+        return events
 
     def test_preview_uses_confirmed_tasks_and_busy_times(self) -> None:
         """Return an effective schedule based on the workspace's stored input."""
@@ -288,6 +315,36 @@ class PreviewApiTests(unittest.TestCase):
         self.assertIn("latest approved version", stale.json()["detail"])
         self.assertEqual(self.client.get(later + "/calendar.ics").status_code, 200)
 
+    def test_restore_ignores_drafts_and_other_workspaces(self) -> None:
+        """Recover only the latest approval that belongs to the session."""
+        first = self.draft()
+        initial = self.client.get(LATEST_APPROVAL)
+        self.assertEqual(initial.status_code, 200)
+        self.assertEqual(initial.json(), {"plan": None})
+        self.client.post(f"/api/scheduling/versions/{first}/approve").raise_for_status()
+        self.assertNotEqual(self.draft(), first)
+        self.assertEqual(
+            self.client.get(LATEST_APPROVAL).json()["plan"]["version_id"], first
+        )
+        with TestClient(app) as other:
+            response = other.get(LATEST_APPROVAL)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), {"plan": None})
+
+    def test_restore_revalidates_saved_sessions(self) -> None:
+        """Do not show an approved snapshot that fails validation."""
+        revision = self.draft()
+        self.client.post(
+            f"/api/scheduling/versions/{revision}/approve"
+        ).raise_for_status()
+        with patch(
+            "scheduling.api.validate_schedule",
+            return_value=(Violation(ViolationCode.BUSY, ASSIGNMENT_ID),),
+        ):
+            response = self.client.get(LATEST_APPROVAL)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("validation", response.json()["detail"])
+
     def test_download_rejects_approved_version_after_workspace_edit(self) -> None:
         """A change to saved input blocks export of the stale approval."""
         revision = self.draft()
@@ -314,10 +371,10 @@ class PreviewApiTests(unittest.TestCase):
         self.assertIn("validation", response.json()["detail"])
         self.assertNotIn("content-disposition", response.headers)
 
-    def test_replan_moves_a_conflicted_block_and_creates_an_unapproved_version(
+    def test_preview_approval_export_and_replan_use_exact_versions(
         self,
     ) -> None:
-        """Read changed busy inputs while retaining usable blocks from the baseline."""
+        """Export, restore, and replan across separate approvals of each snapshot."""
         revision = self.draft("2026-11-25T11:30:00")
         path = f"/api/scheduling/versions/{revision}"
         self.client.post(path + "/approve").raise_for_status()
@@ -325,16 +382,25 @@ class PreviewApiTests(unittest.TestCase):
         owner = self.client.cookies[COOKIE_NAME]
         previous = store.get(owner, revision)
         assert previous is not None
+        events = self.exported_events(path, previous.sessions)
+        with TestClient(app, cookies={COOKIE_NAME: owner}) as refreshed:
+            response = refreshed.get(LATEST_APPROVAL)
+        response.raise_for_status()
+        self.assertEqual(response.headers["cache-control"], "private, no-store")
+        snapshot = response.json()["plan"]
+        self.assertEqual(
+            (snapshot["version_id"], datetime.fromisoformat(snapshot["approved_at"])),
+            (revision, NOW),
+        )
+        self.assertEqual(snapshot["titles"], {ASSIGNMENT_ID: "Lab report"})
+        self.assertFalse(snapshot["inputs_changed"])
+        self.assertNotIn("Private source passage", response.text)
         blocked = previous.sessions[0]
-        calendar = Calendar()
-        calendar.add("prodid", "-//Scheduling Test//EN")
-        calendar.add("version", "2.0")
-        event = Event()
-        event.add("uid", "conflict")
-        event.add("dtstart", blocked.start)
-        event.add("dtend", blocked.end)
-        calendar.add_component(event)
-        self.import_busy(bytes(calendar.to_ical()))
+        self.import_busy_at(blocked)
+
+        stale = self.client.get(LATEST_APPROVAL).json()["plan"]
+        self.assertEqual(stale, {**snapshot, "inputs_changed": True})
+        self.assertEqual(self.client.get(path + "/calendar.ics").status_code, 409)
 
         response = self.client.post(path + "/replan", json=PREVIEW)
         self.assertEqual(response.status_code, 200)
@@ -355,6 +421,18 @@ class PreviewApiTests(unittest.TestCase):
         assert stored is not None
         self.assertIsNone(stored.approved_at)
         self.assertEqual(store.get(owner, revision), previous)
+        new_path = f"/api/scheduling/versions/{current['version_id']}"
+        self.assertEqual(self.client.get(new_path + "/calendar.ics").status_code, 409)
+        self.client.post(new_path + "/approve").raise_for_status()
+        revised_events = self.exported_events(new_path, stored.sessions)
+        self.assertEqual(
+            {event["UID"] for event in events}
+            & {event["UID"] for event in revised_events},
+            {event["UID"] for event in events[1:]},
+        )
+        restored = self.client.get(LATEST_APPROVAL).json()["plan"]
+        self.assertEqual(restored["version_id"], current["version_id"])
+        self.assertFalse(restored["inputs_changed"])
 
     def test_infeasible_replan_keeps_the_previous_approved_snapshot(self) -> None:
         """An unsuccessful search has no new draft or changes."""
@@ -400,6 +478,9 @@ class PreviewApiTests(unittest.TestCase):
         assert approved is not None
         self.assertEqual(approved.version_id, draft["version_id"])
         self.assertEqual(approved.sessions, ())
+        restored = self.client.get(LATEST_APPROVAL).json()["plan"]
+        self.assertEqual(restored["version_id"], draft["version_id"])
+        self.assertEqual(restored["sessions"], [])
         export = self.client.get(path + "/calendar.ics")
         self.assertEqual(export.status_code, 409)
         self.assertIn("no study sessions", export.json()["detail"])

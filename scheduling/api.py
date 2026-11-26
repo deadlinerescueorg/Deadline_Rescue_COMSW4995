@@ -16,9 +16,11 @@ from intake.api import app as intake_app
 
 from .export import StoredPlanVersion, export_plan_ics
 from .intake_adapter import IntakeScheduleRequest, request_from_intake
+from .models import Session
 from .plan_store import PlanStore
 from .replan import PlanDiff, ReplanResult, replan_schedule
 from .solver import SolveResult, SolveStatus, solve_schedule
+from .validation import validate_schedule
 
 router = APIRouter(prefix="/api/scheduling")
 
@@ -49,6 +51,26 @@ class ApprovalReceipt:
 
     version_id: str
     approved_at: datetime
+
+
+@dataclass(frozen=True)
+class ApprovedSchedule:
+    """An approved snapshot and its freshness against the current workspace."""
+
+    version_id: str
+    approved_at: datetime
+    start_date: date
+    timezone: str
+    sessions: tuple[Session, ...]
+    titles: dict[str, str]
+    inputs_changed: bool
+
+
+@dataclass(frozen=True)
+class LatestApproval:
+    """The most recent approval, if the workspace has one."""
+
+    plan: ApprovedSchedule | None
 
 
 def planning_time() -> datetime:
@@ -218,6 +240,31 @@ def approve_version(
         raise HTTPException(409, str(error)) from error
     # A successful approval returns the stored or newly recorded timestamp.
     return ApprovalReceipt(approved.version_id, cast("datetime", approved.approved_at))
+
+
+@router.get("/versions/latest-approved")
+def restore_approval(
+    owner: Owner, store: PlanStorage, response: Response
+) -> LatestApproval:
+    """Restore the last approval as a workspace-scoped snapshot for review or replan."""
+    response.headers["Cache-Control"] = "private, no-store"
+    plan = store.latest_approved(owner)
+    if plan is None:
+        return LatestApproval(None)
+    if validate_schedule(plan.request, plan.sessions):
+        raise HTTPException(409, "The approved plan failed independent validation.")
+    return LatestApproval(
+        ApprovedSchedule(
+            version_id=plan.version_id,
+            approved_at=cast("datetime", plan.approved_at),
+            start_date=plan.request.start_date,
+            timezone=plan.request.timezone,
+            sessions=plan.sessions,
+            titles=dict(plan.titles),
+            inputs_changed=plan.input_revision
+            != _input_revision(planning_inputs(owner)),
+        )
+    )
 
 
 @router.get("/versions/{version_id}/calendar.ics", response_class=Response)
