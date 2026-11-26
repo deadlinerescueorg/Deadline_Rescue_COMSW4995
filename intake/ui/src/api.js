@@ -20,7 +20,7 @@ export function api(path, options) {
  * @param {string} path Full API path.
  * @param {RequestInit} [options] Standard `fetch` options.
  * @returns {Promise<any>} Parsed JSON response.
- * @throws {Error} With the server's `detail` message, or a generic one.
+ * @throws {Error} With a displayable message and `status` for HTTP failures.
  */
 export async function requestJson(path, options) {
   const res = await checkedResponse(path, options);
