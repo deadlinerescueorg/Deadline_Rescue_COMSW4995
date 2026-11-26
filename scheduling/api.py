@@ -17,7 +17,7 @@ from intake.api import app as intake_app
 from .export import StoredPlanVersion, export_plan_ics
 from .intake_adapter import IntakeScheduleRequest, request_from_intake
 from .plan_store import PlanStore
-from .replan import PlanDiff, replan_schedule
+from .replan import PlanDiff, ReplanResult, replan_schedule
 from .solver import SolveResult, SolveStatus, solve_schedule
 
 router = APIRouter(prefix="/api/scheduling")
@@ -117,11 +117,18 @@ def _draft_response(
     inputs: PlanningInputs,
     owner: str,
     store: PlanStore,
-    result: SolveResult,
+    result: SolveResult | ReplanResult,
 ) -> SchedulePreview:
     """Save a validated outcome as a new draft and prepare its response."""
+    changes = None
+    if isinstance(result, ReplanResult):
+        changes = result.changes
+        result = result.schedule
     version_id = None
-    if result.sessions and result.status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL):
+    if (result.sessions or changes is not None) and result.status in (
+        SolveStatus.FEASIBLE,
+        SolveStatus.OPTIMAL,
+    ):
         titles = {
             task["id"]: task["title"]
             for task in inputs["tasks"]
@@ -140,6 +147,7 @@ def _draft_response(
         result,
         adapted.excluded_task_ids,
         version_id,
+        changes,
     )
 
 
@@ -183,10 +191,13 @@ def replan_version(
         outcome = replan_schedule(request, previous_sessions=previous.sessions)
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
-    draft = _draft_response(
-        replace(adapted, request=request), inputs, owner, store, outcome.schedule
+    return _draft_response(
+        replace(adapted, request=request),
+        inputs,
+        owner,
+        store,
+        outcome,
     )
-    return replace(draft, changes=outcome.changes)
 
 
 @router.post("/versions/{version_id}/approve")
