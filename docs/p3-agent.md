@@ -75,6 +75,18 @@ Explanations are deterministic. They come from `agent/explain.py`, not from the 
 - **Limits.** Messages are capped at 4,000 characters. Tool arguments can be up to 20,000 characters and pasted text up to 20,000. Tool output sent to the model is clipped at 12,000 characters. Attachments are limited to `.pdf` and `.ics`, with intake's size limits.
 - **Deletion.** `DELETE /api/agent/history` removes the workspace's chat, action log, decisions and proposals.
 
+## Identity and workspaces
+
+Without configuration, a workspace is the anonymous `dr_workspace` browser cookie, as before. A deployment behind an authenticating reverse proxy can set `DEADLINE_IDENTITY_HEADER` (for example `X-Forwarded-User`) and a `DEADLINE_IDENTITY_SECRET` of at least 32 characters. `agent/identity.py` then overrides the shared `workspace` dependency in the agent, scheduling and intake apps. Each mounted app keeps its own overrides, so all three need it.
+
+The owner becomes `base64url(HMAC-SHA256(secret, identity))`. This value has the same 43-character shape as a cookie workspace, so storage needs no change. The same student reaches the same intake data, plan versions, approvals, exports and agent memory from any device, and the raw identity (often an email address) is never stored.
+
+The proxy must set the header and strip any client-supplied copy. The configuration fails closed:
+
+- A configured header without a strong secret answers 503.
+- A missing, blank or oversized (over 256 characters) identity answers 401.
+- Cookies are ignored, so a forged cookie cannot reach another student's data.
+
 ## HTTP routes
 
 | Route under `/api/agent` | Purpose |
@@ -93,6 +105,8 @@ Explanations are deterministic. They come from `agent/explain.py`, not from the 
 | `DEADLINE_AGENT_MODEL` | A tool-capable OpenRouter model ID. A `:free` variant keeps the free-model configuration the proposal requires. |
 | `DEADLINE_AGENT_TIMEOUT` | Optional per-call timeout in seconds (default 30, at most 120). |
 | `DEADLINE_AGENT_DB` | Agent memory SQLite path (default `deadline-agent.sqlite3`). |
+| `DEADLINE_IDENTITY_HEADER` | Optional trusted header carrying the authenticated identity (see above). |
+| `DEADLINE_IDENTITY_SECRET` | HMAC key (32+ characters) used with the identity header. Store it as a deployment secret. |
 
 Requests use temperature 0 and `tool_choice: auto`. Tool schemas are inlined without `$ref` so more providers accept them.
 
