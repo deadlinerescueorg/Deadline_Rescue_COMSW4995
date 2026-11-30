@@ -737,16 +737,47 @@ describe("App planning assistant", () => {
     // jsdom does not implement scrolling.
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
+    try {
+      render(<App />);
+      await ask("Essay 2 due Dec 4, 2026 at 5:00 pm");
+      await waitFor(() => expect(scroll).toHaveBeenCalled());
+      expect(
+        await screen.findByRole("heading", { name: "Candidate 1" }),
+      ).toBeTruthy();
+      expect(screen.getByDisplayValue("Essay 2")).toBeTruthy();
+      expect(
+        screen.getByText("1 candidate(s) from the assistant to review."),
+      ).toBeTruthy();
+    } finally {
+      delete Element.prototype.scrollIntoView;
+    }
+  });
+
+  it("pauses intake edits while the assistant is working", async () => {
+    let finish;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(reply(200, WORKSPACE))
+      .mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    stubAgent(fetchMock);
     render(<App />);
-    await ask("Essay 2 due Dec 4, 2026 at 5:00 pm");
-    await waitFor(() => expect(scroll).toHaveBeenCalled());
-    delete Element.prototype.scrollIntoView;
-    expect(
-      await screen.findByRole("heading", { name: "Candidate 1" }),
-    ).toBeTruthy();
-    expect(screen.getByDisplayValue("Essay 2")).toBeTruthy();
-    expect(
-      screen.getByText("1 candidate(s) from the assistant to review."),
-    ).toBeTruthy();
+    await ask("Plan my week");
+    await waitFor(() =>
+      expect(document.querySelector("fieldset").disabled).toBe(true),
+    );
+    finish(
+      reply(200, {
+        turn: "t",
+        outcome: "answer",
+        reply: "Done.",
+        plan: null,
+        proposals: [],
+        candidates: [],
+        actions: [],
+      }),
+    );
+    await waitFor(() =>
+      expect(document.querySelector("fieldset").disabled).toBe(false),
+    );
   });
 });

@@ -35,6 +35,8 @@ export default function App() {
   const [restoredPlan, setRestoredPlan] = useState(null);
   // The latest validated draft produced by the assistant, shown for review.
   const [agentDraft, setAgentDraft] = useState(null);
+  // An assistant request in flight; pauses edits that would make it stale.
+  const [assistantBusy, setAssistantBusy] = useState(false);
   // Incremented by "Try again" to rerun the initial workspace load.
   const [loadAttempt, setLoadAttempt] = useState(0);
   const review = useRef(null);
@@ -151,6 +153,11 @@ export default function App() {
     showDraftVersion(preview.version_id, preview.history_entry);
     setAgentDraft(preview);
   }
+  /** A draft made in the calendar panel replaces any assistant draft. */
+  function showManualDraft(version, entry) {
+    showDraftVersion(version, entry);
+    setAgentDraft(null);
+  }
   function stageCandidates(candidates) {
     setDrafts((ds) => [...ds, ...candidates]);
     setMessage(
@@ -230,7 +237,7 @@ export default function App() {
             )}
           </div>
         )}
-        <fieldset disabled={working || !ready}>
+        <fieldset disabled={working || assistantBusy || !ready}>
           <div className="columns">
             <section>
               <h2>Add assignments</h2>
@@ -514,6 +521,7 @@ export default function App() {
             onPlan={showAgentPlan}
             onCandidates={stageCandidates}
             onWorkspaceChange={refresh}
+            onBusy={setAssistantBusy}
           />
         )}
         {ready && (saved.tasks.length > 0 || previousVersion) && (
@@ -522,7 +530,7 @@ export default function App() {
             startDate={start}
             timeZone={tz}
             tasks={saved.tasks}
-            disabled={working}
+            disabled={working || assistantBusy}
             previousVersion={previousVersion}
             initialDraft={
               agentDraft?.start_date === start && agentDraft.timezone === tz
@@ -534,7 +542,7 @@ export default function App() {
                 ? restoredPlan
                 : null
             }
-            onDraftVersion={showDraftVersion}
+            onDraftVersion={showManualDraft}
           />
         )}
       </main>

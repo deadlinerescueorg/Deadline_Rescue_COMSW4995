@@ -1,13 +1,20 @@
 // @vitest-environment jsdom
 /** Component tests for the planning assistant panel. */
 import React from "react";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AgentChat from "./AgentChat.jsx";
 
 const START = "2026-11-25";
 const ZONE = "America/New_York";
+const HISTORY = "/api/agent/history";
 const EMPTY_HISTORY = {
   messages: [],
   actions: [],
@@ -25,10 +32,18 @@ const PROPOSAL = {
   id: "p1",
   turn: "t1",
   kind: "set_constraints",
-  summary: "Change limits: block Thu Nov 26 18:00–Thu Nov 26 22:00.",
+  summary: "Change limits: block Thu Nov 26 18:00–Thu Nov 26 22:00",
   payload: {},
   status: "pending",
   created: "2026-11-25T14:00:00Z",
+};
+const APPLIED_LOG = {
+  turn: "t1",
+  kind: "proposal",
+  name: "set_constraints",
+  status: "applied",
+  summary: "Student applied: Change limits",
+  created: "x",
 };
 
 function reply(status, body) {
@@ -54,19 +69,39 @@ function turn(overrides) {
   };
 }
 
-/** Stub fetch with history first, then the given responses in order. */
-function stub(history, ...responses) {
-  const fetchMock = vi.fn().mockResolvedValueOnce(history);
-  for (const r of responses) fetchMock.mockResolvedValueOnce(r);
+/**
+ * Serve GET history from ``histories`` (the last one repeats) and every other
+ * request from ``responses`` in order.
+ */
+function stub(histories, ...responses) {
+  const queue = Array.isArray(histories) ? [...histories] : [histories];
+  const fetchMock = vi.fn((path, options) => {
+    if (path === HISTORY && !options?.method) {
+      const next = queue.length > 1 ? queue.shift() : queue[0];
+      return Promise.resolve(
+        next instanceof Response ? next.clone() : reply(200, next),
+      );
+    }
+    const response = responses.shift();
+    if (!response) throw Error(`Unexpected request ${path}`);
+    return Promise.resolve(response);
+  });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
+
+/** Requests other than history reads, in order. */
+const writes = (fetchMock) =>
+  fetchMock.mock.calls.filter(
+    ([path, options]) => path !== HISTORY || options?.method,
+  );
 
 function renderChat(props = {}) {
   const handlers = {
     onPlan: vi.fn(),
     onCandidates: vi.fn(),
     onWorkspaceChange: vi.fn().mockResolvedValue(undefined),
+    onBusy: vi.fn(),
   };
   render(
     <AgentChat
@@ -79,6 +114,8 @@ function renderChat(props = {}) {
   );
   return handlers;
 }
+
+const transcript = () => screen.getByRole("list", { name: "Conversation" });
 
 async function sendMessage(text) {
   const box = await screen.findByRole("textbox", { name: "Message" });
@@ -106,32 +143,55 @@ describe("AgentChat", () => {
   });
 
   it("restores the conversation, log and configuration state", async () => {
-    stub(
-      reply(200, {
-        messages: [
-          { turn: "t", role: "user", content: "Plan my week", created: "x" },
-          { turn: "t", role: "assistant", content: "Drafted.", created: "x" },
-        ],
-        actions: [
-          {
-            turn: "t",
-            kind: "guardrail",
-            name: "untrusted_data",
-            status: "flagged",
-            summary: "lab.pdf contains instruction-like text.",
-            created: "x",
-          },
-        ],
-        proposals: [PROPOSAL],
-        configured: false,
-      }),
-    );
+    stub({
+      messages: [
+        { turn: "t", role: "user", content: "Plan my week", created: "x" },
+        { turn: "t", role: "assistant", content: "Drafted.", created: "x" },
+      ],
+      actions: [
+        {
+          turn: "t",
+          kind: "guardrail",
+          name: "untrusted_data",
+          status: "flagged",
+          summary: "lab.pdf contains instruction-like text.",
+          created: "x",
+        },
+      ],
+      proposals: [PROPOSAL],
+      configured: false,
+    });
     renderChat();
-    expect(await screen.findByText("Drafted.")).toBeTruthy();
+    expect(await within(transcript()).findByText("Drafted.")).toBeTruthy();
     expect(screen.getByText(/not configured on this server/)).toBeTruthy();
     expect(screen.getByText("Action log (1)")).toBeTruthy();
-    expect(screen.getByText(/instruction-like text/)).toBeTruthy();
+    // Flagged entries open the log and use readable names.
+    expect(screen.getByText("Action log (1)").closest("details").open).toBe(
+      true,
+    );
+    expect(screen.getByText(/Document instructions ignored/)).toBeTruthy();
     expect(screen.getByText(PROPOSAL.summary)).toBeTruthy();
+    // Restored history is not announced again.
+    expect(document.querySelector("[aria-live]").textContent).toBe("");
+  });
+
+  it("drops malformed history entries instead of crashing", async () => {
+    stub({
+      messages: [
+        null,
+        { role: "assistant", content: { nested: true } },
+        { role: "system", content: "hidden" },
+        { role: "user", content: "kept" },
+      ],
+      actions: "not a list",
+      proposals: [{ id: 3 }],
+      configured: true,
+    });
+    renderChat();
+    expect(await within(transcript()).findByText("kept")).toBeTruthy();
+    expect(within(transcript()).getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByText("Action log (0)")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Proposed changes" })).toBeNull();
   });
 
   it("reports history failures but stays usable", async () => {
@@ -145,7 +205,7 @@ describe("AgentChat", () => {
 
   it("sends the message with the planning window and shows the plan", async () => {
     const fetchMock = stub(
-      reply(200, EMPTY_HISTORY),
+      EMPTY_HISTORY,
       reply(
         200,
         turn({
@@ -169,9 +229,14 @@ describe("AgentChat", () => {
     );
     const handlers = renderChat();
     await sendMessage("I lost this morning");
-    expect(await screen.findByText("Your draft is ready.")).toBeTruthy();
+    expect(
+      await within(transcript()).findByText("Your draft is ready."),
+    ).toBeTruthy();
+    expect(document.querySelector("[aria-live]").textContent).toBe(
+      "Your draft is ready.",
+    );
     expect(screen.getByText(/overlaps busy time/)).toBeTruthy();
-    const [path, options] = fetchMock.mock.calls[1];
+    const [path, options] = writes(fetchMock)[0];
     expect(path).toBe("/api/agent/chat");
     expect(options.body.get("message")).toBe("I lost this morning");
     expect(options.body.get("start_date")).toBe(START);
@@ -179,13 +244,35 @@ describe("AgentChat", () => {
     expect(options.body.get("file")).toBeNull();
     expect(handlers.onPlan).toHaveBeenCalledWith(PLAN);
     expect(handlers.onWorkspaceChange).not.toHaveBeenCalled();
-    expect(screen.getByRole("textbox", { name: "Message" }).value).toBe("");
+    expect(handlers.onBusy.mock.calls).toEqual([[true], [false]]);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    expect(box.value).toBe("");
+    expect(document.activeElement).toBe(box);
     expect(screen.getByText("Action log (1)")).toBeTruthy();
   });
 
-  it("labels clarifications and blockers, and links approved downloads", async () => {
-    stub(
-      reply(200, EMPTY_HISTORY),
+  it("sends with Ctrl+Enter and ignores a second send while working", async () => {
+    let finish;
+    const fetchMock = stub(EMPTY_HISTORY, new Promise((r) => (finish = r)));
+    renderChat();
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    await waitFor(() => expect(box.disabled).toBe(false));
+    await userEvent.type(box, "Plan{Control>}{Enter}{/Control}");
+    await screen.findByText("Assistant is working…");
+    expect(box.readOnly).toBe(true);
+    await userEvent.type(box, "{Control>}{Enter}{/Control}");
+    expect(writes(fetchMock)).toHaveLength(1);
+    finish(reply(200, turn({ reply: "Done." })));
+    expect(await within(transcript()).findByText("Done.")).toBeTruthy();
+  });
+
+  it("labels clarifications and blockers, and downloads approved calendars", async () => {
+    const calendar = "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n";
+    const createObjectURL = vi.fn(() => "blob:calendar");
+    vi.stubGlobal("URL", { createObjectURL, revokeObjectURL: vi.fn() });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const fetchMock = stub(
+      EMPTY_HISTORY,
       reply(200, turn({ outcome: "clarification", reply: "Dec 3 or Dec 4?" })),
       reply(
         200,
@@ -194,6 +281,10 @@ describe("AgentChat", () => {
           download_url: "/api/scheduling/versions/v1/calendar.ics",
         }),
       ),
+      new Response(calendar, {
+        status: 200,
+        headers: { "Content-Type": "text/calendar" },
+      }),
       reply(
         200,
         turn({
@@ -206,10 +297,11 @@ describe("AgentChat", () => {
     await sendMessage("Add my essay");
     expect(await screen.findByText("Needs your answer")).toBeTruthy();
     await sendMessage("Export it");
-    const link = await screen.findByRole("link", {
-      name: "Download approved calendar",
-    });
-    expect(link.getAttribute("href")).toBe(
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Download approved calendar" }),
+    );
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
+    expect(writes(fetchMock)[2][0]).toBe(
       "/api/scheduling/versions/v1/calendar.ics",
     );
     await sendMessage("Again");
@@ -219,7 +311,7 @@ describe("AgentChat", () => {
   it("stages parsed candidates and refreshes after a calendar import", async () => {
     const candidate = { id: "c1", title: "Essay 2", due: "2026-12-04T17:00" };
     const fetchMock = stub(
-      reply(200, EMPTY_HISTORY),
+      EMPTY_HISTORY,
       reply(
         200,
         turn({
@@ -246,18 +338,20 @@ describe("AgentChat", () => {
     await userEvent.upload(input, file);
     await sendMessage("Here are my classes");
     await waitFor(() => expect(handlers.onPlan).toHaveBeenCalled());
-    expect(fetchMock.mock.calls[1][1].body.get("file").name).toBe(
-      "classes.ics",
-    );
+    expect(writes(fetchMock)[0][1].body.get("file").name).toBe("classes.ics");
+    expect(input.value).toBe("");
     expect(handlers.onCandidates).toHaveBeenCalledWith([candidate]);
     expect(handlers.onWorkspaceChange.mock.invocationCallOrder[0]).toBeLessThan(
       handlers.onPlan.mock.invocationCallOrder[0],
     );
   });
 
-  it("applies a proposal, refreshes inputs and shows the replanned draft", async () => {
+  it("applies a proposal, reloads the server log and shows the new draft", async () => {
     const fetchMock = stub(
-      reply(200, { ...EMPTY_HISTORY, proposals: [PROPOSAL] }),
+      [
+        { ...EMPTY_HISTORY, proposals: [PROPOSAL] },
+        { ...EMPTY_HISTORY, actions: [APPLIED_LOG] },
+      ],
       reply(200, {
         proposal: { ...PROPOSAL, status: "applied" },
         plan: { ...PLAN, version_id: "draft-b", result: { status: "optimal" } },
@@ -267,8 +361,12 @@ describe("AgentChat", () => {
     );
     const handlers = renderChat();
     await userEvent.click(await screen.findByRole("button", { name: "Apply" }));
-    expect(await screen.findByText(/Replanning result: optimal/)).toBeTruthy();
-    const [path, options] = fetchMock.mock.calls[1];
+    expect(
+      await within(transcript()).findByText(
+        `Applied: ${PROPOSAL.summary}. The plan is ready.`,
+      ),
+    ).toBeTruthy();
+    const [path, options] = writes(fetchMock)[0];
     expect(path).toBe("/api/agent/proposals/p1/apply");
     expect(JSON.parse(options.body)).toEqual({
       start_date: START,
@@ -279,11 +377,48 @@ describe("AgentChat", () => {
       expect.objectContaining({ version_id: "draft-b" }),
     );
     expect(screen.queryByRole("list", { name: "Proposed changes" })).toBeNull();
+    expect(screen.getByText(/Student applied: Change limits/)).toBeTruthy();
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: "Message" }),
+    );
+  });
+
+  it("drops a proposal that was already settled elsewhere", async () => {
+    stub(
+      [{ ...EMPTY_HISTORY, proposals: [PROPOSAL] }, EMPTY_HISTORY],
+      reply(409, { detail: "That proposal is already applied." }),
+    );
+    renderChat();
+    await userEvent.click(await screen.findByRole("button", { name: "Apply" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "That proposal is already applied.",
+    );
+    expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  });
+
+  it("says when a change was saved but the page could not reload", async () => {
+    stub(
+      [{ ...EMPTY_HISTORY, proposals: [PROPOSAL] }, EMPTY_HISTORY],
+      reply(200, {
+        proposal: { ...PROPOSAL, status: "applied" },
+        plan: PLAN,
+        explanation: null,
+        plan_error: null,
+      }),
+    );
+    const handlers = renderChat({
+      onWorkspaceChange: vi.fn().mockRejectedValue(Error("offline")),
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Apply" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /change was saved, but the page could not reload/,
+    );
+    expect(handlers.onPlan).not.toHaveBeenCalled();
   });
 
   it("explains when an applied change could not be replanned", async () => {
     stub(
-      reply(200, { ...EMPTY_HISTORY, proposals: [PROPOSAL] }),
+      [{ ...EMPTY_HISTORY, proposals: [PROPOSAL] }, EMPTY_HISTORY],
       reply(200, {
         proposal: { ...PROPOSAL, status: "applied" },
         plan: null,
@@ -294,14 +429,20 @@ describe("AgentChat", () => {
     const handlers = renderChat();
     await userEvent.click(await screen.findByRole("button", { name: "Apply" }));
     expect(
-      await screen.findByText(/The plan was not updated: Reimport/),
+      await within(transcript()).findByText(
+        /The plan was not updated: Reimport these calendars: classes.ics\./,
+      ),
     ).toBeTruthy();
     expect(handlers.onPlan).not.toHaveBeenCalled();
   });
 
   it("dismisses proposals without touching the workspace", async () => {
+    const dismissed = { ...APPLIED_LOG, status: "dismissed" };
     const fetchMock = stub(
-      reply(200, { ...EMPTY_HISTORY, proposals: [PROPOSAL] }),
+      [
+        { ...EMPTY_HISTORY, proposals: [PROPOSAL] },
+        { ...EMPTY_HISTORY, actions: [dismissed] },
+      ],
       reply(200, { ...PROPOSAL, status: "dismissed" }),
     );
     const handlers = renderChat();
@@ -311,14 +452,14 @@ describe("AgentChat", () => {
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Apply" })).toBeNull(),
     );
-    expect(fetchMock.mock.calls[1][0]).toBe("/api/agent/proposals/p1/dismiss");
+    expect(writes(fetchMock)[0][0]).toBe("/api/agent/proposals/p1/dismiss");
     expect(handlers.onWorkspaceChange).not.toHaveBeenCalled();
     expect(screen.getByText("Action log (1)")).toBeTruthy();
   });
 
   it("shows request failures and keeps the draft message", async () => {
     stub(
-      reply(200, EMPTY_HISTORY),
+      EMPTY_HISTORY,
       reply(422, { detail: "Choose a supported time zone." }),
     );
     renderChat();
@@ -329,39 +470,43 @@ describe("AgentChat", () => {
     expect(screen.getByRole("textbox", { name: "Message" }).value).toBe("Plan");
   });
 
-  it("clears the conversation", async () => {
+  it("clears the conversation after confirmation", async () => {
+    const confirm = vi.spyOn(window, "confirm");
     const fetchMock = stub(
-      reply(200, {
+      {
         ...EMPTY_HISTORY,
         messages: [{ turn: "t", role: "user", content: "hello", created: "x" }],
-      }),
+      },
       new Response(null, { status: 204 }),
     );
     renderChat();
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Clear conversation" }),
-    );
+    const clear = await screen.findByRole("button", {
+      name: "Clear conversation",
+    });
+    confirm.mockReturnValueOnce(false);
+    await userEvent.click(clear);
+    expect(writes(fetchMock)).toHaveLength(0);
+    confirm.mockReturnValueOnce(true);
+    await userEvent.click(clear);
     await waitFor(() => expect(screen.queryByText("hello")).toBeNull());
-    expect(fetchMock.mock.calls[1]).toEqual([
-      "/api/agent/history",
-      { method: "DELETE" },
-    ]);
+    expect(writes(fetchMock)[0]).toEqual([HISTORY, { method: "DELETE" }]);
   });
 
-  it("reports a failed clear", async () => {
+  it("reports a failed clear with the server's reason", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     stub(
-      reply(200, {
+      {
         ...EMPTY_HISTORY,
         messages: [{ turn: "t", role: "user", content: "hello", created: "x" }],
-      }),
-      new Response(null, { status: 500 }),
+      },
+      reply(500, { detail: "Database is locked." }),
     );
     renderChat();
     await userEvent.click(
       await screen.findByRole("button", { name: "Clear conversation" }),
     );
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "Could not clear the conversation.",
+      "Database is locked.",
     );
     expect(screen.getByText("hello")).toBeTruthy();
   });
