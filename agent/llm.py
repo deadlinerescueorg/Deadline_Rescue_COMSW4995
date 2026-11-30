@@ -111,7 +111,8 @@ class _ToolCall(BaseModel):
 
 class _Message(BaseModel):
     content: str | None = None
-    tool_calls: list[_ToolCall] = Field(default_factory=list, max_length=16)
+    # Some OpenAI-compatible providers send null instead of an empty list.
+    tool_calls: list[_ToolCall] | None = Field(default=None, max_length=16)
 
 
 class _Choice(BaseModel):
@@ -186,7 +187,7 @@ class OpenRouterModel:
             content=message.content or "",
             tool_calls=tuple(
                 ToolCall(call.id, call.function.name, call.function.arguments)
-                for call in message.tool_calls
+                for call in message.tool_calls or ()
             ),
             usage=None
             if usage is None

@@ -152,3 +152,22 @@ class ModelFromEnvTests(unittest.TestCase):
                 fallback = model_from_env(base | {"DEADLINE_AGENT_TIMEOUT": bad})
                 assert fallback is not None
                 self.assertEqual(fallback._timeout, 30.0)
+
+
+class NullFieldTests(unittest.TestCase):
+    """Some OpenAI-compatible providers send null for absent lists."""
+
+    def test_null_tool_calls_and_usage_fields(self) -> None:
+        """Null tool_calls and usage counts parse as empty and None."""
+        response = httpx2.Response(
+            200,
+            request=REQUEST,
+            json={
+                "choices": [{"message": {"content": "hi", "tool_calls": None}}],
+                "usage": {"prompt_tokens": None, "completion_tokens": None},
+            },
+        )
+        model = OpenRouterModel(api_key="k", model="m")
+        with patch("agent.llm.httpx2.post", return_value=response):
+            reply = model.complete([], [])
+        self.assertEqual((reply.content, reply.tool_calls), ("hi", ()))

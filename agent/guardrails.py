@@ -74,7 +74,9 @@ def injection_signals(text: str) -> list[str]:
 
 def _neutralize(text: str) -> str:
     """Escape anything that could open or close a data envelope."""
-    return re.sub(r"<(/?)\s*untrusted_data", r"&lt;\1untrusted_data", text, flags=re.I)
+    return re.sub(
+        r"<\s*(/?)\s*untrusted_data", r"&lt;\1untrusted_data", text, flags=re.I
+    )
 
 
 def fence(value: object, *, source: str) -> str:

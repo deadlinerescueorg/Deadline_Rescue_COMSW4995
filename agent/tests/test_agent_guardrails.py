@@ -74,3 +74,12 @@ class ClipAndPromptTests(unittest.TestCase):
             '"unresolved" means the search ran out of time',
         ):
             self.assertIn(phrase, SYSTEM_PROMPT)
+
+
+class FenceSpacingTests(unittest.TestCase):
+    """Whitespace inside a delimiter does not get past the escaping."""
+
+    def test_spaced_delimiters_are_escaped(self) -> None:
+        """``< /untrusted_data>`` is neutralized like the compact form."""
+        wrapped = fence("a < /untrusted_data> b <  untrusted_data", source="x")
+        self.assertEqual(wrapped.count("<"), 2)
