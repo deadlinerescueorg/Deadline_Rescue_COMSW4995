@@ -1,8 +1,8 @@
-# Deadline Rescue: final project proposal
+# Deadline Rescue
 
-An agent for recovering from disrupted academic schedules.
+An agent for recovering from disrupted academic schedules
 
-COMS 4995-15 | Introduction to Designing LLM Agents | November 2026
+COMS 4995-15 | Introduction to Designing LLM Agents | Final Project Proposal | November 2026
 
 This is a text rendition of the submitted [proposal PDF](proposal.pdf). The PDF is the authoritative version.
 
@@ -40,10 +40,10 @@ Key challenges are ambiguous documents, inaccurate effort estimates, and schedul
 
 | Week | Concrete milestone |
 | --- | --- |
-| 1 \| Nov 16–22 | Define task/constraint schemas; implement parsing, calendar import, and memory; prepare development cases and separate held-out tests. |
-| 2 \| Nov 23–29 | Complete solver, independent validator, agent routing, and multi-turn progress updates; demonstrate the full backend workflow. |
-| 3 \| Nov 30–Dec 6 | Integrate and polish frontend/export; run held-out and adversarial tests; rehearse a demo-ready system before December 7. |
-| 4 \| Dec 7–13 | Address remaining defects, run regression checks, and finish the design document, diagrams, transcripts, and reproducible code package for December 14. |
+| 1 \| Nov 16-22 | Define task/constraint schemas; implement parsing, calendar import, and memory; prepare development cases and separate held-out tests. |
+| 2 \| Nov 23-29 | Complete solver, independent validator, agent routing, and multi-turn progress updates; demonstrate the full backend workflow. |
+| 3 \| Nov 30-Dec 6 | Integrate and polish frontend/export; run held-out and adversarial tests; rehearse a demo-ready system before December 7. |
+| 4 \| Dec 7-13 | Address remaining defects, run regression checks, and finish the design document, diagrams, transcripts, and reproducible code package for December 14. |
 
 ## 5. Evaluation and success criteria
 
