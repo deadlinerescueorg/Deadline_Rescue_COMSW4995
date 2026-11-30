@@ -19,7 +19,7 @@ import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from io import BytesIO
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
@@ -53,6 +53,7 @@ logger = logging.getLogger(__name__)
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 SERVER_ERROR = 500
 MAX_YEARS_AWAY = 2
+MAX_DISTANCE = timedelta(days=730)
 MAX_LISTED_BLOCKS = 3
 
 
@@ -82,6 +83,7 @@ class ToolContext:
     timezone: str
     attachment: Attachment | None = None
     plan: SchedulePreview | None = None
+    drafted: list[str] = field(default_factory=list)
     explanation: str | None = None
     proposals: list[Proposal] = field(default_factory=list)
     candidates: list[Candidate] = field(default_factory=list)
@@ -98,11 +100,14 @@ class ToolContext:
 class ToolError(Exception):
     """A tool could not complete; ``detail`` is safe to show the model."""
 
-    def __init__(self, detail: str, *, retryable: bool = True) -> None:
-        """Keep the message and whether retrying could help."""
+    def __init__(
+        self, detail: str, *, retryable: bool = True, summary: str | None = None
+    ) -> None:
+        """Keep the model-facing message, a log summary, and retryability."""
         super().__init__(detail)
         self.detail = detail
         self.retryable = retryable
+        self.summary = summary or detail
 
 
 class _Args(BaseModel):
@@ -211,8 +216,16 @@ def _inline_refs(schema: dict[str, Any]) -> dict[str, Any]:
 
 
 def _http_failure(error: HTTPException) -> ToolError:
-    """Turn a route-level rejection into a tool failure that should not repeat."""
-    return ToolError(str(error.detail), retryable=error.status_code >= SERVER_ERROR)
+    """Turn a route-level rejection into a tool failure that should not repeat.
+
+    Route messages can quote file names, so the model sees them fenced.
+    """
+    detail = str(error.detail)
+    return ToolError(
+        "The request was rejected:\n" + fence(detail, source="server message"),
+        retryable=error.status_code >= SERVER_ERROR,
+        summary=detail,
+    )
 
 
 def _titles(owner: str) -> dict[str, str]:
@@ -331,8 +344,13 @@ def search_memory(ctx: ToolContext, args: SearchArgs) -> str:
     )
 
 
-def _candidates(ctx: ToolContext, pages: list[str], source: str) -> str:
-    """Extract candidates from untrusted text and stage them for review."""
+def _candidates(
+    ctx: ToolContext, pages: list[str], source: str, *, label: str | None = None
+) -> str:
+    """Extract candidates from untrusted text and stage them for review.
+
+    ``label`` names the envelope when ``source`` is an untrusted file name.
+    """
     try:
         found = extract(pages, source)
     except DocumentError as error:
@@ -354,7 +372,7 @@ def _candidates(ctx: ToolContext, pages: list[str], source: str) -> str:
     return (
         f"Found {len(found)} candidate assignment(s). They are shown to the "
         "student for review; they are not saved until the student enters "
-        "estimates and confirms them.\n" + fence(view, source=source)
+        "estimates and confirms them.\n" + fence(view, source=label or source)
     )
 
 
@@ -372,7 +390,7 @@ def parse_attachment(ctx: ToolContext, _: NoArgs) -> str:
         pages = pdf_pages(attachment.data)
     except DocumentError as error:
         raise ToolError(str(error), retryable=False) from error
-    return _candidates(ctx, pages, attachment.filename)
+    return _candidates(ctx, pages, attachment.filename, label="attached PDF")
 
 
 def import_calendar_attachment(ctx: ToolContext, _: NoArgs) -> str:
@@ -388,8 +406,9 @@ def import_calendar_attachment(ctx: ToolContext, _: NoArgs) -> str:
     except HTTPException as error:
         raise _http_failure(error) from error
     return (
-        f"Imported {result['count']} busy interval(s) from {result['source']} "
-        f"for the 14 days starting {ctx.start_date.isoformat()} in {ctx.timezone}."
+        f"Imported {result['count']} busy interval(s) for the 14 days starting "
+        f"{ctx.start_date.isoformat()} in {ctx.timezone} from this file:\n"
+        + fence({"file": result["source"]}, source="calendar file")
     )
 
 
@@ -435,6 +454,8 @@ def _plan_report(
     if status in (SolveStatus.SOLVER_ERROR, SolveStatus.INVALID_PLAN):
         raise ToolError(STATUS_TEXT[status])
     ctx.plan = preview
+    if preview.version_id:
+        ctx.drafted.append(preview.version_id)
     titles = _titles(ctx.owner)
     lines = [f"status: {status.value}", STATUS_TEXT[status]]
     explanation: list[str] = []
@@ -710,11 +731,13 @@ def propose_constraints(ctx: ToolContext, args: ConstraintArgs) -> str:
 
 
 def _check_year(ctx: ToolContext, value: datetime) -> None:
-    """Reject dates far from now before any time-zone arithmetic can overflow."""
+    """Reject dates more than two years from now, before any overflow can occur."""
+    refused = ToolError("Dates must fall within two years of today.", retryable=False)
     if abs(value.year - ctx.now.year) > MAX_YEARS_AWAY:
-        raise ToolError(
-            "Dates must fall within a year or two of today.", retryable=False
-        )
+        raise refused
+    now = ctx.now if value.tzinfo else ctx.now.replace(tzinfo=None)
+    if abs(value - now) > MAX_DISTANCE:
+        raise refused
 
 
 def _blocked_summary(blocks: Sequence[BlockedTime], timezone: str) -> list[str]:
@@ -876,7 +899,7 @@ def run_tool(ctx: ToolContext, name: str, arguments: str) -> ToolOutcome:
         content = tool.run(ctx, args)
     except ToolError as error:
         hint = "" if error.retryable else " Do not repeat this call."
-        return ToolOutcome(False, error.detail + hint, error.retryable, error.detail)
+        return ToolOutcome(False, error.detail + hint, error.retryable, error.summary)
     except Exception:
         # Never let a tool crash the turn; the step is reported as blocked.
         logger.exception("Agent tool %s failed", name)
