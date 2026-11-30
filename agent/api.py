@@ -6,6 +6,7 @@ The owner always comes from the shared ``intake.api.workspace`` dependency, so
 chat, intake, approval and export all resolve the same workspace.
 """
 
+import logging
 import os
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -41,11 +42,12 @@ from scheduling.plan_store import PlanStore
 from .guardrails import MAX_MESSAGE_CHARS
 from .llm import ChatModel, model_from_env
 from .loop import TurnResult, blocker_turn, run_turn
-from .memory import ActionEntry, AgentStore, ChatMessage, Proposal
+from .memory import ActionEntry, ActionStatus, AgentStore, ChatMessage, Proposal
 from .proposals import apply_proposal
 from .tools import Attachment, ToolContext, ToolError, refresh_plan
 
 router = APIRouter(prefix="/api/agent")
+logger = logging.getLogger(__name__)
 
 
 def agent_store() -> AgentStore:
@@ -121,6 +123,8 @@ def chat(
     file: Annotated[UploadFile | None, File()] = None,
 ) -> TurnResult:
     """Run one chat turn in the caller's workspace."""
+    if not message.strip():
+        raise HTTPException(422, "Write a message for the assistant.")
     ctx = ToolContext(
         owner=ws.owner,
         turn=uuid4().hex,
@@ -191,86 +195,93 @@ class ApplyResult:
     plan_error: str | None = None
 
 
-def _pending(owner: str, proposal_id: str, memory: AgentStore) -> Proposal:
-    """Find one of the owner's pending proposals."""
+def _owned(owner: str, proposal_id: str, memory: AgentStore) -> Proposal:
+    """Find one of the owner's proposals."""
     proposal = memory.proposal(owner, proposal_id[:64])
     if proposal is None:
         raise HTTPException(404, "That proposal is unavailable.")
-    if proposal.status != "pending":
-        raise HTTPException(409, f"That proposal was already {proposal.status}.")
     return proposal
 
 
-@router.post("/proposals/{proposal_id}/apply")
-def apply(proposal_id: str, body: ApplyRequest, ws: Workspace) -> ApplyResult:
-    """Apply a proposal the student selected, then replan if requested."""
-    owner, now, plans, memory = ws.owner, ws.now, ws.plans, ws.memory
-    proposal = _pending(owner, proposal_id, memory)
-    try:
-        apply_proposal(owner, proposal, plans)
-    except (HTTPException, ValueError) as error:
-        detail = error.detail if isinstance(error, HTTPException) else str(error)
-        memory.add_action(
-            owner,
-            ActionEntry(
-                turn=proposal.turn,
-                kind="proposal",
-                name=proposal.kind,
-                status="error",
-                summary=f"Could not apply: {detail}",
-                created=now,
-            ),
-        )
-        raise HTTPException(409, f"Could not apply this change: {detail}") from error
-    memory.settle_proposal(owner, proposal.id, "applied")
-    memory.add_action(
-        owner,
+def _log_proposal(
+    ws: Services, proposal: Proposal, status: ActionStatus, summary: str
+) -> None:
+    """Record what happened to a proposal in the action log."""
+    ws.memory.add_action(
+        ws.owner,
         ActionEntry(
             turn=proposal.turn,
             kind="proposal",
             name=proposal.kind,
-            status="applied",
-            summary=f"Student applied: {proposal.summary}",
-            created=now,
+            status=status,
+            summary=summary,
+            created=ws.now,
         ),
     )
-    memory.add_decision(owner, proposal.turn, "applied", proposal.summary, now)
+
+
+@router.post("/proposals/{proposal_id}/apply")
+def apply(proposal_id: str, body: ApplyRequest, ws: Workspace) -> ApplyResult:
+    """Apply a proposal the student selected, then replan if requested.
+
+    The proposal is claimed before its change runs, so a double-click or a
+    racing dismiss cannot make it take effect twice. A failed change returns
+    the proposal to pending so the student can dismiss it.
+    """
+    owner, memory = ws.owner, ws.memory
+    proposal = _owned(owner, proposal_id, memory)
+    window = PreviewRequest(
+        start_date=body.start_date, timezone=_timezone(body.timezone)
+    )
+    if not memory.claim_proposal(owner, proposal.id):
+        current = _owned(owner, proposal_id, memory)
+        raise HTTPException(409, f"That proposal is already {current.status}.")
+    try:
+        apply_proposal(owner, proposal, ws.plans)
+    except (HTTPException, ValueError) as error:
+        memory.release_proposal(owner, proposal.id)
+        detail = error.detail if isinstance(error, HTTPException) else str(error)
+        _log_proposal(ws, proposal, "error", f"Could not apply: {detail}")
+        raise HTTPException(409, f"Could not apply this change: {detail}") from error
+    except Exception:
+        memory.release_proposal(owner, proposal.id)
+        raise
+    memory.finish_proposal(owner, proposal.id)
+    _log_proposal(ws, proposal, "applied", f"Student applied: {proposal.summary}")
+    memory.add_decision(owner, proposal.turn, "applied", proposal.summary, ws.now)
     settled = proposal.model_copy(update={"status": "applied"})
     if not body.replan:
         return ApplyResult(settled)
     ctx = ToolContext(
         owner=owner,
         turn=proposal.turn,
-        now=now,
-        plans=plans,
+        now=ws.now,
+        plans=ws.plans,
         memory=memory,
-        start_date=body.start_date,
-        timezone=_timezone(body.timezone),
+        start_date=window.start_date,
+        timezone=window.timezone,
     )
     try:
         refresh_plan(ctx)
     except ToolError as error:
         return ApplyResult(settled, plan_error=error.detail)
+    except Exception:
+        # The change is committed; report the replanning failure instead of a 500.
+        logger.exception("Replanning after an applied proposal failed")
+        return ApplyResult(
+            settled, plan_error="Replanning failed unexpectedly. Try Replan schedule."
+        )
     return ApplyResult(settled, ctx.plan, ctx.explanation)
 
 
 @router.post("/proposals/{proposal_id}/dismiss")
 def dismiss(proposal_id: str, ws: Workspace) -> Proposal:
-    """Dismiss a proposal without changing anything."""
-    owner, now, memory = ws.owner, ws.now, ws.memory
-    proposal = _pending(owner, proposal_id, memory)
-    memory.settle_proposal(owner, proposal.id, "dismissed")
-    memory.add_action(
-        owner,
-        ActionEntry(
-            turn=proposal.turn,
-            kind="proposal",
-            name=proposal.kind,
-            status="dismissed",
-            summary=f"Student dismissed: {proposal.summary}",
-            created=now,
-        ),
-    )
+    """Dismiss a pending proposal without changing anything."""
+    proposal = _owned(ws.owner, proposal_id, ws.memory)
+    if not ws.memory.dismiss_proposal(ws.owner, proposal.id):
+        current = _owned(ws.owner, proposal_id, ws.memory)
+        raise HTTPException(409, f"That proposal is already {current.status}.")
+    _log_proposal(ws, proposal, "dismissed", f"Student dismissed: {proposal.summary}")
     return proposal.model_copy(update={"status": "dismissed"})
 
 

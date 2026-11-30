@@ -76,12 +76,26 @@ class AgentStoreTests(unittest.TestCase):
         self.assertEqual(self.store.proposal("alice", proposal.id), proposal)
         self.assertIsNone(self.store.proposal("bob", proposal.id))
         self.assertEqual(self.store.proposals("alice"), [proposal])
-        self.assertFalse(self.store.settle_proposal("bob", proposal.id, "applied"))
-        self.assertTrue(self.store.settle_proposal("alice", proposal.id, "applied"))
-        self.assertFalse(self.store.settle_proposal("alice", proposal.id, "dismissed"))
+        self.assertFalse(self.store.claim_proposal("bob", proposal.id))
+        self.assertTrue(self.store.claim_proposal("alice", proposal.id))
+        self.assertFalse(self.store.claim_proposal("alice", proposal.id))
+        self.assertFalse(self.store.dismiss_proposal("alice", proposal.id))
+        self.assertTrue(self.store.release_proposal("alice", proposal.id))
+        self.assertTrue(self.store.claim_proposal("alice", proposal.id))
+        self.assertTrue(self.store.finish_proposal("alice", proposal.id))
+        self.assertFalse(self.store.release_proposal("alice", proposal.id))
+        self.assertFalse(self.store.dismiss_proposal("alice", proposal.id))
         self.assertEqual(self.store.proposals("alice"), [])
         applied = self.store.proposals("alice", "applied")
         self.assertEqual(applied[0].status, "applied")
+
+    def test_long_summaries_are_truncated(self) -> None:
+        """Display summaries over the limit are shortened, not rejected."""
+        proposal = Proposal(
+            turn="t", kind="k", summary="x" * 900, payload={}, created=NOW
+        )
+        self.assertEqual(len(proposal.summary), 500)
+        self.assertTrue(proposal.summary.endswith("…"))
 
     def test_clear_removes_only_the_owner(self) -> None:
         """Clearing memory deletes every agent table row for one owner."""

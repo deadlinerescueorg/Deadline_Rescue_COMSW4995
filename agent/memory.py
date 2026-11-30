@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, BeforeValidator, Field
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS agent_messages (
@@ -43,7 +43,19 @@ CREATE TABLE IF NOT EXISTS agent_proposals (
 Role = Literal["user", "assistant"]
 ActionKind = Literal["tool", "guardrail", "model", "proposal"]
 ActionStatus = Literal["ok", "error", "rejected", "flagged", "applied", "dismissed"]
-ProposalStatus = Literal["pending", "applied", "dismissed"]
+ProposalStatus = Literal["pending", "applying", "applied", "dismissed"]
+SUMMARY_CHARS = 500
+
+
+def _clip(value: object) -> object:
+    """Shorten long summaries instead of rejecting them."""
+    if isinstance(value, str) and len(value) > SUMMARY_CHARS:
+        return value[: SUMMARY_CHARS - 1] + "…"
+    return value
+
+
+# Log and proposal summaries are display text; overlong ones are truncated.
+Summary = Annotated[str, BeforeValidator(_clip)]
 
 
 class ChatMessage(BaseModel):
@@ -62,7 +74,7 @@ class ActionEntry(BaseModel):
     kind: ActionKind
     name: str
     status: ActionStatus
-    summary: Annotated[str, StringConstraints(max_length=500)]
+    summary: Summary
     created: datetime
 
 
@@ -81,7 +93,7 @@ class Proposal(BaseModel):
     id: str = Field(default_factory=lambda: uuid4().hex)
     turn: str
     kind: str
-    summary: Annotated[str, StringConstraints(max_length=500)]
+    summary: Summary
     payload: dict[str, Any]
     status: ProposalStatus = "pending"
     created: datetime
@@ -237,17 +249,33 @@ class AgentStore:
             ).fetchall()
         return [_proposal(row) for row in rows]
 
-    def settle_proposal(
-        self, owner: str, proposal_id: str, status: ProposalStatus
+    def _transition(
+        self, owner: str, proposal_id: str, old: ProposalStatus, new: ProposalStatus
     ) -> bool:
-        """Move a pending proposal to ``status``; False if it was not pending."""
+        """Atomically move a proposal from ``old`` to ``new``; False if not ``old``."""
         with self._database() as database:
             cursor = database.execute(
                 "UPDATE agent_proposals SET status=?"
-                " WHERE owner=? AND id=? AND status='pending'",
-                (status, owner, proposal_id),
+                " WHERE owner=? AND id=? AND status=?",
+                (new, owner, proposal_id, old),
             )
             return cursor.rowcount == 1
+
+    def claim_proposal(self, owner: str, proposal_id: str) -> bool:
+        """Reserve a pending proposal for applying, so it takes effect once."""
+        return self._transition(owner, proposal_id, "pending", "applying")
+
+    def release_proposal(self, owner: str, proposal_id: str) -> bool:
+        """Return a claimed proposal to pending after a failed apply."""
+        return self._transition(owner, proposal_id, "applying", "pending")
+
+    def finish_proposal(self, owner: str, proposal_id: str) -> bool:
+        """Mark a claimed proposal as applied."""
+        return self._transition(owner, proposal_id, "applying", "applied")
+
+    def dismiss_proposal(self, owner: str, proposal_id: str) -> bool:
+        """Dismiss a pending proposal; False if it was claimed or settled."""
+        return self._transition(owner, proposal_id, "pending", "dismissed")
 
     def clear(self, owner: str) -> None:
         """Delete all of the owner's chat memory, log entries and proposals."""
