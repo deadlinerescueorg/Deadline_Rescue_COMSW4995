@@ -190,18 +190,37 @@ def _adapt_workspace(
         if constraints is None:
             return adapted
         return replace(adapted, request=apply_constraints(adapted.request, constraints))
-    except ValueError as error:
+    except (OverflowError, ValueError) as error:
         raise HTTPException(422, str(error)) from error
+
+
+@dataclass(frozen=True)
+class _Solved:
+    """The exact inputs and limits a request was built from."""
+
+    inputs: PlanningInputs
+    constraints: StudentConstraints | None
+
+    @property
+    def revision(self) -> str:
+        """Fingerprint of what was solved, not of what is stored now."""
+        return _input_revision(self.inputs, self.constraints)
 
 
 def _draft_response(
     adapted: IntakeScheduleRequest,
-    inputs: PlanningInputs,
+    solved: _Solved,
     owner: str,
     store: PlanStore,
     result: SolveResult | ReplanResult,
 ) -> SchedulePreview:
-    """Save a validated outcome as a new draft and prepare its response."""
+    """Save a validated outcome as a new draft and prepare its response.
+
+    ``solved`` holds the values the request was built from, so the stored
+    fingerprint describes exactly what was solved even if the student edits
+    tasks or limits while the solver runs.
+    """
+    inputs = solved.inputs
     changes = None
     if isinstance(result, ReplanResult):
         changes = result.changes
@@ -222,7 +241,7 @@ def _draft_response(
             adapted.request,
             result.sessions,
             titles=titles,
-            input_revision=_input_revision(inputs, store.constraints(owner)),
+            input_revision=solved.revision,
         )
         version_id = stored.version_id
         entry = _history_entry(stored)
@@ -243,9 +262,14 @@ def preview_schedule(
 ) -> SchedulePreview:
     """Solve confirmed work against the saved busy intervals in this workspace."""
     inputs = planning_inputs(owner)
-    adapted = _adapt_workspace(inputs, body, now, store.constraints(owner))
+    constraints = store.constraints(owner)
+    adapted = _adapt_workspace(inputs, body, now, constraints)
     return _draft_response(
-        adapted, inputs, owner, store, solve_schedule(adapted.request)
+        adapted,
+        _Solved(inputs, constraints),
+        owner,
+        store,
+        solve_schedule(adapted.request),
     )
 
 
@@ -286,7 +310,7 @@ def replan_version(
         raise HTTPException(409, str(error)) from error
     return _draft_response(
         replace(adapted, request=request),
-        inputs,
+        _Solved(inputs, constraints),
         owner,
         store,
         outcome,
