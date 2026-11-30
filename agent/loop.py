@@ -1,0 +1,269 @@
+"""One agent turn: retrieve memory, route through tools, and end in a known state.
+
+Decision flow (proposal section 2):
+
+1. Retrieve the workspace snapshot, decisions related to the message, and a
+   short window of recent chat, and put them in front of the model so it does
+   not rely on chat history alone.
+2. Let the model call tools. Each call is schema-validated and runs against
+   the server-trusted workspace. A tool that keeps failing gets at most two
+   retries in a turn; a third failure ends the turn with a stated blocker.
+3. Model failures (timeouts, rate limits, malformed responses) are retried at
+   most twice. If they persist, the turn ends with a blocker and nothing in
+   the workspace changes, so the last valid plan is preserved.
+4. Every turn ends as exactly one of: ``plan`` (a validated draft or a
+   certified infeasible/unresolved result), ``clarification`` (a question for
+   the student), ``blocker`` (what is blocked and why), or ``answer``.
+"""
+
+import json
+import time
+from collections import Counter
+from collections.abc import Callable
+from typing import Any, Literal
+
+from pydantic import BaseModel
+
+from intake.documents import Candidate
+from scheduling.api import SchedulePreview
+
+from .guardrails import MAX_MESSAGE_CHARS, SYSTEM_PROMPT, fence
+from .llm import ChatModel, Message, ModelError, ModelErrorKind, ModelReply
+from .memory import ActionEntry, ActionKind, ActionStatus, Proposal
+from .tools import NoArgs, ToolContext, get_workspace, run_tool, tool_schemas
+
+MAX_STEPS = 8
+MAX_TOOL_RETRIES = 2
+MAX_MODEL_RETRIES = 2
+HISTORY_MESSAGES = 10
+BACKOFF_SECONDS = (1.0, 2.0)
+
+Outcome = Literal["plan", "clarification", "blocker", "answer"]
+
+
+class TurnResult(BaseModel):
+    """Everything the UI needs to render one agent turn."""
+
+    turn: str
+    outcome: Outcome
+    reply: str
+    blocked_step: str | None = None
+    plan: SchedulePreview | None = None
+    explanation: str | None = None
+    proposals: list[Proposal] = []
+    candidates: list[Candidate] = []
+    download_url: str | None = None
+    actions: list[ActionEntry] = []
+    last_approved_version_id: str | None = None
+    model_calls: int = 0
+    tool_calls: int = 0
+
+
+class _Turn:
+    """Mutable bookkeeping for one turn."""
+
+    def __init__(self, ctx: ToolContext, sleep: Callable[[float], None]) -> None:
+        self.ctx = ctx
+        self.sleep = sleep
+        self.actions: list[ActionEntry] = []
+        self.model_calls = 0
+        self.tool_calls = 0
+
+    def log(
+        self, kind: ActionKind, name: str, status: ActionStatus, summary: str
+    ) -> None:
+        """Persist and remember one action-log entry."""
+        entry = ActionEntry(
+            turn=self.ctx.turn,
+            kind=kind,
+            name=name,
+            status=status,
+            summary=summary[:500],
+            created=self.ctx.now,
+        )
+        self.actions.append(self.ctx.memory.add_action(self.ctx.owner, entry))
+
+    def call_model(
+        self, model: ChatModel, messages: list[Message], tools: list[dict[str, Any]]
+    ) -> ModelReply:
+        """Call the model, retrying retryable failures at most twice."""
+        attempt = 0
+        while True:
+            self.model_calls += 1
+            try:
+                reply = model.complete(messages, tools)
+            except ModelError as error:
+                failure = error
+            else:
+                if reply.content.strip() or reply.tool_calls:
+                    return reply
+                failure = ModelError(
+                    ModelErrorKind.MALFORMED, "The model returned an empty reply."
+                )
+            self.log("model", model.name, "error", failure.detail)
+            if not failure.retryable or attempt >= MAX_MODEL_RETRIES:
+                raise failure
+            if failure.kind is ModelErrorKind.RATE_LIMITED:
+                self.sleep(BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)])
+            attempt += 1
+
+
+def _context_messages(ctx: ToolContext, message: str) -> list[Message]:
+    """Build the system prompt, retrieved memory, recent chat, and the message."""
+    decisions = {
+        (d.created, d.text): d
+        for d in [
+            *ctx.memory.search_decisions(ctx.owner, message),
+            *ctx.memory.recent_decisions(ctx.owner, 3),
+        ]
+    }
+    memory = (
+        "Workspace memory retrieved for this turn.\n"
+        + get_workspace(ctx, NoArgs())
+        + "\nRelated earlier decisions:\n"
+        + fence(
+            [
+                {"kind": d.kind, "text": d.text, "when": d.created.isoformat()}
+                for d in decisions.values()
+            ],
+            source="decision log",
+        )
+    )
+    history: list[Message] = [
+        {"role": m.role, "content": m.content}
+        for m in ctx.memory.messages(ctx.owner, HISTORY_MESSAGES)
+    ]
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": memory},
+        *history,
+        {"role": "user", "content": message},
+    ]
+
+
+def _assistant_message(reply: ModelReply) -> Message:
+    """Echo the model's tool-calling message back in wire format."""
+    return {
+        "role": "assistant",
+        "content": reply.content or None,
+        "tool_calls": [
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {"name": call.name, "arguments": call.arguments},
+            }
+            for call in reply.tool_calls
+        ],
+    }
+
+
+def _finish(
+    turn: _Turn,
+    outcome: Outcome,
+    reply: str,
+    blocked_step: str | None = None,
+) -> TurnResult:
+    """Record the reply and decision, and package the result."""
+    ctx = turn.ctx
+    text = reply.strip()
+    ctx.memory.add_message(ctx.owner, ctx.turn, "assistant", text, ctx.now)
+    if outcome in ("clarification", "blocker"):
+        ctx.memory.add_decision(ctx.owner, ctx.turn, outcome, text, ctx.now)
+    approved = ctx.plans.latest_approved(ctx.owner)
+    return TurnResult(
+        turn=ctx.turn,
+        outcome=outcome,
+        reply=text,
+        blocked_step=blocked_step,
+        plan=ctx.plan,
+        explanation=ctx.explanation,
+        proposals=ctx.proposals,
+        candidates=ctx.candidates,
+        download_url=ctx.download_url,
+        actions=turn.actions,
+        last_approved_version_id=None if approved is None else approved.version_id,
+        model_calls=turn.model_calls,
+        tool_calls=turn.tool_calls,
+    )
+
+
+def blocker_turn(ctx: ToolContext, message: str, step: str, reason: str) -> TurnResult:
+    """End a turn before calling any model, for example when none is configured."""
+    turn = _Turn(ctx, time.sleep)
+    ctx.memory.add_message(ctx.owner, ctx.turn, "user", message, ctx.now)
+    turn.log("model", step, "error", reason)
+    return _finish(turn, "blocker", reason, step)
+
+
+def run_turn(
+    model: ChatModel,
+    ctx: ToolContext,
+    message: str,
+    *,
+    sleep: Callable[[float], None] | None = None,
+) -> TurnResult:
+    """Run one student message through the model and tools to a final state.
+
+    ``sleep`` waits between rate-limited retries; it defaults to
+    :func:`time.sleep`, looked up at call time.
+    """
+    message = message.strip()[:MAX_MESSAGE_CHARS]
+    turn = _Turn(ctx, sleep or time.sleep)
+    messages = _context_messages(ctx, message)
+    ctx.memory.add_message(ctx.owner, ctx.turn, "user", message, ctx.now)
+    tools = tool_schemas()
+    failures: Counter[str] = Counter()
+    reported_flags = 0
+    for _ in range(MAX_STEPS):
+        try:
+            reply = turn.call_model(model, messages, tools)
+        except ModelError as error:
+            return _finish(
+                turn,
+                "blocker",
+                f"{error.detail} Your plan and records were not changed. "
+                "Please try again in a moment.",
+                f"model:{error.kind.value}",
+            )
+        if not reply.tool_calls:
+            outcome: Outcome = "plan" if ctx.plan is not None else "answer"
+            return _finish(turn, outcome, reply.content)
+        messages.append(_assistant_message(reply))
+        for call in reply.tool_calls:
+            turn.tool_calls += 1
+            result = run_tool(ctx, call.name, call.arguments)
+            turn.log(
+                "tool", call.name[:60], "ok" if result.ok else "error", result.summary
+            )
+            for flag in ctx.flags[reported_flags:]:
+                turn.log("guardrail", "untrusted_data", "flagged", flag)
+            reported_flags = len(ctx.flags)
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "content": result.content
+                    if result.ok
+                    else json.dumps({"error": result.content}),
+                }
+            )
+            if not result.ok:
+                failures[call.name] += 1
+                if failures[call.name] > MAX_TOOL_RETRIES:
+                    return _finish(
+                        turn,
+                        "blocker",
+                        f"I could not complete {call.name} after "
+                        f"{MAX_TOOL_RETRIES + 1} attempts: {result.content} "
+                        "Nothing else was changed.",
+                        f"tool:{call.name[:60]}",
+                    )
+            if ctx.clarification is not None:
+                return _finish(turn, "clarification", ctx.clarification)
+    return _finish(
+        turn,
+        "blocker",
+        "This request needed more steps than one turn allows. Nothing else was "
+        "changed; try asking for one thing at a time.",
+        "step_limit",
+    )
