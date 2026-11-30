@@ -71,6 +71,7 @@ class _Turn:
     def __init__(self, ctx: ToolContext, sleep: Callable[[float], None]) -> None:
         self.ctx = ctx
         self.sleep = sleep
+        self.started = monotonic()
         self.actions: list[ActionEntry] = []
         self.model_calls = 0
         self.tool_calls = 0
@@ -95,6 +96,10 @@ class _Turn:
         """Call the model, retrying retryable failures at most twice."""
         attempt = 0
         while True:
+            if attempt and monotonic() - self.started > MAX_TURN_SECONDS:
+                raise ModelError(
+                    ModelErrorKind.TIMEOUT, "This turn ran out of time before a retry."
+                )
             self.model_calls += 1
             try:
                 reply = model.complete(messages, tools)
@@ -197,8 +202,9 @@ def _changes_so_far(turn: _Turn) -> str:
     """Say what this turn already did, so a blocker never overstates safety."""
     ctx = turn.ctx
     done: list[str] = []
-    if ctx.plan is not None and ctx.plan.version_id:
-        done.append(f"drafted version {ctx.plan.version_id[:8]} (not approved)")
+    if ctx.drafted:
+        versions = ", ".join(version[:8] for version in ctx.drafted)
+        done.append(f"drafted version {versions} (not approved)")
     if ctx.proposals:
         count = len(ctx.proposals)
         done.append(f"{count} proposal{'s' if count > 1 else ''} waiting for you")
@@ -251,15 +257,27 @@ def run_turn(
     return _route(model, turn, messages)
 
 
+def _final(turn: _Turn, text: str, outstanding: dict[str, str]) -> TurnResult:
+    """Finish a turn whose model reply called no tools.
+
+    A tool whose latest call failed means the model gave up on that step, so
+    the turn is a blocker that names it rather than a plain answer.
+    """
+    if outstanding:
+        return _finish(turn, "blocker", text, f"tool:{next(reversed(outstanding))}")
+    return _finish(turn, "plan" if turn.ctx.plan is not None else "answer", text)
+
+
 def _route(model: ChatModel, turn: _Turn, messages: list[Message]) -> TurnResult:
     """Alternate model calls and tool calls until the turn reaches an outcome."""
     ctx = turn.ctx
     tools = tool_schemas()
     failures: Counter[str] = Counter()
+    # Tools whose latest call failed; a later success of the same tool clears it.
+    outstanding: dict[str, str] = {}
     reported_flags = 0
-    started = monotonic()
     for _ in range(MAX_STEPS):
-        if monotonic() - started > MAX_TURN_SECONDS:
+        if monotonic() - turn.started > MAX_TURN_SECONDS:
             return _finish(
                 turn,
                 "blocker",
@@ -276,15 +294,18 @@ def _route(model: ChatModel, turn: _Turn, messages: list[Message]) -> TurnResult
                 f"model:{error.kind.value}",
             )
         if not reply.tool_calls:
-            outcome: Outcome = "plan" if ctx.plan is not None else "answer"
-            return _finish(turn, outcome, reply.content)
+            return _final(turn, reply.content, outstanding)
         messages.append(_assistant_message(reply))
         for call in reply.tool_calls:
             turn.tool_calls += 1
+            name = call.name[:60]
             result = run_tool(ctx, call.name, call.arguments)
-            turn.log(
-                "tool", call.name[:60], "ok" if result.ok else "error", result.summary
-            )
+            turn.log("tool", name, "ok" if result.ok else "error", result.summary)
+            if result.ok:
+                outstanding.pop(name, None)
+            else:
+                outstanding.pop(name, None)
+                outstanding[name] = result.summary
             for flag in ctx.flags[reported_flags:]:
                 turn.log("guardrail", "untrusted_data", "flagged", flag)
             reported_flags = len(ctx.flags)
@@ -303,10 +324,10 @@ def _route(model: ChatModel, turn: _Turn, messages: list[Message]) -> TurnResult
                     return _finish(
                         turn,
                         "blocker",
-                        f"I could not complete {call.name} after "
-                        f"{MAX_TOOL_RETRIES + 1} attempts: {result.content} "
+                        f"I could not complete {name} after "
+                        f"{MAX_TOOL_RETRIES + 1} attempts: {result.summary} "
                         + _changes_so_far(turn),
-                        f"tool:{call.name[:60]}",
+                        f"tool:{name}",
                     )
             if ctx.clarification is not None:
                 return _finish(turn, "clarification", ctx.clarification)
