@@ -99,7 +99,14 @@ def workspace(
     """Return the browser workspace id, issuing a new cookie when absent or invalid.
 
     The team app should override this dependency with its authenticated user id.
+    ``agent.api:app`` does so when ``DEADLINE_IDENTITY_HEADER`` is set; this
+    cookie fallback then refuses to run, so a standalone intake or scheduling
+    server cannot silently ignore the sign-in requirement.
     """
+    if os.getenv("DEADLINE_IDENTITY_HEADER", "").strip():
+        raise HTTPException(
+            503, "Sign-in is enabled; serve the app with agent.api:app."
+        )
     if dr_workspace and TOKEN.fullmatch(dr_workspace):
         return dr_workspace
     token = secrets.token_urlsafe(32)

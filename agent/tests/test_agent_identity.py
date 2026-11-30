@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from agent.api import app
 from agent.identity import owner_for
 from intake.api import COOKIE_NAME, TOKEN
+from intake.api import app as intake_app
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time
 
@@ -134,3 +135,80 @@ class IdentityApiTests(unittest.TestCase):
             client = self.client("alice")
             self.assertEqual(client.get("/api/intake/workspace").status_code, 200)
             self.assertTrue(TOKEN.fullmatch(client.cookies[COOKIE_NAME]))
+
+
+class IdentityHardeningTests(IdentityApiTests):
+    """Review follow-ups: duplicate headers, standalone apps, more routes."""
+
+    def test_duplicate_or_merged_identity_headers_are_rejected(self) -> None:
+        """A client copy plus a proxy copy must not resolve to either identity."""
+        client = self.client(None)
+        for raw in (
+            [(HEADER.encode(), b"victim"), (HEADER.encode(), b"attacker")],
+            [(HEADER.encode(), b"victim, attacker")],
+        ):
+            with self.subTest(raw=raw):
+                response = client.get("/api/agent/history", headers=raw)
+                self.assertEqual(response.status_code, 401)
+                self.assertIn("WWW-Authenticate", response.headers)
+
+    def test_identity_applies_to_intake_routes_and_export(self) -> None:
+        """Routes served by the intake app and the export use the identity."""
+        laptop, phone = self.client("alice"), self.client("alice")
+        self.assertEqual(
+            self.client(None).get("/api/intake/search?q=lab").status_code, 401
+        )
+        laptop.post(
+            "/api/intake/confirm",
+            json={"timezone": "America/New_York", "tasks": [TASK]},
+        ).raise_for_status()
+        self.assertEqual(phone.get("/api/intake/search?q=lab").json(), [TASK["id"]])
+        version = laptop.post(
+            "/api/scheduling/preview",
+            json={"start_date": "2026-11-25", "timezone": "America/New_York"},
+        ).json()["version_id"]
+        laptop.post(f"/api/scheduling/versions/{version}/approve").raise_for_status()
+        restored = phone.get("/api/scheduling/versions/latest-approved").json()
+        self.assertEqual(restored["plan"]["version_id"], version)
+        download = phone.get(f"/api/scheduling/versions/{version}/calendar.ics")
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(
+            self.client("bob")
+            .get(f"/api/scheduling/versions/{version}/calendar.ics")
+            .status_code,
+            404,
+        )
+
+    def test_secret_whitespace_is_ignored(self) -> None:
+        """A trailing newline from an env file does not change owners."""
+        with patch.dict(os.environ, {"DEADLINE_IDENTITY_SECRET": SECRET + "\n"}):
+            self.assertEqual(
+                self.client("alice").get("/api/intake/workspace").status_code, 200
+            )
+        self.assertEqual(owner_for("alice", SECRET + "\n "), owner_for("alice", SECRET))
+
+    def test_standalone_apps_refuse_to_run_without_identity(self) -> None:
+        """Intake or scheduling served alone fails closed when sign-in is on."""
+        for standalone in (intake_app, scheduling_app):
+            with (
+                self.subTest(app=standalone.title),
+                patch.dict(standalone.dependency_overrides, clear=True),
+            ):
+                client = TestClient(standalone, headers={HEADER: "alice"})
+                self.addCleanup(client.close)
+                path = (
+                    "/api/intake/workspace"
+                    if standalone is intake_app
+                    else "/api/scheduling/constraints"
+                )
+                self.assertEqual(client.get(path).status_code, 503)
+
+    def test_unconfigured_header_is_ignored(self) -> None:
+        """Without the setting, the header does not merge cookie workspaces."""
+        with patch.dict(os.environ, {"DEADLINE_IDENTITY_HEADER": ""}):
+            first, second = self.client("alice"), self.client("alice")
+            first.post(
+                "/api/intake/confirm",
+                json={"timezone": "America/New_York", "tasks": [TASK]},
+            ).raise_for_status()
+            self.assertEqual(second.get("/api/intake/workspace").json()["tasks"], [])

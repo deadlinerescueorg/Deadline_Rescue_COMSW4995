@@ -10,10 +10,12 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from intake.api import COOKIE_NAME
 from scheduling.api import app, planning_time
 from scheduling.constraints import BlockedTime, StudentConstraints, apply_constraints
 from scheduling.models import BusyInterval, ScheduleRequest, Task
 from scheduling.plan_store import PlanStore
+from scheduling.solver import SolveResult, solve_schedule
 
 ZONE = "America/New_York"
 NOW = datetime(2026, 11, 25, 14, tzinfo=UTC)
@@ -250,3 +252,99 @@ class ConstraintApiTests(unittest.TestCase):
         other = TestClient(app)
         self.addCleanup(other.close)
         self.assertIsNone(other.get(CONSTRAINTS).json()["daily_max_minutes"])
+
+
+class ConstraintReviewTests(ConstraintApiTests):  # reuses the HTTP fixtures
+    """Regressions from review: races, extreme dates and strict values."""
+
+    def test_constraints_changed_mid_solve_leave_the_draft_stale(self) -> None:
+        """A draft solved under old limits cannot be approved under new ones."""
+        self.confirm()
+        real = solve_schedule
+
+        def solve_then_block(request: ScheduleRequest) -> SolveResult:
+            result = real(request)
+            self.put({"blocked": [EVENING]})
+            return result
+
+        with patch("scheduling.api.solve_schedule", side_effect=solve_then_block):
+            version = self.preview()["version_id"]
+        response = self.client.post(f"/api/scheduling/versions/{version}/approve")
+        self.assertEqual(response.status_code, 409)
+
+    def test_extreme_datetimes_are_rejected_when_saved(self) -> None:
+        """Instants that overflow in UTC are a 422, not a later 500."""
+        for start, end in (
+            ("9999-12-31T20:00:00-05:00", "9999-12-31T21:00:00-05:00"),
+            ("0001-01-01T00:00:00+05:00", "0001-01-01T01:00:00+05:00"),
+        ):
+            with self.subTest(start=start):
+                response = self.client.put(
+                    CONSTRAINTS, json={"blocked": [{"start": start, "end": end}]}
+                )
+                self.assertEqual(response.status_code, 422)
+        self.confirm()
+        self.preview()
+
+    def test_daily_limit_is_a_strict_integer(self) -> None:
+        """Booleans and numeric strings are not silently coerced."""
+        for value in (False, True, "60"):
+            with self.subTest(value=value):
+                response = self.client.put(
+                    CONSTRAINTS, json={"daily_max_minutes": value}
+                )
+                self.assertEqual(response.status_code, 422)
+
+    def test_limits_on_count_and_span(self) -> None:
+        """Exactly 14 days and 50 periods are accepted; more is rejected."""
+        day = timedelta(days=14)
+        start = datetime(2026, 11, 25, tzinfo=UTC)
+        ok = {"start": start.isoformat(), "end": (start + day).isoformat()}
+        self.assertEqual(
+            self.client.put(CONSTRAINTS, json={"blocked": [ok]}).status_code, 200
+        )
+        many = [
+            {
+                "start": (start + timedelta(hours=i)).isoformat(),
+                "end": (start + timedelta(hours=i, minutes=30)).isoformat(),
+            }
+            for i in range(51)
+        ]
+        self.assertEqual(
+            self.client.put(CONSTRAINTS, json={"blocked": many[:50]}).status_code, 200
+        )
+        self.assertEqual(
+            self.client.put(CONSTRAINTS, json={"blocked": many}).status_code, 422
+        )
+
+    def test_fingerprint_ignores_the_offset_spelling(self) -> None:
+        """The same instant written with a different offset is not a change."""
+        utc = StudentConstraints.model_validate({"blocked": [EVENING]})
+        local = StudentConstraints.model_validate(
+            {
+                "blocked": [
+                    {
+                        "start": "2026-11-25T09:00:00-05:00",
+                        "end": "2026-11-25T10:00:00-05:00",
+                    }
+                ]
+            }
+        )
+        self.assertEqual(utc.fingerprint(), local.fingerprint())
+
+    def test_clearing_constraints_drops_the_cap_on_replan(self) -> None:
+        """Saving {} after a limit removes it for the next replan."""
+        self.confirm(due="2026-11-26T13:00:00")
+        self.put({"daily_max_minutes": 60})
+        version = self.preview()["version_id"]
+        self.put({})
+        response = self.client.post(
+            f"/api/scheduling/versions/{version}/replan", json=PREVIEW
+        )
+        response.raise_for_status()
+        store = PlanStore(Path(os.environ["DEADLINE_PLAN_DB"]))
+        replanned = store.get(
+            self.client.cookies[COOKIE_NAME], response.json()["version_id"]
+        )
+        assert replanned is not None
+        self.assertIsNone(replanned.request.daily_max_minutes)

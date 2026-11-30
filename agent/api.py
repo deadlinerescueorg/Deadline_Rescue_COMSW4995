@@ -2,8 +2,11 @@
 
 ``agent.api:app`` is the complete application: the agent routes below, the
 scheduling routes, and the intake routes and built UI mounted underneath.
-The owner always comes from the shared ``intake.api.workspace`` dependency, so
-chat, intake, approval and export all resolve the same workspace.
+Every route resolves its owner through the shared ``intake.api.workspace``
+dependency, which this module overrides with :func:`agent.identity.resolve_owner`
+in all three apps. Chat, intake, approval and export therefore act on the same
+workspace: the signed-in identity when ``DEADLINE_IDENTITY_HEADER`` is set,
+otherwise the browser cookie.
 """
 
 import logging

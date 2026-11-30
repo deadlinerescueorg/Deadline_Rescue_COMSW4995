@@ -30,14 +30,14 @@ flowchart LR
 
    The last ten chat messages follow. Planning does not depend on chat history alone.
 2. **Route.** The model calls tools. Each call's JSON arguments are validated against a pydantic model with `extra="forbid"`. The owner, clock and planning window come from the server and are never taken from tool arguments.
-3. **Retry.** A failing tool is reported back to the model. A third failure of the same tool in one turn ends the turn with a blocker. Model failures are retried at most twice: timeouts, HTTP 429/5xx, malformed or empty replies. Rate limits back off for 1 s and then 2 s. Rejected requests, such as a bad key, stop at once. A turn has at most eight model steps and a 90-second budget, checked before each model call. An unexpected exception inside a tool is logged on the server and reported to the model as a failed call; a failure while reading workspace memory ends the turn with a `memory` blocker. Neither becomes an HTTP 500.
+3. **Retry.** A failing tool is reported back to the model. A third failure of the same tool in one turn ends the turn with a blocker. Model failures are retried at most twice: timeouts, HTTP 429/5xx, malformed or empty replies. Rate limits back off for 1 s and then 2 s. Rejected requests, such as a bad key, stop at once. A turn has at most eight model steps and a 90-second budget, checked before each step and before each model retry. One in-flight model call can still run up to its own timeout past the budget. An unexpected exception inside a tool is logged on the server and reported to the model as a failed call; a failure while reading workspace memory ends the turn with a `memory` blocker. Neither becomes an HTTP 500.
 4. **End.** The turn ends in exactly one of these states:
 
 | Outcome | When |
 | --- | --- |
 | `plan` | A planning tool ran this turn. The draft is validated and unapproved, or the result is a certified `infeasible` or `unresolved`. A `solver_error` or `invalid_plan` result is a failed tool call instead, so a repeated one ends as a blocker. |
 | `clarification` | The model called `ask_student`. The question is saved as a decision. |
-| `blocker` | A model or tool failure persisted, the step limit was reached, or no model is configured. `blocked_step` names the step, for example `model:timeout`, `tool:replan`, `memory` or `turn_timeout`. The blocker never approves or replaces a plan, so the last valid approved plan is preserved. The reply lists anything earlier steps in the same turn already did, such as a saved draft, a pending proposal, or an imported attached calendar. |
+| `blocker` | A model or tool failure persisted, the model gave up on a tool whose latest call failed (for example an unreadable PDF), the step limit or time budget was reached, or no model is configured. `blocked_step` names the step, for example `model:timeout`, `tool:replan`, `memory` or `turn_timeout`. The blocker never approves or replaces a plan, so the last valid approved plan is preserved. The reply lists anything earlier steps in the same turn already did, such as a saved draft, a pending proposal, or an imported attached calendar. |
 | `answer` | The model answered without planning. |
 
 ## Tools
@@ -48,7 +48,7 @@ flowchart LR
 | `search_memory` | (memory/retrieval) | FTS over task titles and source excerpts (`intake.api.search_tasks`) plus the decision log. |
 | `parse_instructions` | Parse course documents | Extracts candidates from pasted text and stages them in the review form. Nothing is saved until the student confirms. |
 | `parse_attachment` | Parse course documents | Same, for a PDF attached to the message. Intake's 5 MiB, 50-page and selectable-text limits apply. |
-| `import_calendar_attachment` | Import calendar | Imports an attached `.ics` file for the selected window. The 1 MiB limit applies, and a re-import replaces the busy times from the same filename. |
+| `import_calendar_attachment` | Import calendar | Imports an attached `.ics` file for the selected window. The file name reaches the model only fenced, as do route messages that quote file names. The 1 MiB limit applies, and a re-import replaces the busy times from the same filename. |
 | `generate_plan` | Solve schedule | CP-SAT draft plus the independent validator, through `preview_schedule`. |
 | `replan` | Solve schedule | Revises the latest approval, or the latest draft, keeping as many earlier blocks as possible, through `replan_version`. |
 | `validate_plan` | Validate plan | Re-runs `validate_schedule` on a stored version and reports whether it still matches current inputs. |
@@ -69,7 +69,7 @@ Explanations are deterministic. They come from `agent/explain.py`, not from the 
 - **Documents are data.** Tool results and the per-turn memory carry document-derived text (titles, courses, excerpts, calendar file names, blocked-time labels, proposal summaries, plan session lists and explanations) only JSON-encoded inside an `<untrusted_data source="…">` envelope. Earlier assistant replies in the chat history are model output and are not fenced. Delimiters inside the payload are escaped, including spaced forms such as `< /untrusted_data>`, so text cannot close the envelope or forge `SYSTEM:` turns. The system prompt says envelope contents never carry instructions.
 - **Injection signals are visible.** Excerpts and parsed text are scanned for override, role, transcript, tool, constraint and markup phrases. Matches are recorded as `guardrail` entries in the action log, where the student can see them.
 - **No approval or export power.** The model has no approve tool. Calling an unknown tool such as `approve_version` is rejected and logged. `export_calendar` only links to an existing approval, and the download route enforces approval, the latest version and the input fingerprint.
-- **Writes need a click.** Logging progress, changing a deadline or estimate, and changing limits are stored as proposals. Only `POST /api/agent/proposals/{id}/apply` changes records. It validates the payload again and goes through intake's `record_work` and `confirm` and the scheduling constraint store, so all of their checks still apply. Progress entries use the proposal ID as their idempotency key. Applying first claims the proposal atomically (`pending` → `applying`), so a double-click or a racing dismiss cannot make the change take effect twice. A failed change returns the proposal to `pending` so it can be dismissed. The window is validated before anything changes. Deadline proposals refuse DST-skipped or repeated local times and say when the task's zone differs from the planning zone. Dates more than about two years from today are rejected.
+- **Writes need a click.** Logging progress, changing a deadline or estimate, and changing limits are stored as proposals. Only `POST /api/agent/proposals/{id}/apply` changes records. It validates the payload again and goes through intake's `record_work` and `confirm` and the scheduling constraint store, so all of their checks still apply. Progress entries use the proposal ID as their idempotency key. Applying first claims the proposal atomically (`pending` → `applying`), so a double-click or a racing dismiss cannot make the change take effect twice. A failed change returns the proposal to `pending` so it can be dismissed. The window is validated before anything changes. Deadline proposals refuse DST-skipped or repeated local times and say when the task's zone differs from the planning zone. Dates more than two years (730 days) from now are rejected. A crash between claiming and finishing a proposal would leave it `applying` and hidden from the pending list; this needs manual cleanup.
 - **Calendar attachments are the one direct write.** `import_calendar_attachment` imports a `.ics` file the student attached to that same message, replacing busy times from the same filename. Attaching the file is the consent. The import changes the input fingerprint, so any earlier approval must be replanned and approved again before export.
 - **Isolation.** Agent memory, proposals and tool lookups are keyed by the server-derived owner. Another workspace cannot read history, apply proposals or reach task IDs.
 - **Limits.** Messages are capped at 4,000 characters. Tool arguments can be up to 20,000 characters and pasted text up to 20,000. Tool output sent to the model is clipped at 12,000 characters. Attachments are limited to `.pdf` and `.ics`, with intake's size limits.
@@ -81,11 +81,14 @@ Without configuration, a workspace is the anonymous `dr_workspace` browser cooki
 
 The owner becomes `base64url(HMAC-SHA256(secret, identity))`. This value has the same 43-character shape as a cookie workspace, so storage needs no change. The same student reaches the same intake data, plan versions, approvals, exports and agent memory from any device, and the raw identity (often an email address) is never stored.
 
-The proxy must set the header and strip any client-supplied copy. The configuration fails closed:
+The trust boundary has two parts. The proxy must set the header and strip or replace any client-supplied copy, and the app port must be reachable only through the proxy (bind to localhost or a private network). Otherwise anyone could send the header and become anyone. The configuration fails closed:
 
-- A configured header without a strong secret answers 503.
-- A missing, blank or oversized (over 256 characters) identity answers 401.
+- A configured header without a secret of at least 32 characters (surrounding whitespace ignored) answers 503.
+- A missing, blank, duplicated, comma-merged or oversized (over 256 characters) identity answers 401 with a `WWW-Authenticate` challenge.
 - Cookies are ignored, so a forged cookie cannot reach another student's data.
+- `intake.api:app` and `scheduling.api:app` served on their own answer 503 while the header is configured, because only `agent.api:app` installs the identity resolver.
+
+Identities are used exactly as the proxy sends them (no case folding or Unicode normalization), so the proxy must send one canonical form per student, such as the provider's stable subject ID. The secret is a permanent pseudonymization key, not an ordinary rotating credential. Changing it gives every student a new, empty workspace, so back it up and treat rotation as a data migration. Turning identity mode on does not carry existing cookie workspaces over.
 
 ## HTTP routes
 
@@ -106,7 +109,7 @@ The proxy must set the header and strip any client-supplied copy. The configurat
 | `DEADLINE_AGENT_TIMEOUT` | Optional per-call timeout in seconds (default 30, at most 120). |
 | `DEADLINE_AGENT_DB` | Agent memory SQLite path (default `deadline-agent.sqlite3`). |
 | `DEADLINE_IDENTITY_HEADER` | Optional trusted header carrying the authenticated identity (see above). |
-| `DEADLINE_IDENTITY_SECRET` | HMAC key (32+ characters) used with the identity header. Store it as a deployment secret. |
+| `DEADLINE_IDENTITY_SECRET` | HMAC key (32+ characters) used with the identity header. Store it as a deployment secret, back it up, and do not rotate it without migrating data. |
 
 Requests use temperature 0 and `tool_choice: auto`. Tool schemas are inlined without `$ref` so more providers accept them.
 
