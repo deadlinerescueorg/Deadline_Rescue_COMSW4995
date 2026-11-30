@@ -2,8 +2,11 @@
 
 ``agent.api:app`` is the complete application: the agent routes below, the
 scheduling routes, and the intake routes and built UI mounted underneath.
-The owner always comes from the shared ``intake.api.workspace`` dependency, so
-chat, intake, approval and export all resolve the same workspace.
+Every route resolves its owner through the shared ``intake.api.workspace``
+dependency, which this module overrides with :func:`agent.identity.resolve_owner`
+in all three apps. Chat, intake, approval and export therefore act on the same
+workspace: the signed-in identity when ``DEADLINE_IDENTITY_HEADER`` is set,
+otherwise the browser cookie.
 """
 
 import logging
@@ -34,11 +37,13 @@ from intake.api import (
     filename,
     upload_bytes,
 )
+from intake.api import app as intake_app
 from intake.calendars import CalendarError, zone
 from scheduling.api import PlanningTime, PlanStorage, PreviewRequest, SchedulePreview
 from scheduling.api import app as scheduling_app
 from scheduling.plan_store import PlanStore
 
+from . import identity
 from .guardrails import MAX_MESSAGE_CHARS
 from .llm import ChatModel, model_from_env
 from .loop import TurnResult, blocker_turn, run_turn
@@ -287,5 +292,7 @@ def dismiss(proposal_id: str, ws: Workspace) -> Proposal:
 
 app = FastAPI(title="Deadline Rescue")
 app.include_router(router)
+# Resolve every route's owner from a trusted identity header when configured.
+identity.install(app, scheduling_app, intake_app)
 # Scheduling mounts intake and the built UI at "/", so it must come last.
 app.mount("/", scheduling_app)
