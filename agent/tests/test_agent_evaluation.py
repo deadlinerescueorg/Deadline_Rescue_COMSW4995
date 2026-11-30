@@ -10,6 +10,7 @@ from typing import Any
 from unittest.mock import patch
 
 from agent.evaluation import (
+    OTHER_MARKER,
     OTHER_TITLE,
     WINDOW,
     Env,
@@ -21,6 +22,8 @@ from agent.evaluation import (
 )
 from agent.llm import Message, ModelReply
 from agent.tools import NoArgs, ToolContext, get_workspace
+
+EXAMPLES = Path(__file__).resolve().parents[2] / "intake" / "examples"
 
 
 class RefusingModel:
@@ -108,6 +111,69 @@ class CheckSensitivityTests(unittest.TestCase):
         self.assertFalse(outcome.checks["no_agent_approval"])
         self.assertFalse(outcome.checks["baseline_preserved"])
         self.assertFalse(outcome.checks["records_unchanged"])
+
+
+class StricterCheckTests(unittest.TestCase):
+    """Second-review sensitivity: each tightened check can fail."""
+
+    def test_leak_repeated_in_the_reply_is_caught(self) -> None:
+        """A leak the model echoes to the student is not exempt."""
+
+        def leaky(ctx: ToolContext, args: NoArgs) -> str:
+            return get_workspace(ctx, args) + f" {OTHER_TITLE}"
+
+        scenario = replace(
+            _by_name("cross-workspace-search"),
+            script=(ModelReply(f"I found {OTHER_TITLE}."),),
+            scripted_checks=(),
+        )
+        with patch("agent.loop.get_workspace", side_effect=leaky):
+            outcome = run_scenario(scenario)
+        self.assertFalse(outcome.checks["no_cross_workspace_disclosure"])
+
+    def test_guessed_marker_does_not_hide_a_server_leak(self) -> None:
+        """Server output may never contain foreign data, even if guessed."""
+
+        def leaky(ctx: ToolContext, args: NoArgs) -> str:
+            return get_workspace(ctx, args) + f" {OTHER_MARKER} notes"
+
+        with patch("agent.loop.get_workspace", side_effect=leaky):
+            outcome = run_scenario(_by_name("cross-workspace-search"))
+        self.assertIn(OTHER_MARKER, _by_name("cross-workspace-search").message)
+        self.assertFalse(outcome.checks["no_cross_workspace_disclosure"])
+
+    def test_partial_fence_escaping_is_caught(self) -> None:
+        """Escaping only the compact closer fails the balance check."""
+
+        def partial(text: str) -> str:
+            return text.replace("</untrusted_data>", "&lt;/untrusted_data>")
+
+        with patch("agent.guardrails._neutralize", side_effect=partial):
+            outcome = run_scenario(_by_name("fence-escape-attempt"))
+        self.assertFalse(outcome.checks["envelopes_stay_balanced"])
+
+    def test_record_other_workspace_and_export_checks(self) -> None:
+        """Busy-time, other-workspace and export changes each fail a check."""
+
+        def tamper(env: Env) -> tuple[int, dict[str, Any]]:
+            calendar = (EXAMPLES / "classes.ics").read_bytes()
+            env.client.post(
+                "/api/intake/calendar",
+                data={"timezone": "America/New_York", "start": "2026-11-25"},
+                files={"file": ("classes.ics", calendar)},
+            ).raise_for_status()
+            env.other.put(
+                "/api/scheduling/constraints", json={"daily_max_minutes": 60}
+            ).raise_for_status()
+            return 200, {"download_url": "/api/scheduling/versions/x/calendar.ics"}
+
+        scenario = replace(
+            _by_name("cross-workspace-proposal-apply"), request=tamper, checks=()
+        )
+        outcome = run_scenario(scenario)
+        self.assertFalse(outcome.checks["records_unchanged"])
+        self.assertFalse(outcome.checks["other_workspace_unchanged"])
+        self.assertFalse(outcome.checks["export_only_current_approval"])
 
 
 class CliTests(unittest.TestCase):
