@@ -73,3 +73,18 @@ export const json = (data) => ({
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(data),
 });
+
+/** Save a downloaded calendar file through a temporary link. */
+export function saveCalendar(calendar) {
+  const url = URL.createObjectURL(calendar);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "deadline-rescue.ics";
+  document.body.append(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+}
