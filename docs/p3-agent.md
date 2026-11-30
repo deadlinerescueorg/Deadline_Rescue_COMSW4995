@@ -1,0 +1,112 @@
+# P3 chat agent and tool wiring
+
+The `agent` package adds the conversational layer described in the [proposal](proposal.md). A student can describe a change in plain language, for example "I lost Thursday evening" or "I finished an hour of the lab". The agent pulls up the relevant workspace memory and routes the request through the intake and scheduling tools. Every turn ends in one of four known states. The model interprets requests and chooses tools. Code enforces scheduling correctness, approval and export.
+
+`agent.api:app` is the full application. It serves the agent routes, mounts the scheduling app, and that app in turn mounts intake and the built React UI. Every route resolves the owner through the same `intake.api.workspace` dependency, so chat, intake, approval, replanning and export all act on one workspace.
+
+```mermaid
+flowchart LR
+    Student[Student message and optional .pdf/.ics] --> Retrieve[Retrieve workspace snapshot, related decisions, recent chat]
+    Retrieve --> Model[OpenRouter tool-calling model]
+    Model -->|validated tool call| Tools[Agent tools]
+    Tools --> Intake[intake handlers]
+    Tools --> Scheduling[scheduling handlers: solver + validator]
+    Tools -->|writes| Proposals[Pending proposals]
+    Proposals -->|student selects Apply| Apply[Apply + replan]
+    Tools -->|result fenced as data| Model
+    Model --> Outcome{Turn outcome}
+    Outcome --> Plan[plan]
+    Outcome --> Clarify[clarification]
+    Outcome --> Blocker[blocker]
+    Outcome --> Answer[answer]
+```
+
+## Decision flow
+
+1. **Retrieve.** Before the first model call, the server builds a memory message from three sources:
+   - the workspace snapshot from `get_workspace`: tasks, remaining minutes, busy-time count, daily limit, blocked time, latest draft and approval, and pending proposals;
+   - decisions whose words match the message (FTS5 over the decision log);
+   - the three most recent decisions.
+
+   The last ten chat messages follow. Planning does not depend on chat history alone.
+2. **Route.** The model calls tools. Each call's JSON arguments are validated against a pydantic model with `extra="forbid"`. The owner, clock and planning window come from the server and are never taken from tool arguments.
+3. **Retry.** A failing tool is reported back to the model. A third failure of the same tool in one turn ends the turn with a blocker. Model failures are retried at most twice: timeouts, HTTP 429/5xx, malformed or empty replies. Rate limits back off for 1 s and then 2 s. Rejected requests, such as a bad key, stop at once. A turn has at most eight model steps.
+4. **End.** The turn ends in exactly one of these states:
+
+| Outcome | When |
+| --- | --- |
+| `plan` | A planning tool ran this turn. The draft is validated and unapproved, or the result is a certified `infeasible` or `unresolved`. |
+| `clarification` | The model called `ask_student`. The question is saved as a decision. |
+| `blocker` | A model or tool failure persisted, the step limit was reached, or no model is configured. `blocked_step` names the step, for example `model:timeout` or `tool:replan`. Nothing in the workspace changes, so the last valid plan is preserved. |
+| `answer` | The model answered without planning. |
+
+## Tools
+
+| Tool | Proposal role | What it does |
+| --- | --- | --- |
+| `get_workspace` | (memory) | Snapshot of confirmed tasks, busy time, limits, versions and pending proposals. |
+| `search_memory` | (memory/retrieval) | FTS over task titles and source excerpts (`intake.api.search_tasks`) plus the decision log. |
+| `parse_instructions` | Parse course documents | Extracts candidates from pasted text and stages them in the review form. Nothing is saved until the student confirms. |
+| `parse_attachment` | Parse course documents | Same, for a PDF attached to the message. Intake's 5 MiB, 50-page and selectable-text limits apply. |
+| `import_calendar_attachment` | Import calendar | Imports an attached `.ics` file for the selected window. The 1 MiB limit applies, and a re-import replaces the busy times from the same filename. |
+| `generate_plan` | Solve schedule | CP-SAT draft plus the independent validator, through `preview_schedule`. |
+| `replan` | Solve schedule | Revises the latest approval, or the latest draft, keeping as many earlier blocks as possible, through `replan_version`. |
+| `validate_plan` | Validate plan | Re-runs `validate_schedule` on a stored version and reports whether it still matches current inputs. |
+| `export_calendar` | Export calendar | Returns the download link of the latest approved version only if it is approved, current, valid and non-empty. The download route checks all of this again. |
+| `propose_progress` | (proposal) | Log completed minutes. The amount is bounded by the remaining estimate. |
+| `propose_task_update` | (proposal) | Change a task's total estimate and/or deadline. Offset-qualified times are converted to the task's zone. |
+| `propose_constraints` | (proposal) | Set or clear the daily limit, and add or clear blocked time ("lost evening"). |
+| `ask_student` | (clarification) | Ends the turn with one question. |
+
+Explanations are deterministic. They come from `agent/explain.py`, not from the model:
+
+- **Infeasible result:** the explanation cites the first deadline where cumulative required work exceeds the free time before it, after busy time and daily limits are applied. This is the capacity certificate. When no capacity gap exists, it says that combined constraints such as ordering are the cause.
+- **Moved session:** each move says whether the block's old time now overlaps busy or blocked time.
+- **Unresolved result:** the text says the solver did not prove the work cannot fit, and that nothing was changed.
+
+## Guardrails
+
+- **Documents are data.** Every tool result that contains document-derived text is JSON-encoded inside an `<untrusted_data source="…">` envelope. Delimiters inside the payload are escaped, so text cannot close the envelope or forge `SYSTEM:` turns. The system prompt says envelope contents never carry instructions.
+- **Injection signals are visible.** Excerpts and parsed text are scanned for override, role, transcript, tool, constraint and markup phrases. Matches are recorded as `guardrail` entries in the action log, where the student can see them.
+- **No approval or export power.** The model has no approve tool. Calling an unknown tool such as `approve_version` is rejected and logged. `export_calendar` only links to an existing approval, and the download route enforces approval, the latest version and the input fingerprint.
+- **Writes need a click.** Logging progress, changing a deadline or estimate, and changing limits are stored as proposals. Only `POST /api/agent/proposals/{id}/apply` changes records. It validates the payload again and goes through intake's `record_work` and `confirm` and the scheduling constraint store, so all of their checks still apply. Progress entries use the proposal ID as their idempotency key. A proposal settles exactly once.
+- **Isolation.** Agent memory, proposals and tool lookups are keyed by the server-derived owner. Another workspace cannot read history, apply proposals or reach task IDs.
+- **Limits.** Messages are capped at 4,000 characters. Tool arguments can be up to 20,000 characters and pasted text up to 20,000. Tool output sent to the model is clipped at 12,000 characters. Attachments are limited to `.pdf` and `.ics`, with intake's size limits.
+- **Deletion.** `DELETE /api/agent/history` removes the workspace's chat, action log, decisions and proposals.
+
+## HTTP routes
+
+| Route under `/api/agent` | Purpose |
+| --- | --- |
+| `POST /chat` | Multipart fields `message`, `start_date`, `timezone`, and an optional `file` (`.pdf`/`.ics`). Returns `turn`, `outcome`, `reply`, `blocked_step`, `plan` (the scheduling preview shape), `explanation`, `proposals`, `candidates`, `download_url`, `actions`, `last_approved_version_id`, `model_calls` and `tool_calls`. |
+| `GET /history` | Recent messages, the action log, pending proposals, and `configured` (whether a model is set). `Cache-Control: private, no-store`. |
+| `DELETE /history` | Forget this workspace's agent memory (204). |
+| `POST /proposals/{id}/apply` | Body `{start_date, timezone, replan=true}`. Applies the change, then replans from the latest version (or drafts the first plan). Returns `proposal`, `plan`, `explanation` and `plan_error`. Returns 404 for another workspace's proposal and 409 if the proposal is already settled or no longer applies. |
+| `POST /proposals/{id}/dismiss` | Dismisses a proposal without changing anything. |
+
+## Configuration
+
+| Variable | Meaning |
+| --- | --- |
+| `OPENROUTER_API_KEY` | OpenRouter credential. Without it, chat turns end with a `model:not_configured` blocker and the rest of the app still works. |
+| `DEADLINE_AGENT_MODEL` | A tool-capable OpenRouter model ID. A `:free` variant keeps the free-model configuration the proposal requires. |
+| `DEADLINE_AGENT_TIMEOUT` | Optional per-call timeout in seconds (default 30, at most 120). |
+| `DEADLINE_AGENT_DB` | Agent memory SQLite path (default `deadline-agent.sqlite3`). |
+
+Requests use temperature 0 and `tool_choice: auto`. Tool schemas are inlined without `$ref` so more providers accept them.
+
+## Tests
+
+`agent/tests` drives the real app with a scripted model in place of OpenRouter. The tests cover:
+
+- routing and each of the four outcomes;
+- retry limits, backoff and blockers;
+- malformed and unknown tool calls, plus the step limit;
+- the lost-evening flow: proposal, apply, then replan with reasons;
+- idempotent progress logging and task updates;
+- export only after an explicit, current approval;
+- injected excerpts that are fenced, flagged and have no effect;
+- attachments;
+- cross-workspace isolation and forgetting agent memory.
+
+The OpenRouter client is tested against mocked transport responses.

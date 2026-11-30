@@ -26,7 +26,7 @@ Open http://127.0.0.1:8000. The built React interface and API use the same origi
 
 ## Team integration
 
-Person 3 can mount `intake.api.router` with `app.include_router(router)` and override the `workspace` dependency with the team's authenticated user identifier. Call `intake.documents.extract(pages, source)` for evidence-linked drafts and `intake.calendars.busy_intervals(data, start_date, timezone_name)` for recurring calendar imports. These pure functions do not modify memory.
+Person 3's `agent.api:app` mounts this app through the scheduling app and resolves every owner through the shared `workspace` dependency (see the [agent handoff](../docs/p3-agent.md)). Its tools call `intake.documents.extract(pages, source)` for evidence-linked drafts, `import_calendar` for attached calendars, and `record_work` and `confirm` when a student applies a proposal. These pure functions do not modify memory.
 
 Person 2 can read `planning_inputs(owner)` with the trusted identifier supplied by the server, or use the workspace endpoint in the same browser session. `tasks[].due` and busy `start/end` are UTC ISO 8601 strings. Busy intervals are half-open. Intervals from different files can overlap. Effort is in minutes. The scheduler should filter by its own horizon and round required work up to 30-minute blocks.
 
