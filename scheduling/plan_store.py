@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter
 
+from .constraints import StudentConstraints
 from .export import StoredPlanVersion
 from .models import ScheduleRequest, Session, as_utc
 from .validation import validate_schedule
@@ -21,7 +22,11 @@ CREATE TABLE IF NOT EXISTS plan_versions (
     snapshot BLOB NOT NULL,
     approved_at TEXT,
     PRIMARY KEY (owner, version_id)
-)
+);
+CREATE TABLE IF NOT EXISTS workspace_constraints (
+    owner TEXT PRIMARY KEY,
+    data TEXT NOT NULL
+);
 """
 _PLAN_TYPE: TypeAdapter[StoredPlanVersion] = TypeAdapter(StoredPlanVersion)
 
@@ -37,7 +42,7 @@ class PlanStore:
     def _database(self) -> Iterator[sqlite3.Connection]:
         """Open one transaction and release the connection on exit."""
         with closing(sqlite3.connect(self.path, timeout=10)) as database, database:
-            database.execute(_SCHEMA)
+            database.executescript(_SCHEMA)
             yield database
 
     def create_draft(
@@ -131,6 +136,28 @@ class PlanStore:
                 (approved_at.isoformat(), owner, version_id),
             )
             return replace(plan, approved_at=approved_at)
+
+    def constraints(self, owner: str) -> StudentConstraints | None:
+        """Read the owner's declared constraints, or None if never saved."""
+        with self._database() as database:
+            row = database.execute(
+                "SELECT data FROM workspace_constraints WHERE owner = ?", (owner,)
+            ).fetchone()
+        return None if row is None else StudentConstraints.model_validate_json(row[0])
+
+    def save_constraints(
+        self, owner: str, constraints: StudentConstraints
+    ) -> StudentConstraints:
+        """Replace the owner's declared constraints as one unit."""
+        if not owner.strip():
+            raise ValueError("A workspace is required before saving constraints.")
+        with self._database() as database:
+            database.execute(
+                "INSERT INTO workspace_constraints (owner, data) VALUES (?, ?)"
+                " ON CONFLICT(owner) DO UPDATE SET data = excluded.data",
+                (owner, constraints.model_dump_json()),
+            )
+        return constraints
 
 
 def _read_version(

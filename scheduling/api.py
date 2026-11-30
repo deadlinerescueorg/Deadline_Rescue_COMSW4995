@@ -15,6 +15,7 @@ from intake.api import Owner, PlanningInputs, PlanVersion, Short, planning_input
 from intake.api import Session as HistorySession
 from intake.api import app as intake_app
 
+from .constraints import StudentConstraints, apply_constraints
 from .export import StoredPlanVersion, export_plan_ics
 from .intake_adapter import IntakeScheduleRequest, request_from_intake
 from .models import Session
@@ -109,8 +110,14 @@ def _history_entry(plan: StoredPlanVersion) -> PlanVersion:
     )
 
 
-def _input_revision(inputs: PlanningInputs) -> str:
-    """Fingerprint the current tasks, labels, and occupied intervals."""
+def _input_revision(
+    inputs: PlanningInputs, constraints: StudentConstraints | None = None
+) -> str:
+    """Fingerprint the current tasks, labels, occupied intervals and limits.
+
+    Empty or absent student constraints leave the fingerprint unchanged, so
+    versions saved before constraints existed stay current.
+    """
     tasks = sorted(
         (
             task["id"],
@@ -126,6 +133,8 @@ def _input_revision(inputs: PlanningInputs) -> str:
     data: tuple[object, ...] = (tasks, busy)
     if busy or inputs["calendars"]:
         data += (inputs["calendars"],)
+    if constraints is not None and not constraints.is_empty:
+        data += (("constraints", constraints.fingerprint()),)
     return sha256(json.dumps(data).encode()).hexdigest()
 
 
@@ -142,15 +151,23 @@ def _current_version(
 ) -> StoredPlanVersion:
     """Check that an owned version still matches the current inputs."""
     plan = _owned_version(owner, version_id, store)
-    if plan.input_revision != _input_revision(planning_inputs(owner)):
+    if plan.input_revision != _workspace_revision(owner, store):
         raise HTTPException(409, "Workspace inputs changed. Generate a new draft.")
     return plan
 
 
+def _workspace_revision(owner: str, store: PlanStore) -> str:
+    """Fingerprint the owner's current intake inputs and declared constraints."""
+    return _input_revision(planning_inputs(owner), store.constraints(owner))
+
+
 def _adapt_workspace(
-    inputs: PlanningInputs, body: PreviewRequest, now: datetime
+    inputs: PlanningInputs,
+    body: PreviewRequest,
+    now: datetime,
+    constraints: StudentConstraints | None = None,
 ) -> IntakeScheduleRequest:
-    """Apply the requested planning window to the current saved inputs."""
+    """Apply the requested planning window and student limits to saved inputs."""
     covered = {
         c["source"]
         for c in inputs["calendars"]
@@ -167,21 +184,43 @@ def _adapt_workspace(
             + ", ".join(sorted(sources - covered)),
         )
     try:
-        return request_from_intake(
+        adapted = request_from_intake(
             inputs, start_date=body.start_date, timezone=body.timezone, now=now
         )
-    except ValueError as error:
+        if constraints is None:
+            return adapted
+        return replace(adapted, request=apply_constraints(adapted.request, constraints))
+    except (OverflowError, ValueError) as error:
         raise HTTPException(422, str(error)) from error
+
+
+@dataclass(frozen=True)
+class _Solved:
+    """The exact inputs and limits a request was built from."""
+
+    inputs: PlanningInputs
+    constraints: StudentConstraints | None
+
+    @property
+    def revision(self) -> str:
+        """Fingerprint of what was solved, not of what is stored now."""
+        return _input_revision(self.inputs, self.constraints)
 
 
 def _draft_response(
     adapted: IntakeScheduleRequest,
-    inputs: PlanningInputs,
+    solved: _Solved,
     owner: str,
     store: PlanStore,
     result: SolveResult | ReplanResult,
 ) -> SchedulePreview:
-    """Save a validated outcome as a new draft and prepare its response."""
+    """Save a validated outcome as a new draft and prepare its response.
+
+    ``solved`` holds the values the request was built from, so the stored
+    fingerprint describes exactly what was solved even if the student edits
+    tasks or limits while the solver runs.
+    """
+    inputs = solved.inputs
     changes = None
     if isinstance(result, ReplanResult):
         changes = result.changes
@@ -202,7 +241,7 @@ def _draft_response(
             adapted.request,
             result.sessions,
             titles=titles,
-            input_revision=_input_revision(inputs),
+            input_revision=solved.revision,
         )
         version_id = stored.version_id
         entry = _history_entry(stored)
@@ -223,9 +262,14 @@ def preview_schedule(
 ) -> SchedulePreview:
     """Solve confirmed work against the saved busy intervals in this workspace."""
     inputs = planning_inputs(owner)
-    adapted = _adapt_workspace(inputs, body, now)
+    constraints = store.constraints(owner)
+    adapted = _adapt_workspace(inputs, body, now, constraints)
     return _draft_response(
-        adapted, inputs, owner, store, solve_schedule(adapted.request)
+        adapted,
+        _Solved(inputs, constraints),
+        owner,
+        store,
+        solve_schedule(adapted.request),
     )
 
 
@@ -240,8 +284,15 @@ def replan_version(
     """Revise a prior workspace plan using current confirmed work and busy times."""
     previous = _owned_version(owner, version_id, store)
     inputs = planning_inputs(owner)
-    adapted = _adapt_workspace(inputs, body, now)
+    constraints = store.constraints(owner)
+    adapted = _adapt_workspace(inputs, body, now, constraints)
     old_request = previous.request
+    # Declared constraints replace the baseline limit once a student sets them.
+    daily_max = (
+        old_request.daily_max_minutes
+        if constraints is None
+        else constraints.daily_max_minutes
+    )
     prerequisites = {task.id: task.prerequisite_ids for task in old_request.tasks}
     try:
         request = replace(
@@ -251,7 +302,7 @@ def replan_version(
                 for task in adapted.request.tasks
             ),
             study_windows=old_request.study_windows,
-            daily_max_minutes=old_request.daily_max_minutes,
+            daily_max_minutes=daily_max,
             completed_sessions=old_request.completed_sessions,
         )
         outcome = replan_schedule(request, previous_sessions=previous.sessions)
@@ -259,7 +310,7 @@ def replan_version(
         raise HTTPException(409, str(error)) from error
     return _draft_response(
         replace(adapted, request=request),
-        inputs,
+        _Solved(inputs, constraints),
         owner,
         store,
         outcome,
@@ -305,8 +356,7 @@ def restore_approval(
             timezone=plan.request.timezone,
             sessions=plan.sessions,
             titles=dict(plan.titles),
-            inputs_changed=plan.input_revision
-            != _input_revision(planning_inputs(owner)),
+            inputs_changed=plan.input_revision != _workspace_revision(owner, store),
         )
     )
 
@@ -332,6 +382,24 @@ def download_calendar(version_id: str, owner: Owner, store: PlanStorage) -> Resp
             "Cache-Control": "private, no-store",
         },
     )
+
+
+@router.get("/constraints")
+def read_constraints(owner: Owner, store: PlanStorage) -> StudentConstraints:
+    """Return the limits this workspace declared, or none."""
+    return store.constraints(owner) or StudentConstraints()
+
+
+@router.put("/constraints")
+def save_constraints(
+    body: StudentConstraints, owner: Owner, store: PlanStorage
+) -> StudentConstraints:
+    """Replace this workspace's declared limits for future drafts and replans.
+
+    Changing them alters the input fingerprint, so earlier drafts can no longer
+    be approved or downloaded until the student replans.
+    """
+    return store.save_constraints(owner, body)
 
 
 app = FastAPI(title="Deadline Rescue · Scheduling preview")
