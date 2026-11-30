@@ -1,0 +1,287 @@
+"""Unit tests for tool edge cases, explanations and proposal application."""
+
+import os
+import tempfile
+import unittest
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi import HTTPException
+
+from agent.explain import (
+    capacity_shortfalls,
+    explain_changes,
+    explain_infeasible,
+)
+from agent.memory import AgentStore, Proposal
+from agent.proposals import apply_proposal
+from agent.tools import (
+    TOOLS,
+    NoArgs,
+    TaskUpdateArgs,
+    ToolContext,
+    ToolError,
+    VersionArgs,
+    export_calendar,
+    generate_plan,
+    propose_task_update,
+    refresh_plan,
+    replan,
+    run_tool,
+    validate_plan,
+)
+from intake.api import Confirmation, Task, WorkEntry, confirm, record_work
+from scheduling.models import BusyInterval, ScheduleRequest, Session
+from scheduling.models import Task as PlanTask
+from scheduling.plan_store import PlanStore
+from scheduling.replan import MovedSession, PlanDiff
+
+ZONE = "America/New_York"
+NOW = datetime(2026, 11, 25, 14, tzinfo=UTC)
+TASK_ID = "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01"
+OWNER = "alice"
+
+
+def saved_task(**changes: object) -> Task:
+    """Build an intake task due the next day."""
+    data: dict[str, object] = {
+        "id": TASK_ID,
+        "title": "Lab report",
+        "course": "CHEM 101",
+        "due": "2026-11-26T13:00:00",
+        "minutes": 90,
+        "priority": "normal",
+        "source": "lab.pdf",
+        "page": 1,
+        "excerpt": "Submit it.",
+    }
+    return Task.model_validate(data | changes)
+
+
+class ToolContextTests(unittest.TestCase):
+    """Call tools directly against isolated stores."""
+
+    def setUp(self) -> None:
+        """Create databases and a context for one owner."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        environment = patch.dict(
+            os.environ, DEADLINE_DB=str(Path(folder.name) / "intake.sqlite3")
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.plans = PlanStore(Path(folder.name) / "plans.sqlite3")
+        self.ctx = ToolContext(
+            owner=OWNER,
+            turn="t",
+            now=NOW,
+            plans=self.plans,
+            memory=AgentStore(Path(folder.name) / "agent.sqlite3"),
+            start_date=date(2026, 11, 25),
+            timezone=ZONE,
+        )
+
+    def confirm(self, *tasks: Task) -> None:
+        """Save tasks for the owner."""
+        confirm(Confirmation(tasks=list(tasks or [saved_task()]), timezone=ZONE), OWNER)
+
+    def test_schemas_inline_nested_models(self) -> None:
+        """Tool schemas carry no $ref so every provider can read them."""
+        for tool in TOOLS.values():
+            schema = tool.schema()
+            self.assertNotIn("$ref", str(schema))
+            self.assertNotIn("$defs", str(schema))
+            self.assertEqual(schema["function"]["parameters"]["type"], "object")
+        blocked = TOOLS["propose_constraints"].schema()["function"]["parameters"]
+        item = blocked["properties"]["add_blocked"]["items"]
+        self.assertEqual(set(item["required"]), {"start", "end"})
+
+    def test_no_baseline_and_missing_versions(self) -> None:
+        """Replan and validate explain what is missing instead of guessing."""
+        with self.assertRaises(ToolError):
+            replan(self.ctx, VersionArgs())
+        with self.assertRaises(ToolError):
+            validate_plan(self.ctx, VersionArgs())
+        with self.assertRaises(ToolError):
+            validate_plan(self.ctx, VersionArgs(version_id="missing"))
+        outcome = run_tool(self.ctx, "replan", '{"version_id": "missing"}')
+        self.assertFalse(outcome.ok)
+        self.assertFalse(outcome.retryable)
+        self.assertIn("unavailable", outcome.content)
+
+    def test_refresh_plan_drafts_then_replans_from_latest(self) -> None:
+        """Applying a proposal drafts the first plan and revises later ones."""
+        self.confirm()
+        self.assertIn("status: feasible", refresh_plan(self.ctx))
+        first = self.ctx.plan
+        assert first is not None and first.version_id
+        report = refresh_plan(self.ctx)
+        self.assertIn(f"Replanned from version {first.version_id}", report)
+        self.plans.approve(OWNER, first.version_id, NOW)
+        self.assertIn(
+            f"Replanned from version {first.version_id}", refresh_plan(self.ctx)
+        )
+
+    def test_window_conflicts_and_excluded_tasks(self) -> None:
+        """Route rejections are tool errors; out-of-window work is named."""
+        late = saved_task(id=str(uuid4()), title="Final", due="2026-12-20T09:00:00")
+        self.confirm(saved_task(), late)
+        report = generate_plan(self.ctx, NoArgs())
+        self.assertIn("Outside this 14-day window and not scheduled: Final", report)
+        bad = replace(self.ctx, timezone="Mars/Base")
+        with self.assertRaises(ToolError):
+            generate_plan(bad, NoArgs())
+        with (
+            patch(
+                "agent.tools.replan_version",
+                side_effect=HTTPException(409, "Inputs conflict."),
+            ),
+            self.assertRaises(ToolError) as caught,
+        ):
+            replan(self.ctx, VersionArgs(version_id="x"))
+        self.assertFalse(caught.exception.retryable)
+
+    def test_export_rejects_invalid_or_empty_approvals(self) -> None:
+        """Export never links to an empty or invalid approved snapshot."""
+        self.confirm()
+        generate_plan(self.ctx, NoArgs())
+        assert self.ctx.plan is not None and self.ctx.plan.version_id
+        self.plans.approve(OWNER, self.ctx.plan.version_id, NOW)
+        with patch("agent.tools.validate_schedule", return_value=("bad",)):
+            with self.assertRaises(ToolError) as caught:
+                export_calendar(self.ctx, NoArgs())
+            self.assertIn("failed validation", caught.exception.detail)
+        stored = self.plans.get(OWNER, self.ctx.plan.version_id)
+        assert stored is not None
+        empty = replace(stored, sessions=())
+        with (
+            patch.object(self.plans, "latest_approved", return_value=empty),
+            patch("agent.tools.validate_schedule", return_value=()),
+            self.assertRaises(ToolError) as caught,
+        ):
+            export_calendar(self.ctx, NoArgs())
+        self.assertIn("no study sessions", caught.exception.detail)
+
+    def test_task_update_checks(self) -> None:
+        """Updates need a field, respect logged work and convert offsets."""
+        self.confirm()
+        task_id = saved_task().id
+        with self.assertRaises(ToolError):
+            propose_task_update(self.ctx, TaskUpdateArgs(task_id=task_id))
+        record_work(task_id, WorkEntry(entry_id=uuid4(), minutes=60), OWNER)
+        with self.assertRaises(ToolError):
+            propose_task_update(
+                self.ctx, TaskUpdateArgs(task_id=task_id, total_minutes=30)
+            )
+        summary = propose_task_update(
+            self.ctx,
+            TaskUpdateArgs(
+                task_id=task_id, due_local=datetime(2026, 11, 28, 22, tzinfo=UTC)
+            ),
+        )
+        self.assertIn("Sat Nov 28 17:00", summary)
+        self.assertEqual(self.ctx.proposals[0].payload["due_local"], "2026-11-28T17:00")
+
+    def test_apply_rejects_unknown_and_vanished_targets(self) -> None:
+        """Unknown proposal kinds and deleted tasks are not applied."""
+        for kind, payload in (
+            ("rename_course", {}),
+            ("update_task", {"task_id": TASK_ID, "total_minutes": 60}),
+        ):
+            with self.subTest(kind=kind), self.assertRaises(HTTPException):
+                apply_proposal(
+                    OWNER,
+                    Proposal(
+                        turn="t", kind=kind, summary="x", payload=payload, created=NOW
+                    ),
+                    self.plans,
+                )
+
+    def test_constraint_apply_merges_with_current_limits(self) -> None:
+        """Applying keeps limits not mentioned and can clear them."""
+        start = NOW + timedelta(hours=8)
+        block = {
+            "start": start.isoformat(),
+            "end": (start + timedelta(hours=1)).isoformat(),
+        }
+        for payload, expected in (
+            ({"daily_max_minutes": 120}, (120, 0)),
+            ({"add_blocked": [block]}, (120, 1)),
+            ({"clear_daily_max": True}, (None, 1)),
+            ({"clear_blocked": True}, (None, 0)),
+        ):
+            apply_proposal(
+                OWNER,
+                Proposal(
+                    turn="t",
+                    kind="set_constraints",
+                    summary="x",
+                    payload=payload,
+                    created=NOW,
+                ),
+                self.plans,
+            )
+            saved = self.plans.constraints(OWNER)
+            assert saved is not None
+            self.assertEqual((saved.daily_max_minutes, len(saved.blocked)), expected)
+
+
+class ExplainTests(unittest.TestCase):
+    """Explanations follow from the request, not from the model."""
+
+    def request(
+        self,
+        *,
+        busy: tuple[BusyInterval, ...] = (),
+        daily_max_minutes: int | None = None,
+    ) -> ScheduleRequest:
+        """Build a request with one task due late on the first day."""
+        return ScheduleRequest(
+            start_date=date(2026, 11, 25),
+            timezone=ZONE,
+            now=NOW,
+            tasks=(PlanTask("a", datetime(2026, 11, 26, 4, tzinfo=UTC), 240),),
+            busy=busy,
+            daily_max_minutes=daily_max_minutes,
+        )
+
+    def test_daily_limit_shortfall(self) -> None:
+        """A daily cap lowers available capacity in the certificate."""
+        (shortfall,) = capacity_shortfalls(self.request(daily_max_minutes=120))
+        self.assertEqual(
+            (shortfall.required_minutes, shortfall.available_minutes), (240, 120)
+        )
+        self.assertIn(
+            "only 120 minutes",
+            explain_infeasible(self.request(daily_max_minutes=120), {"a": "Essay"}),
+        )
+        self.assertEqual(capacity_shortfalls(self.request()), [])
+
+    def test_combined_constraints_fallback(self) -> None:
+        """Without a raw capacity gap, the explanation names combined limits."""
+        text = explain_infeasible(self.request(), {})
+        self.assertIn("cannot all fit together", text)
+
+    def test_change_lines(self) -> None:
+        """Moved, added and removed blocks each get a sentence."""
+        start = datetime(2026, 11, 25, 15, tzinfo=UTC)
+        old = Session("a", start, start + timedelta(minutes=30))
+        new = Session(
+            "a", start + timedelta(hours=1), start + timedelta(hours=1, minutes=30)
+        )
+        request = self.request(busy=(BusyInterval(old.start, old.end),))
+        lines = explain_changes(
+            PlanDiff(moved=(MovedSession(old, new),), added=(new,), removed=(old,)),
+            request,
+            {"a": "Essay"},
+        )
+        self.assertIn("overlaps busy or blocked time", lines[0])
+        self.assertIn("Essay: added", lines[1])
+        self.assertIn("Essay: removed", lines[2])
+        quiet = explain_changes(
+            PlanDiff(moved=(MovedSession(old, new),)), self.request(), {}
+        )
+        self.assertIn("other changes needed that time", quiet[0])
