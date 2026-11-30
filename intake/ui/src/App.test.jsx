@@ -20,6 +20,7 @@ const ZONE = "America/New_York";
 const REVISION_ID = "draft-a";
 const REVISION_PATH = `/api/scheduling/versions/${REVISION_ID}`;
 const LATEST_APPROVAL = "/api/scheduling/versions/latest-approved";
+const AGENT_HISTORY = "/api/agent/history";
 const APPROVED = {
   version_id: REVISION_ID,
   approved_at: "2026-11-25T15:00:00Z",
@@ -98,11 +99,13 @@ function stubFetch(...responses) {
 function stubWorkspace(plan, ...responses) {
   const fetchMock = vi.fn();
   for (const r of responses) fetchMock.mockResolvedValueOnce(r);
-  vi.stubGlobal("fetch", (path, options) =>
-    path === LATEST_APPROVAL
-      ? Promise.resolve(reply(200, { plan }))
-      : fetchMock(path, options),
-  );
+  vi.stubGlobal("fetch", (path, options) => {
+    if (path === LATEST_APPROVAL) return Promise.resolve(reply(200, { plan }));
+    // Like a server without the agent, unless a test provides history.
+    if (path === AGENT_HISTORY && !options?.method)
+      return Promise.resolve(reply(404, { detail: "Not Found" }));
+    return fetchMock(path, options);
+  });
   return fetchMock;
 }
 
@@ -639,5 +642,111 @@ describe("App scheduling drafts", () => {
       screen.getByRole("region", { name: "Weekly schedule" }),
     ).toBeTruthy();
     expect(save).not.toHaveBeenCalled();
+  });
+});
+
+describe("App planning assistant", () => {
+  /** Serve agent history and route remaining requests to the mock. */
+  function stubAgent(fetchMock) {
+    vi.stubGlobal("fetch", (path, options) => {
+      if (path === LATEST_APPROVAL)
+        return Promise.resolve(reply(200, { plan: null }));
+      if (path === AGENT_HISTORY && !options?.method)
+        return Promise.resolve(
+          reply(200, {
+            messages: [],
+            actions: [],
+            proposals: [],
+            configured: true,
+          }),
+        );
+      return fetchMock(path, options);
+    });
+  }
+
+  async function ask(text) {
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    await waitFor(() => expect(box.disabled).toBe(false));
+    await userEvent.type(box, text);
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  }
+
+  it("shows the assistant's draft in the calendar for explicit approval", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(reply(200, WORKSPACE))
+      .mockImplementationOnce((_path, options) =>
+        Promise.resolve(
+          reply(200, {
+            turn: "t",
+            outcome: "plan",
+            reply: "Drafted.",
+            plan: {
+              ...DRAFT,
+              start_date: options.body.get("start_date"),
+              timezone: options.body.get("timezone"),
+            },
+            proposals: [],
+            candidates: [],
+            actions: [],
+          }),
+        ),
+      );
+    stubAgent(fetchMock);
+    render(<App />);
+    await ask("Plan my week");
+    expect(
+      await screen.findByRole("region", { name: "Weekly schedule" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve plan" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Replan schedule" }),
+    ).toBeTruthy();
+    expect(screen.getByText("Draft ready for review.")).toBeTruthy();
+  });
+
+  it("adds parsed assignments to the review list", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(reply(200, EMPTY))
+      .mockResolvedValueOnce(
+        reply(200, {
+          turn: "t",
+          outcome: "answer",
+          reply: "Review these.",
+          plan: null,
+          proposals: [],
+          candidates: [
+            {
+              id: "c1",
+              title: "Essay 2",
+              course: "HIST 210",
+              due: "2026-12-04T17:00",
+              minutes: null,
+              priority: "normal",
+              source: "Chat message",
+              page: 1,
+              excerpt: "Essay 2 due Dec 4",
+              note: "",
+            },
+          ],
+          actions: [],
+        }),
+      );
+    stubAgent(fetchMock);
+    // jsdom does not implement scrolling.
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    render(<App />);
+    await ask("Essay 2 due Dec 4, 2026 at 5:00 pm");
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+    delete Element.prototype.scrollIntoView;
+    expect(
+      await screen.findByRole("heading", { name: "Candidate 1" }),
+    ).toBeTruthy();
+    expect(screen.getByDisplayValue("Essay 2")).toBeTruthy();
+    expect(
+      screen.getByText("1 candidate(s) from the assistant to review."),
+    ).toBeTruthy();
   });
 });

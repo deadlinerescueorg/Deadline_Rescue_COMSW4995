@@ -5,9 +5,12 @@
  * correct each draft against its source excerpt, then confirm the batch. A
  * calendar (.ics) import records busy times for a 14-day planning window.
  * Saved data is reloaded from the server so the page reflects what persisted.
+ * The planning assistant sits beside the calendar: drafts it creates appear
+ * there for review, and assignments it parses join the review list.
  */
 import React, { useEffect, useRef, useState } from "react";
 import { api, json, requestJson } from "./api.js";
+import AgentChat from "./AgentChat.jsx";
 import ScheduleDraft from "./ScheduleDraft.jsx";
 
 const localToday = new Date().toLocaleDateString("en-CA");
@@ -30,12 +33,15 @@ export default function App() {
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
   const [previousVersion, setPreviousVersion] = useState(null);
   const [restoredPlan, setRestoredPlan] = useState(null);
+  // The latest validated draft produced by the assistant, shown for review.
+  const [agentDraft, setAgentDraft] = useState(null);
   // Incremented by "Try again" to rerun the initial workspace load.
   const [loadAttempt, setLoadAttempt] = useState(0);
   const review = useRef(null);
   /** Reload saved tasks and busy times after a successful write. */
   async function refresh() {
     setRestoredPlan(null);
+    setAgentDraft(null);
     setWorkspaceRevision((current) => current + 1);
     setSaved(await api("/workspace"));
   }
@@ -126,6 +132,32 @@ export default function App() {
     await refresh();
     setMessage(
       result.count + " busy interval(s) imported from " + result.source + ".",
+    );
+  }
+  /** Record a new draft version in history and make it the replan baseline. */
+  function showDraftVersion(version, entry) {
+    if (entry)
+      setSaved((current) => ({
+        ...current,
+        plans: [
+          entry,
+          ...(current.plans ?? []).filter((p) => p.version !== version),
+        ],
+      }));
+    setRestoredPlan(null);
+    setPreviousVersion(version);
+  }
+  function showAgentPlan(preview) {
+    showDraftVersion(preview.version_id, preview.history_entry);
+    setAgentDraft(preview);
+  }
+  function stageCandidates(candidates) {
+    setDrafts((ds) => [...ds, ...candidates]);
+    setMessage(
+      candidates.length + " candidate(s) from the assistant to review.",
+    );
+    requestAnimationFrame(() =>
+      review.current?.scrollIntoView({ behavior: "smooth" }),
     );
   }
   function manual() {
@@ -474,33 +506,35 @@ export default function App() {
             </ul>
           )}
         </section>
+        {ready && (
+          <AgentChat
+            startDate={start}
+            timeZone={tz}
+            disabled={working}
+            onPlan={showAgentPlan}
+            onCandidates={stageCandidates}
+            onWorkspaceChange={refresh}
+          />
+        )}
         {ready && (saved.tasks.length > 0 || previousVersion) && (
           <ScheduleDraft
-            key={`${workspaceRevision}:${start}:${tz}`}
+            key={`${workspaceRevision}:${start}:${tz}:${agentDraft?.version_id ?? ""}`}
             startDate={start}
             timeZone={tz}
             tasks={saved.tasks}
             disabled={working}
             previousVersion={previousVersion}
+            initialDraft={
+              agentDraft?.start_date === start && agentDraft.timezone === tz
+                ? agentDraft
+                : null
+            }
             restoredPlan={
               restoredPlan?.start_date === start && restoredPlan.timezone === tz
                 ? restoredPlan
                 : null
             }
-            onDraftVersion={(version, entry) => {
-              if (entry)
-                setSaved((current) => ({
-                  ...current,
-                  plans: [
-                    entry,
-                    ...(current.plans ?? []).filter(
-                      (p) => p.version !== version,
-                    ),
-                  ],
-                }));
-              setRestoredPlan(null);
-              setPreviousVersion(version);
-            }}
+            onDraftVersion={showDraftVersion}
           />
         )}
       </main>

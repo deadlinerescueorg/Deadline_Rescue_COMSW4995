@@ -26,10 +26,13 @@ export default function ScheduleDraft({
   disabled,
   previousVersion,
   restoredPlan,
+  initialDraft = null,
   onDraftVersion,
 }) {
   const titleId = useId();
-  const [draft, setDraft] = useState(null);
+  // The parent remounts this component (via its key) when the assistant
+  // produces a new draft, so the initial value is the only one needed.
+  const [draft, setDraft] = useState(initialDraft);
   const [approvedVersion, setApprovedVersion] = useState(null);
   const [pending, setPending] = useState(null);
   const [error, setError] = useState(null);
