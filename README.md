@@ -1,5 +1,7 @@
 # Deadline_Rescue_COMSW4995
 
+See the [final project proposal](docs/proposal.md) ([PDF](docs/proposal.pdf)) for the scope, agent design, guardrails, and evaluation targets.
+
 ## Assignment intake
 
 The intake module imports assignments and calendar commitments, lets students review deadlines, and saves confirmed records for scheduling. See the [setup instructions, sample walkthrough, tests, and team API](intake/README.md).
