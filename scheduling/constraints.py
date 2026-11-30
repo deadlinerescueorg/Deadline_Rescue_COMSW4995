@@ -16,11 +16,12 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictInt,
     StringConstraints,
     model_validator,
 )
 
-from .models import BLOCK_MINUTES, BusyInterval, ScheduleRequest
+from .models import BLOCK_MINUTES, BusyInterval, ScheduleRequest, as_utc
 
 MAX_BLOCKED = 50
 MAX_BLOCKED_SPAN = timedelta(days=14)
@@ -40,7 +41,13 @@ class BlockedTime(BaseModel):
     @model_validator(mode="after")
     def _check_span(self) -> Self:
         """Reject empty, reversed or unreasonably long periods."""
-        if self.end <= self.start:
+        try:
+            start, end = as_utc(self.start), as_utc(self.end)
+        except (OverflowError, ValueError) as error:
+            raise ValueError(
+                "Choose blocked times within the supported range."
+            ) from error
+        if end <= start:
             raise ValueError("A blocked period must end after it starts.")
         if self.end - self.start > MAX_BLOCKED_SPAN:
             raise ValueError("A blocked period can last at most 14 days.")
@@ -55,7 +62,7 @@ class StudentConstraints(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-    daily_max_minutes: int | None = Field(default=None, ge=0, le=MINUTES_PER_DAY)
+    daily_max_minutes: StrictInt | None = Field(default=None, ge=0, le=MINUTES_PER_DAY)
     blocked: tuple[BlockedTime, ...] = Field(default=(), max_length=MAX_BLOCKED)
 
     @model_validator(mode="after")
@@ -75,8 +82,9 @@ class StudentConstraints(BaseModel):
         """Hash the constraints in a stable form for input-revision checks."""
         data = {
             "daily_max_minutes": self.daily_max_minutes,
+            # UTC instants, so "14:00Z" and "09:00-05:00" are the same period.
             "blocked": sorted(
-                (block.start.isoformat(), block.end.isoformat())
+                (as_utc(block.start).isoformat(), as_utc(block.end).isoformat())
                 for block in self.blocked
             ),
         }
