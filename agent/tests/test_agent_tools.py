@@ -130,7 +130,7 @@ class ToolContextTests(unittest.TestCase):
         late = saved_task(id=str(uuid4()), title="Final", due="2026-12-20T09:00:00")
         self.confirm(saved_task(), late)
         report = generate_plan(self.ctx, NoArgs())
-        self.assertIn("Outside this 14-day window and not scheduled: Final", report)
+        self.assertIn('"outside_window": ["Final"]', report)
         bad = replace(self.ctx, timezone="Mars/Base")
         with self.assertRaises(ToolError):
             generate_plan(bad, NoArgs())

@@ -6,16 +6,19 @@ builds from the session. Tools reuse the intake and scheduling route handlers
 directly, so the agent goes through exactly the checks a browser request does.
 
 Read and draft tools act immediately because they cannot change confirmed
-records: drafting a plan only adds an unapproved version. Tools that would
-change confirmed records create a :class:`~agent.memory.Proposal` instead, and
-nothing changes until the student applies it. No tool can approve a version.
+records: drafting a plan only adds an unapproved version. Importing a calendar
+the student attached to the same message is the one direct write, since the
+attachment is the student's request. Tools that would change other confirmed
+records create a :class:`~agent.memory.Proposal` instead, and nothing changes
+until the student applies it. No tool can approve a version.
 ``export_calendar`` only links to the download route, which itself requires the
 latest explicit approval and a matching input fingerprint.
 """
 
 import json
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+import logging
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from io import BytesIO
 from typing import Annotated, Any, Literal, cast
@@ -36,6 +39,7 @@ from scheduling.api import (
     workspace_revision,
 )
 from scheduling.constraints import BlockedTime, StudentConstraints
+from scheduling.models import ScheduleRequest
 from scheduling.plan_store import PlanStore
 from scheduling.solver import SolveStatus
 from scheduling.validation import validate_schedule
@@ -44,8 +48,12 @@ from .explain import STATUS_TEXT, explain_changes, explain_infeasible, local_lab
 from .guardrails import clip, fence, injection_signals
 from .memory import AgentStore, Proposal
 
+logger = logging.getLogger(__name__)
+
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 SERVER_ERROR = 500
+MAX_YEARS_AWAY = 2
+MAX_LISTED_BLOCKS = 3
 
 
 @dataclass(frozen=True)
@@ -280,9 +288,12 @@ def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
         },
         "pending_proposals": [p.summary for p in ctx.memory.proposals(ctx.owner)],
     }
+    # Titles, calendar names, labels and proposal summaries derive from
+    # documents, so the whole snapshot is fenced as data.
     return (
-        json.dumps(summary)
-        + "\nConfirmed assignments:\n"
+        "Workspace state and confirmed assignments:\n"
+        + fence({"state": summary}, source="workspace state")
+        + "\n"
         + fence(tasks, source="saved assignments")
     )
 
@@ -382,14 +393,53 @@ def import_calendar_attachment(ctx: ToolContext, _: NoArgs) -> str:
     )
 
 
-def _plan_report(ctx: ToolContext, preview: SchedulePreview) -> str:
-    """Record a drafted outcome on the context and describe it for the model."""
+def _infeasible_request(ctx: ToolContext, baseline: str | None) -> ScheduleRequest:
+    """Rebuild the request a draft or replan solved, for the capacity certificate.
+
+    Replans carry the baseline's prerequisites, study windows and completed
+    sessions (see ``scheduling.api.replan_version``), so include them too.
+    """
+    request = workspace_request(ctx.owner, ctx.window, ctx.now, ctx.plans).request
+    previous = ctx.plans.get(ctx.owner, baseline) if baseline else None
+    if previous is None:
+        return request
+    old = previous.request
+    prerequisites = {task.id: task.prerequisite_ids for task in old.tasks}
+    known = {task.id for task in request.tasks}
+    return replace(
+        request,
+        tasks=tuple(
+            replace(
+                task,
+                prerequisite_ids=tuple(
+                    p for p in prerequisites.get(task.id, ()) if p in known
+                ),
+            )
+            for task in request.tasks
+        ),
+        study_windows=old.study_windows,
+        completed_sessions=old.completed_sessions,
+    )
+
+
+def _plan_report(
+    ctx: ToolContext, preview: SchedulePreview, baseline: str | None = None
+) -> str:
+    """Record a drafted outcome on the context and describe it for the model.
+
+    Solver errors and invalid plans raise :class:`ToolError` so they count
+    toward the turn's retry limit and end as a blocker, never as a plan.
+    Titles are document-derived, so session lists and explanations are fenced.
+    """
     status = preview.result.status
+    if status in (SolveStatus.SOLVER_ERROR, SolveStatus.INVALID_PLAN):
+        raise ToolError(STATUS_TEXT[status])
+    ctx.plan = preview
     titles = _titles(ctx.owner)
     lines = [f"status: {status.value}", STATUS_TEXT[status]]
     explanation: list[str] = []
+    sessions: list[dict[str, str]] = []
     if status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL):
-        ctx.plan = preview
         stored = (
             ctx.plans.get(ctx.owner, preview.version_id) if preview.version_id else None
         )
@@ -401,24 +451,22 @@ def _plan_report(ctx: ToolContext, preview: SchedulePreview) -> str:
             if preview.version_id
             else "No study sessions are needed in this window."
         )
-        lines.extend(
-            f"- {titles.get(s.task_id, 'Study')}: {local_label(s.start, ctx.timezone)}"
+        sessions = [
+            {
+                "title": titles.get(s.task_id, "Study"),
+                "start": local_label(s.start, ctx.timezone),
+            }
             for s in preview.result.sessions[:40]
-        )
+        ]
     elif status == SolveStatus.INFEASIBLE:
-        ctx.plan = preview
-        adapted = workspace_request(ctx.owner, ctx.window, ctx.now, ctx.plans)
-        explanation = [explain_infeasible(adapted.request, titles)]
-    else:
-        ctx.plan = preview
-    if preview.excluded_task_ids:
-        lines.append(
-            "Outside this 14-day window and not scheduled: "
-            + ", ".join(titles.get(i, i) for i in preview.excluded_task_ids)
-        )
+        explanation = [explain_infeasible(_infeasible_request(ctx, baseline), titles)]
     if explanation:
         ctx.explanation = "\n".join(explanation)
-        lines.extend(explanation)
+    details = {
+        "sessions": sessions,
+        "outside_window": [titles.get(i, i) for i in preview.excluded_task_ids],
+        "explanation": explanation,
+    }
     ctx.memory.add_decision(
         ctx.owner,
         ctx.turn,
@@ -428,7 +476,7 @@ def _plan_report(ctx: ToolContext, preview: SchedulePreview) -> str:
         + " ".join(explanation)[:600],
         ctx.now,
     )
-    return "\n".join(lines)
+    return "\n".join(lines) + "\n" + fence(details, source="plan details")
 
 
 def generate_plan(ctx: ToolContext, _: NoArgs) -> str:
@@ -463,7 +511,9 @@ def replan(ctx: ToolContext, args: VersionArgs) -> str:
         preview = replan_version(baseline, ctx.window, ctx.owner, ctx.now, ctx.plans)
     except HTTPException as error:
         raise _http_failure(error) from error
-    return f"Replanned from version {baseline}.\n" + _plan_report(ctx, preview)
+    return f"Replanned from version {baseline}.\n" + _plan_report(
+        ctx, preview, baseline
+    )
 
 
 def refresh_plan(ctx: ToolContext) -> str:
@@ -545,8 +595,9 @@ def _propose(ctx: ToolContext, kind: str, summary: str, payload: dict[str, Any])
     )
     ctx.proposals.append(proposal)
     return (
-        f"Proposal created: {summary} Nothing has changed yet; the student must "
-        "select Apply. Tell them what will happen when they do."
+        "Proposal created. Nothing has changed yet; the student must select "
+        "Apply. Tell them what will happen when they do.\n"
+        + fence(summary, source="proposal summary")
     )
 
 
@@ -586,15 +637,23 @@ def propose_task_update(ctx: ToolContext, args: TaskUpdateArgs) -> str:
     if args.due_local is not None:
         zone = ZoneInfo(task["timezone"])
         due = args.due_local
+        _check_year(ctx, due)
         if due.tzinfo is not None:
             # An offset-qualified time names an instant; show it in the task's zone.
             due = due.astimezone(zone)
         due = due.replace(tzinfo=None, second=0, microsecond=0)
+        aware = due.replace(tzinfo=zone)
+        if aware.utcoffset() != aware.replace(fold=1).utcoffset():
+            raise ToolError(
+                "That local time is skipped or repeated by a daylight-saving "
+                "change. Ask the student for an unambiguous time.",
+                retryable=False,
+            )
         payload["due_local"] = due.isoformat(timespec="minutes")
-        parts.append(
-            f"deadline {due.replace(tzinfo=zone).strftime('%a %b %d %H:%M')} "
-            f"({task['timezone']})"
-        )
+        label = f"deadline {aware.strftime('%a %b %d %H:%M')} ({task['timezone']})"
+        if task["timezone"] != ctx.timezone:
+            label += f", which differs from the planning zone {ctx.timezone}"
+        parts.append(label)
     return _propose(
         ctx,
         "update_task",
@@ -605,6 +664,9 @@ def propose_task_update(ctx: ToolContext, args: TaskUpdateArgs) -> str:
 
 def propose_constraints(ctx: ToolContext, args: ConstraintArgs) -> str:
     """Propose a new daily limit and/or blocked study time."""
+    for block in args.add_blocked:
+        _check_year(ctx, block.start)
+        _check_year(ctx, block.end)
     current = ctx.plans.constraints(ctx.owner) or StudentConstraints()
     daily = current.daily_max_minutes
     if args.clear_daily_max:
@@ -633,11 +695,7 @@ def propose_constraints(ctx: ToolContext, args: ConstraintArgs) -> str:
         )
     if args.clear_blocked and current.blocked:
         parts.append("clear existing blocked time")
-    parts.extend(
-        f"block {local_label(b.start, ctx.timezone)}–{local_label(b.end, ctx.timezone)}"
-        + (f" ({b.label})" if b.label else "")
-        for b in args.add_blocked
-    )
+    parts.extend(_blocked_summary(args.add_blocked, ctx.timezone))
     return _propose(
         ctx,
         "set_constraints",
@@ -649,6 +707,31 @@ def propose_constraints(ctx: ToolContext, args: ConstraintArgs) -> str:
             "clear_blocked": args.clear_blocked,
         },
     )
+
+
+def _check_year(ctx: ToolContext, value: datetime) -> None:
+    """Reject dates far from now before any time-zone arithmetic can overflow."""
+    if abs(value.year - ctx.now.year) > MAX_YEARS_AWAY:
+        raise ToolError(
+            "Dates must fall within a year or two of today.", retryable=False
+        )
+
+
+def _blocked_summary(blocks: Sequence[BlockedTime], timezone: str) -> list[str]:
+    """Describe new blocked periods, compactly when there are many."""
+    if len(blocks) <= MAX_LISTED_BLOCKS:
+        return [
+            f"block {local_label(b.start, timezone)}–{local_label(b.end, timezone)}"
+            + (f" ({b.label})" if b.label else "")
+            for b in blocks
+        ]
+    first = min(b.start for b in blocks)
+    last = max(b.end for b in blocks)
+    labels = list(dict.fromkeys(b.label for b in blocks if b.label))[:2]
+    return [
+        f"block {len(blocks)} periods between {local_label(first, timezone)} and "
+        f"{local_label(last, timezone)}" + (f" ({', '.join(labels)})" if labels else "")
+    ]
 
 
 def ask_student(ctx: ToolContext, args: AskArgs) -> str:
@@ -792,7 +875,13 @@ def run_tool(ctx: ToolContext, name: str, arguments: str) -> ToolOutcome:
     try:
         content = tool.run(ctx, args)
     except ToolError as error:
-        return ToolOutcome(False, error.detail, error.retryable, error.detail)
+        hint = "" if error.retryable else " Do not repeat this call."
+        return ToolOutcome(False, error.detail + hint, error.retryable, error.detail)
+    except Exception:
+        # Never let a tool crash the turn; the step is reported as blocked.
+        logger.exception("Agent tool %s failed", name)
+        detail = f"{name} failed unexpectedly. Do not repeat this call."
+        return ToolOutcome(False, detail, retryable=False, summary=detail)
     return ToolOutcome(True, clip(content), summary=_summary(name, content))
 
 

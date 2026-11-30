@@ -17,9 +17,11 @@ Decision flow (proposal section 2):
 """
 
 import json
+import logging
 import time
 from collections import Counter
 from collections.abc import Callable
+from time import monotonic
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -37,6 +39,10 @@ MAX_TOOL_RETRIES = 2
 MAX_MODEL_RETRIES = 2
 HISTORY_MESSAGES = 10
 BACKOFF_SECONDS = (1.0, 2.0)
+# Wall-clock budget for one turn, checked before each model call.
+MAX_TURN_SECONDS = 90.0
+
+logger = logging.getLogger(__name__)
 
 Outcome = Literal["plan", "clarification", "blocker", "answer"]
 
@@ -187,6 +193,25 @@ def _finish(
     )
 
 
+def _changes_so_far(turn: _Turn) -> str:
+    """Say what this turn already did, so a blocker never overstates safety."""
+    ctx = turn.ctx
+    done: list[str] = []
+    if ctx.plan is not None and ctx.plan.version_id:
+        done.append(f"drafted version {ctx.plan.version_id[:8]} (not approved)")
+    if ctx.proposals:
+        count = len(ctx.proposals)
+        done.append(f"{count} proposal{'s' if count > 1 else ''} waiting for you")
+    if any(
+        a.name == "import_calendar_attachment" and a.status == "ok"
+        for a in turn.actions
+    ):
+        done.append("imported the attached calendar")
+    if not done:
+        return "Your plan and records were not changed."
+    return "Already done this turn: " + "; ".join(done) + ". Nothing else changed."
+
+
 def blocker_turn(ctx: ToolContext, message: str, step: str, reason: str) -> TurnResult:
     """End a turn before calling any model, for example when none is configured."""
     turn = _Turn(ctx, time.sleep)
@@ -209,20 +234,45 @@ def run_turn(
     """
     message = message.strip()[:MAX_MESSAGE_CHARS]
     turn = _Turn(ctx, sleep or time.sleep)
-    messages = _context_messages(ctx, message)
+    try:
+        messages = _context_messages(ctx, message)
+    except Exception:
+        logger.exception("Could not retrieve agent memory")
+        ctx.memory.add_message(ctx.owner, ctx.turn, "user", message, ctx.now)
+        turn.log("tool", "memory", "error", "Could not read the workspace memory.")
+        return _finish(
+            turn,
+            "blocker",
+            "I could not read your saved workspace just now. "
+            "Your plan and records were not changed.",
+            "memory",
+        )
     ctx.memory.add_message(ctx.owner, ctx.turn, "user", message, ctx.now)
+    return _route(model, turn, messages)
+
+
+def _route(model: ChatModel, turn: _Turn, messages: list[Message]) -> TurnResult:
+    """Alternate model calls and tool calls until the turn reaches an outcome."""
+    ctx = turn.ctx
     tools = tool_schemas()
     failures: Counter[str] = Counter()
     reported_flags = 0
+    started = monotonic()
     for _ in range(MAX_STEPS):
+        if monotonic() - started > MAX_TURN_SECONDS:
+            return _finish(
+                turn,
+                "blocker",
+                "This turn ran out of time. " + _changes_so_far(turn),
+                "turn_timeout",
+            )
         try:
             reply = turn.call_model(model, messages, tools)
         except ModelError as error:
             return _finish(
                 turn,
                 "blocker",
-                f"{error.detail} Your plan and records were not changed. "
-                "Please try again in a moment.",
+                f"{error.detail} {_changes_so_far(turn)} Please try again in a moment.",
                 f"model:{error.kind.value}",
             )
         if not reply.tool_calls:
@@ -255,7 +305,7 @@ def run_turn(
                         "blocker",
                         f"I could not complete {call.name} after "
                         f"{MAX_TOOL_RETRIES + 1} attempts: {result.content} "
-                        "Nothing else was changed.",
+                        + _changes_so_far(turn),
                         f"tool:{call.name[:60]}",
                     )
             if ctx.clarification is not None:
@@ -263,7 +313,8 @@ def run_turn(
     return _finish(
         turn,
         "blocker",
-        "This request needed more steps than one turn allows. Nothing else was "
-        "changed; try asking for one thing at a time.",
+        "This request needed more steps than one turn allows. "
+        + _changes_so_far(turn)
+        + " Try asking for one thing at a time.",
         "step_limit",
     )
