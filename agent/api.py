@@ -34,11 +34,13 @@ from intake.api import (
     filename,
     upload_bytes,
 )
+from intake.api import app as intake_app
 from intake.calendars import CalendarError, zone
 from scheduling.api import PlanningTime, PlanStorage, PreviewRequest, SchedulePreview
 from scheduling.api import app as scheduling_app
 from scheduling.plan_store import PlanStore
 
+from . import identity
 from .guardrails import MAX_MESSAGE_CHARS
 from .llm import ChatModel, model_from_env
 from .loop import TurnResult, blocker_turn, run_turn
@@ -287,5 +289,7 @@ def dismiss(proposal_id: str, ws: Workspace) -> Proposal:
 
 app = FastAPI(title="Deadline Rescue")
 app.include_router(router)
+# Resolve every route's owner from a trusted identity header when configured.
+identity.install(app, scheduling_app, intake_app)
 # Scheduling mounts intake and the built UI at "/", so it must come last.
 app.mount("/", scheduling_app)
