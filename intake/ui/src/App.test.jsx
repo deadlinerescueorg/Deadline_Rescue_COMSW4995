@@ -1,12 +1,85 @@
 // @vitest-environment jsdom
-/** Component tests for the intake screen's workspace loading. */
+/** Component tests for workspace loading and scheduling drafts. */
 import React from "react";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App.jsx";
 
 const EMPTY = { tasks: [], busy: [] };
+const START = "2026-11-25";
+const ZONE = "America/New_York";
+const REVISION_ID = "draft-a";
+const REVISION_PATH = `/api/scheduling/versions/${REVISION_ID}`;
+const LATEST_APPROVAL = "/api/scheduling/versions/latest-approved";
+const APPROVED = {
+  version_id: REVISION_ID,
+  approved_at: "2026-11-25T15:00:00Z",
+};
+const WORKSPACE = {
+  tasks: [
+    {
+      id: "lab",
+      title: "Lab report",
+      course: "CHEM 101",
+      due: "2026-11-25T16:00:00Z",
+      minutes: 30,
+      priority: "normal",
+      source: "Manual entry",
+      excerpt: "",
+    },
+  ],
+  busy: [],
+};
+const DRAFT = {
+  start_date: START,
+  timezone: ZONE,
+  version_id: REVISION_ID,
+  excluded_task_ids: ["outside"],
+  result: {
+    status: "feasible",
+    solver_status: "OPTIMAL",
+    sessions: [
+      {
+        task_id: "lab",
+        start: "2026-11-25T15:30:00Z",
+        end: "2026-11-25T16:00:00Z",
+      },
+    ],
+    violations: [],
+  },
+};
+const MOVED_BLOCK = {
+  task_id: "lab",
+  start: "2026-11-25T15:00:00Z",
+  end: "2026-11-25T15:30:00Z",
+};
+const REPLANNED = {
+  ...DRAFT,
+  version_id: "draft-b",
+  result: { ...DRAFT.result, status: "optimal", sessions: [MOVED_BLOCK] },
+  changes: {
+    moved: [{ previous: DRAFT.result.sessions[0], current: MOVED_BLOCK }],
+    added: [],
+    removed: [],
+  },
+};
+const SAVED_APPROVAL = {
+  ...APPROVED,
+  start_date: START,
+  timezone: ZONE,
+  sessions: DRAFT.result.sessions,
+  titles: { lab: "Lab report" },
+  inputs_changed: false,
+};
 
 /** Build a JSON `Response` like the API would send. */
 function reply(status, body) {
@@ -18,9 +91,18 @@ function reply(status, body) {
 
 /** Stub `fetch` to return the given responses in order. */
 function stubFetch(...responses) {
+  return stubWorkspace(null, ...responses);
+}
+
+/** Serve approval recovery separately from the requests made by each test. */
+function stubWorkspace(plan, ...responses) {
   const fetchMock = vi.fn();
   for (const r of responses) fetchMock.mockResolvedValueOnce(r);
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", (path, options) =>
+    path === LATEST_APPROVAL
+      ? Promise.resolve(reply(200, { plan }))
+      : fetchMock(path, options),
+  );
   return fetchMock;
 }
 
@@ -29,6 +111,7 @@ const form = () => screen.getByRole("group");
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -41,6 +124,35 @@ describe("App workspace loading", () => {
     expect(screen.getByText("No assignments saved yet.")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it.each([
+    { status: 404, detail: "Not Found", alert: null },
+    {
+      status: 503,
+      detail: "Service temporarily unavailable.",
+      alert:
+        "Could not restore the approved plan. Service temporarily unavailable.",
+    },
+  ])(
+    "keeps intake usable when approval recovery returns $status",
+    async ({ status, detail, alert }) => {
+      const fetchMock = vi.fn(async (path) =>
+        path === LATEST_APPROVAL
+          ? reply(status, { detail })
+          : reply(200, WORKSPACE),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      render(<App />);
+
+      expect(await screen.findByText("Lab report")).toBeTruthy();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Add manually" }),
+      );
+      expect(screen.getByRole("heading", { name: "Candidate 1" })).toBeTruthy();
+      expect(fetchMock).toHaveBeenCalledWith(LATEST_APPROVAL, undefined);
+      expect(screen.queryByRole("alert")?.textContent ?? null).toBe(alert);
+    },
+  );
 
   it("offers a retry when the first load fails", async () => {
     const fetchMock = stubFetch(
@@ -100,4 +212,432 @@ it("logs partial progress and shows the refreshed checklist and historical sessi
   await screen.findByText("30 of 45 minutes completed");
   expect(JSON.parse(mock.mock.calls[1][1].body).minutes).toBe(30);
   expect(screen.getByText(/Prepare notes/)).toBeTruthy();
+});
+
+describe("App scheduling drafts", () => {
+  async function generate() {
+    const button = await screen.findByRole("button", {
+      name: "Generate draft",
+    });
+    await userEvent.click(button);
+  }
+
+  function selectPlanningWindow() {
+    fireEvent.change(screen.getByLabelText("Workspace time zone"), {
+      target: { value: ZONE },
+    });
+    fireEvent.change(screen.getByLabelText("First day of the 14-day window"), {
+      target: { value: START },
+    });
+  }
+
+  it("restores the approved version and planning settings when the page opens", async () => {
+    stubWorkspace(SAVED_APPROVAL, reply(200, WORKSPACE));
+    render(<App />);
+
+    const calendar = await screen.findByRole("region", {
+      name: "Weekly schedule",
+    });
+    expect(within(calendar).getByText("Lab report")).toBeTruthy();
+    expect(screen.getByLabelText("Workspace time zone").value).toBe(ZONE);
+    expect(screen.getByLabelText("First day of the 14-day window").value).toBe(
+      START,
+    );
+    expect(screen.getByText("Plan approved.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Download .ics" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve plan" })).toBeNull();
+  });
+
+  it("shows each new draft in plan history before a reload", async () => {
+    const entry = {
+      version: DRAFT.version_id,
+      recorded: DRAFT.result.sessions[0].start,
+      sessions: [{ ...DRAFT.result.sessions[0], title: "Lab report" }],
+    };
+    stubFetch(
+      reply(200, WORKSPACE),
+      reply(200, { ...DRAFT, history_entry: entry }),
+    );
+    render(<App />);
+    await screen.findByRole("button", { name: "Generate draft" });
+    selectPlanningWindow();
+    await generate();
+    expect(await screen.findByText(/Version draft-a/)).toBeTruthy();
+    expect(screen.queryByText("No validated schedules saved yet.")).toBeNull();
+  });
+
+  it("uses a stale snapshot as a replan baseline with download unavailable", async () => {
+    const fetchMock = stubWorkspace(
+      { ...SAVED_APPROVAL, inputs_changed: true },
+      reply(200, EMPTY),
+      reply(200, REPLANNED),
+    );
+    render(<App />);
+
+    const calendar = await screen.findByRole("region", {
+      name: "Weekly schedule",
+    });
+    expect(within(calendar).getByText("Lab report")).toBeTruthy();
+    expect(
+      screen.getByText(/Workspace inputs changed since approval/),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Replan schedule" }),
+    );
+    await screen.findByRole("button", { name: "Approve plan" });
+    expect(fetchMock.mock.calls[1][0]).toBe(`${REVISION_PATH}/replan`);
+    expect(
+      screen.queryByText(/Workspace inputs changed since approval/),
+    ).toBeNull();
+  });
+
+  it("restores an approved empty schedule in an empty workspace", async () => {
+    stubWorkspace({ ...SAVED_APPROVAL, sessions: [] }, reply(200, EMPTY));
+    render(<App />);
+
+    await screen.findByText("Plan approved.");
+    expect(
+      screen.getByText("No remaining study sessions in this window."),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Replan schedule" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+  });
+
+  it("sends calendar settings and displays the validated draft", async () => {
+    const fetchMock = stubFetch(reply(200, WORKSPACE), reply(200, DRAFT));
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+
+    const calendar = await screen.findByRole("region", {
+      name: "Weekly schedule",
+    });
+    expect(within(calendar).getByText("Lab report")).toBeTruthy();
+    expect(screen.getByText("Draft ready for review.")).toBeTruthy();
+    expect(
+      screen.getByText("1 assignment is outside this planning window."),
+    ).toBeTruthy();
+    const [path, options] = fetchMock.mock.calls[1];
+    expect(path).toBe("/api/scheduling/preview");
+    expect(options.method).toBe("POST");
+    expect(JSON.parse(options.body)).toEqual({
+      start_date: START,
+      timezone: ZONE,
+    });
+  });
+
+  it("reports an unresolved search and keeps the previous draft visible", async () => {
+    const unresolved = {
+      ...DRAFT,
+      result: {
+        status: "unresolved",
+        solver_status: "UNKNOWN",
+        sessions: [],
+        violations: [],
+      },
+    };
+    stubFetch(reply(200, WORKSPACE), reply(200, DRAFT), reply(200, unresolved));
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+    await screen.findByRole("region", { name: "Weekly schedule" });
+    await generate();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/timed out/);
+    expect(screen.getByText("Showing the previous draft.")).toBeTruthy();
+    expect(
+      screen.getByRole("region", { name: "Weekly schedule" }),
+    ).toBeTruthy();
+  });
+
+  it("clears the draft when the selected planning window changes", async () => {
+    stubFetch(reply(200, WORKSPACE), reply(200, DRAFT));
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+    await screen.findByRole("region", { name: "Weekly schedule" });
+    fireEvent.change(screen.getByLabelText("First day of the 14-day window"), {
+      target: { value: "2026-11-26" },
+    });
+
+    expect(
+      screen.queryByRole("region", { name: "Weekly schedule" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Generate draft" }).disabled,
+    ).toBe(false);
+  });
+
+  it("replans from the previous version after importing a new calendar", async () => {
+    const fetchMock = stubFetch(
+      reply(200, WORKSPACE),
+      reply(200, DRAFT),
+      reply(200, { count: 1, source: "classes.ics" }),
+      reply(200, {
+        ...WORKSPACE,
+        busy: [
+          {
+            source: "classes.ics",
+            start: "2026-11-25T15:30:00Z",
+            end: "2026-11-25T16:00:00Z",
+          },
+        ],
+      }),
+      reply(200, REPLANNED),
+    );
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+    await screen.findByRole("region", { name: "Weekly schedule" });
+    const fileInput = screen.getByLabelText("Calendar file (.ics)");
+    await userEvent.upload(
+      fileInput,
+      new File(["calendar"], "classes.ics", { type: "text/calendar" }),
+    );
+    expect(fileInput.files).toHaveLength(1);
+    fireEvent.submit(fileInput.form);
+    expect(fetchMock.mock.calls.map(([path]) => path)).toContain(
+      "/api/intake/calendar",
+    );
+
+    await screen.findByText("1 busy interval(s) imported from classes.ics.");
+    expect(
+      screen.queryByRole("region", { name: "Weekly schedule" }),
+    ).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Replan schedule" }),
+    );
+    const calendar = await screen.findByRole("region", {
+      name: "Weekly schedule",
+    });
+    expect(within(calendar).getByText(/Moved from/).textContent).toContain(
+      "10:30 EST",
+    );
+    expect(screen.getByRole("button", { name: "Approve plan" })).toBeTruthy();
+    expect(fetchMock.mock.calls[4][0]).toBe(`${REVISION_PATH}/replan`);
+    expect(JSON.parse(fetchMock.mock.calls[4][1].body)).toEqual({
+      start_date: START,
+      timezone: ZONE,
+    });
+  });
+
+  it("preserves the approved plan when a replan is unresolved", async () => {
+    const unresolved = {
+      ...DRAFT,
+      result: {
+        status: "unresolved",
+        solver_status: "UNKNOWN",
+        sessions: [],
+        violations: [],
+      },
+      changes: null,
+      version_id: null,
+    };
+    stubFetch(
+      reply(200, WORKSPACE),
+      reply(200, DRAFT),
+      reply(200, APPROVED),
+      reply(200, unresolved),
+    );
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Approve plan" }),
+    );
+    await screen.findByRole("button", { name: "Download .ics" });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Replan schedule" }),
+    );
+
+    expect((await screen.findByRole("alert")).textContent).toMatch(/timed out/);
+    expect(
+      screen.getByText("Showing the previous approved plan."),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Download .ics" })).toBeTruthy();
+  });
+
+  it("approves an empty replan and offers no calendar download", async () => {
+    const empty = {
+      ...REPLANNED,
+      result: { ...DRAFT.result, sessions: [] },
+      changes: { moved: [], added: [], removed: DRAFT.result.sessions },
+    };
+    const fetchMock = stubFetch(
+      reply(200, WORKSPACE),
+      reply(200, DRAFT),
+      reply(200, empty),
+      reply(200, { ...APPROVED, version_id: empty.version_id }),
+    );
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+    await screen.findByRole("button", { name: "Approve plan" });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Replan schedule" }),
+    );
+    await screen.findByText("No remaining study sessions in this window.");
+    await userEvent.click(screen.getByRole("button", { name: "Approve plan" }));
+
+    await screen.findByText("Plan approved.");
+    expect(fetchMock.mock.calls[3][0]).toBe(
+      `/api/scheduling/versions/${empty.version_id}/approve`,
+    );
+    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+  });
+
+  it("discards a late draft reply after the planning inputs change", async () => {
+    let finish;
+    const response = new Promise((resolve) => {
+      finish = resolve;
+    });
+    const fetchMock = stubFetch(reply(200, WORKSPACE), response);
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+
+    fireEvent.change(screen.getByLabelText("First day of the 14-day window"), {
+      target: { value: "2026-11-26" },
+    });
+    expect(fetchMock.mock.calls[1][1].signal.aborted).toBe(true);
+    await act(async () => {
+      finish(reply(200, DRAFT));
+    });
+
+    expect(
+      screen.queryByRole("region", { name: "Weekly schedule" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Replan schedule" }),
+    ).toBeNull();
+  });
+
+  it("downloads a calendar for the exact version the user approved", async () => {
+    const calendar = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n";
+    const fetchMock = stubFetch(
+      reply(200, WORKSPACE),
+      reply(200, DRAFT),
+      reply(200, APPROVED),
+      new Response(calendar, {
+        headers: { "Content-Type": "text/calendar; charset=utf-8" },
+      }),
+    );
+    const createObjectURL = vi.fn(() => "blob:calendar");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal(
+      "URL",
+      Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }),
+    );
+    const save = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+
+    const approve = await screen.findByRole("button", { name: "Approve plan" });
+    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+    await userEvent.click(approve);
+    const download = await screen.findByRole("button", {
+      name: "Download .ics",
+    });
+    expect(screen.getByText("Plan approved.")).toBeTruthy();
+    expect(fetchMock.mock.calls[2][0]).toBe(`${REVISION_PATH}/approve`);
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({ method: "POST" });
+    await userEvent.click(download);
+
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(fetchMock.mock.calls[3][0]).toBe(`${REVISION_PATH}/calendar.ics`);
+    expect(save.mock.contexts[0].download).toBe("deadline-rescue.ics");
+    expect(await createObjectURL.mock.calls[0][0].text()).toBe(calendar);
+    await waitFor(() =>
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:calendar"),
+    );
+  });
+
+  it("gives a later draft its own approval action", async () => {
+    stubFetch(
+      reply(200, WORKSPACE),
+      reply(200, DRAFT),
+      reply(200, APPROVED),
+      reply(200, { ...DRAFT, version_id: "draft-b" }),
+    );
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Approve plan" }),
+    );
+    await screen.findByRole("button", { name: "Download .ics" });
+    await generate();
+
+    await screen.findByRole("button", { name: "Approve plan" });
+    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+  });
+
+  it("keeps a denied approval as a draft", async () => {
+    const detail = "Workspace inputs changed. Generate a new draft.";
+    stubFetch(reply(200, WORKSPACE), reply(200, DRAFT), reply(409, { detail }));
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Approve plan" }),
+    );
+
+    expect((await screen.findByRole("alert")).textContent).toBe(detail);
+    expect(screen.getByText("Draft ready for review.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+  });
+
+  it("keeps export locked if the approval receipt names another version", async () => {
+    stubFetch(
+      reply(200, WORKSPACE),
+      reply(200, DRAFT),
+      reply(200, { ...APPROVED, version_id: "draft-b" }),
+    );
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Approve plan" }),
+    );
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The server did not confirm approval for this version.",
+    );
+    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+  });
+
+  it("shows a blocked download response alongside the approved plan", async () => {
+    const detail = "Download the latest approved version.";
+    stubFetch(
+      reply(200, WORKSPACE),
+      reply(200, DRAFT),
+      reply(200, APPROVED),
+      reply(409, { detail }),
+    );
+    const save = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    render(<App />);
+    selectPlanningWindow();
+    await generate();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Approve plan" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Download .ics" }),
+    );
+
+    expect((await screen.findByRole("alert")).textContent).toBe(detail);
+    expect(
+      screen.getByRole("region", { name: "Weekly schedule" }),
+    ).toBeTruthy();
+    expect(save).not.toHaveBeenCalled();
+  });
 });

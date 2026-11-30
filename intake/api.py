@@ -59,6 +59,8 @@ CREATE TABLE IF NOT EXISTS intake_tasks (
 CREATE TABLE IF NOT EXISTS intake_busy (
     owner TEXT, source TEXT, start TEXT, end TEXT,
     PRIMARY KEY(owner,source,start,end));
+CREATE TABLE IF NOT EXISTS intake_calendars (
+    owner TEXT, source TEXT, first_day TEXT, timezone TEXT, PRIMARY KEY(owner,source));
 CREATE TABLE IF NOT EXISTS intake_work (
     owner TEXT, entry TEXT, task TEXT, minutes INTEGER, recorded TEXT,
     PRIMARY KEY(owner,entry));
@@ -178,7 +180,7 @@ class Session(BaseModel):
 class PlanVersion(TypedDict):
     """Immutable schedule snapshot with its creation time."""
 
-    version: int
+    version: int | str
     recorded: str
     sessions: list[Session]
 
@@ -190,11 +192,20 @@ class WorkEntry(BaseModel):
     minutes: int = Field(gt=0, le=20160)
 
 
+class CalendarWindow(TypedDict):
+    """The local date and zone used when expanding an imported calendar."""
+
+    source: str
+    first_day: str
+    timezone: str
+
+
 class PlanningInputs(TypedDict):
     """Everything the scheduler needs for one workspace."""
 
     tasks: list[SavedTask]
     busy: list[SavedBusy]
+    calendars: list[CalendarWindow]
     plans: list[PlanVersion]
 
 
@@ -275,7 +286,13 @@ def planning_inputs(owner: str) -> PlanningInputs:
             "WHERE owner=? ORDER BY version DESC",
             (owner,),
         )
+        calendars = db.execute(
+            "SELECT source,first_day,timezone FROM intake_calendars WHERE owner=?"
+            " ORDER BY source",
+            (owner,),
+        )
         return {
+            "calendars": cast("list[CalendarWindow]", [dict(row) for row in calendars]),
             "tasks": saved,
             "busy": busy,
             "plans": [
@@ -495,6 +512,10 @@ def import_calendar(
     with database() as db:
         db.execute(
             "DELETE FROM intake_busy WHERE owner=? AND source=?", (owner, source)
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO intake_calendars VALUES (?,?,?,?)",
+            (owner, source, start.isoformat(), tz_name),
         )
         db.executemany(
             "INSERT INTO intake_busy VALUES (?,?,?,?)",

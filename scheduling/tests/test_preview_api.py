@@ -1,0 +1,576 @@
+"""HTTP tests for generating workspace-scoped scheduling drafts."""
+
+import os
+import tempfile
+import unittest
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import cast
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from icalendar import Calendar, Event
+
+from intake.api import COOKIE_NAME
+from scheduling.api import app, planning_time
+from scheduling.models import Session, TimeInterval
+from scheduling.plan_store import PlanStore
+from scheduling.solver import SolveResult, SolveStatus
+from scheduling.validation import Violation, ViolationCode
+
+ZONE = "America/New_York"
+NOW = datetime(2026, 11, 25, 14, tzinfo=UTC)
+PREVIEW = {"start_date": "2026-11-25", "timezone": ZONE}
+LATEST_APPROVAL = "/api/scheduling/versions/latest-approved"
+ASSIGNMENT_ID = "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01"
+OUTSIDE_ID = "43c1c4f4-5bd4-44a0-abfa-795e77d78002"
+CALENDAR = (
+    b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Scheduling Test//EN\r\n"
+    b"BEGIN:VEVENT\r\nUID:busy\r\nDTSTAMP:20261125T140000Z\r\n"
+    b"DTSTART:20261125T143000Z\r\nDTEND:20261125T150000Z\r\n"
+    b"END:VEVENT\r\nEND:VCALENDAR\r\n"
+)
+
+
+def task(task_id: str, due: str) -> dict[str, str | int]:
+    """Build the existing intake confirmation payload for one assignment."""
+    return {
+        "id": task_id,
+        "title": "Lab report",
+        "course": "CHEM 101",
+        "due": due,
+        "minutes": 90,
+        "priority": "normal",
+        "source": "assignment.pdf",
+        "page": 1,
+        "excerpt": "Private source passage",
+    }
+
+
+class PreviewApiTests(unittest.TestCase):
+    """Run the combined app against an isolated SQLite workspace."""
+
+    def setUp(self) -> None:
+        """Use a fixed server clock and a database created for each test."""
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.plan_path = Path(self.folder.name) / "plans.sqlite3"
+        environment = patch.dict(
+            os.environ,
+            DEADLINE_DB=str(Path(self.folder.name) / "workspace.sqlite3"),
+            DEADLINE_PLAN_DB=str(self.plan_path),
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        clock = patch.dict(app.dependency_overrides, {planning_time: lambda: NOW})
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.client = TestClient(app)
+        self.addCleanup(self.client.close)
+
+    def confirm(self, *tasks: dict[str, str | int]) -> None:
+        """Save reviewed intake assignments in the current workspace."""
+        self.client.post(
+            "/api/intake/confirm", json={"timezone": ZONE, "tasks": tasks}
+        ).raise_for_status()
+
+    def draft(self, due: str = "2026-11-25T10:30:00") -> str:
+        """Create a nonempty draft with the selected deadline."""
+        self.confirm(task(ASSIGNMENT_ID, due))
+        response = self.client.post("/api/scheduling/preview", json=PREVIEW)
+        response.raise_for_status()
+        version_id: str = response.json()["version_id"]
+        self.assertTrue(version_id)
+        return version_id
+
+    def import_busy(self, calendar: bytes = CALENDAR) -> None:
+        """Import busy intervals in the selected workspace window."""
+        self.client.post(
+            "/api/intake/calendar",
+            data={"timezone": ZONE, "start": PREVIEW["start_date"]},
+            files={"file": ("classes.ics", calendar, "text/calendar")},
+        ).raise_for_status()
+
+    def import_busy_at(self, block: Session) -> None:
+        """Import a calendar that conflicts with an exact planned block."""
+        calendar = Calendar()
+        calendar.add("prodid", "-//Scheduling Test//EN")
+        calendar.add("version", "2.0")
+        event = Event()
+        event.add("uid", "conflict")
+        event.add("dtstart", block.start)
+        event.add("dtend", block.end)
+        calendar.add_component(event)
+        self.import_busy(bytes(calendar.to_ical()))
+
+    def exported_events(self, path: str, expected: tuple[Session, ...]) -> list[Event]:
+        """Read an approved calendar and check the exact stored time blocks."""
+        response = self.client.get(path + "/calendar.ics")
+        response.raise_for_status()
+        events = cast(
+            "list[Event]", Calendar.from_ical(response.content).walk("VEVENT")
+        )
+        self.assertEqual(
+            [(event.decoded("DTSTART"), event.decoded("DTEND")) for event in events],
+            [(session.start, session.end) for session in expected],
+        )
+        return events
+
+    def test_preview_uses_confirmed_tasks_and_busy_times(self) -> None:
+        """Return an effective schedule based on the workspace's stored input."""
+        self.confirm(
+            task(ASSIGNMENT_ID, "2026-11-25T11:00:00"),
+            task(OUTSIDE_ID, "2026-12-12T11:00:00"),
+        )
+        self.import_busy()
+        response = self.client.post("/api/scheduling/preview", json=PREVIEW)
+        self.assertEqual(response.status_code, 200)
+        preview = response.json()
+        self.assertEqual(preview["start_date"], PREVIEW["start_date"])
+        self.assertEqual(preview["timezone"], ZONE)
+        self.assertEqual(preview["excluded_task_ids"], [OUTSIDE_ID])
+        self.assertEqual(preview["result"]["status"], "feasible")
+        version = PlanStore(self.plan_path).get(
+            self.client.cookies[COOKIE_NAME], preview["version_id"]
+        )
+        assert version is not None
+        self.assertIsNone(version.approved_at)
+        self.assertEqual(version.titles, ((ASSIGNMENT_ID, "Lab report"),))
+        sessions = preview["result"]["sessions"]
+        self.assertEqual([item["task_id"] for item in sessions], [ASSIGNMENT_ID] * 3)
+        self.assertEqual(
+            [datetime.fromisoformat(item["start"]) for item in sessions],
+            [NOW, NOW.replace(hour=15), NOW.replace(hour=15, minute=30)],
+        )
+        self.assertNotIn("Private source passage", response.text)
+
+    def test_preview_is_isolated_between_browser_workspaces(self) -> None:
+        """Another browser session receives only its own saved inputs."""
+        self.confirm(task(ASSIGNMENT_ID, "2026-11-25T11:00:00"))
+        with TestClient(app) as other:
+            response = other.post("/api/scheduling/preview", json=PREVIEW)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["result"]["sessions"], [])
+        self.assertIsNone(response.json()["version_id"])
+        self.assertNotIn(ASSIGNMENT_ID, response.text)
+
+    def test_does_not_take_client_supplied_workspace_or_clock(self) -> None:
+        """Reject request fields reserved for the server."""
+        for field, value in (("owner", "workspace-a"), ("now", NOW.isoformat())):
+            with self.subTest(field=field):
+                response = self.client.post(
+                    "/api/scheduling/preview", json={**PREVIEW, field: value}
+                )
+                self.assertEqual(response.status_code, 422)
+
+    def test_invalid_time_zone_returns_a_client_error(self) -> None:
+        """Malformed settings do not trigger an unhandled scheduler error."""
+        response = self.client.post(
+            "/api/scheduling/preview", json={**PREVIEW, "timezone": "Invalid/Zone"}
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("IANA time zone", response.json()["detail"])
+
+    def test_solver_timeout_stays_unresolved_in_the_response(self) -> None:
+        """Preserve the distinction between a timeout and a proven infeasibility."""
+        with patch(
+            "scheduling.api.solve_schedule",
+            return_value=SolveResult(SolveStatus.UNRESOLVED, "UNKNOWN"),
+        ):
+            response = self.client.post("/api/scheduling/preview", json=PREVIEW)
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["version_id"])
+        self.assertEqual(
+            response.json()["result"],
+            {
+                "status": "unresolved",
+                "solver_status": "UNKNOWN",
+                "sessions": [],
+                "violations": [],
+            },
+        )
+
+    def test_explicit_approval_applies_only_to_the_selected_version(self) -> None:
+        """Return a server-timestamped receipt and keep later drafts unapproved."""
+        revision = self.draft()
+        endpoint = f"/api/scheduling/versions/{revision}/approve"
+        result = self.client.post(endpoint)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()["version_id"], revision)
+        self.assertEqual(datetime.fromisoformat(result.json()["approved_at"]), NOW)
+        with patch.dict(
+            app.dependency_overrides,
+            {planning_time: lambda: NOW + timedelta(minutes=1)},
+        ):
+            self.assertEqual(self.client.post(endpoint).json(), result.json())
+
+        new = self.draft()
+        self.assertNotEqual(new, revision)
+        store = PlanStore(self.plan_path)
+        owner = self.client.cookies[COOKIE_NAME]
+        earlier, later = store.get(owner, revision), store.get(owner, new)
+        assert earlier is not None and later is not None
+        self.assertEqual(earlier.approved_at, NOW)
+        self.assertIsNone(later.approved_at)
+
+    def test_another_workspace_cannot_approve_a_version(self) -> None:
+        """Unknown and cross-workspace version IDs return the same status."""
+        revision = self.draft()
+        with TestClient(app) as other:
+            response = other.post(f"/api/scheduling/versions/{revision}/approve")
+        self.assertEqual(response.status_code, 404)
+        plan = PlanStore(self.plan_path).get(self.client.cookies[COOKIE_NAME], revision)
+        assert plan is not None
+        self.assertIsNone(plan.approved_at)
+
+    def test_workspace_edits_require_a_fresh_draft(self) -> None:
+        """Changes to confirmed tasks and busy times stale an earlier draft."""
+        revision = self.draft()
+        changed = task(ASSIGNMENT_ID, "2026-11-25T10:30:00")
+        changed["minutes"] = 30
+        self.confirm(changed)
+        self.assertEqual(
+            self.client.post(
+                f"/api/scheduling/versions/{revision}/approve"
+            ).status_code,
+            409,
+        )
+
+        revision = self.draft()
+        self.client.post(
+            "/api/intake/calendar",
+            data={"timezone": ZONE, "start": PREVIEW["start_date"]},
+            files={"file": ("classes.ics", CALENDAR, "text/calendar")},
+        ).raise_for_status()
+        response = self.client.post(f"/api/scheduling/versions/{revision}/approve")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("inputs changed", response.json()["detail"])
+
+    def test_unapproved_draft_cannot_start_in_the_past(self) -> None:
+        """Check time again before the first explicit approval."""
+        revision = self.draft()
+        with patch.dict(
+            app.dependency_overrides,
+            {planning_time: lambda: NOW + timedelta(minutes=1)},
+        ):
+            response = self.client.post(f"/api/scheduling/versions/{revision}/approve")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("already started", response.json()["detail"])
+
+    def test_download_exports_the_exact_approved_snapshot(self) -> None:
+        """Serve calendar bytes and headers after independent validation."""
+        revision = self.draft()
+        path = f"/api/scheduling/versions/{revision}"
+        self.client.post(path + "/approve").raise_for_status()
+        response = self.client.get(path + "/calendar.ics")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.headers["content-type"].startswith("text/calendar"))
+        self.assertEqual(
+            response.headers["content-disposition"],
+            'attachment; filename="deadline-rescue.ics"',
+        )
+        self.assertIn("no-store", response.headers["cache-control"])
+        events = Calendar.from_ical(response.content).walk("VEVENT")
+        plan = PlanStore(self.plan_path).get(self.client.cookies[COOKIE_NAME], revision)
+        assert plan is not None
+        self.assertEqual(
+            [(event.decoded("DTSTART"), event.decoded("DTEND")) for event in events],
+            [(session.start, session.end) for session in plan.sessions],
+        )
+        self.assertNotIn(b"Private source passage", response.content)
+
+    def test_download_rejects_a_draft_and_a_different_workspace(self) -> None:
+        """A stored ID alone confers neither approval nor workspace access."""
+        revision = self.draft()
+        path = f"/api/scheduling/versions/{revision}"
+        denied = self.client.get(path + "/calendar.ics")
+        self.assertEqual(denied.status_code, 409)
+        self.assertIn("Approve", denied.json()["detail"])
+        self.client.post(path + "/approve").raise_for_status()
+        with TestClient(app) as other:
+            response = other.get(path + "/calendar.ics")
+        self.assertEqual(response.status_code, 404)
+
+    def test_new_draft_preserves_current_export_until_separately_approved(self) -> None:
+        """Keep the latest approval eligible across later drafts."""
+        due = "2026-11-25T11:00:00"
+        first = self.draft(due)
+        earlier = f"/api/scheduling/versions/{first}"
+        self.client.post(earlier + "/approve").raise_for_status()
+        with patch.dict(
+            app.dependency_overrides,
+            {planning_time: lambda: NOW + timedelta(minutes=1)},
+        ):
+            second = self.draft(due)
+            later = f"/api/scheduling/versions/{second}"
+            self.assertEqual(
+                self.client.get(earlier + "/calendar.ics").status_code, 200
+            )
+            self.assertEqual(self.client.get(later + "/calendar.ics").status_code, 409)
+            self.client.post(later + "/approve").raise_for_status()
+
+        stale = self.client.get(earlier + "/calendar.ics")
+        self.assertEqual(stale.status_code, 409)
+        self.assertIn("latest approved version", stale.json()["detail"])
+        self.assertEqual(self.client.get(later + "/calendar.ics").status_code, 200)
+
+    def test_restore_ignores_drafts_and_other_workspaces(self) -> None:
+        """Recover only the latest approval that belongs to the session."""
+        first = self.draft()
+        initial = self.client.get(LATEST_APPROVAL)
+        self.assertEqual(initial.status_code, 200)
+        self.assertEqual(initial.json(), {"plan": None})
+        self.client.post(f"/api/scheduling/versions/{first}/approve").raise_for_status()
+        self.assertNotEqual(self.draft(), first)
+        self.assertEqual(
+            self.client.get(LATEST_APPROVAL).json()["plan"]["version_id"], first
+        )
+        with TestClient(app) as other:
+            response = other.get(LATEST_APPROVAL)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), {"plan": None})
+
+    def test_restore_revalidates_saved_sessions(self) -> None:
+        """Do not show an approved snapshot that fails validation."""
+        revision = self.draft()
+        self.client.post(
+            f"/api/scheduling/versions/{revision}/approve"
+        ).raise_for_status()
+        with patch(
+            "scheduling.api.validate_schedule",
+            return_value=(Violation(ViolationCode.BUSY, ASSIGNMENT_ID),),
+        ):
+            response = self.client.get(LATEST_APPROVAL)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("validation", response.json()["detail"])
+
+    def test_download_rejects_approved_version_after_workspace_edit(self) -> None:
+        """A change to saved input blocks export of the stale approval."""
+        revision = self.draft()
+        path = f"/api/scheduling/versions/{revision}"
+        self.client.post(path + "/approve").raise_for_status()
+        changed = task(ASSIGNMENT_ID, "2026-11-25T10:30:00")
+        changed["minutes"] = 30
+        self.confirm(changed)
+        response = self.client.get(path + "/calendar.ics")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("inputs changed", response.json()["detail"])
+
+    def test_download_blocks_an_approved_snapshot_that_fails_validation(self) -> None:
+        """Run the independent validator before serving any attachment."""
+        revision = self.draft()
+        path = f"/api/scheduling/versions/{revision}"
+        self.client.post(path + "/approve").raise_for_status()
+        with patch(
+            "scheduling.export.validate_schedule",
+            return_value=(Violation(ViolationCode.BUSY, ASSIGNMENT_ID),),
+        ):
+            response = self.client.get(path + "/calendar.ics")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("validation", response.json()["detail"])
+        self.assertNotIn("content-disposition", response.headers)
+
+    def test_preview_approval_export_and_replan_use_exact_versions(
+        self,
+    ) -> None:
+        """Export, restore, and replan across separate approvals of each snapshot."""
+        revision = self.draft("2026-11-25T11:30:00")
+        path = f"/api/scheduling/versions/{revision}"
+        self.client.post(path + "/approve").raise_for_status()
+        store = PlanStore(self.plan_path)
+        owner = self.client.cookies[COOKIE_NAME]
+        previous = store.get(owner, revision)
+        assert previous is not None
+        events = self.exported_events(path, previous.sessions)
+        with TestClient(app, cookies={COOKIE_NAME: owner}) as refreshed:
+            response = refreshed.get(LATEST_APPROVAL)
+        response.raise_for_status()
+        self.assertEqual(response.headers["cache-control"], "private, no-store")
+        snapshot = response.json()["plan"]
+        self.assertEqual(
+            (snapshot["version_id"], datetime.fromisoformat(snapshot["approved_at"])),
+            (revision, NOW),
+        )
+        self.assertEqual(snapshot["titles"], {ASSIGNMENT_ID: "Lab report"})
+        self.assertFalse(snapshot["inputs_changed"])
+        self.assertNotIn("Private source passage", response.text)
+        blocked = previous.sessions[0]
+        self.import_busy_at(blocked)
+
+        stale = self.client.get(LATEST_APPROVAL).json()["plan"]
+        self.assertEqual(stale, {**snapshot, "inputs_changed": True})
+        self.assertEqual(self.client.get(path + "/calendar.ics").status_code, 409)
+
+        response = self.client.post(path + "/replan", json=PREVIEW)
+        self.assertEqual(response.status_code, 200)
+        current = response.json()
+        self.assertEqual(current["result"]["status"], "optimal")
+        self.assertNotEqual(current["version_id"], revision)
+        self.assertEqual(current["changes"]["added"], [])
+        self.assertEqual(current["changes"]["removed"], [])
+        self.assertEqual(len(current["changes"]["moved"]), 1)
+        move = current["changes"]["moved"][0]
+        self.assertEqual(
+            datetime.fromisoformat(move["previous"]["start"]), blocked.start
+        )
+        self.assertNotEqual(
+            datetime.fromisoformat(move["current"]["start"]), blocked.start
+        )
+        stored = store.get(owner, current["version_id"])
+        assert stored is not None
+        self.assertIsNone(stored.approved_at)
+        self.assertEqual(store.get(owner, revision), previous)
+        new_path = f"/api/scheduling/versions/{current['version_id']}"
+        self.assertEqual(self.client.get(new_path + "/calendar.ics").status_code, 409)
+        self.client.post(new_path + "/approve").raise_for_status()
+        revised_events = self.exported_events(new_path, stored.sessions)
+        self.assertEqual(
+            {event["UID"] for event in events}
+            & {event["UID"] for event in revised_events},
+            {event["UID"] for event in events[1:]},
+        )
+        restored = self.client.get(LATEST_APPROVAL).json()["plan"]
+        self.assertEqual(restored["version_id"], current["version_id"])
+        self.assertFalse(restored["inputs_changed"])
+
+    def test_infeasible_replan_keeps_the_previous_approved_snapshot(self) -> None:
+        """An unsuccessful search has no new draft or changes."""
+        revision = self.draft()
+        path = f"/api/scheduling/versions/{revision}"
+        self.client.post(path + "/approve").raise_for_status()
+        store = PlanStore(self.plan_path)
+        owner = self.client.cookies[COOKIE_NAME]
+        previous = store.get(owner, revision)
+        self.import_busy()
+
+        response = self.client.post(path + "/replan", json=PREVIEW)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["result"]["status"], "infeasible")
+        self.assertIsNone(response.json()["changes"])
+        self.assertIsNone(response.json()["version_id"])
+        self.assertEqual(store.latest_approved(owner), previous)
+
+    def test_empty_replan_can_replace_an_approved_version(self) -> None:
+        """Approve a validated plan with no work remaining in its window."""
+        revision = self.draft()
+        old_path = f"/api/scheduling/versions/{revision}"
+        self.client.post(old_path + "/approve").raise_for_status()
+        self.confirm(task(ASSIGNMENT_ID, "2026-12-12T11:00:00"))
+
+        response = self.client.post(old_path + "/replan", json=PREVIEW)
+        response.raise_for_status()
+        draft = response.json()
+        self.assertEqual(draft["result"]["status"], "feasible")
+        self.assertEqual(draft["result"]["sessions"], [])
+        self.assertEqual(len(draft["changes"]["removed"]), 3)
+        self.assertTrue(draft["version_id"])
+        self.assertNotEqual(draft["version_id"], revision)
+
+        path = f"/api/scheduling/versions/{draft['version_id']}"
+        self.assertEqual(self.client.get(path + "/calendar.ics").status_code, 409)
+        receipt = self.client.post(path + "/approve")
+        receipt.raise_for_status()
+        self.assertEqual(receipt.json()["version_id"], draft["version_id"])
+        approved = PlanStore(self.plan_path).latest_approved(
+            self.client.cookies[COOKIE_NAME]
+        )
+        assert approved is not None
+        self.assertEqual(approved.version_id, draft["version_id"])
+        self.assertEqual(approved.sessions, ())
+        restored = self.client.get(LATEST_APPROVAL).json()["plan"]
+        self.assertEqual(restored["version_id"], draft["version_id"])
+        self.assertEqual(restored["sessions"], [])
+        export = self.client.get(path + "/calendar.ics")
+        self.assertEqual(export.status_code, 409)
+        self.assertIn("no study sessions", export.json()["detail"])
+
+    def test_other_workspace_cannot_read_a_replan_baseline(self) -> None:
+        """The path's version must belong to the current workspace."""
+        revision = self.draft()
+        with TestClient(app) as other:
+            response = other.post(
+                f"/api/scheduling/versions/{revision}/replan", json=PREVIEW
+            )
+        self.assertEqual(response.status_code, 404)
+
+    def test_progress_replanning_history_and_export(self) -> None:
+        """Replan actual remaining minutes and retain each validated snapshot."""
+        draft = self.draft("2026-11-26T12:00:00")
+        versions = "/api/scheduling/versions/"
+        self.client.post(versions + draft + "/approve").raise_for_status()
+        work_url = f"/api/intake/tasks/{ASSIGNMENT_ID}/work"
+        first = {"entry_id": str(uuid4()), "minutes": 35}
+        for _ in range(2):
+            self.client.post(work_url, json=first).raise_for_status()
+        self.assertEqual(
+            self.client.get(versions + draft + "/calendar.ics").status_code, 409
+        )
+        second = self.client.post(versions + draft + "/replan", json=PREVIEW).json()
+        self.assertEqual(len(second["result"]["sessions"]), 2)
+        current = versions + second["version_id"]
+        self.client.post(current + "/approve").raise_for_status()
+        self.assertEqual(
+            self.client.get(current + "/calendar.ics").content.count(b"BEGIN:VEVENT"), 2
+        )
+        self.client.post(
+            work_url, json={"entry_id": str(uuid4()), "minutes": 55}
+        ).raise_for_status()
+        last = self.client.post(current + "/replan", json=PREVIEW).json()
+        self.assertEqual(last["result"]["sessions"], [])
+        with TestClient(app, cookies=self.client.cookies) as restored:
+            state = restored.get("/api/intake/workspace").json()
+        self.assertEqual(state["tasks"][0]["minutes"], 0)
+        self.assertEqual(
+            [p["version"] for p in state["plans"]],
+            [last["version_id"], second["version_id"], draft],
+        )
+        self.assertEqual([len(p["sessions"]) for p in state["plans"]], [0, 2, 3])
+        with TestClient(app) as other:
+            self.assertEqual(other.get("/api/intake/workspace").json()["plans"], [])
+
+    def test_calendar_coverage_survives_empty_import(self) -> None:
+        """An empty calendar expansion cannot certify a different fortnight."""
+        self.confirm(task(ASSIGNMENT_ID, "2026-11-26T10:30:00"))
+        self.import_busy(CALENDAR.replace(b"20261125", b"20261215"))
+        shifted = dict(PREVIEW, start_date="2026-12-03")
+        url = "/api/scheduling/preview"
+        self.assertEqual(self.client.post(url, json=shifted).status_code, 409)
+        self.client.post(
+            "/api/intake/calendar",
+            data={"start": shifted["start_date"], "timezone": ZONE},
+            files={"file": ("classes.ics", CALENDAR)},
+        ).raise_for_status()
+        self.client.post(url, json=shifted).raise_for_status()
+
+    def test_replan_preserves_recorded_work_and_hard_limits(self) -> None:
+        """Include completed blocks in the new daily capacity calculation."""
+        revision = self.draft()
+        store = PlanStore(self.plan_path)
+        owner = self.client.cookies[COOKIE_NAME]
+        previous = store.get(owner, revision)
+        assert previous is not None
+        history = (Session("earlier-task", NOW - timedelta(minutes=30), NOW),)
+        windows = (TimeInterval(NOW, NOW + timedelta(minutes=90)),)
+        with_progress = store.create_draft(
+            owner,
+            replace(
+                previous.request,
+                study_windows=windows,
+                daily_max_minutes=120,
+                completed_sessions=history,
+            ),
+            previous.sessions,
+            titles=dict(previous.titles),
+            input_revision=previous.input_revision,
+        )
+        response = self.client.post(
+            f"/api/scheduling/versions/{with_progress.version_id}/replan", json=PREVIEW
+        )
+        self.assertEqual(response.status_code, 200)
+        item = store.get(owner, response.json()["version_id"])
+        assert item is not None
+        self.assertEqual(item.request.completed_sessions, history)
+        self.assertEqual(item.request.daily_max_minutes, 120)
+        self.assertEqual(item.request.study_windows, windows)

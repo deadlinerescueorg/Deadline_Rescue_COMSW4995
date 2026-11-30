@@ -22,16 +22,9 @@ The agent can call `search_tasks(owner, query, course)` or GET `/api/intake/sear
 
 ### Schedule history integration
 
-After the solver and independent validator succeed, the team backend should call `save_validated_plan(owner, request_id, sessions)`. Supply a stable UUID per planning operation and a list of `intake.api.Session` records with task UUID, title and offset-qualified start/end. For example:
+The combined app at `scheduling.api:app` uses the scheduler's immutable, independently validated version as the history record. The same ID identifies the draft, replan baseline, approval and export. The combined workspace reads scheduling history from `DEADLINE_PLAN_DB` alongside older intake-only snapshots in `DEADLINE_DB`. The intake-only helper `save_validated_plan` remains available for earlier callers. The combined app writes each scheduling version once, preserving its original session titles and times across later edits.
 
-```python
-from intake.api import Session, save_validated_plan
-
-sessions = [Session.model_validate(row) for row in validated_sessions]
-version = save_validated_plan(owner, planning_request_id, sessions)
-```
-
-Each version stores a snapshot, including task titles, so subsequent edits preserve what earlier plans displayed. Reusing a request ID returns its version for identical data and rejects a changed payload. The history view lists newest versions first with local session times. Only the trusted backend writes history. Recording a version assumes the caller already validated scheduling constraints and grants no export approval. No solver was present on main when the Person 1 integration was built.
+Intake stores the 14-day expansion start and time zone with each calendar import, even when it produces zero intervals. A mismatched planning window requires a fresh import. Calendars from older databases with stored busy intervals and no coverage metadata require one reimport. Older empty imports have no recoverable source record.
 
 ## Upload transcript
 

@@ -7,7 +7,8 @@
  * Saved data is reloaded from the server so the page reflects what persisted.
  */
 import React, { useEffect, useRef, useState } from "react";
-import { api, json } from "./api.js";
+import { api, json, requestJson } from "./api.js";
+import ScheduleDraft from "./ScheduleDraft.jsx";
 
 const localToday = new Date().toLocaleDateString("en-CA");
 
@@ -26,20 +27,44 @@ export default function App() {
   const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
   const [ready, setReady] = useState(false);
+  const [workspaceRevision, setWorkspaceRevision] = useState(0);
+  const [previousVersion, setPreviousVersion] = useState(null);
+  const [restoredPlan, setRestoredPlan] = useState(null);
   // Incremented by "Try again" to rerun the initial workspace load.
   const [loadAttempt, setLoadAttempt] = useState(0);
   const review = useRef(null);
   /** Reload saved tasks and busy times after a successful write. */
   async function refresh() {
+    setRestoredPlan(null);
+    setWorkspaceRevision((current) => current + 1);
     setSaved(await api("/workspace"));
   }
   // Load the workspace on mount (and on retry); ignore stale replies.
   useEffect(() => {
     let active = true;
     api("/workspace").then(
-      (data) => {
+      async (data) => {
+        if (!active) return;
+        // Load approval after intake has established the workspace cookie.
+        let plan;
+        try {
+          ({ plan } = await requestJson(
+            "/api/scheduling/versions/latest-approved",
+          ));
+        } catch (e) {
+          // The standalone intake server has no scheduling routes.
+          if (active && e.status !== 404) {
+            setError(`Could not restore the approved plan. ${e.message}`);
+          }
+        }
         if (!active) return;
         setSaved(data);
+        if (plan) {
+          setRestoredPlan(plan);
+          setPreviousVersion(plan.version_id);
+          setStart(plan.start_date);
+          setTz(plan.timezone);
+        }
         setReady(true);
       },
       (e) => active && setError(e.message),
@@ -417,7 +442,8 @@ export default function App() {
             saved.plans.map((plan) => (
               <details key={plan.version}>
                 <summary>
-                  Version {plan.version} · {time(plan.recorded)}
+                  Version {String(plan.version).slice(0, 8)} ·{" "}
+                  {time(plan.recorded)}
                 </summary>
                 <ol>
                   {plan.sessions.map((slot, i) => (
@@ -448,6 +474,35 @@ export default function App() {
             </ul>
           )}
         </section>
+        {ready && (saved.tasks.length > 0 || previousVersion) && (
+          <ScheduleDraft
+            key={`${workspaceRevision}:${start}:${tz}`}
+            startDate={start}
+            timeZone={tz}
+            tasks={saved.tasks}
+            disabled={working}
+            previousVersion={previousVersion}
+            restoredPlan={
+              restoredPlan?.start_date === start && restoredPlan.timezone === tz
+                ? restoredPlan
+                : null
+            }
+            onDraftVersion={(version, entry) => {
+              if (entry)
+                setSaved((current) => ({
+                  ...current,
+                  plans: [
+                    entry,
+                    ...(current.plans ?? []).filter(
+                      (p) => p.version !== version,
+                    ),
+                  ],
+                }));
+              setRestoredPlan(null);
+              setPreviousVersion(version);
+            }}
+          />
+        )}
       </main>
     </>
   );

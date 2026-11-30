@@ -6,6 +6,29 @@ The intake module imports assignments and calendar commitments, lets students re
 
 See the [Person 1 design and upload transcript](intake/DESIGN.md) and [24-bundle evaluation](evaluation/intake/README.md).
 
+## Scheduling preview
+
+From the repository root, start the combined intake and scheduling app with Python 3.11+ and Node 24.
+
+```sh
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r intake/requirements.txt -r scheduling/requirements.txt
+npm ci --prefix intake/ui
+npm run build --prefix intake/ui
+python -m uvicorn scheduling.api:app --reload
+```
+
+Open [the local workspace](http://127.0.0.1:8000). Confirm assignments, import your busy times if applicable, and use **Generate draft** to see the weekly schedule. Review the draft, select **Approve plan**, then select **Download .ics**. Calendar imports cover the date range selected at import. Reimport your calendars when the planning window or time zone changes.
+
+The combined server stores schedule versions in `deadline-plans.sqlite3`. Set `DEADLINE_PLAN_DB` to choose a different path.
+
+Log completed minutes on the remaining-work checklist. After updating progress, assignments or busy times, select **Replan schedule** to keep usable blocks from the previous plan and review the highlighted moves.
+
+Each successful draft or replan appears in Plan history, including after a page reload. A work update makes the prior approval stale. Replan and approve the new version before downloading.
+
+See the [P2 scheduling handoff](docs/p2-scheduling.md) for the API contract, a replanning walkthrough, and the 60-scenario evaluation.
+
 ## Development
 
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request. Run the same checks locally before pushing:

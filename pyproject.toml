@@ -1,8 +1,8 @@
 # Tooling configuration for the Deadline Rescue Python code.
 #
-# Runtime dependencies live in intake/requirements.txt and development tools in
-# requirements-dev.txt. This file only configures ruff, mypy, pytest and
-# coverage so every developer and CI job runs the same checks.
+# Runtime dependencies live in the intake and scheduling requirements files.
+# requirements-dev.txt adds the tooling configured here so developers and CI
+# run the same checks.
 
 [project]
 name = "deadline-rescue"
@@ -45,6 +45,7 @@ convention = "google"
 # The test suite uses unittest.TestCase; its assertion methods and literal
 # expected values are idiomatic there.
 "intake/tests/**" = ["PT009", "PLR2004", "S101"]
+"scheduling/tests/**" = ["PT009", "PLR2004", "S101"]
 
 [tool.ruff.format]
 docstring-code-format = true
@@ -54,7 +55,7 @@ python_version = "3.11"
 strict = true
 warn_unreachable = true
 pretty = true
-files = ["intake"]
+files = ["intake", "scheduling"]
 exclude = ["intake/ui/"]
 
 # recurring-ical-events ships no type information (no py.typed or stubs).
@@ -63,13 +64,13 @@ module = ["recurring_ical_events"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
-testpaths = ["intake/tests"]
+testpaths = ["intake/tests", "scheduling/tests"]
 pythonpath = ["."]
 addopts = "-ra --strict-markers --strict-config"
 
 [tool.coverage.run]
-source = ["intake"]
-omit = ["intake/tests/*"]
+source = ["intake", "scheduling"]
+omit = ["intake/tests/*", "scheduling/tests/*"]
 branch = true
 
 [tool.coverage.report]
