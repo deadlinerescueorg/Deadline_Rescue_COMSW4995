@@ -1,0 +1,265 @@
+"""Workspace-scoped agent memory: chat turns, action log, decisions, proposals.
+
+Everything is keyed by the trusted ``owner`` that the server derives from the
+session; no query accepts an owner from the model. Decisions are short
+summaries of what the agent or student settled (a plan version, a blocker, a
+clarification). They are searchable with a per-query FTS5 index, mirroring
+``intake.api.search_tasks``, so each turn can retrieve earlier constraints
+instead of relying on raw chat history.
+"""
+
+import json
+import re
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated, Any, Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, Field, StringConstraints
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS agent_messages (
+    owner TEXT NOT NULL, turn TEXT NOT NULL, role TEXT NOT NULL,
+    content TEXT NOT NULL, created TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS messages_by_owner ON agent_messages(owner);
+CREATE TABLE IF NOT EXISTS agent_actions (
+    owner TEXT NOT NULL, turn TEXT NOT NULL, kind TEXT NOT NULL,
+    name TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NOT NULL,
+    created TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS actions_by_owner ON agent_actions(owner);
+CREATE TABLE IF NOT EXISTS agent_decisions (
+    owner TEXT NOT NULL, turn TEXT NOT NULL, kind TEXT NOT NULL,
+    text TEXT NOT NULL, created TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS decisions_by_owner ON agent_decisions(owner);
+CREATE TABLE IF NOT EXISTS agent_proposals (
+    owner TEXT NOT NULL, id TEXT NOT NULL, turn TEXT NOT NULL,
+    kind TEXT NOT NULL, summary TEXT NOT NULL, payload TEXT NOT NULL,
+    status TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY (owner, id));
+"""
+
+Role = Literal["user", "assistant"]
+ActionKind = Literal["tool", "guardrail", "model", "proposal"]
+ActionStatus = Literal["ok", "error", "rejected", "flagged", "applied", "dismissed"]
+ProposalStatus = Literal["pending", "applied", "dismissed"]
+
+
+class ChatMessage(BaseModel):
+    """One visible chat message."""
+
+    turn: str
+    role: Role
+    content: str
+    created: datetime
+
+
+class ActionEntry(BaseModel):
+    """One line in the student-visible action log."""
+
+    turn: str
+    kind: ActionKind
+    name: str
+    status: ActionStatus
+    summary: Annotated[str, StringConstraints(max_length=500)]
+    created: datetime
+
+
+class Decision(BaseModel):
+    """A settled outcome that later turns can retrieve."""
+
+    turn: str
+    kind: str
+    text: str
+    created: datetime
+
+
+class Proposal(BaseModel):
+    """A change the agent suggested that only the student can apply."""
+
+    id: str = Field(default_factory=lambda: uuid4().hex)
+    turn: str
+    kind: str
+    summary: Annotated[str, StringConstraints(max_length=500)]
+    payload: dict[str, Any]
+    status: ProposalStatus = "pending"
+    created: datetime
+
+
+class AgentStore:
+    """SQLite storage for agent memory in one database file."""
+
+    def __init__(self, path: Path) -> None:
+        """Use the caller's agent database path."""
+        self.path = path
+
+    @contextmanager
+    def _database(self) -> Iterator[sqlite3.Connection]:
+        """Open one transaction and release the connection on exit."""
+        with closing(sqlite3.connect(self.path, timeout=10)) as database, database:
+            database.executescript(_SCHEMA)
+            database.row_factory = sqlite3.Row
+            yield database
+
+    def add_message(
+        self, owner: str, turn: str, role: Role, content: str, now: datetime
+    ) -> None:
+        """Append one chat message."""
+        with self._database() as database:
+            database.execute(
+                "INSERT INTO agent_messages VALUES (?,?,?,?,?)",
+                (owner, turn, role, content, now.isoformat()),
+            )
+
+    def messages(self, owner: str, limit: int = 50) -> list[ChatMessage]:
+        """Return the owner's most recent messages, oldest first."""
+        with self._database() as database:
+            rows = database.execute(
+                "SELECT turn, role, content, created FROM agent_messages"
+                " WHERE owner=? ORDER BY rowid DESC LIMIT ?",
+                (owner, limit),
+            ).fetchall()
+        return [ChatMessage.model_validate(dict(row)) for row in reversed(rows)]
+
+    def add_action(self, owner: str, entry: ActionEntry) -> ActionEntry:
+        """Append one action-log entry and return it."""
+        with self._database() as database:
+            database.execute(
+                "INSERT INTO agent_actions VALUES (?,?,?,?,?,?,?)",
+                (
+                    owner,
+                    entry.turn,
+                    entry.kind,
+                    entry.name,
+                    entry.status,
+                    entry.summary,
+                    entry.created.isoformat(),
+                ),
+            )
+        return entry
+
+    def actions(self, owner: str, limit: int = 100) -> list[ActionEntry]:
+        """Return the owner's most recent action-log entries, oldest first."""
+        with self._database() as database:
+            rows = database.execute(
+                "SELECT turn, kind, name, status, summary, created FROM agent_actions"
+                " WHERE owner=? ORDER BY rowid DESC LIMIT ?",
+                (owner, limit),
+            ).fetchall()
+        return [ActionEntry.model_validate(dict(row)) for row in reversed(rows)]
+
+    def add_decision(
+        self, owner: str, turn: str, kind: str, text: str, now: datetime
+    ) -> None:
+        """Record a settled outcome for later retrieval."""
+        with self._database() as database:
+            database.execute(
+                "INSERT INTO agent_decisions VALUES (?,?,?,?,?)",
+                (owner, turn, kind, text[:1000], now.isoformat()),
+            )
+
+    def recent_decisions(self, owner: str, limit: int = 5) -> list[Decision]:
+        """Return the owner's latest decisions, newest first."""
+        with self._database() as database:
+            rows = database.execute(
+                "SELECT turn, kind, text, created FROM agent_decisions"
+                " WHERE owner=? ORDER BY rowid DESC LIMIT ?",
+                (owner, limit),
+            ).fetchall()
+        return [Decision.model_validate(dict(row)) for row in rows]
+
+    def search_decisions(
+        self, owner: str, query: str, limit: int = 5
+    ) -> list[Decision]:
+        """Rank the owner's decisions by literal words in ``query``.
+
+        Words are quoted and OR-ed so student text never reaches the FTS query
+        language, and the temporary index only ever holds this owner's rows.
+        """
+        words = list(dict.fromkeys(re.findall(r"\w+", query[:200].lower())))[:12]
+        if not words:
+            return []
+        with self._database() as database:
+            database.execute(
+                "CREATE VIRTUAL TABLE temp.decision_lookup"
+                " USING fts5(turn UNINDEXED, kind, text, created UNINDEXED)"
+            )
+            database.execute(
+                "INSERT INTO decision_lookup SELECT turn, kind, text, created"
+                " FROM agent_decisions WHERE owner=?",
+                (owner,),
+            )
+            rows = database.execute(
+                "SELECT turn, kind, text, created FROM decision_lookup"
+                " WHERE decision_lookup MATCH ? ORDER BY rank LIMIT ?",
+                (" OR ".join(f'"{word}"' for word in words), limit),
+            ).fetchall()
+        return [Decision.model_validate(dict(row)) for row in rows]
+
+    def add_proposal(self, owner: str, proposal: Proposal) -> Proposal:
+        """Store a pending proposal and return it."""
+        with self._database() as database:
+            database.execute(
+                "INSERT INTO agent_proposals VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    owner,
+                    proposal.id,
+                    proposal.turn,
+                    proposal.kind,
+                    proposal.summary,
+                    json.dumps(proposal.payload, sort_keys=True),
+                    proposal.status,
+                    proposal.created.isoformat(),
+                ),
+            )
+        return proposal
+
+    def proposal(self, owner: str, proposal_id: str) -> Proposal | None:
+        """Read one of the owner's proposals."""
+        with self._database() as database:
+            row = database.execute(
+                "SELECT id, turn, kind, summary, payload, status, created"
+                " FROM agent_proposals WHERE owner=? AND id=?",
+                (owner, proposal_id),
+            ).fetchone()
+        return None if row is None else _proposal(row)
+
+    def proposals(
+        self, owner: str, status: ProposalStatus = "pending"
+    ) -> list[Proposal]:
+        """Return the owner's proposals with ``status``, oldest first."""
+        with self._database() as database:
+            rows = database.execute(
+                "SELECT id, turn, kind, summary, payload, status, created"
+                " FROM agent_proposals WHERE owner=? AND status=? ORDER BY rowid",
+                (owner, status),
+            ).fetchall()
+        return [_proposal(row) for row in rows]
+
+    def settle_proposal(
+        self, owner: str, proposal_id: str, status: ProposalStatus
+    ) -> bool:
+        """Move a pending proposal to ``status``; False if it was not pending."""
+        with self._database() as database:
+            cursor = database.execute(
+                "UPDATE agent_proposals SET status=?"
+                " WHERE owner=? AND id=? AND status='pending'",
+                (status, owner, proposal_id),
+            )
+            return cursor.rowcount == 1
+
+    def clear(self, owner: str) -> None:
+        """Delete all of the owner's chat memory, log entries and proposals."""
+        with self._database() as database:
+            database.execute("DELETE FROM agent_messages WHERE owner=?", (owner,))
+            database.execute("DELETE FROM agent_actions WHERE owner=?", (owner,))
+            database.execute("DELETE FROM agent_decisions WHERE owner=?", (owner,))
+            database.execute("DELETE FROM agent_proposals WHERE owner=?", (owner,))
+
+
+def _proposal(row: sqlite3.Row) -> Proposal:
+    """Decode a proposal row."""
+    data = dict(row)
+    data["payload"] = json.loads(data["payload"])
+    return Proposal.model_validate(data)
