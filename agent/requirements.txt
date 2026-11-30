@@ -1,0 +1,1 @@
+httpx2>=2.0,<3  # OpenRouter chat-completions client; also Starlette's TestClient backend

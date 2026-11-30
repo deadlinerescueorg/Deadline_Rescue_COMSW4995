@@ -151,14 +151,21 @@ def _current_version(
 ) -> StoredPlanVersion:
     """Check that an owned version still matches the current inputs."""
     plan = _owned_version(owner, version_id, store)
-    if plan.input_revision != _workspace_revision(owner, store):
+    if plan.input_revision != workspace_revision(owner, store):
         raise HTTPException(409, "Workspace inputs changed. Generate a new draft.")
     return plan
 
 
-def _workspace_revision(owner: str, store: PlanStore) -> str:
+def workspace_revision(owner: str, store: PlanStore) -> str:
     """Fingerprint the owner's current intake inputs and declared constraints."""
     return _input_revision(planning_inputs(owner), store.constraints(owner))
+
+
+def workspace_request(
+    owner: str, body: PreviewRequest, now: datetime, store: PlanStore
+) -> IntakeScheduleRequest:
+    """Build the request a new draft would use from the owner's current inputs."""
+    return _adapt_workspace(planning_inputs(owner), body, now, store.constraints(owner))
 
 
 def _adapt_workspace(
@@ -356,7 +363,7 @@ def restore_approval(
             timezone=plan.request.timezone,
             sessions=plan.sessions,
             titles=dict(plan.titles),
-            inputs_changed=plan.input_revision != _workspace_revision(owner, store),
+            inputs_changed=plan.input_revision != workspace_revision(owner, store),
         )
     )
 

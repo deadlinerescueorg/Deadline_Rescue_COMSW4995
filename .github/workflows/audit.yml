@@ -11,6 +11,7 @@ on:
     paths:
       - "intake/requirements.txt"
       - "scheduling/requirements.txt"
+      - "agent/requirements.txt"
       - "requirements-dev.txt"
       - "intake/ui/package.json"
       - "intake/ui/package-lock.json"
@@ -19,6 +20,7 @@ on:
     paths:
       - "intake/requirements.txt"
       - "scheduling/requirements.txt"
+      - "agent/requirements.txt"
       - "requirements-dev.txt"
       - "intake/ui/package.json"
       - "intake/ui/package-lock.json"
@@ -47,6 +49,7 @@ jobs:
           uvx --from 'pip-audit>=2.7,<3' pip-audit
           --requirement intake/requirements.txt
           --requirement scheduling/requirements.txt
+          --requirement agent/requirements.txt
           --progress-spinner off
 
   npm:
