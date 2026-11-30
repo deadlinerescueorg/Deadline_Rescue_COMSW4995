@@ -1,6 +1,6 @@
 /** Generate, replan, approve, and export workspace schedule versions. */
 import React, { useEffect, useId, useRef, useState } from "react";
-import { json, requestCalendar, requestJson } from "./api.js";
+import { json, requestCalendar, requestJson, saveCalendar } from "./api.js";
 import WeeklySchedule from "./WeeklySchedule.jsx";
 
 const FAILED_DRAFT = "Could not generate a schedule draft. Try again.";
@@ -209,18 +209,4 @@ export default function ScheduleDraft({
       )}
     </>
   );
-}
-
-function saveCalendar(calendar) {
-  const url = URL.createObjectURL(calendar);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "deadline-rescue.ics";
-  document.body.append(link);
-  try {
-    link.click();
-  } finally {
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-  }
 }
