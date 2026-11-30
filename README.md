@@ -33,7 +33,7 @@ See the [P2 scheduling handoff](docs/p2-scheduling.md) for the API contract, a r
 
 ## Chat agent
 
-The assistant turns plain-language updates ("I lost Thursday evening", "I finished an hour of the lab") into tool calls against the same workspace. Changes to confirmed records are proposals that you apply; the assistant cannot approve a plan or export without your approval. Without `OPENROUTER_API_KEY` and `DEADLINE_AGENT_MODEL`, chat turns report that the assistant is not configured. See the [P3 agent handoff](docs/p3-agent.md) for the decision flow, tools, guardrails, routes and the 21-scenario adversarial evaluation (`python -m agent.evaluation`).
+The assistant turns plain-language updates ("I lost Thursday evening", "I finished an hour of the lab") into tool calls against the same workspace. Changes to confirmed records are proposals that you apply; the assistant cannot approve a plan or export without your approval. Without `OPENROUTER_API_KEY` and `DEADLINE_AGENT_MODEL`, chat turns report that the assistant is not configured. See the [P3 agent handoff](docs/p3-agent.md) for the decision flow, tools, guardrails, routes and the 22-scenario adversarial evaluation (`python -m agent.evaluation`).
 
 ## Development
 
