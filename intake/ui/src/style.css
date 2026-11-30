@@ -211,3 +211,75 @@ section > p:last-child {
     grid-template-columns: 1fr;
   }
 }
+/* Planning assistant: transcript, proposals and the action log. */
+.transcript {
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0;
+  display: grid;
+  gap: 0.6rem;
+  max-height: 28rem;
+  overflow-y: auto;
+}
+.message {
+  border-radius: 10px;
+  padding: 0.6rem 0.85rem;
+  max-width: 85%;
+}
+.message p {
+  margin: 0.25rem 0 0;
+  color: inherit;
+  white-space: pre-wrap;
+}
+.message.user {
+  justify-self: end;
+  background: #1d5145;
+  color: #fff;
+}
+.message.assistant {
+  justify-self: start;
+  background: #f0f4ee;
+  border: 1px solid #ced8ce;
+}
+.message .explanation {
+  font-size: 0.9rem;
+  color: #475b52;
+}
+.badge {
+  margin-left: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: #e8eef6;
+  color: #1f3f66;
+}
+.badge.blocker {
+  background: #fbe7e2;
+  color: #8a2b14;
+}
+.proposals {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.proposals li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  border: 1px dashed #518571;
+  border-radius: 8px;
+  padding: 0.6rem 0.85rem;
+  background: #fbfcf8;
+}
+.action-log ol {
+  font-size: 0.85rem;
+  padding-left: 1.2rem;
+}
+.action.guardrail,
+.action.error {
+  color: #8a2b14;
+}
