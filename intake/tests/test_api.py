@@ -8,6 +8,7 @@ The DELETE routes and the ``replaced`` flag are a fixed contract with the UI:
 * ``POST /api/intake/calendar`` -> ``{"count", "source", "replaced"}``.
 """
 
+import asyncio
 import os
 import sqlite3
 import tempfile
@@ -22,6 +23,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from httpx2 import Response
+from starlette.types import Message
 
 from intake import api
 from intake.api import COOKIE_NAME, app, planning_inputs, save_validated_plan
@@ -280,6 +282,50 @@ class LimitTests(ApiTestCase):
         )
         self.assertEqual(res.status_code, 413)
         self.assertIn("too large", res.json()["detail"])
+
+    def test_chunked_body_stops_being_read_past_the_cap(self) -> None:
+        """The app stops pulling chunks soon after the cap, not at the end."""
+        chunk = 65_536
+        total = 4 * api.MAX_BODY_BYTES // chunk
+        served = 0
+        sent: list[Message] = []
+
+        async def receive() -> Message:
+            nonlocal served
+            served += 1
+            if served == 1:
+                head = (
+                    b"--b\r\n"
+                    b'Content-Disposition: form-data; name="file"; filename="a.pdf"'
+                    b"\r\nContent-Type: application/pdf\r\n\r\n"
+                )
+                return {"type": "http.request", "body": head, "more_body": True}
+            return {
+                "type": "http.request",
+                "body": b"x" * chunk,
+                "more_body": served < total,
+            }
+
+        async def send(message: Message) -> None:
+            sent.append(message)
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": BASE + "/parse/pdf",
+            "raw_path": (BASE + "/parse/pdf").encode(),
+            "root_path": "",
+            "query_string": b"",
+            "headers": [(b"content-type", b"multipart/form-data; boundary=b")],
+            "client": ("127.0.0.1", 1),
+            "server": ("testserver", 80),
+        }
+        asyncio.run(app(scope, receive, send))
+        self.assertEqual(sent[0]["status"], 413)
+        self.assertLessEqual(served, api.MAX_BODY_BYTES // chunk + 2)
 
     def test_date_only_deadline_is_rejected(self) -> None:
         """``2026-11-29`` would silently become midnight, so it is refused."""
