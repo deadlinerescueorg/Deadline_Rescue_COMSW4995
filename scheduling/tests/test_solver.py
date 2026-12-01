@@ -7,14 +7,43 @@ from unittest.mock import patch
 
 from ortools.sat.python import cp_model
 
-from scheduling.models import BusyInterval, ScheduleRequest, Session, Task
-from scheduling.solver import SolveStatus, solve_schedule
+from scheduling.models import (
+    BusyInterval,
+    ScheduleRequest,
+    Session,
+    Task,
+    TimeInterval,
+)
+from scheduling.solver import SolveStatus, is_night, solve_schedule
 from scheduling.validation import Violation, ViolationCode, validate_schedule
 
 
 def instant(hour: int, minute: int = 0) -> datetime:
     """Build a UTC instant on the fixture day."""
     return datetime(2026, 11, 25, hour, minute, tzinfo=UTC)
+
+
+def conflicting_replan() -> tuple[ScheduleRequest, tuple[Session, ...]]:
+    """Return a replan whose new prerequisite contradicts the previous order.
+
+    The flow relaxation (which ignores prerequisites) keeps both old blocks,
+    but no valid plan can, so the solve has to fall through to CP-SAT.
+    """
+    request = ScheduleRequest(
+        start_date=date(2026, 11, 25),
+        timezone="America/New_York",
+        now=instant(15),
+        tasks=(
+            Task("prep", instant(16, 30), 30),
+            Task("lab", instant(16, 30), 30, prerequisite_ids=("prep",)),
+        ),
+        study_windows=(TimeInterval(instant(15), instant(16, 30)),),
+    )
+    previous = (
+        Session("lab", instant(15), instant(15, 30)),
+        Session("prep", instant(15, 30), instant(16)),
+    )
+    return request, previous
 
 
 class SolverTests(unittest.TestCase):
@@ -98,7 +127,10 @@ class SolverTests(unittest.TestCase):
 
     def test_zero_time_limit_is_unresolved(self) -> None:
         """Exhausting the time budget does not constitute proof of infeasibility."""
-        result = solve_schedule(self.request, time_limit_seconds=0)
+        request, previous = conflicting_replan()
+        result = solve_schedule(
+            request, time_limit_seconds=0, preferred_sessions=previous
+        )
         self.assertEqual(result.status, SolveStatus.UNRESOLVED)
         self.assertEqual(result.solver_status, "UNKNOWN")
         self.assertEqual(result.sessions, ())
@@ -108,13 +140,16 @@ class SolverTests(unittest.TestCase):
         for time_limit in (-1, float("inf"), float("nan")):
             with self.subTest(time_limit=time_limit), self.assertRaises(ValueError):
                 solve_schedule(self.request, time_limit_seconds=time_limit)
+            with self.subTest(deterministic=time_limit), self.assertRaises(ValueError):
+                solve_schedule(self.request, deterministic_time_limit=time_limit)
 
     def test_reports_solver_model_errors_separately(self) -> None:
         """Keep a CP-SAT model error separate from the student's infeasibility."""
+        request, previous = conflicting_replan()
         with patch.object(
             cp_model.CpSolver, "solve", return_value=cp_model.MODEL_INVALID
         ):
-            result = solve_schedule(self.request)
+            result = solve_schedule(request, preferred_sessions=previous)
         self.assertEqual(result.status, SolveStatus.SOLVER_ERROR)
         self.assertEqual(result.solver_status, "MODEL_INVALID")
         self.assertEqual(result.sessions, ())
@@ -127,3 +162,126 @@ class SolverTests(unittest.TestCase):
         self.assertEqual(result.status, SolveStatus.INVALID_PLAN)
         self.assertEqual(result.sessions, ())
         self.assertEqual(result.violations, issues)
+
+
+class SolverPathTests(unittest.TestCase):
+    """Exercise the flow, relabelling, repair and CP-SAT paths explicitly."""
+
+    def test_cp_sat_keeps_the_best_attainable_number_of_blocks(self) -> None:
+        """A contradicting prerequisite lets only one old block stay, provably."""
+        request, previous = conflicting_replan()
+        for deterministic in (None, 5.0):
+            with self.subTest(deterministic=deterministic):
+                result = solve_schedule(
+                    request,
+                    preferred_sessions=previous,
+                    deterministic_time_limit=deterministic,
+                )
+                self.assertEqual(result.status, SolveStatus.OPTIMAL)
+                self.assertEqual(validate_schedule(request, result.sessions), ())
+                kept = set(result.sessions) & set(previous)
+                self.assertEqual(len(kept), 1)
+
+    def test_proves_infeasibility_with_the_flow_bound(self) -> None:
+        """Deadlines that fit one by one but not together are rejected quickly."""
+        request = ScheduleRequest(
+            start_date=date(2026, 11, 25),
+            timezone="UTC",
+            now=instant(14),
+            tasks=(Task("a", instant(15), 60), Task("b", instant(15), 30)),
+        )
+        result = solve_schedule(request)
+        self.assertEqual(result.status, SolveStatus.INFEASIBLE)
+        self.assertEqual(result.sessions, ())
+
+    def test_prerequisite_tightening_proves_infeasibility(self) -> None:
+        """A dependent due early leaves its prerequisite too little room."""
+        request = ScheduleRequest(
+            start_date=date(2026, 11, 25),
+            timezone="UTC",
+            now=instant(14),
+            tasks=(
+                Task("prep", instant(18), 60),
+                Task("lab", instant(15), 30, prerequisite_ids=("prep",)),
+            ),
+        )
+        self.assertEqual(solve_schedule(request).status, SolveStatus.INFEASIBLE)
+
+    def test_repair_keeps_old_blocks_when_a_prerequisite_blocks_the_shortcut(
+        self,
+    ) -> None:
+        """Refill a displaced dependent block after its prerequisite, not before."""
+        request = ScheduleRequest(
+            start_date=date(2026, 11, 25),
+            timezone="UTC",
+            now=instant(14),
+            tasks=(
+                Task("prep", instant(18), 30),
+                Task("lab", instant(18), 60, prerequisite_ids=("prep",)),
+            ),
+            busy=(BusyInterval(instant(15, 30), instant(16)),),
+        )
+        previous = (
+            Session("prep", instant(15), instant(15, 30)),
+            Session("lab", instant(15, 30), instant(16)),
+            Session("lab", instant(16), instant(16, 30)),
+        )
+        result = solve_schedule(request, preferred_sessions=previous)
+        self.assertEqual(result.status, SolveStatus.OPTIMAL)
+        self.assertEqual(validate_schedule(request, result.sessions), ())
+        self.assertIn(previous[0], result.sessions)
+        self.assertIn(previous[2], result.sessions)
+
+    def test_blocks_straddling_local_midnight_use_cp_sat(self) -> None:
+        """Without whole-day blocks the flow is inexact, so CP-SAT decides."""
+        request = ScheduleRequest(
+            start_date=date(2026, 11, 25),
+            timezone="UTC",
+            now=instant(22),
+            tasks=(Task("lab", instant(23, 30), 60),),
+            daily_max_minutes=60,
+        )
+        days = list(request.local_days())
+        shifted = [
+            (day, start + timedelta(minutes=15), end + timedelta(minutes=15))
+            for day, start, end in days
+        ]
+        with patch.object(
+            ScheduleRequest, "local_days", side_effect=lambda: iter(shifted)
+        ):
+            result = solve_schedule(request)
+        self.assertEqual(result.status, SolveStatus.FEASIBLE)
+        self.assertEqual(len(result.sessions), 2)
+
+    def test_first_draft_avoids_night_hours_for_a_light_load(self) -> None:
+        """Soft quality keeps a light first draft out of 23:00-07:00 local time."""
+        zone = "America/New_York"
+        base = ScheduleRequest(date(2026, 11, 25), zone, instant(5), ())
+        tasks = tuple(
+            Task(f"t{index}", base.window_start + timedelta(days=3 + index), 240)
+            for index in range(4)
+        )
+        prerequisites = (
+            tasks[0],
+            *(replace(task, prerequisite_ids=(tasks[0].id,)) for task in tasks[1:]),
+        )
+        for chosen in (tasks, prerequisites):
+            with self.subTest(prerequisites=chosen is prerequisites):
+                request = replace(base, tasks=chosen)
+                result = solve_schedule(request)
+                self.assertEqual(result.status, SolveStatus.FEASIBLE)
+                self.assertEqual(validate_schedule(request, result.sessions), ())
+                self.assertFalse(
+                    [s for s in result.sessions if is_night(s.start, zone)]
+                )
+
+    def test_heavy_days_are_spread_when_deadlines_allow(self) -> None:
+        """Work due in a week does not all land on the first day."""
+        base = ScheduleRequest(date(2026, 11, 25), "UTC", instant(0), ())
+        request = replace(
+            base, tasks=(Task("essay", base.window_start + timedelta(days=7), 900),)
+        )
+        result = solve_schedule(request)
+        self.assertEqual(result.status, SolveStatus.FEASIBLE)
+        first_day = [s for s in result.sessions if s.start < instant(0) + timedelta(1)]
+        self.assertLess(len(first_day), len(result.sessions))

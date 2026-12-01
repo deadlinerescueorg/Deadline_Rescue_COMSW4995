@@ -41,13 +41,18 @@ def replan_schedule(
     *,
     previous_sessions: Sequence[Session] = (),
     time_limit_seconds: float = DEFAULT_TIME_LIMIT_SECONDS,
+    deterministic_time_limit: float | None = None,
 ) -> ReplanResult:
-    """Solve remaining work and describe changes to the previous future plan."""
+    """Solve remaining work and describe changes to the previous future plan.
+
+    The limits are passed to :func:`solve_schedule` unchanged.
+    """
     previous = tuple(previous_sessions)
     schedule = solve_schedule(
         request,
         time_limit_seconds=time_limit_seconds,
         preferred_sessions=previous,
+        deterministic_time_limit=deterministic_time_limit,
     )
     changes = None
     if schedule.status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL):
