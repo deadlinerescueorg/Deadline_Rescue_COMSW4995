@@ -97,9 +97,15 @@ class ReplanTests(unittest.TestCase):
         """A zero solver budget still returns the completed records."""
         request, previous = conflicting_replan()
         request = replace(request, completed_sessions=(self.completed,))
-        result = replan_schedule(
-            request, previous_sessions=previous, time_limit_seconds=0
-        )
+        # Without a complete hint to fall back on, a zero budget is unresolved.
+        with (
+            patch("scheduling.solver._relabel", return_value=None),
+            patch("scheduling.solver._repair", return_value=None),
+            patch("scheduling.solver._greedy_assignment", return_value={}),
+        ):
+            result = replan_schedule(
+                request, previous_sessions=previous, time_limit_seconds=0
+            )
         self.assertEqual(result.schedule.status, SolveStatus.UNRESOLVED)
         self.assertEqual(result.schedule.sessions, ())
         self.assertEqual(result.completed_sessions, (self.completed,))

@@ -6,9 +6,12 @@ each block holds at most one task, prerequisite work precedes dependent work,
 and each local day stays within its remaining daily budget.
 
 The objective is lexicographic. Retaining previous future blocks (replans)
-always dominates; below that a soft quality cost avoids local night hours,
-prefers earlier days and spreads heavy days. The quality cost never changes
-which schedules are valid, only which valid schedule is returned.
+always dominates; below that a soft quality cost avoids local night hours
+most, then levels the daily load, then prefers earlier days. The load cost is
+convex: past four, six and eight hours on one local day each further block
+costs more than any amount of waiting, so a light workload is spread out
+before it is pulled earlier. The quality cost never changes which schedules
+are valid, only which valid schedule is returned.
 
 Two exact tools keep realistic workloads fast:
 
@@ -19,7 +22,8 @@ Two exact tools keep realistic workloads fast:
   that dependents keep room), so a short flow proves infeasibility.
 * Otherwise CP-SAT solves the model. Prerequisites use monotone Boolean prefix
   chains, and an earliest-deadline-first assignment on the tightened deadlines
-  seeds a complete solution hint.
+  seeds a complete solution hint. First drafts then get a short improvement
+  phase, and a complete valid hint is returned if CP-SAT runs out of time.
 
 Every returned schedule is checked by the independent validator first.
 """
@@ -30,13 +34,22 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from graphlib import TopologicalSorter
+from itertools import pairwise
 from math import isfinite
+from time import monotonic
 from zoneinfo import ZoneInfo
 
 from ortools.graph.python import min_cost_flow
 from ortools.sat.python import cp_model
 
-from .models import BLOCK, SECOND, ScheduleRequest, Session, normalize_future_sessions
+from .models import (
+    BLOCK,
+    SECOND,
+    WINDOW_DAYS,
+    ScheduleRequest,
+    Session,
+    normalize_future_sessions,
+)
 from .validation import Violation, validate_schedule
 
 DEFAULT_TIME_LIMIT_SECONDS = 5.0
@@ -45,15 +58,21 @@ PARALLEL_WORKERS = 8
 # Local wall-clock hours the quality objective avoids: [23:00, 07:00).
 NIGHT_START_HOUR = 23
 NIGHT_END_HOUR = 7
-# Blocks per local day above which the quality objective prefers other days.
-SOFT_DAILY_BLOCKS = 8
+# Blocks per local day (4, 6 and 8 hours) past which each block costs more.
+LOAD_TIERS = (8, 12, 16)
+# CP-SAT's quality-improvement budget for a first draft that has a plan.
+IMPROVE_SECONDS = 1.0
+IMPROVE_DETERMINISTIC = 1.0
 _BLOCK_SECONDS = int(BLOCK.total_seconds())
-# Waiting costs one unit per hour after the window start, at most 14 * 24.
+# Waiting costs one unit per hour after the window start.
 _HOUR = 2 * BLOCK
-# Any daytime block anywhere in the window costs less than one night block.
-_NIGHT_COST = 14 * 24
-# One block over the soft daily load costs about as much as waiting 3 days.
-_OVERLOAD_COST = 3 * 24
+_WAIT_SPAN = WINDOW_DAYS * 24
+# Each tier a day's load passes adds this per further block. It exceeds any
+# waiting difference, so levelling the load always beats finishing earlier.
+_TIER_COST = _WAIT_SPAN + 1
+# Any daytime block, even late in the window on the heaviest day, costs less
+# than one night block.
+_NIGHT_COST = _WAIT_SPAN + len(LOAD_TIERS) * _TIER_COST + 1
 _FLOW_STATUS = "OPTIMAL"
 
 Assignment = dict[str, set[int]]
@@ -100,6 +119,11 @@ class _Slots:
     limits: Mapping[str, int]
 
 
+def load_cost(blocks: int) -> int:
+    """Return the convex soft cost of placing this many blocks on one day."""
+    return _TIER_COST * sum(max(0, blocks - tier) for tier in LOAD_TIERS)
+
+
 def is_night(start: datetime, timezone: str) -> bool:
     """Report whether a block starts in local night hours (23:00 to 07:00)."""
     hour = start.astimezone(ZoneInfo(timezone)).hour
@@ -117,19 +141,21 @@ def solve_schedule(
 
     When the exact flow or its prerequisite-respecting relabelling already
     reaches the flow lower bound, no search is needed and the limits do not
-    apply. Otherwise ``time_limit_seconds`` is a wall-clock cap on CP-SAT
-    including its presolve; building the model and the hint happen before
-    that clock starts. ``deterministic_time_limit`` also caps CP-SAT's
-    deterministic work units so results near the limit are reproducible
-    across machines. A zero-second budget can return an unresolved result
-    immediately. OPTIMAL certifies the best attainable retention score;
-    FEASIBLE certifies the hard constraints; INFEASIBLE is a proof from CP-SAT
-    or from the flow bound.
+    apply. Otherwise ``time_limit_seconds`` is a wall-clock cap that starts
+    when this call does, so building the flow, hints and CP-SAT model counts
+    against it. ``deterministic_time_limit`` also caps CP-SAT's deterministic
+    work units so results near the limit are reproducible across machines.
+    When the budget runs out, a complete hint that passes validation is
+    returned as FEASIBLE (``solver_status`` stays ``UNKNOWN``); without one
+    the result is unresolved. OPTIMAL certifies the best attainable retention
+    score; FEASIBLE certifies the hard constraints; INFEASIBLE is a proof from
+    CP-SAT or from the flow bound.
     """
     for limit in (time_limit_seconds, deterministic_time_limit):
         if limit is not None and (not isfinite(limit) or limit < 0):
             raise ValueError("The time limit must be finite and nonnegative.")
 
+    deadline = monotonic() + time_limit_seconds
     slots = _slots(request)
     tasks = [task for task in request.tasks if task.required_blocks]
     if any(task.required_blocks > slots.limits[task.id] for task in tasks):
@@ -160,29 +186,55 @@ def solve_schedule(
         or _best_hint(request, objective, (_greedy_assignment(request, slots),))
         or {},
         bound=bound,
-        limits=(time_limit_seconds, deterministic_time_limit),
+        budget=_Budget(deadline, deterministic_time_limit),
     )
 
 
-class _StopAtBound(cp_model.CpSolverSolutionCallback):
-    """Stop CP-SAT once a solution's retention is certified optimal.
+@dataclass
+class _Budget:
+    """What is left of the caller's wall-clock and deterministic limits."""
 
-    Any schedule retaining one more block scores at least ``slack + 1`` lower
-    than the current one (see ``_Objective``), so a solution within ``slack``
-    of a valid lower bound (the flow relaxation's cost or CP-SAT's own bound)
-    has the best attainable retention. Quality is then good enough: it comes
-    from the hint or from CP-SAT's improvements so far.
+    deadline: float
+    deterministic: float | None
+
+    def wall(self, cap: float | None = None) -> float:
+        """Return the remaining wall-clock seconds, optionally capped."""
+        left = max(0.0, self.deadline - monotonic())
+        return left if cap is None else min(left, cap)
+
+    def work(self, cap: float | None = None) -> float | None:
+        """Return the remaining deterministic units, optionally capped."""
+        if self.deterministic is None:
+            return None
+        return self.deterministic if cap is None else min(self.deterministic, cap)
+
+    def spend(self, units: float) -> None:
+        """Deduct deterministic work already used by an earlier search."""
+        if self.deterministic is not None:
+            self.deterministic = max(0.0, self.deterministic - units)
+
+
+class _StopAtBound(cp_model.CpSolverSolutionCallback):
+    """Stop CP-SAT once a solution is within ``slack`` of a lower bound.
+
+    For replans the slack is ``max_quality``: any schedule retaining one more
+    block scores at least ``slack + 1`` lower than the current one (see
+    ``_Objective``), so a solution within the slack of a valid lower bound
+    (the flow relaxation's cost or CP-SAT's own bound) has the best
+    attainable retention. Quality then comes from the hint or CP-SAT's
+    improvements so far. Finding any plan uses the same slack; improving a
+    first draft uses zero, stopping only at a proven optimum or the budget.
     """
 
     def __init__(self, bound: int | None, slack: int) -> None:
-        """Remember the relaxation bound, if any, and the quality slack."""
+        """Remember the relaxation bound, if any, and the allowed slack."""
         super().__init__()
         self.bound = bound
         self.slack = slack
         self.settled = False
 
     def on_solution_callback(self) -> None:
-        """Stop the search when retention is certified optimal."""
+        """Stop the search when the solution is close enough to the bound."""
         bound = self.best_objective_bound
         if self.bound is not None:
             bound = max(bound, self.bound)
@@ -191,15 +243,25 @@ class _StopAtBound(cp_model.CpSolverSolutionCallback):
             self.stop_search()
 
 
-def _solve_cp_sat(
+@dataclass(frozen=True)
+class _Search:
+    """One CP-SAT run: its status, any decoded solution and the work it used."""
+
+    code: cp_model.CpSolverStatus
+    solver_status: str
+    assignment: Assignment | None
+    settled: bool
+    deterministic_time: float
+
+
+def _search(
     request: ScheduleRequest,
     objective: "_Objective",
     hint: Assignment,
-    *,
-    bound: int | None,
+    stopper: _StopAtBound,
     limits: tuple[float, float | None],
-) -> SolveResult:
-    """Run CP-SAT from a hint and map its status.
+) -> _Search:
+    """Run CP-SAT once from a hint under the given limits.
 
     Presolve is off: the encoding is already tight (tightened horizons and
     prefix chains), and on large models presolve alone could use the whole
@@ -208,8 +270,7 @@ def _solve_cp_sat(
     ``PARALLEL_WORKERS`` (including large-neighbourhood search) under the
     wall-clock cap.
     """
-    slots = objective.slots
-    encoding = _encode(request, slots, objective)
+    encoding = _encode(request, objective.slots, objective)
     encoding.add_hint(hint)
     solver = cp_model.CpSolver()
     solver.parameters.num_workers = 1 if limits[1] is not None else PARALLEL_WORKERS
@@ -218,26 +279,94 @@ def _solve_cp_sat(
     solver.parameters.max_time_in_seconds = limits[0]
     if limits[1] is not None:
         solver.parameters.max_deterministic_time = limits[1]
-    stopper = _StopAtBound(bound, objective.max_quality)
     code = solver.solve(encoding.model, stopper)
-    solver_status = solver.status_name(code)
-    if code == cp_model.INFEASIBLE:
-        return SolveResult(SolveStatus.INFEASIBLE, solver_status)
-    if code == cp_model.UNKNOWN:
-        return SolveResult(SolveStatus.UNRESOLVED, solver_status)
-    if code not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        return SolveResult(SolveStatus.SOLVER_ERROR, solver_status)
-    assignment = {
-        task_id: {
-            index for index, chosen in enumerate(row) if solver.boolean_value(chosen)
+    assignment = None
+    if code in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        assignment = {
+            task_id: {
+                index
+                for index, chosen in enumerate(row)
+                if solver.boolean_value(chosen)
+            }
+            for task_id, row in encoding.choices.items()
         }
-        for task_id, row in encoding.choices.items()
-    }
-    proven = code == cp_model.OPTIMAL or stopper.settled
-    status = (
-        SolveStatus.OPTIMAL if objective.retaining and proven else SolveStatus.FEASIBLE
+    return _Search(
+        code,
+        solver.status_name(code),
+        assignment,
+        code == cp_model.OPTIMAL or stopper.settled,
+        solver.deterministic_time if assignment is not None else 0.0,
     )
-    return _validated(request, slots, assignment, status, solver_status)
+
+
+def _solve_cp_sat(
+    request: ScheduleRequest,
+    objective: "_Objective",
+    hint: Assignment,
+    *,
+    bound: int | None,
+    budget: _Budget,
+) -> SolveResult:
+    """Search with CP-SAT and map its status.
+
+    Replans search once, stopping when retention is certified optimal. A
+    first draft without a complete hint first searches for any plan the same
+    way. A first draft with a plan in hand then gets an improvement phase of
+    at most ``IMPROVE_SECONDS`` (``IMPROVE_DETERMINISTIC`` units with a
+    deterministic budget) that stops early only at a proven optimum. If the
+    final search runs out of time, a complete hint that validates is
+    returned instead of an unresolved result.
+    """
+    slots = objective.slots
+    slack = objective.max_quality
+    if not objective.retaining and not _complete(request, hint):
+        found = _search(
+            request,
+            objective,
+            hint,
+            _StopAtBound(bound, slack),
+            (budget.wall(), budget.work()),
+        )
+        if found.assignment is None:
+            return _unsolved(found)
+        hint = found.assignment
+        budget.spend(found.deterministic_time)
+    limits = (budget.wall(), budget.work())
+    if not objective.retaining:
+        slack = 0
+        limits = (budget.wall(IMPROVE_SECONDS), budget.work(IMPROVE_DETERMINISTIC))
+    found = _search(request, objective, hint, _StopAtBound(bound, slack), limits)
+    if found.assignment is None:
+        if found.code == cp_model.UNKNOWN and _complete(request, hint):
+            fallback = _validated(
+                request, slots, hint, SolveStatus.FEASIBLE, found.solver_status
+            )
+            if fallback.status == SolveStatus.FEASIBLE:
+                return fallback
+        return _unsolved(found)
+    status = (
+        SolveStatus.OPTIMAL
+        if objective.retaining and found.settled
+        else SolveStatus.FEASIBLE
+    )
+    return _validated(request, slots, found.assignment, status, found.solver_status)
+
+
+def _unsolved(found: _Search) -> SolveResult:
+    """Map a CP-SAT run without a solution to infeasible, unresolved or error."""
+    if found.code == cp_model.INFEASIBLE:
+        return SolveResult(SolveStatus.INFEASIBLE, found.solver_status)
+    if found.code == cp_model.UNKNOWN:
+        return SolveResult(SolveStatus.UNRESOLVED, found.solver_status)
+    return SolveResult(SolveStatus.SOLVER_ERROR, found.solver_status)
+
+
+def _complete(request: ScheduleRequest, assignment: Assignment) -> bool:
+    """Report whether an assignment gives every task exactly its blocks."""
+    return all(
+        len(assignment.get(task.id, ())) == task.required_blocks
+        for task in request.tasks
+    )
 
 
 def _validated(
@@ -387,7 +516,9 @@ class _Objective:
             for task_id, start in preferred
         )
         blocks = sum(task.required_blocks for task in request.tasks)
-        max_quality = blocks * (max(slots.costs, default=0) + _OVERLOAD_COST)
+        # Each block adds at most the dearest slot plus the top tier's cost.
+        top_tier = len(LOAD_TIERS) * _TIER_COST
+        max_quality = blocks * (max(slots.costs, default=0) + top_tier)
         return cls(slots, preferred, 2 * max_quality + 1, max_quality, retaining)
 
     def retained(self, task_id: str, index: int) -> bool:
@@ -408,11 +539,7 @@ class _Objective:
             for index in indexes:
                 total += self.arc_cost(task_id, index)
                 load[slots.days[index]] = load.get(slots.days[index], 0) + 1
-        return total + _OVERLOAD_COST * sum(
-            max(0, count - SOFT_DAILY_BLOCKS)
-            for day, count in load.items()
-            if day >= 0 and slots.days.count(day) > SOFT_DAILY_BLOCKS
-        )
+        return total + sum(load_cost(count) for day, count in load.items() if day >= 0)
 
 
 def _flow_assignment(
@@ -447,12 +574,14 @@ def _flow_assignment(
     for day in range(slots.day_count):
         available = slots.days.count(day)
         cap = min(available, slots.day_caps.get(day, available))
-        soft = min(cap, SOFT_DAILY_BLOCKS)
-        flow.add_arc_with_capacity_and_unit_cost(day_base + day, sink, soft, 0)
-        if cap > soft:
-            flow.add_arc_with_capacity_and_unit_cost(
-                day_base + day, sink, cap - soft, _OVERLOAD_COST
-            )
+        # Parallel day -> sink arcs, one per load tier with rising unit cost;
+        # min-cost flow fills the cheaper tiers first, so this is exact.
+        edges = (0, *LOAD_TIERS, cap)
+        for tier, (low, high) in enumerate(pairwise(edges)):
+            if min(high, cap) > low:
+                flow.add_arc_with_capacity_and_unit_cost(
+                    day_base + day, sink, min(high, cap) - low, tier * _TIER_COST
+                )
     total = sum(task.required_blocks for task in tasks)
     flow.set_node_supply(source, total)
     flow.set_node_supply(sink, -total)
@@ -509,12 +638,10 @@ def _best_hint(
     candidates: Sequence[Assignment | None],
 ) -> Assignment | None:
     """Pick the cheapest complete candidate; fall back to any partial one."""
-    required = {task.id: task.required_blocks for task in request.tasks}
     complete = [
         candidate
         for candidate in candidates
-        if candidate is not None
-        and all(len(candidate.get(task_id, ())) == n for task_id, n in required.items())
+        if candidate is not None and _complete(request, candidate)
     ]
     if complete:
         return min(complete, key=objective.value)
@@ -634,14 +761,15 @@ class _Encoding:
     """The CP-SAT model and the variables needed to hint and decode it.
 
     ``choices[task][i]`` selects slot ``i`` for the task; each row covers the
-    slots within the task's horizon. ``overloads`` measure blocks above the
-    soft daily load and ``chains`` hold prerequisite prefix chains.
+    slots within the task's horizon. ``overloads[(day, tier)]`` measures the
+    day's blocks above that load tier and ``chains`` hold prerequisite prefix
+    chains.
     """
 
     model: cp_model.CpModel
     slots: _Slots
     choices: dict[str, list[cp_model.IntVar]]
-    overloads: dict[int, cp_model.IntVar] = field(default_factory=dict)
+    overloads: dict[tuple[int, int], cp_model.IntVar] = field(default_factory=dict)
     chains: dict[str, list[cp_model.IntVar]] = field(default_factory=dict)
 
     def add_hint(self, hint: Assignment) -> None:
@@ -654,8 +782,8 @@ class _Encoding:
             for index in chosen:
                 day = self.slots.days[index]
                 load[day] = load.get(day, 0) + 1
-        for day, overload in self.overloads.items():
-            self.model.add_hint(overload, max(0, load.get(day, 0) - SOFT_DAILY_BLOCKS))
+        for (day, tier), overload in self.overloads.items():
+            self.model.add_hint(overload, max(0, load.get(day, 0) - tier))
         for task_id, active in self.chains.items():
             last = max(hint.get(task_id, set()), default=-1)
             for index, variable in enumerate(active):
@@ -712,14 +840,15 @@ def _quality(encoding: _Encoding) -> cp_model.LinearExpr:
             per_day.setdefault(slots.days[index], []).append(selected)
     for day, chosen in per_day.items():
         available = slots.days.count(day)
-        if day < 0 or available <= SOFT_DAILY_BLOCKS:
-            continue
-        overload = encoding.model.new_int_var(0, available, f"overload:{day}")
-        encoding.model.add(
-            overload >= cp_model.LinearExpr.sum(chosen) - SOFT_DAILY_BLOCKS
-        )
-        encoding.overloads[day] = overload
-        terms.append(_OVERLOAD_COST * overload)
+        for tier in LOAD_TIERS:
+            if day < 0 or available <= tier:
+                continue
+            overload = encoding.model.new_int_var(
+                0, available - tier, f"overload:{day}:{tier}"
+            )
+            encoding.model.add(overload >= cp_model.LinearExpr.sum(chosen) - tier)
+            encoding.overloads[(day, tier)] = overload
+            terms.append(_TIER_COST * overload)
     return cp_model.LinearExpr.sum(terms)
 
 

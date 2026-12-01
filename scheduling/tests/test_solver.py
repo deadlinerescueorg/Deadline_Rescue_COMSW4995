@@ -1,13 +1,17 @@
 """Feasibility tests for the OR-Tools scheduling entry point."""
 
 import unittest
+from collections import Counter
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from itertools import count
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from ortools.sat.python import cp_model
 
 from scheduling.models import (
+    BLOCK,
     BusyInterval,
     ScheduleRequest,
     Session,
@@ -125,15 +129,53 @@ class SolverTests(unittest.TestCase):
                 self.assertEqual(result.status, SolveStatus.FEASIBLE)
                 self.assertEqual(result.sessions, ())
 
-    def test_zero_time_limit_is_unresolved(self) -> None:
+    def test_zero_time_limit_is_unresolved_without_a_complete_hint(self) -> None:
         """Exhausting the time budget does not constitute proof of infeasibility."""
         request, previous = conflicting_replan()
-        result = solve_schedule(
-            request, time_limit_seconds=0, preferred_sessions=previous
-        )
+        with (
+            patch("scheduling.solver._relabel", return_value=None),
+            patch("scheduling.solver._repair", return_value=None),
+            patch("scheduling.solver._greedy_assignment", return_value={}),
+        ):
+            result = solve_schedule(
+                request, time_limit_seconds=0, preferred_sessions=previous
+            )
         self.assertEqual(result.status, SolveStatus.UNRESOLVED)
         self.assertEqual(result.solver_status, "UNKNOWN")
         self.assertEqual(result.sessions, ())
+
+    def test_zero_time_limit_returns_a_complete_valid_hint(self) -> None:
+        """A validated plan already in hand is returned when CP-SAT runs out."""
+        request, previous = conflicting_replan()
+        for limits in ({"time_limit_seconds": 0}, {"deterministic_time_limit": 0}):
+            with self.subTest(**limits):
+                result = solve_schedule(request, preferred_sessions=previous, **limits)
+                self.assertEqual(result.status, SolveStatus.FEASIBLE)
+                self.assertEqual(result.solver_status, "UNKNOWN")
+                self.assertEqual(len(result.sessions), 2)
+                self.assertEqual(validate_schedule(request, result.sessions), ())
+
+    def test_an_invalid_hint_is_not_returned_when_cp_sat_runs_out(self) -> None:
+        """The fallback hint must pass the validator like any other plan."""
+        request, previous = conflicting_replan()
+        issues = (Violation(ViolationCode.BUSY, "lab"),)
+        with patch("scheduling.solver.validate_schedule", return_value=issues):
+            result = solve_schedule(
+                request, time_limit_seconds=0, preferred_sessions=previous
+            )
+        self.assertEqual(result.status, SolveStatus.UNRESOLVED)
+        self.assertEqual(result.sessions, ())
+
+    def test_model_building_counts_against_the_time_limit(self) -> None:
+        """Time spent before CP-SAT starts is taken out of its wall-clock budget."""
+        request, previous = conflicting_replan()
+        # Every clock reading is 100 s after the last, so the budget is spent.
+        with patch("scheduling.solver.monotonic", side_effect=count(0.0, 100.0)):
+            result = solve_schedule(
+                request, time_limit_seconds=5, preferred_sessions=previous
+            )
+        self.assertEqual(result.status, SolveStatus.FEASIBLE)
+        self.assertEqual(result.solver_status, "UNKNOWN")
 
     def test_rejects_invalid_time_limits(self) -> None:
         """Reject negative and non-finite time limits before calling CP-SAT."""
@@ -285,3 +327,81 @@ class SolverPathTests(unittest.TestCase):
         self.assertEqual(result.status, SolveStatus.FEASIBLE)
         first_day = [s for s in result.sessions if s.start < instant(0) + timedelta(1)]
         self.assertLess(len(first_day), len(result.sessions))
+
+
+def light_fortnight(*, chained: bool) -> ScheduleRequest:
+    """Build 28 hours of work over a New York fortnight, starting at midnight.
+
+    Four-hour days fit easily: ten hours are due by day 4 and six more by day
+    5, then six by day 9 and six by day 13, optionally chained in order.
+    """
+    base = ScheduleRequest(
+        date(2026, 11, 25),
+        "America/New_York",
+        datetime(2026, 11, 25, 5, tzinfo=UTC),
+        (),
+    )
+    start = base.window_start
+    return replace(
+        base,
+        tasks=(
+            Task("a", start + timedelta(days=5), 360),
+            Task("b", start + timedelta(days=9), 360, ("a",) if chained else ()),
+            Task("c", start + timedelta(days=13), 360, ("b",) if chained else ()),
+            Task("d", start + timedelta(days=4), 600),
+        ),
+    )
+
+
+def daily_hours(
+    request: ScheduleRequest, sessions: tuple[Session, ...]
+) -> dict[date, float]:
+    """Sum scheduled hours per local date."""
+    zone = ZoneInfo(request.timezone)
+    blocks = Counter(session.start.astimezone(zone).date() for session in sessions)
+    return {day: count / 2 for day, count in blocks.items()}
+
+
+class PlanQualityTests(unittest.TestCase):
+    """The soft objective levels daily load without overriding retention."""
+
+    def test_a_light_fortnight_stays_within_four_hours_a_day(self) -> None:
+        """Earliness never piles a light workload onto one long first day."""
+        for chained in (False, True):
+            with self.subTest(chained=chained):
+                request = light_fortnight(chained=chained)
+                result = solve_schedule(request)
+                self.assertIn(
+                    result.status, (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL)
+                )
+                self.assertEqual(validate_schedule(request, result.sessions), ())
+                self.assertLessEqual(
+                    max(daily_hours(request, result.sessions).values()), 4
+                )
+                self.assertFalse(
+                    [s for s in result.sessions if is_night(s.start, request.timezone)]
+                )
+
+    def test_cp_sat_improves_a_poor_first_draft_hint(self) -> None:
+        """Without a relabelled flow plan, CP-SAT still levels the greedy hint."""
+        request = light_fortnight(chained=True)
+        with patch("scheduling.solver._relabel", return_value=None):
+            result = solve_schedule(request, deterministic_time_limit=10)
+        self.assertEqual(result.status, SolveStatus.FEASIBLE)
+        self.assertEqual(validate_schedule(request, result.sessions), ())
+        self.assertLessEqual(max(daily_hours(request, result.sessions).values()), 4)
+
+    def test_retention_outranks_a_heavy_day(self) -> None:
+        """A replan keeps a previous eight-hour day rather than spreading it."""
+        base = light_fortnight(chained=False)
+        start = base.window_start + timedelta(hours=8)
+        request = replace(
+            base, tasks=(Task("essay", base.window_start + timedelta(days=7), 480),)
+        )
+        previous = tuple(
+            Session("essay", start + index * BLOCK, start + (index + 1) * BLOCK)
+            for index in range(16)
+        )
+        result = solve_schedule(request, preferred_sessions=previous)
+        self.assertEqual(result.status, SolveStatus.OPTIMAL)
+        self.assertEqual(result.sessions, previous)
