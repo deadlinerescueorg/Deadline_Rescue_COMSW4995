@@ -1,0 +1,13 @@
+# typos spell-check settings (https://github.com/crate-ci/typos).
+[default]
+extend-ignore-re = [
+  # Date-parsing regexes list ordinal suffixes: (?:st|nd|rd|th).
+  "st\\|nd\\|rd\\|th",
+]
+
+[files]
+extend-exclude = [
+  # Lock files are generated and full of hashes.
+  "*.lock",
+  "package-lock.json",
+]

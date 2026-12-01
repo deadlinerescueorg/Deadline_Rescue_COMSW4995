@@ -35,6 +35,12 @@ repos:
         files: \.md$
         pass_filenames: false
 
+  # Spelling in code, docs and config; allowed words live in _typos.toml.
+  - repo: https://github.com/crate-ci/typos
+    rev: v1.53.0
+    hooks:
+      - id: typos
+
   # ruff runs from the active virtualenv so requirements-dev.txt is the single
   # source of its version (activate .venv before committing).
   - repo: local
