@@ -280,6 +280,8 @@ class AgentApiTests(AgentHarness):
             result = self.chat("Plan")
         self.assertEqual(result["plan"]["result"]["status"], "unresolved")
         self.assertIsNone(result["plan"]["version_id"])
+        self.assertEqual(result["outcome"], "blocker")
+        self.assertEqual(result["blocked_step"], "solver:unresolved")
         tool_text = model.tool_results()[0]
         self.assertIn("status: unresolved", tool_text)
         self.assertIn("does not prove", tool_text)
@@ -941,6 +943,23 @@ class RealModelReadinessTests(AgentHarness):
         self.assertEqual(result["outcome"], "answer")
         self.assertIsNone(result["blocked_step"])
         self.assertEqual(self.store().history(self.owner()), [])
+
+    def test_unresolved_after_a_valid_draft_is_still_a_plan(self) -> None:
+        """Only a turn whose every planning result is unresolved is a blocker."""
+        self.confirm()
+        self.script(
+            call("generate_plan"), call("generate_plan", call_id="g"), say("Done.")
+        )
+        outcomes = iter([None, SolveResult(SolveStatus.UNRESOLVED, "UNKNOWN")])
+
+        def solve(request: ScheduleRequest) -> SolveResult:
+            planned = next(outcomes)
+            return solve_schedule(request) if planned is None else planned
+
+        with patch("scheduling.api.solve_schedule", side_effect=solve):
+            result = self.chat("Plan twice")
+        self.assertEqual(result["outcome"], "plan")
+        self.assertIsNone(result["blocked_step"])
 
     def test_user_actionable_refusals_end_as_answers(self) -> None:
         """Export before approval or too many minutes is an answer, not a blocker."""

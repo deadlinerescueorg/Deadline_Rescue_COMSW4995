@@ -84,6 +84,7 @@ class ToolContext:
     attachment: Attachment | None = None
     plan: SchedulePreview | None = None
     drafted: list[str] = field(default_factory=list)
+    planned: list[SolveStatus] = field(default_factory=list)
     explanation: str | None = None
     proposals: list[Proposal] = field(default_factory=list)
     candidates: list[Candidate] = field(default_factory=list)
@@ -490,6 +491,7 @@ def _plan_report(
     if status in (SolveStatus.SOLVER_ERROR, SolveStatus.INVALID_PLAN):
         raise ToolError(STATUS_TEXT[status])
     ctx.plan = preview
+    ctx.planned.append(status)
     if preview.version_id:
         ctx.drafted.append(preview.version_id)
     titles = _titles(ctx.owner)

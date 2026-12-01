@@ -12,8 +12,9 @@ Decision flow (proposal section 2):
    most twice. If they persist, the turn ends with a blocker and nothing in
    the workspace changes, so the last valid plan is preserved.
 4. Every turn ends as exactly one of: ``plan`` (a validated draft or a
-   certified infeasible/unresolved result), ``clarification`` (a question for
-   the student), ``blocker`` (what is blocked and why), or ``answer``.
+   certified infeasible result), ``clarification`` (a question for the
+   student), ``blocker`` (what is blocked and why, including a turn whose only
+   planning result was ``unresolved``), or ``answer``.
 """
 
 import json
@@ -28,6 +29,7 @@ from pydantic import BaseModel
 
 from intake.documents import Candidate
 from scheduling.api import SchedulePreview
+from scheduling.solver import SolveStatus
 
 from .guardrails import MAX_MESSAGE_CHARS, SYSTEM_PROMPT, fence
 from .llm import ChatModel, Message, ModelError, ModelErrorKind, ModelReply
@@ -272,11 +274,17 @@ def _final(turn: _Turn, text: str, outstanding: dict[str, str]) -> TurnResult:
     """Finish a turn whose model reply called no tools.
 
     A tool whose latest call failed means the model gave up on that step, so
-    the turn is a blocker that names it rather than a plain answer.
+    the turn is a blocker that names it rather than a plain answer. A turn
+    whose every planning result was ``unresolved`` produced no usable plan, so
+    it is a ``solver:unresolved`` blocker; the preview is still returned so the
+    student sees that the search timed out rather than proved infeasibility.
     """
+    ctx = turn.ctx
     if outstanding:
         return _finish(turn, "blocker", text, f"tool:{next(reversed(outstanding))}")
-    return _finish(turn, "plan" if turn.ctx.plan is not None else "answer", text)
+    if ctx.planned and all(s is SolveStatus.UNRESOLVED for s in ctx.planned):
+        return _finish(turn, "blocker", text, "solver:unresolved")
+    return _finish(turn, "plan" if ctx.plan is not None else "answer", text)
 
 
 def _route(model: ChatModel, turn: _Turn, messages: list[Message]) -> TurnResult:
