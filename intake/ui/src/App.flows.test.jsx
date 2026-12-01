@@ -215,7 +215,9 @@ describe("intake path", () => {
     );
 
     // The add form folds away; the status and focus move to the review.
-    const review = screen.getByRole("heading", { name: "Check details" });
+    const review = await screen.findByRole("heading", {
+      name: "Check details",
+    });
     await waitFor(() => expect(document.activeElement).toBe(review));
     const reviewPanel = review.closest("section");
     expect(within(reviewPanel).getAllByRole("status")[0].textContent).toBe(
