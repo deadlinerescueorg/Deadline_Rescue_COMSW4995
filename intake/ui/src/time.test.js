@@ -4,6 +4,7 @@ import {
   formatInstant,
   isListedZone,
   isoToZonedLocal,
+  isPlanningDay,
   isTimeZone,
   localToday,
   newId,
@@ -99,6 +100,25 @@ describe("windowRange", () => {
       "Nov 25 – Dec 8, 2026",
     );
     expect(windowRange("")).toBe("");
+  });
+});
+
+describe("isPlanningDay", () => {
+  it("accepts complete, real dates in a plausible year only", () => {
+    expect(isPlanningDay("2026-11-25")).toBe(true);
+    expect(isPlanningDay("2028-02-29")).toBe(true);
+    // Cleared, part-typed years and impossible days.
+    for (const value of [
+      "",
+      "0002-11-25",
+      "0202-11-25",
+      "1999-12-31",
+      "2100-01-01",
+      "2026-02-30",
+      "2026-11-5",
+      undefined,
+    ])
+      expect(isPlanningDay(value)).toBe(false);
   });
 });
 

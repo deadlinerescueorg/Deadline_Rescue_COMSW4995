@@ -6,10 +6,19 @@
  * schedule), so the time zone is only committed once it is a real zone: as
  * soon as the typed text exactly matches a listed zone, or on blur if the
  * runtime accepts it (aliases such as "UTC"). Half-typed text never reaches
- * the parent.
+ * the parent. The first day works the same way: only a complete, plausible
+ * date is committed, and leaving the field restores the committed day. Both
+ * fields are locked while the page is busy, so a running request never sees
+ * its window change underneath it.
  */
 import { memo, useId, useState } from "react";
-import { isListedZone, isTimeZone, timeZones, windowRange } from "./time.js";
+import {
+  isListedZone,
+  isPlanningDay,
+  isTimeZone,
+  timeZones,
+  windowRange,
+} from "./time.js";
 
 /**
  * The ~420 zone suggestions. The list itself is computed once per page
@@ -32,12 +41,14 @@ const ZoneOptions = memo(function ZoneOptions({ id }) {
  * @param {string} props.startDate Committed first day (YYYY-MM-DD).
  * @param {(zone: string) => void} props.onTimeZone Commit a valid zone.
  * @param {(date: string) => void} props.onStartDate Commit a first day.
+ * @param {boolean} [props.disabled] Lock both fields (page busy).
  */
 export default function PlanningWindow({
   timeZone,
   startDate,
   onTimeZone,
   onStartDate,
+  disabled = false,
 }) {
   const listId = useId();
   const errorId = useId();
@@ -47,11 +58,22 @@ export default function PlanningWindow({
   // The ~420 suggestions are only built once the field is first focused, so
   // the initial page render (and every DOM query in tests) skips them.
   const [suggest, setSuggest] = useState(false);
+  const [day, setDay] = useState(startDate);
+  const [committedDay, setCommittedDay] = useState(startDate);
   // Follow outside changes (restored plan, reset) without an effect.
   if (committed !== timeZone) {
     setCommitted(timeZone);
     setText(timeZone);
     setInvalid(false);
+  }
+  if (committedDay !== startDate) {
+    setCommittedDay(startDate);
+    setDay(startDate);
+  }
+
+  function changeDay(value) {
+    setDay(value);
+    if (value !== startDate && isPlanningDay(value)) onStartDate(value);
   }
 
   function change(value) {
@@ -69,7 +91,7 @@ export default function PlanningWindow({
 
   const range = windowRange(startDate);
   return (
-    <fieldset className="planning-window">
+    <fieldset className="planning-window" disabled={disabled}>
       <legend>Planning window</legend>
       <div className="fields">
         <label>
@@ -91,8 +113,9 @@ export default function PlanningWindow({
           <input
             required
             type="date"
-            value={startDate}
-            onChange={(e) => onStartDate(e.target.value)}
+            value={day}
+            onChange={(e) => changeDay(e.target.value)}
+            onBlur={() => setDay(startDate)}
           />
         </label>
       </div>

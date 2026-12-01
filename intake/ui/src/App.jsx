@@ -512,6 +512,7 @@ export default function App() {
                 startDate={start}
                 onTimeZone={(zone) => changeWindow(start, zone)}
                 onStartDate={(date) => changeWindow(date, tz)}
+                disabled={busy}
               />
               {planNotice && <p className="notice">{planNotice}</p>}
               {!ready ? (

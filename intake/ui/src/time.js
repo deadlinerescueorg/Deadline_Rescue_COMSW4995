@@ -237,6 +237,25 @@ export function windowRange(startDate) {
 }
 
 /**
+ * Whether a date input value is a complete first day worth planning from.
+ *
+ * Date inputs report every keystroke: a cleared field gives "", and typing
+ * a year digit by digit gives "0002-…", "0020-…", "0202-…" first. Only real
+ * dates in 2000–2099 count, so those intermediate values are never used.
+ *
+ * @param {string | undefined} value `YYYY-MM-DD` from a date input.
+ * @returns {boolean}
+ */
+export function isPlanningDay(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value ?? "");
+  if (!match) return false;
+  const [year, month, day] = match.slice(1).map(Number);
+  if (year < 2000 || year > 2099) return false;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/**
  * A random RFC 4122 version 4 UUID.
  *
  * `crypto.randomUUID` only exists in secure contexts (HTTPS or localhost), so

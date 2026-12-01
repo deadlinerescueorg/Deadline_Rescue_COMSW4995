@@ -73,4 +73,27 @@ describe("PlanningWindow", () => {
     });
     expect(onStartDate).toHaveBeenCalledWith("2026-12-01");
   });
+
+  it("commits only complete dates and restores the day on blur", () => {
+    const { onStartDate } = renderWindow();
+    const day = screen.getByLabelText("First day of the 14-day window");
+    // Typing a year digit by digit passes through implausible years.
+    for (const value of ["", "0002-12-01", "0020-12-01", "0202-12-01"])
+      fireEvent.change(day, { target: { value } });
+    expect(onStartDate).not.toHaveBeenCalled();
+    fireEvent.blur(day);
+    expect(day.value).toBe("2026-11-25");
+    fireEvent.change(day, { target: { value: "2027-12-01" } });
+    expect(onStartDate).toHaveBeenCalledExactlyOnceWith("2027-12-01");
+  });
+
+  it("locks both fields while the page is busy", () => {
+    renderWindow({ disabled: true });
+    // The fieldset disables its controls; the inputs' own flag stays false.
+    for (const name of [
+      "Workspace time zone",
+      "First day of the 14-day window",
+    ])
+      expect(screen.getByLabelText(name).matches(":disabled")).toBe(true);
+  });
 });
