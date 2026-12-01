@@ -1,0 +1,97 @@
+{
+  "run_at_utc": "2026-12-01T07:08:20+00:00",
+  "git_commit": "05f0c60",
+  "python": "3.12.3",
+  "ortools": "9.15.6755",
+  "chosen_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "single_tool_call": [
+    {
+      "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "ok": true,
+      "seconds": 2.7,
+      "tool_calls": [
+        [
+          "get_workspace",
+          "{}"
+        ]
+      ],
+      "usage": {
+        "prompt_tokens": 1858,
+        "completion_tokens": 50
+      }
+    },
+    {
+      "model": "google/gemma-4-31b-it:free",
+      "ok": false,
+      "error": "rate_limited",
+      "detail": "The model service is rate limiting requests.",
+      "seconds": 0.6
+    }
+  ],
+  "end_to_end_turn": {
+    "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "seconds": 17.1,
+    "seed_task": {
+      "id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01",
+      "title": "Lab report",
+      "course": "CHEM 101",
+      "due": "2026-12-04T17:00:00",
+      "minutes": 180,
+      "priority": "normal",
+      "source": "lab.pdf",
+      "page": 1,
+      "excerpt": "Submit the lab report."
+    },
+    "window": {
+      "start_date": "2026-12-01",
+      "timezone": "America/New_York"
+    },
+    "message": "Please make me a study plan for this week.",
+    "outcome": "plan",
+    "blocked_step": null,
+    "model_calls": 2,
+    "tool_calls": 1,
+    "actions": [
+      {
+        "kind": "tool",
+        "name": "generate_plan",
+        "status": "ok",
+        "summary": "generate_plan: status: feasible"
+      }
+    ],
+    "plan_status": "feasible",
+    "sessions": [
+      {
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01",
+        "start": "2026-12-01T07:30:00Z",
+        "end": "2026-12-01T08:00:00Z"
+      },
+      {
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01",
+        "start": "2026-12-01T08:00:00Z",
+        "end": "2026-12-01T08:30:00Z"
+      },
+      {
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01",
+        "start": "2026-12-01T08:30:00Z",
+        "end": "2026-12-01T09:00:00Z"
+      },
+      {
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01",
+        "start": "2026-12-01T09:00:00Z",
+        "end": "2026-12-01T09:30:00Z"
+      },
+      {
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01",
+        "start": "2026-12-01T09:30:00Z",
+        "end": "2026-12-01T10:00:00Z"
+      },
+      {
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01",
+        "start": "2026-12-01T10:00:00Z",
+        "end": "2026-12-01T10:30:00Z"
+      }
+    ],
+    "reply": "Your study plan for the next 14 days is ready as a draft (version `0d2264950fb8469dbd553291def424f5`).  \n\n**What\u2019s scheduled**  \n- **Lab report** (CHEM 101, due Fri Dec 04 17:00) \u2013 180 minutes total  \n  - Six 30-minute sessions starting **Tue Dec 01 02:30** through **05:00** (your local time, America/New_York).\n\nThe solver found this feasible and the independent validator confirmed no deadline, overlap, or daily-limit violations.\n\n**Next step**  \nOpen the calendar panel, review the draft, and click **Approve** if it looks good. Once approved, you can download the `.ics` file from there."
+  }
+}
