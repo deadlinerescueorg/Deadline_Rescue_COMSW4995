@@ -212,6 +212,10 @@ class _Turn:
                 self.sleep(
                     backoff if wait is None else min(wait, MAX_RETRY_AFTER_SECONDS)
                 )
+                # The wait itself spends turn time, so check the reserve again.
+                if self.out_of_time(RETRY_FLOOR_SECONDS):
+                    self.log("model", "model", "error", _gave_up(failures))
+                    raise failure
             request = (
                 [*messages, {"role": "system", "content": MALFORMED_NUDGE}]
                 if failure.kind is ModelErrorKind.MALFORMED

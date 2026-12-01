@@ -1190,6 +1190,26 @@ class WireFormatTests(AgentHarness):
         self.assertEqual(self.chat("hello")["outcome"], "answer")
         self.assertEqual(self.sleeps, [12.0, 30.0])
 
+    def test_retry_is_not_started_when_backoff_used_up_the_reserve(self) -> None:
+        """Time spent waiting out a rate limit counts against the retry reserve."""
+        now = [0.0]
+
+        def wait(seconds: float) -> None:
+            now[0] += seconds
+
+        def slow_failure(_messages: Sequence[Message]) -> ModelReply:
+            now[0] = 55.0  # the failure arrives 55 seconds into the turn
+            raise ModelError(ModelErrorKind.RATE_LIMITED, "slow", retry_after=30)
+
+        model = self.script(slow_failure, say("too late"))
+        with (
+            patch("agent.loop.monotonic", side_effect=lambda: now[0]),
+            patch("agent.loop.time.sleep", side_effect=wait),
+        ):
+            started = self.chat("hello")
+        self.assertNotEqual(started["outcome"], "answer")
+        self.assertEqual(len(model.requests), 1)
+
 
 class ApplyFailureTests(AgentHarness):
     """Apply never strands a proposal or hides a committed change."""
