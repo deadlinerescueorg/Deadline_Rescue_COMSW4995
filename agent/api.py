@@ -24,6 +24,7 @@ from fastapi import (
     File,
     Form,
     HTTPException,
+    Request,
     Response,
     UploadFile,
 )
@@ -51,8 +52,50 @@ from .memory import ActionEntry, ActionStatus, AgentStore, ChatMessage, Proposal
 from .proposals import apply_proposal
 from .tools import Attachment, ToolContext, ToolError, refresh_plan
 
-router = APIRouter(prefix="/api/agent")
 logger = logging.getLogger(__name__)
+
+# Agent writes must come from the app's own pages. The UI sends this header on
+# every agent request; a cross-site form or fetch cannot add it without a CORS
+# preflight, which this app never grants.
+CSRF_HEADER = "X-Requested-With"
+CSRF_VALUE = "deadline-rescue"
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+SAME_ORIGIN_FETCHES = frozenset({"same-origin", "none"})
+
+
+def same_origin(request: Request) -> None:
+    """Refuse agent writes that a browser marks as cross-site.
+
+    * A request carrying ``X-Requested-With: deadline-rescue`` is accepted.
+    * Otherwise a ``Sec-Fetch-Site`` other than ``same-origin`` or ``none``
+      (a user-initiated request) is refused with 403 in every mode.
+    * In identity mode, where a proxy login session would ride along on a
+      forged request, a write must carry the header or
+      ``Sec-Fetch-Site: same-origin``.
+
+    Reads (GET, HEAD, OPTIONS) are not checked.
+    """
+    if request.method in SAFE_METHODS:
+        return
+    if request.headers.get(CSRF_HEADER) == CSRF_VALUE:
+        return
+    site = request.headers.get("Sec-Fetch-Site")
+    if site is not None and site not in SAME_ORIGIN_FETCHES:
+        raise _cross_site()
+    if os.getenv(identity.IDENTITY_HEADER, "").strip() and site != "same-origin":
+        raise _cross_site()
+
+
+def _cross_site() -> HTTPException:
+    """The 403 for a write that may come from another site."""
+    return HTTPException(
+        403,
+        "This request did not come from the Deadline Rescue page on the same site. "
+        "Reload the page and try again.",
+    )
+
+
+router = APIRouter(prefix="/api/agent", dependencies=[Depends(same_origin)])
 
 # Chat turns each workspace may start, per sliding window. A turn can make up
 # to eight model calls, so these bound provider cost and quota per student.
