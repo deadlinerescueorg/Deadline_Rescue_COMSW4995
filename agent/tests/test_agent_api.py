@@ -1037,6 +1037,102 @@ class TurnBudgetTests(AgentHarness):
         self.assertEqual(self.store().history(self.owner()), [])
 
 
+class WireFormatTests(AgentHarness):
+    """What the loop sends back to the provider after tool calls."""
+
+    def test_multi_call_reply_is_echoed_then_answered_in_order(self) -> None:
+        """The assistant tool_calls echo is followed by one tool message per id."""
+        self.confirm()
+        calls = (
+            ToolCall("a1", "get_workspace", "{}"),
+            ToolCall("b2", "search_memory", '{"query": "lab"}'),
+        )
+        model = self.script(ModelReply("Checking.", calls), say("Done."))
+        self.chat("What is due?")
+        second = model.requests[1]
+        echo_index = next(i for i, m in enumerate(second) if m["role"] == "assistant")
+        echo = second[echo_index]
+        self.assertEqual(echo["content"], "Checking.")
+        self.assertEqual(
+            [
+                (c["id"], c["type"], c["function"]["name"], c["function"]["arguments"])
+                for c in echo["tool_calls"]
+            ],
+            [
+                ("a1", "function", "get_workspace", "{}"),
+                ("b2", "function", "search_memory", '{"query": "lab"}'),
+            ],
+        )
+        following = second[echo_index + 1 :]
+        self.assertEqual([m["role"] for m in following], ["tool", "tool"])
+        self.assertEqual([m["tool_call_id"] for m in following], ["a1", "b2"])
+        self.assertNotIn("reasoning", echo)
+
+    def test_reused_tool_call_ids_are_namespaced(self) -> None:
+        """A provider that reuses ids still gets unique, matching ids back."""
+        model = self.script(
+            call("get_workspace", call_id="call_0"),
+            ModelReply(
+                "",
+                (
+                    ToolCall("call_0", "get_workspace", "{}"),
+                    ToolCall("call_0", "get_workspace", "{}"),
+                ),
+            ),
+            say("Done."),
+        )
+        self.chat("Look again")
+        final = model.requests[-1]
+        echoed = [
+            c["id"]
+            for m in final
+            if m["role"] == "assistant" and m.get("tool_calls")
+            for c in m["tool_calls"]
+        ]
+        answered = [m["tool_call_id"] for m in final if m["role"] == "tool"]
+        self.assertEqual(echoed, answered)
+        self.assertEqual(len(set(echoed)), 3)
+        self.assertEqual(echoed[0], "call_0")
+
+    def test_reasoning_fields_are_echoed(self) -> None:
+        """Reasoning models get their reasoning back on the assistant message."""
+        details = [{"type": "reasoning.text", "text": "plan"}]
+        reply = ModelReply(
+            "",
+            (ToolCall("r", "get_workspace", "{}"),),
+            reasoning={"reasoning": "plan", "reasoning_details": details},
+        )
+        model = self.script(reply, say("Done."))
+        self.chat("Think first")
+        echo = next(m for m in model.requests[1] if m["role"] == "assistant")
+        self.assertEqual(echo["reasoning"], "plan")
+        self.assertEqual(echo["reasoning_details"], details)
+
+    def test_malformed_retry_adds_a_nudge_instead_of_repeating(self) -> None:
+        """The retry after a malformed reply is not an identical request."""
+        malformed = ModelError(ModelErrorKind.MALFORMED, "bad json")
+        model = self.script(malformed, say("Recovered."))
+        result = self.chat("hello")
+        self.assertEqual(result["outcome"], "answer")
+        first, retry = model.requests
+        self.assertEqual(retry[: len(first)], first)
+        self.assertEqual(retry[-1]["role"], "system")
+        self.assertIn("not valid", retry[-1]["content"])
+        later = self.script(say("ok"))
+        self.chat("next")
+        self.assertNotIn("not valid", json.dumps(later.requests[0]))
+
+    def test_rate_limit_waits_follow_retry_after_up_to_a_cap(self) -> None:
+        """A provider's Retry-After sets the wait, capped at 30 seconds."""
+        self.script(
+            ModelError(ModelErrorKind.RATE_LIMITED, "slow", retry_after=12),
+            ModelError(ModelErrorKind.RATE_LIMITED, "slow", retry_after=300),
+            say("ok"),
+        )
+        self.assertEqual(self.chat("hello")["outcome"], "answer")
+        self.assertEqual(self.sleeps, [12.0, 30.0])
+
+
 class RateLimitTests(AgentHarness):
     """Each workspace may start a bounded number of chat turns."""
 

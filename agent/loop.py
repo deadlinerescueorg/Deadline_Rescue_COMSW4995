@@ -22,6 +22,7 @@ import logging
 import time
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from time import monotonic
 from typing import Any, Literal
 
@@ -32,7 +33,7 @@ from scheduling.api import SchedulePreview
 from scheduling.solver import SolveStatus
 
 from .guardrails import MAX_MESSAGE_CHARS, SYSTEM_PROMPT, fence
-from .llm import ChatModel, Message, ModelError, ModelErrorKind, ModelReply
+from .llm import ChatModel, Message, ModelError, ModelErrorKind, ModelReply, ToolCall
 from .memory import ActionEntry, ActionKind, ActionStatus, Proposal
 from .tools import (
     NoArgs,
@@ -50,6 +51,14 @@ MAX_TOOL_RETRIES = 2
 MAX_MODEL_RETRIES = 2
 HISTORY_MESSAGES = 10
 BACKOFF_SECONDS = (1.0, 2.0)
+# Longest wait honoured from a provider's Retry-After header.
+MAX_RETRY_AFTER_SECONDS = 30.0
+# Added to the retry after a malformed reply so it is not an identical request.
+MALFORMED_NUDGE = (
+    "Your last reply was not valid JSON tool arguments or was empty. Reply with "
+    "a short message, or call one listed tool with arguments that match its "
+    "schema."
+)
 # Wall-clock budget for one turn, checked before each model call, each model
 # retry and each tool call. One in-flight call can still run to its own timeout.
 MAX_TURN_SECONDS = 90.0
@@ -99,6 +108,8 @@ class _Turn:
         # clears it. Refusals are not recorded here.
         self.outstanding: dict[str, str] = {}
         self.reported_flags = 0
+        # Tool-call ids already used in this turn's conversation.
+        self.call_ids: set[str] = set()
 
     def out_of_time(self) -> bool:
         """Report whether the turn's wall-clock budget is spent."""
@@ -121,8 +132,15 @@ class _Turn:
     def call_model(
         self, model: ChatModel, messages: list[Message], tools: list[dict[str, Any]]
     ) -> ModelReply:
-        """Call the model, retrying retryable failures at most twice."""
+        """Call the model, retrying retryable failures at most twice.
+
+        Rate limits wait for the provider's ``Retry-After`` (at most
+        ``MAX_RETRY_AFTER_SECONDS``) or the fixed backoff. A retry after a
+        malformed reply carries a short corrective system message; the nudge
+        is not kept in ``messages`` for later steps.
+        """
         attempt = 0
+        request = messages
         while True:
             if attempt and self.out_of_time():
                 raise ModelError(
@@ -130,7 +148,7 @@ class _Turn:
                 )
             self.model_calls += 1
             try:
-                reply = model.complete(messages, tools)
+                reply = model.complete(request, tools)
             except ModelError as error:
                 failure = error
             else:
@@ -143,8 +161,36 @@ class _Turn:
             if not failure.retryable or attempt >= MAX_MODEL_RETRIES:
                 raise failure
             if failure.kind is ModelErrorKind.RATE_LIMITED:
-                self.sleep(BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)])
+                backoff = BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)]
+                wait = failure.retry_after
+                self.sleep(
+                    backoff if wait is None else min(wait, MAX_RETRY_AFTER_SECONDS)
+                )
+            request = (
+                [*messages, {"role": "system", "content": MALFORMED_NUDGE}]
+                if failure.kind is ModelErrorKind.MALFORMED
+                else messages
+            )
             attempt += 1
+
+    def unique_ids(self, reply: ModelReply) -> ModelReply:
+        """Give every tool call in the turn a distinct id.
+
+        Some providers reuse ids such as ``call_0`` across steps. Reused ids
+        get a step and position suffix; the same id is used in the echoed
+        assistant message and in the matching tool message, so the
+        conversation the provider sees stays consistent.
+        """
+        calls: list[ToolCall] = []
+        for index, call in enumerate(reply.tool_calls):
+            call_id = call.id
+            suffix = 0
+            while call_id in self.call_ids:
+                suffix += 1
+                call_id = f"{call.id[:150]}-{self.model_calls}-{index}-{suffix}"
+            self.call_ids.add(call_id)
+            calls.append(replace(call, id=call_id))
+        return replace(reply, tool_calls=tuple(calls))
 
 
 def _context_messages(ctx: ToolContext, message: str) -> list[Message]:
@@ -184,8 +230,13 @@ def _context_messages(ctx: ToolContext, message: str) -> list[Message]:
 
 
 def _assistant_message(reply: ModelReply) -> Message:
-    """Echo the model's tool-calling message back in wire format."""
+    """Echo the model's tool-calling message back in wire format.
+
+    Provider reasoning fields are echoed unchanged, since reasoning models may
+    need them to continue the turn.
+    """
     return {
+        **reply.reasoning,
         "role": "assistant",
         "content": reply.content or None,
         "tool_calls": [
@@ -359,6 +410,7 @@ def _route(model: ChatModel, turn: _Turn, messages: list[Message]) -> TurnResult
             )
         if not reply.tool_calls:
             return _final(turn, reply.content)
+        reply = turn.unique_ids(reply)
         messages.append(_assistant_message(reply))
         ended = _run_calls(turn, reply, messages)
         if ended is not None:
