@@ -12,7 +12,7 @@ otherwise the browser cookie.
 import logging
 import os
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
@@ -54,6 +54,16 @@ from .tools import Attachment, ToolContext, ToolError, refresh_plan
 router = APIRouter(prefix="/api/agent")
 logger = logging.getLogger(__name__)
 
+# Chat turns each workspace may start, per sliding window. A turn can make up
+# to eight model calls, so these bound provider cost and quota per student.
+TURNS_PER_MINUTE = 6
+TURNS_PER_DAY = 100
+TURN_LIMITS = (
+    (timedelta(minutes=1), TURNS_PER_MINUTE),
+    (timedelta(days=1), TURNS_PER_DAY),
+)
+TOO_MANY_REQUESTS = 429
+
 
 def agent_store() -> AgentStore:
     """Open the agent memory database selected for this app."""
@@ -65,8 +75,18 @@ def chat_model() -> ChatModel | None:
     return model_from_env()
 
 
+def turn_clock() -> datetime:
+    """Return the wall-clock time used for rate limiting chat turns.
+
+    It is separate from the planning clock so a frozen or shifted planning
+    time cannot reset or exhaust a workspace's turn allowance.
+    """
+    return datetime.now(UTC)
+
+
 AgentMemory = Annotated[AgentStore, Depends(agent_store)]
 Model = Annotated[ChatModel | None, Depends(chat_model)]
+TurnClock = Annotated[datetime, Depends(turn_clock)]
 
 
 @dataclass(frozen=True)
@@ -77,13 +97,21 @@ class Services:
     now: datetime
     plans: PlanStore
     memory: AgentStore
+    clock: datetime
 
 
 def services(
-    owner: Owner, now: PlanningTime, plans: PlanStorage, memory: AgentMemory
+    owner: Owner,
+    now: PlanningTime,
+    plans: PlanStorage,
+    memory: AgentMemory,
+    clock: TurnClock,
 ) -> Services:
-    """Bundle the workspace, clock and stores resolved for this request."""
-    return Services(owner, now, plans, memory)
+    """Bundle the workspace, clocks and stores resolved for this request.
+
+    ``now`` is the planning clock; ``clock`` is wall-clock time for rate limits.
+    """
+    return Services(owner, now, plans, memory, clock)
 
 
 Workspace = Annotated[Services, Depends(services)]
@@ -127,7 +155,11 @@ def chat(
     window: Annotated[PreviewRequest, Depends(planning_window)],
     file: Annotated[UploadFile | None, File()] = None,
 ) -> TurnResult:
-    """Run one chat turn in the caller's workspace."""
+    """Run one chat turn in the caller's workspace.
+
+    Turns are rate limited per workspace (``TURN_LIMITS``); a refused turn is a
+    429 with ``Retry-After`` and changes nothing.
+    """
     if not message.strip():
         raise HTTPException(422, "Write a message for the assistant.")
     ctx = ToolContext(
@@ -147,6 +179,14 @@ def chat(
             "model:not_configured",
             "The assistant is not configured on this server, so I can't answer "
             "yet. Everything else on the page still works.",
+        )
+    wait = ws.memory.admit_turn(ws.owner, ws.clock, TURN_LIMITS)
+    if wait is not None:
+        raise HTTPException(
+            TOO_MANY_REQUESTS,
+            "You are sending messages faster than the assistant allows. "
+            f"Please wait {wait} seconds and try again.",
+            headers={"Retry-After": str(wait)},
         )
     return run_turn(model, ctx, message)
 

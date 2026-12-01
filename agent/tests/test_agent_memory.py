@@ -97,6 +97,21 @@ class AgentStoreTests(unittest.TestCase):
         self.assertEqual(len(proposal.summary), 500)
         self.assertTrue(proposal.summary.endswith("…"))
 
+    def test_turn_admission_enforces_every_window(self) -> None:
+        """Turns are admitted until a window is full, then the wait is reported."""
+        limits = ((timedelta(minutes=1), 2), (timedelta(days=1), 3))
+        admit = self.store.admit_turn
+        self.assertIsNone(admit("alice", NOW, limits))
+        self.assertIsNone(admit("alice", NOW + timedelta(seconds=10), limits))
+        self.assertEqual(admit("alice", NOW + timedelta(seconds=20), limits), 40)
+        self.assertIsNone(admit("bob", NOW, limits))
+        self.assertIsNone(admit("alice", NOW + timedelta(seconds=61), limits))
+        later = NOW + timedelta(minutes=5)
+        wait = admit("alice", later, limits)
+        self.assertEqual(wait, 86_400 - 300)
+        tomorrow = NOW + timedelta(days=1, seconds=1)
+        self.assertIsNone(admit("alice", tomorrow, limits))
+
     def test_clear_removes_only_the_owner(self) -> None:
         """Clearing memory deletes every agent table row for one owner."""
         for owner in ("alice", "bob"):

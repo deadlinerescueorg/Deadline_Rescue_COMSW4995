@@ -11,14 +11,14 @@ import re
 import tempfile
 import unittest
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from agent.api import app, chat_model
+from agent.api import TURNS_PER_MINUTE, app, chat_model, turn_clock
 from agent.llm import Message, ModelError, ModelErrorKind, ModelReply, ToolCall
 from agent.memory import AgentStore
 from intake.api import COOKIE_NAME, planning_inputs
@@ -1035,6 +1035,36 @@ class TurnBudgetTests(AgentHarness):
         self.assertEqual(result["blocked_step"], "turn_timeout")
         self.assertEqual(result["tool_calls"], 1)
         self.assertEqual(self.store().history(self.owner()), [])
+
+
+class RateLimitTests(AgentHarness):
+    """Each workspace may start a bounded number of chat turns."""
+
+    def test_seventh_turn_in_a_minute_is_refused_with_retry_after(self) -> None:
+        """A burst past the per-minute limit gets 429 and runs no model."""
+        clock = [datetime(2026, 12, 1, 12, tzinfo=UTC)]
+        overrides = patch.dict(app.dependency_overrides, {turn_clock: lambda: clock[0]})
+        overrides.start()
+        self.addCleanup(overrides.stop)
+        for index in range(TURNS_PER_MINUTE):
+            self.script(say("ok"))
+            self.chat(f"message {index}")
+        model = self.script(say("never reached"))
+        refused = self.client.post(
+            "/api/agent/chat", data={"message": "one more", **WINDOW}
+        )
+        self.assertEqual(refused.status_code, 429)
+        self.assertEqual(refused.headers["Retry-After"], "60")
+        self.assertIn("wait 60 seconds", refused.json()["detail"])
+        self.assertEqual(model.requests, [])
+        history = self.client.get("/api/agent/history").json()["messages"]
+        self.assertEqual(len(history), 2 * TURNS_PER_MINUTE)
+        other = self.new_client()
+        self.script(say("ok"))
+        self.assertEqual(self.chat("hi", client=other)["outcome"], "answer")
+        clock[0] += timedelta(seconds=61)
+        self.script(say("ok"))
+        self.assertEqual(self.chat("after a minute")["outcome"], "answer")
 
 
 class SecondReviewTests(AgentHarness):

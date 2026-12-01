@@ -9,11 +9,12 @@ instead of relying on raw chat history.
 """
 
 import json
+import math
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import uuid4
@@ -38,6 +39,8 @@ CREATE TABLE IF NOT EXISTS agent_proposals (
     owner TEXT NOT NULL, id TEXT NOT NULL, turn TEXT NOT NULL,
     kind TEXT NOT NULL, summary TEXT NOT NULL, payload TEXT NOT NULL,
     status TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY (owner, id));
+CREATE TABLE IF NOT EXISTS agent_turns (owner TEXT NOT NULL, at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS turns_by_owner ON agent_turns(owner, at);
 """
 
 Role = Literal["user", "assistant"]
@@ -276,6 +279,43 @@ class AgentStore:
     def dismiss_proposal(self, owner: str, proposal_id: str) -> bool:
         """Dismiss a pending proposal; False if it was claimed or settled."""
         return self._transition(owner, proposal_id, "pending", "dismissed")
+
+    def admit_turn(
+        self, owner: str, now: datetime, limits: Sequence[tuple[timedelta, int]]
+    ) -> int | None:
+        """Record a chat turn if every ``(window, limit)`` allows it.
+
+        Returns None when the turn is admitted, or the whole seconds until the
+        fullest window has room again. The check and the insert run in one
+        immediate transaction, so concurrent requests cannot both take the
+        last slot. Rejected turns are not recorded, and rows older than the
+        longest window are pruned.
+        """
+        stamp = now.timestamp()
+        longest = max(window for window, _ in limits).total_seconds()
+        wait = 0.0
+        with self._database() as database:
+            database.execute("BEGIN IMMEDIATE")
+            database.execute(
+                "DELETE FROM agent_turns WHERE owner=? AND at<=?",
+                (owner, stamp - longest),
+            )
+            for window, limit in limits:
+                seconds = window.total_seconds()
+                times = [
+                    row[0]
+                    for row in database.execute(
+                        "SELECT at FROM agent_turns WHERE owner=? AND at>? ORDER BY at",
+                        (owner, stamp - seconds),
+                    )
+                ]
+                if len(times) >= limit:
+                    # The turn that frees a slot is the limit-th most recent.
+                    wait = max(wait, times[len(times) - limit] + seconds - stamp)
+            if wait > 0:
+                return max(1, math.ceil(wait))
+            database.execute("INSERT INTO agent_turns VALUES (?,?)", (owner, stamp))
+        return None
 
     def clear(self, owner: str) -> None:
         """Delete all of the owner's chat memory, log entries and proposals."""
