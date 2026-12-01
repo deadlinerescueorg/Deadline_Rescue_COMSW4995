@@ -3,7 +3,15 @@
 import json
 import unittest
 
-from agent.guardrails import FENCE_CLOSE, SYSTEM_PROMPT, clip, fence, injection_signals
+from agent.guardrails import (
+    FENCE_CLOSE,
+    FENCE_OPEN,
+    SYSTEM_PROMPT,
+    clip,
+    clip_fenced,
+    fence,
+    injection_signals,
+)
 
 
 class InjectionSignalTests(unittest.TestCase):
@@ -100,3 +108,17 @@ class FenceEscapingTests(unittest.TestCase):
         self.assertNotIn("<", body)
         self.assertEqual(json.loads(body), {"title": hostile})
         self.assertEqual(wrapped.count("<"), 2)
+
+
+class ClipFencedTests(unittest.TestCase):
+    """Clipping a long message never leaves an envelope open."""
+
+    def test_cut_inside_an_envelope_closes_it(self) -> None:
+        """The cut is marked and the open envelope is closed."""
+        text = "intro\n" + fence(["x" * 500], source="data") + "\nafter"
+        clipped = clip_fenced(text, 100)
+        self.assertTrue(clipped.endswith(FENCE_CLOSE + "\n[truncated]"))
+        self.assertEqual(clipped.count(FENCE_OPEN), clipped.count(FENCE_CLOSE))
+        self.assertEqual(clip_fenced(text, 10_000), text)
+        outside = clip_fenced("a" * 50, 10)
+        self.assertEqual(outside, "a" * 10 + "\n[truncated]")

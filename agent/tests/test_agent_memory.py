@@ -1,11 +1,13 @@
 """Tests for workspace-scoped agent memory."""
 
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from agent.memory import ActionEntry, AgentStore, Proposal
+from agent.memory import ActionEntry, ActionKind, AgentStore, Proposal
 
 NOW = datetime(2026, 11, 25, 14, tzinfo=UTC)
 
@@ -111,6 +113,104 @@ class AgentStoreTests(unittest.TestCase):
         self.assertEqual(wait, 86_400 - 300)
         tomorrow = NOW + timedelta(days=1, seconds=1)
         self.assertIsNone(admit("alice", tomorrow, limits))
+
+    def proposal(self, kind: str = "update_task", task: str = "t1") -> Proposal:
+        """Build a pending proposal for one task."""
+        return Proposal(
+            turn="t",
+            kind=kind,
+            summary=f"{kind} {task}",
+            payload={"task_id": task},
+            created=NOW,
+        )
+
+    def test_newer_proposals_supersede_older_ones_for_the_same_task(self) -> None:
+        """Only pending proposals of the same kind and task are dismissed."""
+        first = self.store.add_proposal("alice", self.proposal())
+        other_task = self.store.add_proposal("alice", self.proposal(task="t2"))
+        other_kind = self.store.add_proposal("alice", self.proposal("log_progress"))
+        bobs = self.store.add_proposal("bob", self.proposal())
+        newer = self.store.add_proposal("alice", self.proposal())
+        superseded = self.store.supersede("alice", newer)
+        self.assertEqual([p.id for p in superseded], [first.id])
+        pending = {p.id for p in self.store.proposals("alice")}
+        self.assertEqual(pending, {other_task.id, other_kind.id, newer.id})
+        self.assertEqual(self.store.proposals("bob")[0].id, bobs.id)
+        constraint = self.store.add_proposal(
+            "alice",
+            Proposal(
+                turn="t", kind="set_constraints", summary="x", payload={}, created=NOW
+            ),
+        )
+        self.assertEqual(self.store.supersede("alice", constraint), [])
+
+    def test_stale_claims_return_to_pending(self) -> None:
+        """A proposal stuck in applying for over ten minutes is released."""
+        proposal = self.store.add_proposal("alice", self.proposal())
+        self.assertTrue(self.store.claim_proposal("alice", proposal.id, now=NOW))
+        self.assertEqual(
+            self.store.recover_stale_claims("alice", NOW + timedelta(minutes=9)), 0
+        )
+        self.assertEqual(self.store.proposals("alice"), [])
+        self.assertEqual(
+            self.store.recover_stale_claims("bob", NOW + timedelta(minutes=11)), 0
+        )
+        self.assertEqual(
+            self.store.recover_stale_claims("alice", NOW + timedelta(minutes=11)), 1
+        )
+        self.assertEqual(self.store.proposals("alice")[0].id, proposal.id)
+
+    def test_legacy_databases_gain_the_claim_column(self) -> None:
+        """A database created before claim times existed is migrated in place."""
+        legacy = self.store.path.with_name("legacy.sqlite3")
+        with closing(sqlite3.connect(legacy)) as database, database:
+            database.execute(
+                "CREATE TABLE agent_proposals (owner TEXT NOT NULL, id TEXT NOT NULL,"
+                " turn TEXT NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL,"
+                " payload TEXT NOT NULL, status TEXT NOT NULL, created TEXT NOT NULL,"
+                " PRIMARY KEY (owner, id))"
+            )
+            database.execute(
+                "INSERT INTO agent_proposals VALUES"
+                " ('alice','p','t','update_task','s','{}','applying',?)",
+                (NOW.isoformat(),),
+            )
+        store = AgentStore(legacy)
+        self.assertEqual(store.recover_stale_claims("alice", NOW), 1)
+        self.assertEqual(store.proposals("alice")[0].id, "p")
+
+    def test_open_clarification_is_the_last_assistant_question(self) -> None:
+        """The question is open only while it is the latest message."""
+        self.assertIsNone(self.store.open_clarification("alice"))
+        self.store.add_message("alice", "q", "user", "Add my essay", NOW)
+        self.store.add_message("alice", "q", "assistant", "Dec 3 or 4?", NOW)
+        self.assertIsNone(self.store.open_clarification("alice"))
+        self.store.add_decision("alice", "q", "clarification", "Dec 3 or 4?", NOW)
+        self.assertEqual(self.store.open_clarification("alice"), "Dec 3 or 4?")
+        self.assertIsNone(self.store.open_clarification("bob"))
+        self.store.add_message("alice", "a", "user", "Dec 4", NOW)
+        self.assertIsNone(self.store.open_clarification("alice"))
+
+    def test_flagged_turns_are_listed_per_owner(self) -> None:
+        """Turns with guardrail entries are found for one owner only."""
+        entries: tuple[tuple[str, str, ActionKind], ...] = (
+            ("alice", "t1", "guardrail"),
+            ("alice", "t2", "tool"),
+            ("bob", "t3", "guardrail"),
+        )
+        for owner, turn, kind in entries:
+            self.store.add_action(
+                owner,
+                ActionEntry(
+                    turn=turn,
+                    kind=kind,
+                    name="x",
+                    status="flagged" if kind == "guardrail" else "ok",
+                    summary="s",
+                    created=NOW,
+                ),
+            )
+        self.assertEqual(self.store.flagged_turns("alice"), {"t1"})
 
     def test_clear_removes_only_the_owner(self) -> None:
         """Clearing memory deletes every agent table row for one owner."""

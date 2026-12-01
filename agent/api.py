@@ -202,10 +202,19 @@ class History(BaseModel):
 
 @router.get("/history")
 def history(
-    owner: Owner, memory: AgentMemory, model: Model, response: Response
+    owner: Owner,
+    memory: AgentMemory,
+    model: Model,
+    clock: TurnClock,
+    response: Response,
 ) -> History:
-    """Return this workspace's recent agent memory."""
+    """Return this workspace's recent agent memory.
+
+    Proposals left ``applying`` by an apply that never finished (for example a
+    crash) for longer than ``STALE_CLAIM`` are returned to pending first.
+    """
     response.headers["Cache-Control"] = "private, no-store"
+    memory.recover_stale_claims(owner, clock)
     return History(
         messages=memory.messages(owner),
         actions=memory.actions(owner),
@@ -278,7 +287,7 @@ def apply(proposal_id: str, body: ApplyRequest, ws: Workspace) -> ApplyResult:
     window = PreviewRequest(
         start_date=body.start_date, timezone=_timezone(body.timezone)
     )
-    if not memory.claim_proposal(owner, proposal.id):
+    if not memory.claim_proposal(owner, proposal.id, now=ws.clock):
         current = _owned(owner, proposal_id, memory)
         raise HTTPException(409, f"That proposal is already {current.status}.")
     try:
@@ -327,6 +336,9 @@ def dismiss(proposal_id: str, ws: Workspace) -> Proposal:
         current = _owned(ws.owner, proposal_id, ws.memory)
         raise HTTPException(409, f"That proposal is already {current.status}.")
     _log_proposal(ws, proposal, "dismissed", f"Student dismissed: {proposal.summary}")
+    ws.memory.add_decision(
+        ws.owner, proposal.turn, "dismissed", proposal.summary, ws.now
+    )
     return proposal.model_copy(update={"status": "dismissed"})
 
 

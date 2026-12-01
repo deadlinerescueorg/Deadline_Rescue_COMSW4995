@@ -55,6 +55,8 @@ SERVER_ERROR = 500
 MAX_YEARS_AWAY = 2
 MAX_DISTANCE = timedelta(days=730)
 MAX_LISTED_BLOCKS = 3
+# Pending proposals listed in the memory snapshot (the newest ones).
+MAX_LISTED_PROPOSALS = 10
 
 
 @dataclass(frozen=True)
@@ -91,6 +93,7 @@ class ToolContext:
     clarification: str | None = None
     download_url: str | None = None
     flags: list[str] = field(default_factory=list)
+    superseded: list[Proposal] = field(default_factory=list)
 
     @property
     def window(self) -> PreviewRequest:
@@ -292,6 +295,7 @@ def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
     history = ctx.plans.history(ctx.owner)
     approved = ctx.plans.latest_approved(ctx.owner)
     revision = workspace_revision(ctx.owner, ctx.plans)
+    pending = ctx.memory.proposals(ctx.owner)
     tasks = [
         {
             "task_id": task["id"],
@@ -336,7 +340,8 @@ def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
             "version_id": approved.version_id,
             "current": approved.input_revision == revision,
         },
-        "pending_proposals": [p.summary for p in ctx.memory.proposals(ctx.owner)],
+        "pending_proposals": [p.summary for p in pending[-MAX_LISTED_PROPOSALS:]],
+        "pending_proposals_total": len(pending),
     }
     # Titles, calendar names, labels and proposal summaries derive from
     # documents, so the whole snapshot is fenced as data.
@@ -681,6 +686,7 @@ def _propose(ctx: ToolContext, kind: str, summary: str, payload: dict[str, Any])
         ),
     )
     ctx.proposals.append(proposal)
+    ctx.superseded.extend(ctx.memory.supersede(ctx.owner, proposal))
     return (
         "Proposal created. Nothing has changed yet; the student must select "
         "Apply. Tell them what will happen when they do.\n"

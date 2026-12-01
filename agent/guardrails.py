@@ -101,6 +101,23 @@ def clip(text: str, limit: int = MAX_TOOL_RESULT_CHARS) -> str:
     return text[:limit] + "\n[truncated]"
 
 
+def clip_fenced(text: str, limit: int) -> str:
+    """Truncate a message that contains envelopes without leaving one open.
+
+    Payloads never contain a raw ``<`` (see :func:`fence`), so any ``<`` after
+    the last ``>`` starts a delimiter that the cut split; it is dropped. If the
+    cut falls inside an envelope, the envelope is closed before the marker.
+    """
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    if cut.rfind("<") > cut.rfind(">"):
+        cut = cut[: cut.rfind("<")]
+    if cut.count(FENCE_OPEN) > cut.count(FENCE_CLOSE):
+        cut += "\n" + FENCE_CLOSE
+    return cut + "\n[truncated]"
+
+
 SYSTEM_PROMPT = """\
 You are Deadline Rescue, a planning assistant for one university student.
 You help them keep a feasible 14-day study plan for at most 30 confirmed tasks.

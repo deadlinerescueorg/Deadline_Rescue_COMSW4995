@@ -14,7 +14,7 @@ import re
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import uuid4
@@ -38,10 +38,16 @@ CREATE INDEX IF NOT EXISTS decisions_by_owner ON agent_decisions(owner);
 CREATE TABLE IF NOT EXISTS agent_proposals (
     owner TEXT NOT NULL, id TEXT NOT NULL, turn TEXT NOT NULL,
     kind TEXT NOT NULL, summary TEXT NOT NULL, payload TEXT NOT NULL,
-    status TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY (owner, id));
+    status TEXT NOT NULL, created TEXT NOT NULL, claimed TEXT,
+    PRIMARY KEY (owner, id));
 CREATE TABLE IF NOT EXISTS agent_turns (owner TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS turns_by_owner ON agent_turns(owner, at);
 """
+
+# Columns added after the first release, created on older databases in place.
+_MIGRATIONS = (("agent_proposals", "claimed", "TEXT"),)
+# A proposal claimed for applying longer ago than this is assumed abandoned.
+STALE_CLAIM = timedelta(minutes=10)
 
 Role = Literal["user", "assistant"]
 ActionKind = Literal["tool", "guardrail", "model", "proposal"]
@@ -108,12 +114,16 @@ class AgentStore:
     def __init__(self, path: Path) -> None:
         """Use the caller's agent database path."""
         self.path = path
+        self._migrated = False
 
     @contextmanager
     def _database(self) -> Iterator[sqlite3.Connection]:
         """Open one transaction and release the connection on exit."""
         with closing(sqlite3.connect(self.path, timeout=10)) as database, database:
             database.executescript(_SCHEMA)
+            if not self._migrated:
+                _migrate(database)
+                self._migrated = True
             database.row_factory = sqlite3.Row
             yield database
 
@@ -216,7 +226,9 @@ class AgentStore:
         """Store a pending proposal and return it."""
         with self._database() as database:
             database.execute(
-                "INSERT INTO agent_proposals VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO agent_proposals"
+                " (owner, id, turn, kind, summary, payload, status, created)"
+                " VALUES (?,?,?,?,?,?,?,?)",
                 (
                     owner,
                     proposal.id,
@@ -264,9 +276,96 @@ class AgentStore:
             )
             return cursor.rowcount == 1
 
-    def claim_proposal(self, owner: str, proposal_id: str) -> bool:
-        """Reserve a pending proposal for applying, so it takes effect once."""
-        return self._transition(owner, proposal_id, "pending", "applying")
+    def claim_proposal(
+        self, owner: str, proposal_id: str, *, now: datetime | None = None
+    ) -> bool:
+        """Reserve a pending proposal for applying, so it takes effect once.
+
+        The claim time (``now``, default the current UTC time) lets
+        :meth:`recover_stale_claims` release a claim whose apply never finished.
+        """
+        stamp = (now or datetime.now(UTC)).isoformat()
+        with self._database() as database:
+            cursor = database.execute(
+                "UPDATE agent_proposals SET status='applying', claimed=?"
+                " WHERE owner=? AND id=? AND status='pending'",
+                (stamp, owner, proposal_id),
+            )
+            return cursor.rowcount == 1
+
+    def recover_stale_claims(
+        self, owner: str, now: datetime, older_than: timedelta = STALE_CLAIM
+    ) -> int:
+        """Return proposals stuck in ``applying`` (for example after a crash).
+
+        A claim older than ``older_than``, or one without a claim time from
+        before claim times were stored, goes back to pending. Returns how many.
+        """
+        cutoff = (now - older_than).isoformat()
+        with self._database() as database:
+            cursor = database.execute(
+                "UPDATE agent_proposals SET status='pending', claimed=NULL"
+                " WHERE owner=? AND status='applying'"
+                " AND (claimed IS NULL OR claimed<?)",
+                (owner, cutoff),
+            )
+            return cursor.rowcount
+
+    def supersede(self, owner: str, newer: Proposal) -> list[Proposal]:
+        """Dismiss older pending proposals of the same kind for the same task.
+
+        Proposals without a ``task_id`` (limit changes, which add up) are never
+        superseded. Returns the proposals that were dismissed.
+        """
+        task_id = newer.payload.get("task_id")
+        if task_id is None:
+            return []
+        with self._database() as database:
+            rows = database.execute(
+                "SELECT id, turn, kind, summary, payload, status, created"
+                " FROM agent_proposals WHERE owner=? AND kind=? AND status='pending'"
+                " AND id<>? AND json_extract(payload, '$.task_id')=? ORDER BY rowid",
+                (owner, newer.kind, newer.id, str(task_id)),
+            ).fetchall()
+            database.executemany(
+                "UPDATE agent_proposals SET status='dismissed'"
+                " WHERE owner=? AND id=? AND status='pending'",
+                [(owner, row["id"]) for row in rows],
+            )
+        return [
+            _proposal(row).model_copy(update={"status": "dismissed"}) for row in rows
+        ]
+
+    def open_clarification(self, owner: str) -> str | None:
+        """Return the question the latest assistant message asked, if any.
+
+        A clarification is open while the assistant's question is the newest
+        message, so the next student message is its answer.
+        """
+        with self._database() as database:
+            last = database.execute(
+                "SELECT turn, role FROM agent_messages WHERE owner=?"
+                " ORDER BY rowid DESC LIMIT 1",
+                (owner,),
+            ).fetchone()
+            if last is None or last["role"] != "assistant":
+                return None
+            row = database.execute(
+                "SELECT text FROM agent_decisions WHERE owner=? AND turn=?"
+                " AND kind='clarification' ORDER BY rowid DESC LIMIT 1",
+                (owner, last["turn"]),
+            ).fetchone()
+        return None if row is None else str(row["text"])
+
+    def flagged_turns(self, owner: str) -> set[str]:
+        """Return the owner's turns in which a guardrail flagged untrusted text."""
+        with self._database() as database:
+            rows = database.execute(
+                "SELECT DISTINCT turn FROM agent_actions"
+                " WHERE owner=? AND kind='guardrail'",
+                (owner,),
+            ).fetchall()
+        return {str(row["turn"]) for row in rows}
 
     def release_proposal(self, owner: str, proposal_id: str) -> bool:
         """Return a claimed proposal to pending after a failed apply."""
@@ -324,6 +423,14 @@ class AgentStore:
             database.execute("DELETE FROM agent_actions WHERE owner=?", (owner,))
             database.execute("DELETE FROM agent_decisions WHERE owner=?", (owner,))
             database.execute("DELETE FROM agent_proposals WHERE owner=?", (owner,))
+
+
+def _migrate(database: sqlite3.Connection) -> None:
+    """Add columns that older agent databases are missing."""
+    for table, column, kind in _MIGRATIONS:
+        columns = {row[1] for row in database.execute(f"PRAGMA table_info({table})")}
+        if column not in columns:
+            database.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
 
 def _proposal(row: sqlite3.Row) -> Proposal:
