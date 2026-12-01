@@ -175,6 +175,8 @@
 
 .grid-block.short {
   justify-content: center;
+  padding-block: 0.1rem;
+  font-size: 0.7rem;
 }
 
 .grid-block.short .block-time {

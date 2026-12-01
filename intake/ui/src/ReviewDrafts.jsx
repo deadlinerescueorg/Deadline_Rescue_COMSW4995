@@ -78,15 +78,17 @@ export default function ReviewDrafts({
                 className={`candidate${attention ? " needs-attention" : ""}`}
               >
                 <div className="row">
-                  <h3 id={draftFieldId(d, "heading")}>Assignment {i + 1}</h3>
-                  {/\.(pdf|ics)$/i.test(from) && (
-                    <span className="from hint">
-                      From {from}
-                      {from.toLowerCase().endsWith(".pdf")
-                        ? `, page ${d.page}`
-                        : ""}
-                    </span>
-                  )}
+                  <div className="candidate-head">
+                    <h3 id={draftFieldId(d, "heading")}>Assignment {i + 1}</h3>
+                    {/\.(pdf|ics)$/i.test(from) && (
+                      <span className="from hint">
+                        from {from}
+                        {from.toLowerCase().endsWith(".pdf")
+                          ? `, page ${d.page}`
+                          : ""}
+                      </span>
+                    )}
+                  </div>
                   <button
                     type="button"
                     className="link"
@@ -109,8 +111,8 @@ export default function ReviewDrafts({
                   />
                 </label>
                 <div className="fields">
-                  <label>
-                    Course
+                  <div className="field">
+                    <label htmlFor={draftFieldId(d, "course")}>Course</label>
                     <input
                       id={draftFieldId(d, "course")}
                       required
@@ -118,7 +120,7 @@ export default function ReviewDrafts({
                       value={d.course ?? ""}
                       onChange={(e) => onEdit(d.id, "course", e.target.value)}
                     />
-                  </label>
+                  </div>
                   <div
                     className={`field${needsDate ? " field-attention" : ""}`}
                   >

@@ -1347,8 +1347,19 @@ summary {
 
 /* ---------- Review and assignments, details ---------- */
 
+.candidate-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
 .candidate .from {
   font-weight: 400;
+}
+
+.candidate .fields input {
+  height: 2.75rem;
 }
 
 .candidate .priority {
@@ -1415,4 +1426,18 @@ summary {
 .chat-footer .action-log {
   margin-top: 0.35rem;
   flex: 1 1 12rem;
+}
+
+/* Quiet buttons (steps, tabs, day picker) keep their own hover. */
+.steps button:hover:not(:disabled),
+.mobile-tabs button:hover:not(:disabled),
+.agenda__days button:hover:not(:disabled) {
+  background: var(--lichen);
+  color: var(--ink);
+}
+
+.steps button:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
 }
