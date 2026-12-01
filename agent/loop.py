@@ -33,7 +33,15 @@ from scheduling.api import SchedulePreview
 from scheduling.solver import SolveStatus
 
 from .guardrails import MAX_MESSAGE_CHARS, SYSTEM_PROMPT, clip_fenced, fence
-from .llm import ChatModel, Message, ModelError, ModelErrorKind, ModelReply, ToolCall
+from .llm import (
+    REASONING_FIELDS,
+    ChatModel,
+    Message,
+    ModelError,
+    ModelErrorKind,
+    ModelReply,
+    ToolCall,
+)
 from .memory import ActionEntry, ActionKind, ActionStatus, ChatMessage, Proposal
 from .tools import (
     NoArgs,
@@ -270,6 +278,33 @@ def _assistant_message(reply: ModelReply) -> Message:
     }
 
 
+def _bound_reasoning(messages: list[Message]) -> None:
+    """Keep the turn's echoed reasoning within ``MAX_MEMORY_CHARS`` in total.
+
+    Reasoning is echoed so a reasoning model can continue its turn, but it
+    would otherwise grow every request by each step's full reasoning. The
+    newest echoes matter most, so reasoning is dropped from the oldest
+    assistant messages first; a single echo larger than the whole budget is
+    dropped on its own, without dropping the smaller ones before it.
+    """
+    budget = MAX_MEMORY_CHARS
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if message.get("role") != "assistant":
+            continue
+        fields = [key for key in REASONING_FIELDS if key in message]
+        if not fields:
+            continue
+        size = len(json.dumps({key: message[key] for key in fields}, default=str))
+        if size <= budget:
+            budget -= size
+            continue
+        if size <= MAX_MEMORY_CHARS:
+            # It would fit alone, so the budget is spent: drop it and older ones.
+            budget = 0
+        messages[index] = {k: v for k, v in message.items() if k not in fields}
+
+
 def _finish(
     turn: _Turn,
     outcome: Outcome,
@@ -459,6 +494,7 @@ def _route(model: ChatModel, turn: _Turn, messages: list[Message]) -> TurnResult
             return _final(turn, reply.content)
         reply = turn.unique_ids(reply)
         messages.append(_assistant_message(reply))
+        _bound_reasoning(messages)
         ended = _run_calls(turn, reply, messages)
         if ended is not None:
             return ended

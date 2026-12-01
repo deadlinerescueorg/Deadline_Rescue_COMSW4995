@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from agent.api import TURNS_PER_MINUTE, app, chat_model, turn_clock
 from agent.guardrails import FENCE_CLOSE, FENCE_OPEN
 from agent.llm import Message, ModelError, ModelErrorKind, ModelReply, ToolCall
+from agent.loop import MAX_MEMORY_CHARS
 from agent.memory import AgentStore, Proposal
 from agent.proposals import apply_proposal
 from agent.tools import ToolError
@@ -1132,6 +1133,34 @@ class WireFormatTests(AgentHarness):
         echo = next(m for m in model.requests[1] if m["role"] == "assistant")
         self.assertEqual(echo["reasoning"], "plan")
         self.assertEqual(echo["reasoning_details"], details)
+
+    def test_echoed_reasoning_is_bounded_per_turn(self) -> None:
+        """Older reasoning is dropped once a turn's echoes pass the memory cap."""
+
+        def thinking(call_id: str, size: int) -> ModelReply:
+            return ModelReply(
+                "",
+                (ToolCall(call_id, "get_workspace", "{}"),),
+                reasoning={"reasoning": call_id * size},
+            )
+
+        model = self.script(
+            thinking("a", 7_000),
+            thinking("b", 7_000),
+            thinking("c", 7_000),
+            thinking("d", 20_000),
+            say("Done."),
+        )
+        self.chat("Think hard")
+        echoes = [m for m in model.requests[3] if m["role"] == "assistant"]
+        self.assertEqual(["reasoning" in m for m in echoes], [False, True, True])
+        self.assertLessEqual(
+            sum(len(m.get("reasoning", "")) for m in echoes), MAX_MEMORY_CHARS
+        )
+        # Reasoning larger than the whole budget is not echoed at all.
+        last = [m for m in model.requests[4] if m["role"] == "assistant"]
+        self.assertNotIn("reasoning", last[-1])
+        self.assertIn("reasoning", last[-2])
 
     def test_malformed_retry_adds_a_nudge_instead_of_repeating(self) -> None:
         """The retry after a malformed reply is not an identical request."""
