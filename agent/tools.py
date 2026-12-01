@@ -35,6 +35,7 @@ from pydantic import (
     StringConstraints,
     ValidationError,
 )
+from pydantic_core import PydanticCustomError
 
 from intake.api import import_calendar, planning_inputs, search_tasks
 from intake.documents import Candidate, DocumentError, extract, pdf_pages
@@ -184,8 +185,11 @@ def _with_time(value: object) -> object:
     if isinstance(value, datetime):
         return value
     if not isinstance(value, str):
-        raise ValueError(
-            "Give the date and time as a string, YYYY-MM-DDTHH:MM, not a number."
+        # PydanticCustomError, not TypeError: pydantic turns it into a normal
+        # validation error for the model, whereas a TypeError would escape.
+        raise PydanticCustomError(
+            "datetime_type",
+            "Give the date and time as a string, YYYY-MM-DDTHH:MM, not a number.",
         )
     if DATE_ONLY.fullmatch(value):
         raise ValueError(

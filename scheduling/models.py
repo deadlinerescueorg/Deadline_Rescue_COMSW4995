@@ -198,9 +198,10 @@ class ScheduleRequest:
 
     def __post_init__(self) -> None:
         """Resolve local day boundaries, study windows and daily capacity."""
+        unsupported = "Choose a supported planning date and IANA time zone."
+        if self.timezone not in supported_timezones():
+            raise ValueError(unsupported)
         try:
-            if self.timezone not in supported_timezones():
-                raise ValueError(self.timezone)
             zone = ZoneInfo(self.timezone)
             boundaries = tuple(
                 datetime.combine(
@@ -209,9 +210,7 @@ class ScheduleRequest:
                 for offset in range(WINDOW_DAYS + 1)
             )
         except (ZoneInfoNotFoundError, OSError, OverflowError, ValueError) as exc:
-            raise ValueError(
-                "Choose a supported planning date and IANA time zone."
-            ) from exc
+            raise ValueError(unsupported) from exc
         _validate_task_graph(self.tasks)
         limit = self.daily_max_minutes
         if limit is not None and (
