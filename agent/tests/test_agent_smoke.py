@@ -131,6 +131,19 @@ class SmokeTests(unittest.TestCase):
         self.assertTrue(turn["ok"])
         self.assertEqual(turn["outcome"], "plan")
 
+    def test_end_to_end_turn_keeps_its_workspace_with_secure_cookies(self) -> None:
+        """``COOKIE_SECURE=1`` from a sourced .env does not drop the workspace.
+
+        The test client talks plain HTTP, so a Secure cookie would never be sent
+        back and the chat turn would land in a new, empty workspace.
+        """
+        with patch.dict(os.environ, {"COOKIE_SECURE": "1"}):
+            turn = end_to_end_turn(_plan_turn(), now=NOW)
+            self.assertEqual(os.environ["COOKIE_SECURE"], "1")
+        self.assertTrue(turn["ok"], turn)
+        self.assertEqual(turn["plan_status"], "feasible")
+        self.assertEqual(len(turn["sessions"]), 6)
+
     def test_end_to_end_turn_records_failures_and_restores_state(self) -> None:
         """HTTP errors and crashes become records; settings and overrides survive."""
         previous = {chat_model: lambda: None}
