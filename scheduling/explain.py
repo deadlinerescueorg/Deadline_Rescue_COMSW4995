@@ -1,0 +1,171 @@
+"""Deterministic explanations of solver outcomes and replanning changes.
+
+Neither the model nor the UI is trusted to explain why a plan is infeasible or
+why a block moved. These functions derive those explanations from the request
+itself, so the student sees reasons the solver's inputs actually support. The
+scheduling API returns them as ``SchedulePreview.explanation`` and the agent
+reuses them through ``agent.explain``.
+"""
+
+from collections import defaultdict
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from .models import BLOCK, BLOCK_MINUTES, ScheduleRequest, Session
+from .replan import PlanDiff
+from .solver import SolveStatus
+
+STATUS_TEXT: dict[SolveStatus, str] = {
+    SolveStatus.FEASIBLE: "A complete schedule passed independent validation.",
+    SolveStatus.OPTIMAL: (
+        "A complete schedule passed independent validation and keeps as many "
+        "earlier study blocks as possible."
+    ),
+    SolveStatus.INFEASIBLE: "The solver proved that the confirmed work cannot fit.",
+    SolveStatus.UNRESOLVED: (
+        "The solver ran out of time before finding a schedule. This does not "
+        "prove that the work cannot fit; nothing was changed."
+    ),
+    SolveStatus.SOLVER_ERROR: "The solver failed unexpectedly; nothing was changed.",
+    SolveStatus.INVALID_PLAN: (
+        "The solver's schedule failed independent validation, so it was "
+        "discarded and nothing was changed."
+    ),
+}
+
+
+@dataclass(frozen=True)
+class Shortfall:
+    """Work due by ``due`` that exceeds the study time available before it."""
+
+    due: datetime
+    required_minutes: int
+    available_minutes: int
+    task_ids: tuple[str, ...]
+
+
+def local_label(value: datetime, timezone: str) -> str:
+    """Format an instant as a short local label such as ``Wed Nov 25 09:30``."""
+    return value.astimezone(ZoneInfo(timezone)).strftime("%a %b %d %H:%M")
+
+
+def _free_blocks(request: ScheduleRequest) -> list[datetime]:
+    """List future 30-minute starts that avoid busy time and fit study windows."""
+    free: list[datetime] = []
+    start = request.window_start
+    while (end := start + BLOCK) <= request.window_end:
+        clear = all(end <= busy.start or busy.end <= start for busy in request.busy)
+        windows = request.study_windows
+        allowed = windows is None or any(
+            window.start <= start and end <= window.end for window in windows
+        )
+        if start >= request.now and clear and allowed:
+            free.append(start)
+        start = end
+    return free
+
+
+def capacity_shortfalls(request: ScheduleRequest) -> list[Shortfall]:
+    """Find deadlines whose cumulative work exceeds the free time before them.
+
+    Each check is a capacity certificate: no schedule can place more work
+    before a deadline than there are free blocks, after daily limits, ending by
+    that deadline. An empty result means the conflict comes from combined
+    constraints such as prerequisites rather than raw capacity.
+    """
+    free = _free_blocks(request)
+    caps = {
+        day_start: limit // (BLOCK_MINUTES * 60)
+        for _, day_start, _, limit in request.daily_capacity()
+    }
+    days = list(request.local_days())
+    pending = sorted(
+        (task for task in request.tasks if task.required_blocks),
+        key=lambda task: task.due,
+    )
+    shortfalls: list[Shortfall] = []
+    for due in sorted({task.due for task in pending}):
+        due_tasks = [task for task in pending if task.due <= due]
+        required = sum(task.required_blocks for task in due_tasks)
+        per_day: dict[datetime, int] = defaultdict(int)
+        for start in free:
+            if start + BLOCK > due:
+                break
+            day_start = next(
+                (begin for _, begin, end in days if begin <= start < end), start
+            )
+            per_day[day_start] += 1
+        available = sum(
+            min(count, caps.get(day_start, count))
+            for day_start, count in per_day.items()
+        )
+        if required > available:
+            shortfalls.append(
+                Shortfall(
+                    due,
+                    required * BLOCK_MINUTES,
+                    available * BLOCK_MINUTES,
+                    tuple(task.id for task in due_tasks),
+                )
+            )
+    return shortfalls
+
+
+def explain_infeasible(request: ScheduleRequest, titles: Mapping[str, str]) -> str:
+    """Explain a proven infeasible request in terms of capacity, when possible."""
+    shortfalls = capacity_shortfalls(request)
+    if not shortfalls:
+        return (
+            "Every deadline has enough free time on its own, but the tasks cannot "
+            "all fit together once ordering, daily limits and busy times are "
+            "combined. Freeing time or moving a deadline would help."
+        )
+    first = shortfalls[0]
+    names = ", ".join(
+        titles.get(task_id, "an assignment") for task_id in first.task_ids
+    )
+    missing = first.required_minutes - first.available_minutes
+    return (
+        f"Work due by {local_label(first.due, request.timezone)} ({names}) needs "
+        f"{first.required_minutes} minutes, but only {first.available_minutes} "
+        f"minutes of study time remain before then. About {missing} more minutes "
+        "would need to be freed, or a deadline, estimate or daily limit changed."
+    )
+
+
+def _overlaps_busy(session: Session, request: ScheduleRequest) -> bool:
+    """Report whether a block now collides with busy or blocked time."""
+    return any(
+        session.start < busy.end and busy.start < session.end for busy in request.busy
+    )
+
+
+def explain_changes(
+    changes: PlanDiff, request: ScheduleRequest, titles: Mapping[str, str]
+) -> list[str]:
+    """Describe each moved, added and removed future block in one sentence."""
+    zone = request.timezone
+    lines: list[str] = []
+    for move in changes.moved:
+        title = titles.get(move.current.task_id, "Study block")
+        reason = (
+            "its old time now overlaps busy or blocked time"
+            if _overlaps_busy(move.previous, request)
+            else "other changes needed that time"
+        )
+        lines.append(
+            f"{title}: moved from {local_label(move.previous.start, zone)} to "
+            f"{local_label(move.current.start, zone)} because {reason}."
+        )
+    for session in changes.added:
+        title = titles.get(session.task_id, "Study block")
+        lines.append(f"{title}: added {local_label(session.start, zone)}.")
+    for session in changes.removed:
+        title = titles.get(session.task_id, "Study block")
+        lines.append(
+            f"{title}: removed {local_label(session.start, zone)}; it is no longer "
+            "needed or no longer fits."
+        )
+    return lines
