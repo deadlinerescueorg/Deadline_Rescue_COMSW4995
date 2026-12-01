@@ -56,6 +56,12 @@ def progress(minutes: int) -> ModelReply:
     return ModelReply("", (ToolCall(f"p{minutes}", "propose_progress", arguments),))
 
 
+def estimate(total_minutes: int) -> ModelReply:
+    """A reply proposing a new total estimate for the lab report."""
+    arguments = json.dumps({"task_id": LAB_ID, "total_minutes": total_minutes})
+    return ModelReply("", (ToolCall("e1", "propose_task_update", arguments),))
+
+
 class DryRunTests(unittest.TestCase):
     """The scripted scenario against the real app."""
 
@@ -71,7 +77,9 @@ class DryRunTests(unittest.TestCase):
         self.assertIn("6 moved", transcript)
         self.assertIn("overlaps busy or blocked time", transcript)
         self.assertIn("Log 60 completed minutes on Lab report 4", transcript)
-        self.assertIn("blocked step `tool:export_calendar`", transcript)
+        self.assertIn(
+            "Tool `export_calendar` (error): No plan is approved yet", transcript
+        )
         self.assertIn("**Student clicks Approve plan:** approved", transcript)
         self.assertIn("Download offered: `/api/scheduling/versions/", transcript)
         self.assertTrue(transcript.endswith("\n"))
@@ -105,7 +113,9 @@ class DryRunTests(unittest.TestCase):
 
     def test_rejected_apply_and_stale_approval_are_recorded(self) -> None:
         """A proposal that no longer fits and an unknown draft show HTTP errors."""
-        with _isolated_app(Replay(progress(180), progress(180))) as client:
+        # Once 180 minutes are logged, a 120-minute total is below the work
+        # already done, so applying the second proposal is rejected.
+        with _isolated_app(Replay(progress(180), estimate(120))) as client:
             recorder = Recorder(client)
             recorder.seed()
             recorder.chat("I finished the whole lab report.")
