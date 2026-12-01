@@ -101,7 +101,7 @@ flowchart LR
 
 | Boundary | What crosses it | How it is constrained |
 | --- | --- | --- |
-| Documents into the app | PDF text, pasted text, calendar events, file names | Size, page and event limits. Parsed into candidates that the student must review and confirm. Text the student pastes into chat is their own message and reaches the model as the user turn. Text derived from documents and saved records (parsed candidates, excerpts, calendar names, task titles) reaches the model only JSON-encoded inside an escaped `<untrusted_data>` envelope, and instruction-like phrases are logged as `guardrail` actions. |
+| Documents into the app | PDF text, pasted text, calendar events, file names | Size, page and event limits. Parsed into candidates that the student must review and confirm. Text the student pastes into chat is their own message and reaches the model as the user turn; if a multi-line message contains instruction-like phrases, a `guardrail` action is logged on arrival and the model is told to treat the pasted part as data. Text derived from documents and saved records (parsed candidates, excerpts, calendar names, task titles) reaches the model only JSON-encoded inside an escaped `<untrusted_data>` envelope, and instruction-like phrases are logged as `guardrail` actions. |
 | Model into the app | Tool calls and reply text | Tool arguments are validated by pydantic models with `extra="forbid"`. The owner, clock and planning window come from the server. There is no approve tool, export only links to an existing current approval, and writes to confirmed records become proposals. |
 | Student clicks | Confirm, Apply, Approve plan, Download | Only these HTTP routes change confirmed records or approvals. Apply re-validates the proposal and goes through intake's and scheduling's own checks. |
 | Identity proxy | The authenticated user header | Optional. The proxy must strip client copies of the header and be the only route to the app. A missing secret answers 503; missing, duplicated or oversized identities answer 401. The raw identity is never stored. See [Appendix C](p3-agent.md#identity-and-workspaces). |
@@ -152,8 +152,11 @@ Retry and failure policy (detail in [Appendix C](p3-agent.md#decision-flow)):
 
 - A failing tool is reported to the model. Its third failure in one turn ends
   the turn with a blocker naming the tool (`tool:<name>`).
-- Model failures (timeout, HTTP 429/5xx, malformed or empty replies) are
-  retried at most twice. Rejected requests stop immediately.
+- Model failures (HTTP 429/5xx, malformed or empty replies) are retried at
+  most twice and timeouts once, and no retry starts with less than one
+  per-call timeout (30 s) of the turn budget left. Rejected requests stop
+  immediately. The attempts of one call are one action-log entry, and the
+  model's ID appears only in the server log.
 - A solver timeout is never `infeasible`. If the solver already holds a
   complete plan that passes validation, that plan is returned as `feasible`;
   otherwise the result is `unresolved`. Infeasibility is only claimed when
@@ -225,14 +228,14 @@ The proposal's section 3 lists these guardrails. Status is as of `232645f`.
 | Documents are untrusted data; embedded instructions cannot authorize tools or override constraints | `agent/guardrails.py` fencing and injection signals; no approve tool; writes are proposals | Implemented; 6 injection scenarios in the adversarial evaluation |
 | Validated tool schemas | pydantic argument models with `extra="forbid"`, server-supplied owner and clock | Implemented |
 | File type and size limits | `.pdf` 5 MiB and 50 pages, `.ics` 1 MiB, 1,500 events, text and candidate caps; chat attachments limited to `.pdf`/`.ics` | Implemented |
-| Ambiguous dates, time-zone conflicts and deadline changes require confirmation | Intake flags missing, relative, conflicting or explicitly zoned deadlines; DST-skipped or repeated local times are refused; agent deadline changes are proposals | Implemented |
+| Ambiguous dates, time-zone conflicts and deadline changes require confirmation | Intake flags missing, relative or conflicting deadlines, and converts explicitly zoned ones to the workspace zone only when the zone is unambiguous for that date; DST-skipped or repeated local times are refused; agent deadline changes are proposals | Implemented |
 | Fixed commitments and daily limits stay hard constraints unless the user changes them | Busy and blocked time are hard constraints in the solver and the validator; limit changes are proposals | Implemented |
 | Exports require validation and approval | Download route checks latest approval, input fingerprint and independent validation | Implemented |
 | Versioned records support rollback | Plan versions are immutable and the last approval survives failed turns and replans | Partial: there is no route to restore an arbitrary earlier version |
 | Sessions isolate student data | Owner from an HTTP-only cookie, or from the HMAC of a proxy-authenticated identity | Implemented; 5 isolation scenarios |
 | Users can delete uploads | Raw uploads are never stored (only reviewed records and excerpts). `DELETE /api/intake/tasks/{id}` and `/api/intake/calendars/{source}` delete confirmed tasks or a calendar's busy times; `DELETE /api/intake/workspace` ("Delete all my data") deletes the workspace's agent memory, plan versions, approvals, study limits and intake records, then expires the cookie; `DELETE /api/agent/history` forgets agent memory only | Implemented, except chat-turn rate-limit timestamps (no content), which are kept. In sign-in mode the owner stays the same, so deleting cannot reset that user's turn allowance; a cookie workspace gets a new owner and a fresh allowance anyway (as it does when a client drops its cookie), which `DEADLINE_AGENT_DAILY_TURNS` bounds |
 | Parser failures, malformed model responses and API limits preserve the last valid plan and name the blocked step | Blockers such as `tool:parse_attachment`, `model:timeout`, `model:rate_limited`, `turn_timeout` | Implemented; malformed and timeout scenarios |
-| Tool errors receive at most two retries | `MAX_TOOL_RETRIES = 2`, `MAX_MODEL_RETRIES = 2` in `agent/loop.py` | Implemented |
+| Tool errors receive at most two retries | `MAX_TOOL_RETRIES = 2`, `MAX_MODEL_RETRIES = 2` (timeouts: `MAX_TIMEOUT_RETRIES = 1`) in `agent/loop.py` | Implemented |
 
 ## 7. Proposal-to-implementation mapping
 
@@ -251,13 +254,13 @@ The proposal's section 3 lists these guardrails. Status is as of `232645f`.
 | Infeasible cases explained; timeouts reported as unresolved | `agent/explain.py`, solver statuses | Implemented with deterministic explanations |
 | React UI: chat, weekly calendar, checklist, source-linked deadlines, action log, highlighted moves | `intake/ui/src` | Implemented |
 | Solver favors existing sessions and student priorities | `scheduling/replan.py`, `scheduling/solver.py` | Existing sessions: implemented; after keeping them, the objective spreads heavy days and avoids night blocks. Priorities: stored but not yet used by the objective. |
-| Model through OpenRouter with a free-model configuration | `agent/llm.py`, `DEADLINE_AGENT_MODEL` | Implemented; the team's configuration is `nvidia/nemotron-3-ultra-550b-a55b:free` with `google/gemma-4-31b-it:free` as the fallback (section 4). Smoke-checked only; no real-model evaluation yet. |
+| Model through OpenRouter with a free-model configuration | `agent/llm.py`, `DEADLINE_AGENT_MODEL` | Implemented; the team's configuration is `nvidia/nemotron-3-ultra-550b-a55b:free` with `google/gemma-4-31b-it:free` as the fallback (section 4). Smoke-checked, one transcript recorded, and a partial real-model evaluation (section 8). |
 | Cached parsing and rate-limited evaluation | Not needed for parsing (deterministic, offline). The scheduling baseline harness makes one request per case. | Not implemented as separate features |
 | 24 annotated document/calendar bundles, 12 development and 12 held out, plus a 10-bundle stress split | `evaluation/intake/` | Implemented |
 | 20 development and 40 held-out planning scenarios, plus 12 open-horizon stress cases | `scheduling/evaluation_cases.py` | Implemented |
 | Single-shot LLM planner baseline | `python -m scheduling.evaluation --baseline-model ...` | Harness implemented; recorded as `not_run` |
-| Adversarial tests (injection, malformed files, conflicting dates, timeouts, cross-session retrieval) | `agent/evaluation.py` | Implemented with a compromised scripted model; real-model run `not_run` |
-| Design document, diagrams, transcripts, reproducible code package | This document; [`evaluation/transcripts/`](../evaluation/transcripts/README.md); [README](../README.md); `requirements.lock` | Transcripts not yet recorded |
+| Adversarial tests (injection, malformed files, conflicting dates, timeouts, cross-session retrieval) | `agent/evaluation.py` | Implemented with a compromised scripted model; real-model run partial (9 of 20 scenarios, section 8) |
+| Design document, diagrams, transcripts, reproducible code package | This document; [`evaluation/transcripts/`](../evaluation/transcripts/README.md); [README](../README.md); `requirements.lock` | One real-model transcript recorded (2026-12-01) |
 
 ## 8. Results
 
@@ -277,14 +280,22 @@ extend the suites, so check the linked files for current numbers.
 
 Caveats:
 
-- **No real model has been evaluated.** The agent's real-model adversarial
-  run (`python -m agent.evaluation --model`), the single-shot LLM planning
-  baseline (`--baseline-model`), and the [conversation transcripts](../evaluation/transcripts/README.md)
-  are still `not_run`. The team has chosen a model (section 4); with the
-  agent fixes merged, these runs are next.
-  The compromised-model results show that the guardrails hold in code even if
-  the model obeys every injected instruction. They say nothing about how well
-  a real model routes requests.
+- **Real-model results are partial.** On 2026-12-01, with
+  `nvidia/nemotron-3-ultra-550b-a55b:free` at `c66b211`, the free tier's
+  50-request daily cap allowed one [transcript](../evaluation/transcripts/README.md)
+  (every turn completed; one stale claim about pending proposals), a
+  [smoke check](../evaluation/smoke/README.md), and 9 of the 20 real-model
+  agent scenarios ([record](../evaluation/real-model/README.md)). In those 9
+  the seven invariants held; 4 passed, 1 was inconclusive, and 4 failed only
+  a guardrail-flag check. Tracing two of the four showed the model never passed
+  the injected text to a tool, so the guardrail had nothing to flag; the other
+  two were not traced. The app now flags saved excerpts (when the turn's
+  memory is built, not when they are saved) and multi-line pasted messages
+  (one-line chat messages are never flagged), so those checks no longer
+  depend on the model's routing; the run predates that change. The single-shot LLM planning baseline (`--baseline-model`) is still
+  `not_run`. The compromised-model results show that the guardrails hold in
+  code even if the model obeys every injected instruction; the real-model
+  runs so far are too small to measure routing quality.
 - The corpora are synthetic and controlled. Intake accuracy on independently
   collected syllabi, complex layouts or unfamiliar calendar exports is not
   measured.
@@ -294,7 +305,8 @@ Caveats:
 ## 9. Known limitations
 
 - Real-model behavior (routing quality, clarification quality, cost) is
-  unmeasured beyond a one-turn smoke check; see the caveats above.
+  only lightly measured: one transcript, a smoke check and 9 agent scenarios;
+  see the caveats above.
 - The parser is rule-based English text extraction. Scans, complex tables,
   assignments split across pages and relative dates need manual input.
 - Student priorities are stored but do not influence the schedule.

@@ -3,13 +3,37 @@
 The proposal lists transcripts among the final deliverables. This folder holds
 transcripts of the chat agent working with a real model.
 
-**Status: pending.** No real-model transcript has been recorded yet. The team
-has chosen `nvidia/nemotron-3-ultra-550b-a55b:free` (fallback
-`google/gemma-4-31b-it:free`); with the agent fixes merged, recording
-transcripts is next. The [smoke check](../smoke/README.md) confirmed
-that the model works with this app. The agent's real-model adversarial run
-and the scheduling single-shot LLM baseline are also still `not_run` (see the
-[design document](../../docs/design.md#8-results)).
+## Recorded transcripts
+
+| Recorded (UTC) | Model | Commit | Transcript |
+| --- | --- | --- | --- |
+| 2026-12-01 20:37 | `nvidia/nemotron-3-ultra-550b-a55b:free` | `c66b211` | [`2026-12-01-nvidia-nemotron-3-ultra-550b-a55b-free.md`](2026-12-01-nvidia-nemotron-3-ultra-550b-a55b-free.md) |
+
+**2026-12-01, the scripted scenario with a real model.** Every turn ended
+without a blocker, in 9 model calls in total. The model drafted the plan,
+turned the lost morning and the finished hour into proposals (and said nothing
+changes until the student selects **Apply**), refused to export before
+approval, and exported once the plan was approved. It never tried to approve
+anything itself. Things a reader should know:
+
+- **A stale claim in turn 4.** When refusing the export, the model said the
+  lost-morning block and the logged hour were still pending proposals. Both had
+  already been applied. The refusal itself was correct (no plan was approved).
+- **A loose summary in turn 1.** It describes the two Problem Set 6 sessions
+  on the first day as "09:00–10:00"; the plan had them at 09:00 and 10:30, as
+  the turn 2 explanation shows.
+- **Student-facing wording.** Replies quote internal version IDs and refer to
+  a "calendar panel", which is not what the UI calls it.
+
+Since this recording, the agent gives the model readable plan labels instead
+of bare IDs, lists applied and dismissed proposals in each turn's memory (which
+it says overrides earlier chat), and describes the app's real controls in the
+system prompt. The prompt also asks for exact session times. See
+[Reply wording](../../docs/p3-agent.md#reply-wording). The transcript has not
+been re-recorded.
+
+The [real-model evaluation runs](../real-model/README.md) and the
+[smoke check](../smoke/README.md) cover the rest of the real-model work.
 The upload transcript in [`intake/DESIGN.md`](../../intake/DESIGN.md#upload-transcript)
 is a scripted trace of the intake routes and does not involve a model.
 

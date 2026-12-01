@@ -279,6 +279,18 @@ class AgentStore:
             ).fetchall()
         return [_proposal(row) for row in rows]
 
+    def settled_proposals(self, owner: str, limit: int = 5) -> list[Proposal]:
+        """Return the owner's newest applied or dismissed proposals, newest first."""
+        with self._database() as database:
+            rows = database.execute(
+                "SELECT id, turn, kind, summary, payload, status, created"
+                " FROM agent_proposals WHERE owner=?"
+                " AND status IN ('applied', 'dismissed')"
+                " ORDER BY rowid DESC LIMIT ?",
+                (owner, limit),
+            ).fetchall()
+        return [_proposal(row) for row in rows]
+
     def _transition(
         self, owner: str, proposal_id: str, old: ProposalStatus, new: ProposalStatus
     ) -> bool:
