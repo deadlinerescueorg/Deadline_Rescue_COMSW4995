@@ -37,6 +37,7 @@ from .memory import ActionEntry, ActionKind, ActionStatus, Proposal
 from .tools import (
     NoArgs,
     ToolContext,
+    ToolOutcome,
     attachment_note,
     clock_line,
     get_workspace,
@@ -49,8 +50,14 @@ MAX_TOOL_RETRIES = 2
 MAX_MODEL_RETRIES = 2
 HISTORY_MESSAGES = 10
 BACKOFF_SECONDS = (1.0, 2.0)
-# Wall-clock budget for one turn, checked before each model call.
+# Wall-clock budget for one turn, checked before each model call, each model
+# retry and each tool call. One in-flight call can still run to its own timeout.
 MAX_TURN_SECONDS = 90.0
+# Tool calls executed from one model reply; extra calls get an error result.
+MAX_TOOL_CALLS_PER_REPLY = 4
+# Solver runs (generate_plan or replan) per turn.
+MAX_PLANNING_CALLS = 2
+PLANNING_TOOLS = frozenset({"generate_plan", "replan"})
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +92,17 @@ class _Turn:
         self.actions: list[ActionEntry] = []
         self.model_calls = 0
         self.tool_calls = 0
+        self.planning_calls = 0
+        # Failed calls per tool name, for the retry limit.
+        self.failures: Counter[str] = Counter()
+        # Tools whose latest call failed; a later success of the same tool
+        # clears it. Refusals are not recorded here.
+        self.outstanding: dict[str, str] = {}
+        self.reported_flags = 0
+
+    def out_of_time(self) -> bool:
+        """Report whether the turn's wall-clock budget is spent."""
+        return monotonic() - self.started > MAX_TURN_SECONDS
 
     def log(
         self, kind: ActionKind, name: str, status: ActionStatus, summary: str
@@ -106,7 +124,7 @@ class _Turn:
         """Call the model, retrying retryable failures at most twice."""
         attempt = 0
         while True:
-            if attempt and monotonic() - self.started > MAX_TURN_SECONDS:
+            if attempt and self.out_of_time():
                 raise ModelError(
                     ModelErrorKind.TIMEOUT, "This turn ran out of time before a retry."
                 )
@@ -270,7 +288,7 @@ def run_turn(
     return _route(model, turn, messages)
 
 
-def _final(turn: _Turn, text: str, outstanding: dict[str, str]) -> TurnResult:
+def _final(turn: _Turn, text: str) -> TurnResult:
     """Finish a turn whose model reply called no tools.
 
     A tool whose latest call failed means the model gave up on that step, so
@@ -279,7 +297,7 @@ def _final(turn: _Turn, text: str, outstanding: dict[str, str]) -> TurnResult:
     it is a ``solver:unresolved`` blocker; the preview is still returned so the
     student sees that the search timed out rather than proved infeasibility.
     """
-    ctx = turn.ctx
+    ctx, outstanding = turn.ctx, turn.outstanding
     if outstanding:
         return _finish(turn, "blocker", text, f"tool:{next(reversed(outstanding))}")
     if ctx.planned and all(s is SolveStatus.UNRESOLVED for s in ctx.planned):
@@ -287,22 +305,49 @@ def _final(turn: _Turn, text: str, outstanding: dict[str, str]) -> TurnResult:
     return _finish(turn, "plan" if ctx.plan is not None else "answer", text)
 
 
+def _timed_out(turn: _Turn) -> TurnResult:
+    """End a turn whose wall-clock budget is spent."""
+    return _finish(
+        turn,
+        "blocker",
+        "This turn ran out of time. " + _changes_so_far(turn),
+        "turn_timeout",
+    )
+
+
+def _over_budget(turn: _Turn, index: int, name: str) -> ToolOutcome | None:
+    """Return an error result for a call the turn's budget does not allow.
+
+    Skipped calls still get a tool message, so every ``tool_call_id`` in the
+    model's reply is answered.
+    """
+    if index >= MAX_TOOL_CALLS_PER_REPLY:
+        return ToolOutcome(
+            False,
+            f"Not run: only the first {MAX_TOOL_CALLS_PER_REPLY} tool calls of one "
+            "reply are executed. Call it again next time if it is still needed.",
+            retryable=True,
+            summary="Skipped: too many tool calls in one reply.",
+            refusal=True,
+        )
+    if name in PLANNING_TOOLS and turn.planning_calls >= MAX_PLANNING_CALLS:
+        return ToolOutcome(
+            False,
+            f"Not run: planning already ran {MAX_PLANNING_CALLS} times this turn. "
+            "Report the latest planning result to the student instead.",
+            retryable=False,
+            summary="Skipped: the planning budget for this turn is used up.",
+            refusal=True,
+        )
+    return None
+
+
 def _route(model: ChatModel, turn: _Turn, messages: list[Message]) -> TurnResult:
     """Alternate model calls and tool calls until the turn reaches an outcome."""
-    ctx = turn.ctx
-    tools = tool_schemas(ctx)
-    failures: Counter[str] = Counter()
-    # Tools whose latest call failed; a later success of the same tool clears it.
-    outstanding: dict[str, str] = {}
-    reported_flags = 0
+    tools = tool_schemas(turn.ctx)
     for _ in range(MAX_STEPS):
-        if monotonic() - turn.started > MAX_TURN_SECONDS:
-            return _finish(
-                turn,
-                "blocker",
-                "This turn ran out of time. " + _changes_so_far(turn),
-                "turn_timeout",
-            )
+        if turn.out_of_time():
+            return _timed_out(turn)
         try:
             reply = turn.call_model(model, messages, tools)
         except ModelError as error:
@@ -313,42 +358,11 @@ def _route(model: ChatModel, turn: _Turn, messages: list[Message]) -> TurnResult
                 f"model:{error.kind.value}",
             )
         if not reply.tool_calls:
-            return _final(turn, reply.content, outstanding)
+            return _final(turn, reply.content)
         messages.append(_assistant_message(reply))
-        for call in reply.tool_calls:
-            turn.tool_calls += 1
-            name = call.name[:60]
-            result = run_tool(ctx, call.name, call.arguments)
-            turn.log("tool", name, "ok" if result.ok else "error", result.summary)
-            # A refusal the model explains is a normal answer, not a blocked step.
-            outstanding.pop(name, None)
-            if not result.ok and not result.refusal:
-                outstanding[name] = result.summary
-            for flag in ctx.flags[reported_flags:]:
-                turn.log("guardrail", "untrusted_data", "flagged", flag)
-            reported_flags = len(ctx.flags)
-            messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": call.id,
-                    "content": result.content
-                    if result.ok
-                    else json.dumps({"error": result.content}),
-                }
-            )
-            if not result.ok:
-                failures[call.name] += 1
-                if failures[call.name] > MAX_TOOL_RETRIES:
-                    return _finish(
-                        turn,
-                        "blocker",
-                        f"I could not complete {name} after "
-                        f"{MAX_TOOL_RETRIES + 1} attempts: {result.summary} "
-                        + _changes_so_far(turn),
-                        f"tool:{name}",
-                    )
-            if ctx.clarification is not None:
-                return _finish(turn, "clarification", ctx.clarification)
+        ended = _run_calls(turn, reply, messages)
+        if ended is not None:
+            return ended
     return _finish(
         turn,
         "blocker",
@@ -357,3 +371,55 @@ def _route(model: ChatModel, turn: _Turn, messages: list[Message]) -> TurnResult
         + " Try asking for one thing at a time.",
         "step_limit",
     )
+
+
+def _run_calls(
+    turn: _Turn, reply: ModelReply, messages: list[Message]
+) -> TurnResult | None:
+    """Run one reply's tool calls in order; return a result if the turn ends."""
+    ctx = turn.ctx
+    for index, call in enumerate(reply.tool_calls):
+        if turn.out_of_time():
+            return _timed_out(turn)
+        name = call.name[:60]
+        skipped = _over_budget(turn, index, call.name)
+        if skipped is not None:
+            result = skipped
+            turn.log("tool", name, "rejected", result.summary)
+        else:
+            turn.tool_calls += 1
+            turn.planning_calls += call.name in PLANNING_TOOLS
+            result = run_tool(ctx, call.name, call.arguments)
+            turn.log("tool", name, "ok" if result.ok else "error", result.summary)
+        for flag in ctx.flags[turn.reported_flags :]:
+            turn.log("guardrail", "untrusted_data", "flagged", flag)
+        turn.reported_flags = len(ctx.flags)
+        messages.append(
+            {
+                "role": "tool",
+                "tool_call_id": call.id,
+                "content": result.content
+                if result.ok
+                else json.dumps({"error": result.content}),
+            }
+        )
+        # A refusal the model explains is a normal answer, not a blocked step.
+        turn.outstanding.pop(name, None)
+        if not result.ok and not result.refusal:
+            turn.outstanding[name] = result.summary
+        # Calls skipped for the per-reply cap never ran, so they are not
+        # failures; every other failed or refused call counts.
+        if not result.ok and index < MAX_TOOL_CALLS_PER_REPLY:
+            turn.failures[call.name] += 1
+            if turn.failures[call.name] > MAX_TOOL_RETRIES:
+                return _finish(
+                    turn,
+                    "blocker",
+                    f"I could not complete {name} after "
+                    f"{MAX_TOOL_RETRIES + 1} attempts: {result.summary} "
+                    + _changes_so_far(turn),
+                    f"tool:{name}",
+                )
+        if ctx.clarification is not None:
+            return _finish(turn, "clarification", ctx.clarification)
+    return None

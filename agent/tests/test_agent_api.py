@@ -23,7 +23,7 @@ from agent.llm import Message, ModelError, ModelErrorKind, ModelReply, ToolCall
 from agent.memory import AgentStore
 from intake.api import COOKIE_NAME, planning_inputs
 from scheduling.api import app as scheduling_app
-from scheduling.api import planning_time
+from scheduling.api import planning_time, preview_schedule, replan_version
 from scheduling.models import ScheduleRequest
 from scheduling.plan_store import PlanStore
 from scheduling.solver import SolveResult, SolveStatus, solve_schedule
@@ -981,6 +981,60 @@ class RealModelReadinessTests(AgentHarness):
                 self.assertEqual(result["outcome"], "answer")
                 self.assertIsNone(result["blocked_step"])
                 self.assertEqual(result["actions"][0]["status"], "error")
+
+
+class TurnBudgetTests(AgentHarness):
+    """Per-reply, per-turn and wall-clock budgets on tool use."""
+
+    def test_only_four_calls_per_reply_run_and_every_id_is_answered(self) -> None:
+        """Extra calls in one reply get an error result instead of running."""
+        calls = tuple(ToolCall(f"w{i}", "get_workspace", "{}") for i in range(6))
+        model = self.script(ModelReply("", calls), say("Done."))
+        result = self.chat("Look six times")
+        self.assertEqual(result["outcome"], "answer")
+        self.assertEqual(result["tool_calls"], 4)
+        tool_messages = [m for m in model.requests[1] if m["role"] == "tool"]
+        self.assertEqual(
+            [m["tool_call_id"] for m in tool_messages], [f"w{i}" for i in range(6)]
+        )
+        self.assertIn("Not run: only the first 4", tool_messages[5]["content"])
+        statuses = [a["status"] for a in result["actions"]]
+        self.assertEqual(statuses, ["ok"] * 4 + ["rejected"] * 2)
+
+    def test_planning_runs_at_most_twice_per_turn(self) -> None:
+        """A third generate_plan or replan in one turn is refused unrun."""
+        self.confirm()
+        model = self.script(
+            call("generate_plan", call_id="g1"),
+            call("replan", call_id="r1"),
+            call("generate_plan", call_id="g2"),
+            say("Here is the latest draft."),
+        )
+        with (
+            patch("agent.tools.preview_schedule", wraps=preview_schedule) as preview,
+            patch("agent.tools.replan_version", wraps=replan_version) as revise,
+        ):
+            result = self.chat("Plan, plan, plan")
+        self.assertEqual((preview.call_count, revise.call_count), (1, 1))
+        self.assertIn("planning already ran 2 times", model.tool_results()[2])
+        self.assertEqual(result["outcome"], "plan")
+        self.assertEqual(len(self.store().history(self.owner())), 2)
+
+    def test_deadline_is_checked_before_each_tool_call(self) -> None:
+        """A turn past its budget does not start another tool."""
+        self.confirm()
+        calls = (
+            ToolCall("a", "get_workspace", "{}"),
+            ToolCall("b", "generate_plan", "{}"),
+        )
+        # Start, step check, first tool check, then the second tool is too late.
+        clock = iter([0.0, 0.0, 0.0, 200.0, 200.0])
+        self.script(ModelReply("", calls), say("late"))
+        with patch("agent.loop.monotonic", side_effect=lambda: next(clock)):
+            result = self.chat("hello")
+        self.assertEqual(result["blocked_step"], "turn_timeout")
+        self.assertEqual(result["tool_calls"], 1)
+        self.assertEqual(self.store().history(self.owner()), [])
 
 
 class SecondReviewTests(AgentHarness):
