@@ -56,3 +56,14 @@ repos:
         entry: npm --prefix intake/ui exec -- eslint --fix --max-warnings=0
         language: system
         files: ^intake/ui/.*\.(js|jsx)$
+
+  # Required status checks in .github/rulesets/ must match workflow job names.
+  - repo: local
+    hooks:
+      - id: required-checks
+        name: required checks match workflow jobs
+        entry: python scripts/check_required_checks.py
+        language: python
+        additional_dependencies: ["pyyaml>=6,<7"]
+        files: ^(\.github/(workflows|rulesets)/|scripts/check_required_checks\.py$)
+        pass_filenames: false

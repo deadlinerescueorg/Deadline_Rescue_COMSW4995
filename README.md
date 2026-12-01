@@ -1,5 +1,10 @@
 # Deadline_Rescue_COMSW4995
 
+[![CI](https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/badge)](https://scorecard.dev/viewer/?uri=github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995)
+![Python 3.11 | 3.12 | 3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
+
 See the [final project proposal](docs/proposal.md) ([PDF](docs/proposal.pdf)) for the scope, agent design, guardrails, and evaluation targets.
 
 ## Assignment intake
@@ -57,3 +62,12 @@ npm test && npm run build                 # Vitest and the production build
 ```
 
 `.github/workflows/audit.yml` audits Python and npm dependencies weekly. Dependabot opens grouped update PRs every Monday, and CodeRabbit reviews pull requests once its GitHub App is installed (settings in `.coderabbit.yaml`).
+
+### Merging and security checks
+
+Once the repository is public and `scripts/make-public.sh` has run, changes reach `main` only through pull requests. Two rulesets in `.github/rulesets/` decide when a pull request can merge:
+
+- `main.json` requires 9 checks to pass. Those are the CI jobs (lint and type check, tests on Python 3.11–3.13, the UI build), CodeQL analysis of Python, JavaScript and the workflows (`codeql.yml`), and dependency review (`dependency-review.yml`). Dependency review fails when a pull request adds a dependency with a known high-severity vulnerability.
+- `code-scanning.json` blocks pull requests that introduce new high-severity CodeQL alerts. A passing CodeQL check only means the scan ran, so this rule is what stops a merge on its findings.
+
+Organization admins can bypass both rules on a pull request in an emergency. Nobody can push to `main` directly. The required checks match workflow jobs by name, so rename a job only together with the ruleset; the `required-checks` pre-commit hook catches mismatches. OpenSSF Scorecard (`scorecard.yml`) grades the repository's supply-chain practices weekly. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
