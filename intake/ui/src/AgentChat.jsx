@@ -59,6 +59,7 @@ const ACTION_NAMES = {
   update_task: "Assignment change",
   set_constraints: "Limit change",
   untrusted_data: "Document instructions ignored",
+  model: "Assistant",
 };
 /** Log entries whose name is a model id are shown under this label. */
 const MODEL_LABEL = "Assistant";

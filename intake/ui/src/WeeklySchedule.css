@@ -65,9 +65,10 @@
   padding: 0;
 }
 
-/* Hour labels line up with the day columns below their headings. */
-.time-grid__hours {
-  padding-top: 3.25rem;
+/* Hour labels line up with the day columns below their headings (the
+   heading is 3.25rem tall plus a 1px rule). */
+.time-grid .time-grid__hours {
+  padding-top: calc(3.25rem + 1px);
 }
 
 .time-grid__hours li:first-child {
@@ -169,8 +170,7 @@
 
 .grid-block .block-time {
   color: var(--ink-soft);
-  font-size: 0.75rem;
-  white-space: nowrap;
+  font-size: 0.72rem;
 }
 
 .grid-block.short {
