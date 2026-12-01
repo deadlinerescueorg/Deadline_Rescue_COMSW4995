@@ -172,24 +172,52 @@ def _keys(rows: Iterable[dict[str, Any]]) -> Counter[Key]:
     return Counter((r["course"], r["title"]) for r in rows)
 
 
+def pair(
+    tasks: Sequence[GoldTask], drafts: Sequence[dict[str, Any]]
+) -> list[dict[str, Any] | None]:
+    """Match each gold task to at most one draft with the same key.
+
+    Each draft is used once. Among same-key drafts, one with the task's
+    deadline is preferred, then the earliest unused one.
+
+    Returns:
+        For each gold task, in order, its draft or ``None``.
+    """
+    unused: dict[Key, list[dict[str, Any]]] = {}
+    for draft in drafts:
+        unused.setdefault((draft["course"], draft["title"]), []).append(draft)
+    paired: list[dict[str, Any] | None] = [None] * len(tasks)
+    # Exact deadline matches first, so a later dated draft is not taken early.
+    for exact in (True, False):
+        for index, task in enumerate(tasks):
+            pool = unused.get((task["course"], task["title"]), [])
+            if paired[index] is not None or not pool:
+                continue
+            found = next((d for d in pool if d["due"] == task["due"]), None)
+            if found is None and not exact:
+                found = pool[0]
+            if found is not None:
+                pool.remove(found)
+                paired[index] = found
+    return paired
+
+
 def score(
     case: Bundle, drafts: Sequence[dict[str, Any]]
-) -> tuple[dict[str, int], dict[Key, dict[str, Any]]]:
+) -> tuple[dict[str, int], list[dict[str, Any] | None]]:
     """Score raw drafts against the gold labels before any correction.
 
     Returns:
-        The extraction counts and, for each gold key, the first matching draft.
+        The extraction counts and, for each gold task in order, its matching
+        draft (see :func:`pair`) or ``None``.
     """
     gold = [dict(t) for t in case["tasks"]]
     predicted, expected = _deadlines(drafts), _deadlines(gold)
     hits = sum((predicted & expected).values())
     matched = sum((_keys(drafts) & _keys(gold)).values())
-    first: dict[Key, dict[str, Any]] = {}
-    for draft in drafts:
-        first.setdefault((draft["course"], draft["title"]), draft)
+    paired = pair(case["tasks"], drafts)
     flagged = false_flags = pages_checked = pages_correct = 0
-    for task in case["tasks"]:
-        found = first.get((task["course"], task["title"]))
+    for task, found in zip(case["tasks"], paired, strict=True):
         if found is None:
             continue
         review = bool(found["needs_date_review"]) and not found["due"]
@@ -214,7 +242,7 @@ def score(
         "pages_checked": pages_checked,
         "pages_correct": pages_correct,
     }
-    return counts, first
+    return counts, paired
 
 
 def replay(case: Bundle, client: TestClient) -> BundleResult:
@@ -244,16 +272,14 @@ def replay(case: Bundle, client: TestClient) -> BundleResult:
     reviewed = [
         dict(
             task,
-            id=candidates.get((task["course"], task["title"]), {}).get(
-                "id", str(uuid4())
-            ),
+            id=found["id"] if found else str(uuid4()),
             due=task["due"] or "2026-12-02T17:00",
             priority="normal",
             minutes=90,
             source=source,
             page=task.get("page", 1),
         )
-        for task in case["tasks"]
+        for task, found in zip(case["tasks"], candidates, strict=True)
     ]
     call("/confirm", {"timezone": ZONE, "tasks": reviewed})
     calendar = case["calendar"]

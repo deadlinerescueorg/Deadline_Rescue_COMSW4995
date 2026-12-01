@@ -58,10 +58,10 @@ class ScoreTests(unittest.TestCase):
             draft("COMS W4111", "Lab 1", "2026-11-26T17:00"),
             draft("COMS W4111", "Office hours"),
         ]
-        counts, first = run.score(bundle(), drafts)
+        counts, paired = run.score(bundle(), drafts)
         self.assertEqual((counts["tp"], counts["fp"], counts["fn"]), (1, 0, 0))
         self.assertEqual((counts["matched"], counts["spurious"]), (1, 1))
-        self.assertIn(("COMS W4111", "Lab 1"), first)
+        self.assertEqual(paired, [drafts[0]])
 
     def test_false_flags_and_flag_recall(self) -> None:
         """A blank draft for a dated gold task is a false review flag."""
@@ -75,6 +75,32 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(counts["false_flags"], 1)
         self.assertEqual((counts["flagged"], counts["missing"]), (1, 1))
         self.assertEqual(counts["fn"], 1)
+
+    def test_each_draft_matches_at_most_one_gold_task(self) -> None:
+        """Gold tasks sharing a key cannot all reuse one draft."""
+        tasks = [
+            {"title": "Quiz", "course": "C", "due": "", "excerpt": "", "page": 1},
+            {"title": "Quiz", "course": "C", "due": "", "excerpt": "", "page": 2},
+        ]
+        counts, paired = run.score(
+            bundle(format="pdf", tasks=tasks), [draft("C", "Quiz", page=2)]
+        )
+        self.assertEqual((counts["matched"], counts["flagged"]), (1, 1))
+        self.assertEqual(counts["pages_checked"], 1)
+        self.assertEqual(paired[1], None)
+
+    def test_duplicate_keys_pair_by_deadline_first(self) -> None:
+        """With two same-named tasks, each draft goes to the task it dates."""
+        tasks = [
+            {"title": "Quiz", "course": "C", "due": "2026-11-20T17:00", "excerpt": ""},
+            {"title": "Quiz", "course": "C", "due": "2026-11-27T17:00", "excerpt": ""},
+        ]
+        drafts = [
+            draft("C", "Quiz", "2026-11-27T17:00"),
+            draft("C", "Quiz", "2026-11-20T17:00"),
+        ]
+        _, paired = run.score(bundle(tasks=tasks), drafts)
+        self.assertEqual(paired, [drafts[1], drafts[0]])
 
     def test_pdf_page_attribution(self) -> None:
         """PDF bundles check each matched draft's page against the gold page."""
