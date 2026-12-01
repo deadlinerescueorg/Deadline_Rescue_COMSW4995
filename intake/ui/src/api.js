@@ -170,7 +170,8 @@ function failure(status, body, headers) {
     const shown = problems.slice(0, 3).map(describeProblem);
     if (problems.length > shown.length)
       shown.push(`and ${problems.length - shown.length} more`);
-    return shown.join("; ") + ".";
+    const text = shown.join("; ");
+    return /[.!?]$/.test(text) ? text : `${text}.`;
   }
   if (status === 413) return "The file is too large to upload.";
   if (status === 429) {
