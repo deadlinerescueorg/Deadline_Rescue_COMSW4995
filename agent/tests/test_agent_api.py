@@ -22,6 +22,7 @@ from agent.api import TURNS_PER_MINUTE, app, chat_model, turn_clock
 from agent.guardrails import FENCE_CLOSE, FENCE_OPEN
 from agent.llm import Message, ModelError, ModelErrorKind, ModelReply, ToolCall
 from agent.memory import AgentStore, Proposal
+from agent.proposals import apply_proposal
 from agent.tools import ToolError
 from intake.api import COOKIE_NAME, planning_inputs
 from scheduling.api import app as scheduling_app
@@ -1182,6 +1183,28 @@ class ApplyFailureTests(AgentHarness):
         self.assertEqual(response.status_code, 500)
         pending = self.client.get("/api/agent/history").json()["proposals"]
         self.assertEqual([p["id"] for p in pending], [proposal_id])
+
+    def test_reapplying_a_recovered_limit_change_adds_no_duplicates(self) -> None:
+        """Re-applying after a crash past the save keeps one copy of each block."""
+        self.confirm()
+        evening = {
+            "start": "2026-11-26T18:00:00-05:00",
+            "end": "2026-11-26T22:00:00-05:00",
+            "label": "Shift",
+        }
+        proposal = Proposal(
+            turn="t",
+            kind="set_constraints",
+            summary="Block Thursday evening",
+            payload={"daily_max_minutes": 120, "add_blocked": [evening, evening]},
+            created=NOW,
+        )
+        apply_proposal(self.owner(), proposal, self.store())
+        apply_proposal(self.owner(), proposal, self.store())
+        saved = self.store().constraints(self.owner())
+        assert saved is not None
+        self.assertEqual(len(saved.blocked), 1)
+        self.assertEqual(saved.daily_max_minutes, 120)
 
     def test_replanning_failures_after_apply_are_reported(self) -> None:
         """The change stays applied and the replanning problem is named."""
