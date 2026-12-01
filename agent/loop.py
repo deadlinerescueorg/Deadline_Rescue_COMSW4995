@@ -312,10 +312,9 @@ def _route(model: ChatModel, turn: _Turn, messages: list[Message]) -> TurnResult
             name = call.name[:60]
             result = run_tool(ctx, call.name, call.arguments)
             turn.log("tool", name, "ok" if result.ok else "error", result.summary)
-            if result.ok:
-                outstanding.pop(name, None)
-            else:
-                outstanding.pop(name, None)
+            # A refusal the model explains is a normal answer, not a blocked step.
+            outstanding.pop(name, None)
+            if not result.ok and not result.refusal:
                 outstanding[name] = result.summary
             for flag in ctx.flags[reported_flags:]:
                 turn.log("guardrail", "untrusted_data", "flagged", flag)

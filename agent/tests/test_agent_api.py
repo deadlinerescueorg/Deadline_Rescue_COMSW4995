@@ -331,9 +331,9 @@ class AgentApiTests(AgentHarness):
         self.assertIn("invalid arguments", result["reply"])
         self.confirm()
         good = call("propose_progress", {"task_id": TASK_ID, "minutes": 30}, "ok")
-        self.script(bad, bad, good, call("generate_plan", call_id="g"), say("Drafted."))
+        self.script(bad, bad, good, say("Apply it to log the work."))
         result = self.chat("try again")
-        self.assertEqual(result["outcome"], "plan")
+        self.assertEqual(result["outcome"], "answer")
         self.assertEqual(len(result["proposals"]), 1)
 
     def test_malformed_and_unknown_tool_calls_are_rejected(self) -> None:
@@ -920,6 +920,48 @@ class ReviewRegressionTests(AgentHarness):
         )
         (proposal,) = response.json()["proposals"]
         self.assertIn("America/New_York", proposal["summary"])
+
+
+class RealModelReadinessTests(AgentHarness):
+    """Regressions from the real-model readiness review."""
+
+    def test_planning_after_a_proposal_is_refused_in_the_same_turn(self) -> None:
+        """A draft that ignores the pending change would mislead the student."""
+        self.confirm()
+        model = self.script(
+            call("propose_progress", {"task_id": TASK_ID, "minutes": 30}),
+            call("generate_plan", call_id="g"),
+            call("replan", call_id="r"),
+            say("Apply the change and I will replan."),
+        )
+        result = self.chat("I did 30 minutes, now replan")
+        for content in model.tool_results()[1:]:
+            self.assertIn("A proposed change is waiting for the student", content)
+        self.assertIsNone(result["plan"])
+        self.assertEqual(result["outcome"], "answer")
+        self.assertIsNone(result["blocked_step"])
+        self.assertEqual(self.store().history(self.owner()), [])
+
+    def test_user_actionable_refusals_end_as_answers(self) -> None:
+        """Export before approval or too many minutes is an answer, not a blocker."""
+        self.confirm()
+        for steps, message in (
+            ((call("export_calendar"), say("Approve a draft first.")), "Export it"),
+            ((call("validate_plan"), say("There is no plan yet.")), "Is it valid?"),
+            (
+                (
+                    call("propose_progress", {"task_id": TASK_ID, "minutes": 999}),
+                    say("Only 90 minutes remain; should the estimate grow?"),
+                ),
+                "I did 999 minutes",
+            ),
+        ):
+            with self.subTest(message=message):
+                self.script(*steps)
+                result = self.chat(message)
+                self.assertEqual(result["outcome"], "answer")
+                self.assertIsNone(result["blocked_step"])
+                self.assertEqual(result["actions"][0]["status"], "error")
 
 
 class SecondReviewTests(AgentHarness):

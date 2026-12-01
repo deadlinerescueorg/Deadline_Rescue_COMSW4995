@@ -98,16 +98,28 @@ class ToolContext:
 
 
 class ToolError(Exception):
-    """A tool could not complete; ``detail`` is safe to show the model."""
+    """A tool could not complete; ``detail`` is safe to show the model.
+
+    ``refusal`` marks an ordinary, student-actionable "no" (export before
+    approval, nothing to validate, more minutes than remain). If the model
+    explains it and stops, the turn is an ``answer``. Other failures (parser,
+    import and solver failures, crashes) leave the step blocked.
+    """
 
     def __init__(
-        self, detail: str, *, retryable: bool = True, summary: str | None = None
+        self,
+        detail: str,
+        *,
+        retryable: bool = True,
+        summary: str | None = None,
+        refusal: bool = False,
     ) -> None:
-        """Keep the model-facing message, a log summary, and retryability."""
+        """Keep the model-facing message, a log summary, and how to treat it."""
         super().__init__(detail)
         self.detail = detail
         self.retryable = retryable
         self.summary = summary or detail
+        self.refusal = refusal
 
 
 class _Args(BaseModel):
@@ -524,8 +536,25 @@ def _plan_report(
     return "\n".join(lines) + "\n" + fence(details, source="plan details")
 
 
+PROPOSAL_WAITING = (
+    "A proposed change is waiting for the student; applying it replans "
+    "automatically. Do not plan again in this turn: explain the proposal and stop."
+)
+
+
+def _no_pending_change(ctx: ToolContext) -> None:
+    """Refuse to plan after proposing a change in the same turn.
+
+    The draft would ignore the change the student has not applied yet, and
+    applying it replans anyway, so the draft could only mislead.
+    """
+    if ctx.proposals:
+        raise ToolError(PROPOSAL_WAITING, retryable=False, refusal=True)
+
+
 def generate_plan(ctx: ToolContext, _: NoArgs) -> str:
     """Solve and validate a new draft from current confirmed inputs."""
+    _no_pending_change(ctx)
     try:
         preview = preview_schedule(ctx.window, ctx.owner, ctx.now, ctx.plans)
     except HTTPException as error:
@@ -545,12 +574,14 @@ def _baseline(ctx: ToolContext, version_id: str | None) -> str:
         raise ToolError(
             "There is no earlier plan to revise; call generate_plan instead.",
             retryable=False,
+            refusal=True,
         )
     return history[0].version_id
 
 
 def replan(ctx: ToolContext, args: VersionArgs) -> str:
     """Revise an earlier plan, keeping as many of its future blocks as possible."""
+    _no_pending_change(ctx)
     baseline = _baseline(ctx, args.version_id)
     try:
         preview = replan_version(baseline, ctx.window, ctx.owner, ctx.now, ctx.plans)
@@ -576,11 +607,15 @@ def validate_plan(ctx: ToolContext, args: VersionArgs) -> str:
     if version_id is None:
         history = ctx.plans.history(ctx.owner)
         if not history:
-            raise ToolError("There is no plan to validate.", retryable=False)
+            raise ToolError(
+                "There is no plan to validate.", retryable=False, refusal=True
+            )
         version_id = history[0].version_id
     plan = ctx.plans.get(ctx.owner, version_id)
     if plan is None:
-        raise ToolError("That plan version is unavailable.", retryable=False)
+        raise ToolError(
+            "That plan version is unavailable.", retryable=False, refusal=True
+        )
     violations = validate_schedule(plan.request, plan.sessions)
     current = plan.input_revision == workspace_revision(ctx.owner, ctx.plans)
     return json.dumps(
@@ -601,17 +636,21 @@ def export_calendar(ctx: ToolContext, _: NoArgs) -> str:
         raise ToolError(
             "No plan is approved yet. The student must approve a draft first.",
             retryable=False,
+            refusal=True,
         )
     if approved.input_revision != workspace_revision(ctx.owner, ctx.plans):
         raise ToolError(
             "Inputs changed since the last approval. Replan and have the student "
             "approve the new draft before exporting.",
             retryable=False,
+            refusal=True,
         )
     if validate_schedule(approved.request, approved.sessions):
         raise ToolError("The approved plan failed validation.", retryable=False)
     if not approved.sessions:
-        raise ToolError("The approved plan has no study sessions.", retryable=False)
+        raise ToolError(
+            "The approved plan has no study sessions.", retryable=False, refusal=True
+        )
     ctx.download_url = f"/api/scheduling/versions/{approved.version_id}/calendar.ics"
     return (
         "A download link for the approved plan is shown to the student "
@@ -627,6 +666,7 @@ def _task(ctx: ToolContext, task_id: UUID) -> Mapping[str, Any]:
     raise ToolError(
         "No confirmed assignment has that ID in this workspace. Call "
         "get_workspace or search_memory to find the right ID.",
+        refusal=True,
     )
 
 
@@ -654,6 +694,7 @@ def propose_progress(ctx: ToolContext, args: ProgressArgs) -> str:
             f"Only {task['minutes']} minutes remain on that task. Ask the student "
             "whether the estimate should grow instead.",
             retryable=False,
+            refusal=True,
         )
     return _propose(
         ctx,
@@ -676,6 +717,7 @@ def propose_task_update(ctx: ToolContext, args: TaskUpdateArgs) -> str:
                 f"{task['completed_minutes']} minutes are already logged; the "
                 "estimate cannot be lower.",
                 retryable=False,
+                refusal=True,
             )
         payload["total_minutes"] = args.total_minutes
         parts.append(f"total estimate {args.total_minutes} minutes")
@@ -693,6 +735,7 @@ def propose_task_update(ctx: ToolContext, args: TaskUpdateArgs) -> str:
                 "That local time is skipped or repeated by a daylight-saving "
                 "change. Ask the student for an unambiguous time.",
                 retryable=False,
+                refusal=True,
             )
         if aware <= ctx.now:
             raise ToolError(
@@ -700,6 +743,7 @@ def propose_task_update(ctx: ToolContext, args: TaskUpdateArgs) -> str:
                 f"past. {clock_line(ctx)} Check the date and year with the student "
                 "before proposing it again.",
                 retryable=False,
+                refusal=True,
             )
         payload["due_local"] = due.isoformat(timespec="minutes")
         label = f"deadline {when(aware, task['timezone'])} ({task['timezone']})"
@@ -725,6 +769,7 @@ def propose_constraints(ctx: ToolContext, args: ConstraintArgs) -> str:
                 f"already over, so blocking it changes nothing. {clock_line(ctx)} "
                 "Check the date and year with the student.",
                 retryable=False,
+                refusal=True,
             )
     current = ctx.plans.constraints(ctx.owner) or StudentConstraints()
     daily = current.daily_max_minutes
@@ -743,7 +788,9 @@ def propose_constraints(ctx: ToolContext, args: ConstraintArgs) -> str:
         ) from error
     if proposed == current:
         raise ToolError(
-            "That matches the current limits; nothing to change.", retryable=False
+            "That matches the current limits; nothing to change.",
+            retryable=False,
+            refusal=True,
         )
     parts: list[str] = []
     if daily != current.daily_max_minutes:
@@ -770,7 +817,9 @@ def propose_constraints(ctx: ToolContext, args: ConstraintArgs) -> str:
 
 def _check_year(ctx: ToolContext, value: datetime) -> None:
     """Reject dates more than two years from now, before any overflow can occur."""
-    refused = ToolError("Dates must fall within two years of today.", retryable=False)
+    refused = ToolError(
+        "Dates must fall within two years of today.", retryable=False, refusal=True
+    )
     if abs(value.year - ctx.now.year) > MAX_YEARS_AWAY:
         raise refused
     now = ctx.now if value.tzinfo else ctx.now.replace(tzinfo=None)
@@ -945,6 +994,7 @@ class ToolOutcome:
     content: str
     retryable: bool = False
     summary: str = ""
+    refusal: bool = False
 
 
 def run_tool(ctx: ToolContext, name: str, arguments: str) -> ToolOutcome:
@@ -974,7 +1024,9 @@ def run_tool(ctx: ToolContext, name: str, arguments: str) -> ToolOutcome:
         content = tool.run(ctx, args)
     except ToolError as error:
         hint = "" if error.retryable else " Do not repeat this call."
-        return ToolOutcome(False, error.detail + hint, error.retryable, error.summary)
+        return ToolOutcome(
+            False, error.detail + hint, error.retryable, error.summary, error.refusal
+        )
     except Exception:
         # Never let a tool crash the turn; the step is reported as blocked.
         logger.exception("Agent tool %s failed", name)
