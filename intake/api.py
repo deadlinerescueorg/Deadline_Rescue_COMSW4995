@@ -44,6 +44,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints, field_validator
+from starlette.types import Message
 
 # Pydantic needs typing_extensions.TypedDict on Python < 3.12 to build
 # response schemas from TypedDict return annotations.
@@ -106,13 +107,17 @@ CALENDAR_DELETES = (
 )
 
 
+TOO_LARGE = "Request body is too large."
+
+
 class BodyLimitRoute(APIRoute):
-    """Route that refuses oversized declared bodies before reading them.
+    """Route that refuses bodies larger than :data:`MAX_BODY_BYTES`.
 
     FastAPI parses multipart forms (spooling files to disk) before any
-    dependency runs, so the ``Content-Length`` check has to wrap the handler.
-    Chunked bodies without a length still stop at the per-file caps in
-    :func:`upload_bytes`; a reverse proxy should cap request bodies as well.
+    dependency runs, so the limit has to wrap the handler. A declared
+    ``Content-Length`` over the cap is refused before reading; a chunked body
+    without one is counted as it streams in and refused once it passes the
+    cap, so it never spools more than that to disk.
     """
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
@@ -122,10 +127,21 @@ class BodyLimitRoute(APIRoute):
         async def limited(request: Request) -> Response:
             length = request.headers.get("content-length", "")
             if length.isdigit() and int(length) > MAX_BODY_BYTES:
-                return JSONResponse(
-                    {"detail": "Request body is too large."}, status_code=413
-                )
-            return await handler(request)
+                return JSONResponse({"detail": TOO_LARGE}, status_code=413)
+            receive = request.receive
+            received = 0
+
+            async def counted() -> Message:
+                nonlocal received
+                message = await receive()
+                if message["type"] == "http.request":
+                    received += len(message.get("body", b""))
+                    if received > MAX_BODY_BYTES:
+                        # FastAPI re-raises HTTPException from body parsing.
+                        raise HTTPException(status_code=413, detail=TOO_LARGE)
+                return message
+
+            return await handler(Request(request.scope, counted))
 
         return limited
 

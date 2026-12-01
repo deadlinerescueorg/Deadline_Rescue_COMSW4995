@@ -12,6 +12,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -257,6 +258,25 @@ class LimitTests(ApiTestCase):
             BASE + "/parse/pdf",
             content=b"x",
             headers={"content-length": str(size), "content-type": "application/pdf"},
+        )
+        self.assertEqual(res.status_code, 413)
+        self.assertIn("too large", res.json()["detail"])
+
+    def test_chunked_body_over_the_cap_is_rejected_while_streaming(self) -> None:
+        """A body sent without ``Content-Length`` is counted as it arrives."""
+
+        def chunks() -> Iterator[bytes]:
+            boundary = b"--b\r\n"
+            yield boundary
+            yield b'Content-Disposition: form-data; name="file"; filename="a.pdf"\r\n'
+            yield b"Content-Type: application/pdf\r\n\r\n"
+            for _ in range(api.MAX_BODY_BYTES // 65_536 + 2):
+                yield b"x" * 65_536
+
+        res = self.client.post(
+            BASE + "/parse/pdf",
+            content=chunks(),
+            headers={"content-type": "multipart/form-data; boundary=b"},
         )
         self.assertEqual(res.status_code, 413)
         self.assertIn("too large", res.json()["detail"])
