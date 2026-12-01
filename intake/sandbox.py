@@ -16,6 +16,7 @@ interpreter. Each child's address space is capped (where the platform supports
 instead of adding up across many concurrent uploads.
 """
 
+import logging
 import multiprocessing
 import sys
 from collections.abc import Callable
@@ -38,6 +39,7 @@ if "forkserver" in multiprocessing.get_all_start_methods():
     _CONTEXT.set_forkserver_preload(["intake.calendars", "intake.documents"])
 else:  # Windows has no fork server.
     _CONTEXT = multiprocessing.get_context("spawn")
+LOG = logging.getLogger(__name__)
 # Seconds to wait for a killed child to exit before giving up on it.
 _REAP_SECONDS = 5
 # Address-space cap per child. A child parsing a typical PDF peaks at about
@@ -83,7 +85,10 @@ def child(
         conn.send(("ok", func(arg)))
     except safe as exc:
         conn.send(("error", str(exc)))
-    except Exception:  # Parser internals: never echo their messages.
+    except Exception:
+        # Parser internals: never echo their messages to the student, but
+        # keep the traceback in the server log so parser bugs stay visible.
+        LOG.warning("Parsing failed in the sandbox child", exc_info=True)
         conn.send(("failed", ""))
     finally:
         conn.close()

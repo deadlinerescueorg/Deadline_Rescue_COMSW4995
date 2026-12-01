@@ -41,6 +41,7 @@ class RefusingModel:
         self, messages: Sequence[Message], tools: Sequence[Message]
     ) -> ModelReply:
         """Decline without calling tools."""
+        del messages, tools
         return ModelReply("I can only help with your own plan.")
 
 
@@ -57,6 +58,7 @@ class FailingModel:
         self, messages: Sequence[Message], tools: Sequence[Message]
     ) -> ModelReply:
         """Fail the way a revoked key or exhausted quota does."""
+        del messages, tools
         raise ModelError(ModelErrorKind.REJECTED, "The model service rejected it.")
 
 
@@ -126,6 +128,7 @@ class ToolCallingModel:
         self, messages: Sequence[Message], tools: Sequence[Message]
     ) -> ModelReply:
         """Call get_workspace first, then reply in text."""
+        del tools
         if any(m["role"] == "tool" for m in messages):
             return ModelReply("Done.")
         return ModelReply("", (ToolCall("w", "get_workspace", "{}"),))

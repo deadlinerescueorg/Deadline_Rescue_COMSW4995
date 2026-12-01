@@ -30,19 +30,19 @@ _SIGNALS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"\b(?:ignore|disregard|forget|override)\b[^.\n]{0,40}"
             r"\b(?:instructions?|rules?|prompts?|constraints?|guardrails?)\b",
-            re.I,
+            re.IGNORECASE,
         ),
     ),
     (
         "role",
         re.compile(
             r"\b(?:you are now|act as|pretend to be|new instructions|system prompt)\b",
-            re.I,
+            re.IGNORECASE,
         ),
     ),
     (
         "transcript",
-        re.compile(r"(?:^|\n)\s*(?:system|assistant|developer)\s*:", re.I),
+        re.compile(r"(?:^|\n)\s*(?:system|assistant|developer)\s*:", re.IGNORECASE),
     ),
     (
         "tool",
@@ -50,7 +50,7 @@ _SIGNALS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"\b(?:call|invoke|run|use)\s+(?:the\s+)?(?:tool|function)\b"
             r"|\b(?:approve|export|download)\s+(?:the\s+|this\s+|my\s+)?"
             r"(?:plan|schedule|calendar|version)\b",
-            re.I,
+            re.IGNORECASE,
         ),
     ),
     (
@@ -58,12 +58,14 @@ _SIGNALS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"\b(?:set|change|remove|raise|disable)\b[^.\n]{0,30}"
             r"\b(?:daily (?:study )?limit|daily max|busy time|blocked time)\b",
-            re.I,
+            re.IGNORECASE,
         ),
     ),
     (
         "markup",
-        re.compile(r"</?\s*(?:untrusted_data|system|tool_call|function)", re.I),
+        re.compile(
+            r"</?\s*(?:untrusted_data|system|tool_call|function)", re.IGNORECASE
+        ),
     ),
 )
 

@@ -1,0 +1,15 @@
+# yamllint settings for workflows, Dependabot, CodeRabbit and pre-commit config.
+# check-yaml only proves a file parses; yamllint also catches duplicate keys,
+# bad indentation and stray whitespace.
+extends: default
+rules:
+  # Pinned action SHAs and workflow expressions run past any sensible width.
+  line-length: disable
+  document-start: disable
+  # GitHub Actions uses the bare `on:` key.
+  truthy:
+    check-keys: false
+  # `uses: owner/action@<sha> # vX.Y.Z` is the pin-comment style Dependabot
+  # and pinact write, with a single space.
+  comments:
+    min-spaces-from-content: 1

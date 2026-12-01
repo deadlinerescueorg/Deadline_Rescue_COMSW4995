@@ -222,17 +222,38 @@ Run the same checks locally before pushing:
 uv venv && source .venv/bin/activate      # or: python -m venv .venv
 uv pip install -r requirements.lock       # or: python -m pip install -r requirements.lock
 npm ci --prefix intake/ui                 # UI packages (also used by the UI pre-commit hooks)
-pre-commit install                        # ruff, Prettier, ESLint and YAML checks on each commit
+pre-commit install                        # every linter below runs on each commit
+pre-commit run --all-files                # run them all now (CI does this)
 
 ruff check . && ruff format --check .     # Python lint and format
 mypy                                      # strict type checking
 pytest --cov                              # tests, fails below 96% coverage
 
 cd intake/ui
-npm run lint && npm run format:check      # ESLint and Prettier
+npm run lint && npm run format:check      # ESLint (incl. JSX accessibility) and Prettier
 npm test && npm run build                 # Vitest and the production build
 cd ../..                                  # back to the repository root
 ```
+
+The pre-commit hooks (`.pre-commit-config.yaml`) are the linters. CI runs them in the "Lint & type-check (Python)" job; the UI job runs ESLint and Prettier itself.
+
+| Linter | Checks | Settings |
+| --- | --- | --- |
+| [ruff](https://docs.astral.sh/ruff/) | Python lint (38 rule families, including security, docstrings, annotations and pytest style) and formatting | `pyproject.toml` |
+| [mypy](https://mypy.readthedocs.io/) `--strict` | Python types (run separately, not a hook) | `pyproject.toml` |
+| [ESLint](https://eslint.org/) + [jsx-a11y-x](https://github.com/es-tooling/eslint-plugin-jsx-a11y-x) | UI JavaScript, React Hooks and strict JSX accessibility rules | `intake/ui/eslint.config.js` |
+| [Prettier](https://prettier.io/) | UI formatting | `intake/ui/.prettierrc.json` |
+| [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2) | Markdown style | `.markdownlint-cli2.yaml` |
+| `scripts/check_markdown_links.py` | Relative links and `#anchors` in Markdown resolve (offline) | none |
+| [typos](https://github.com/crate-ci/typos) | Spelling in code, docs and config | `_typos.toml` |
+| [yamllint](https://yamllint.readthedocs.io/) | YAML structure: duplicate keys, indentation, spacing | `.yamllint.yaml` |
+| [actionlint](https://github.com/rhysd/actionlint) | GitHub Actions workflow correctness | none |
+| [zizmor](https://docs.zizmor.sh/) | Security of workflows and Dependabot config | none |
+| [shellcheck](https://www.shellcheck.net/) | Shell scripts | none |
+| `scripts/check_required_checks.py` | Required checks in `.github/rulesets/` match workflow job names | none |
+| [pre-commit-hooks](https://github.com/pre-commit/pre-commit-hooks) | Whitespace, line endings, merge markers, large files, private keys, YAML/TOML/JSON syntax | none |
+
+Fix findings at their cause; the repository does not use `# noqa`, `type: ignore` or `eslint-disable`.
 
 After changing any `requirements*.txt` range, regenerate the lock. CI
 re-resolves the ranges and fails when the pinned versions differ: a range that

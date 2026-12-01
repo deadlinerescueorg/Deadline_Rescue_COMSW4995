@@ -34,6 +34,7 @@ class ScriptedModel:
         self, messages: Sequence[Message], tools: Sequence[Message]
     ) -> ModelReply:
         """Return or raise the next scripted step."""
+        del messages, tools
         step = self.steps.pop(0)
         if isinstance(step, ModelError):
             raise step
@@ -49,6 +50,7 @@ class ExplodingModel:
         self, messages: Sequence[Message], tools: Sequence[Message]
     ) -> ModelReply:
         """Fail the way a provider bug might, outside ``ModelError``."""
+        del messages, tools
         raise IndexError("list index out of range")
 
 
