@@ -14,12 +14,14 @@ from pydantic import BaseModel, ConfigDict
 from intake.api import Owner, PlanningInputs, PlanVersion, Short, planning_inputs
 from intake.api import Session as HistorySession
 from intake.api import app as intake_app
+from intake.api import database as intake_database
 
 from .constraints import StudentConstraints, apply_constraints
+from .explain import STATUS_TEXT, explain_changes, explain_infeasible
 from .export import StoredPlanVersion, export_plan_ics
 from .intake_adapter import IntakeScheduleRequest, request_from_intake
-from .models import Session
-from .plan_store import PlanStore
+from .models import ScheduleRequest, Session
+from .plan_store import MAX_UNAPPROVED_DRAFTS, PlanStore, UnreadableVersionError
 from .replan import PlanDiff, ReplanResult, replan_schedule
 from .solver import SolveResult, SolveStatus, solve_schedule
 from .validation import validate_schedule
@@ -37,7 +39,21 @@ class PreviewRequest(BaseModel):
 
 @dataclass(frozen=True)
 class SchedulePreview:
-    """A solver outcome with the calendar fields needed to display the draft."""
+    """A solver outcome with the calendar fields needed to display the draft.
+
+    ``explanation`` is plain text derived deterministically from the solved
+    request, or None when there is nothing to explain:
+
+    * ``infeasible``: the first deadline whose work exceeds the free study
+      time before it (minutes needed versus available), or a note that only
+      the combination of ordering, limits and busy time fails.
+    * ``feasible``/``optimal`` replans with changes: one line per moved,
+      added or removed future block, joined with newlines. None when the
+      replan changed nothing and for first drafts.
+    * ``unresolved``, ``solver_error``, ``invalid_plan``: the status text,
+      which says the search is not proof that the work cannot fit and that
+      nothing was changed.
+    """
 
     start_date: date
     timezone: str
@@ -46,6 +62,7 @@ class SchedulePreview:
     version_id: str | None
     changes: PlanDiff | None = None
     history_entry: PlanVersion | None = None
+    explanation: str | None = None
 
 
 @dataclass(frozen=True)
@@ -139,10 +156,27 @@ def _input_revision(
 
 
 def _owned_version(owner: str, version_id: str, store: PlanStore) -> StoredPlanVersion:
-    """Find a version belonging to the current workspace."""
-    plan = store.get(owner, version_id)
+    """Find a version belonging to the current workspace.
+
+    Unknown versions answer 404, which also covers unapproved drafts pruned
+    beyond the newest ``MAX_UNAPPROVED_DRAFTS``. A stored version that no
+    longer decodes answers 410 rather than a server error.
+    """
+    try:
+        plan = store.get(owner, version_id)
+    except UnreadableVersionError as error:
+        raise HTTPException(
+            410,
+            "This plan version can no longer be read, for example because its "
+            "time zone is no longer supported. Generate a new draft.",
+        ) from error
     if plan is None:
-        raise HTTPException(404, "The requested plan version is unavailable.")
+        raise HTTPException(
+            404,
+            "The requested plan version is unavailable. Only the newest "
+            f"{MAX_UNAPPROVED_DRAFTS} unapproved drafts are kept; generate a new "
+            "draft.",
+        )
     return plan
 
 
@@ -161,11 +195,34 @@ def workspace_revision(owner: str, store: PlanStore) -> str:
     return _input_revision(planning_inputs(owner), store.constraints(owner))
 
 
+def logged_work(owner: str) -> list[tuple[datetime, int]]:
+    """Read the owner's intake work entries as (recorded instant, minutes).
+
+    Entries whose timestamp cannot be read as a timezone-aware instant are
+    skipped rather than failing the plan.
+    """
+    with intake_database() as db:
+        rows = db.execute(
+            "SELECT recorded, minutes FROM intake_work WHERE owner=?", (owner,)
+        ).fetchall()
+    entries: list[tuple[datetime, int]] = []
+    for recorded, minutes in rows:
+        try:
+            stamp = datetime.fromisoformat(recorded)
+        except (TypeError, ValueError):
+            continue
+        if stamp.tzinfo is not None and isinstance(minutes, int):
+            entries.append((stamp, minutes))
+    return entries
+
+
 def workspace_request(
     owner: str, body: PreviewRequest, now: datetime, store: PlanStore
 ) -> IntakeScheduleRequest:
     """Build the request a new draft would use from the owner's current inputs."""
-    return _adapt_workspace(planning_inputs(owner), body, now, store.constraints(owner))
+    return _adapt_workspace(
+        planning_inputs(owner), body, now, store.constraints(owner), logged_work(owner)
+    )
 
 
 def _adapt_workspace(
@@ -173,8 +230,12 @@ def _adapt_workspace(
     body: PreviewRequest,
     now: datetime,
     constraints: StudentConstraints | None = None,
+    logged: list[tuple[datetime, int]] | None = None,
 ) -> IntakeScheduleRequest:
-    """Apply the requested planning window and student limits to saved inputs."""
+    """Apply the requested planning window and student limits to saved inputs.
+
+    Work logged today (in the request's time zone) uses up today's daily limit.
+    """
     covered = {
         c["source"]
         for c in inputs["calendars"]
@@ -192,7 +253,11 @@ def _adapt_workspace(
         )
     try:
         adapted = request_from_intake(
-            inputs, start_date=body.start_date, timezone=body.timezone, now=now
+            inputs,
+            start_date=body.start_date,
+            timezone=body.timezone,
+            now=now,
+            logged=logged or (),
         )
         if constraints is None:
             return adapted
@@ -202,7 +267,7 @@ def _adapt_workspace(
 
 
 @dataclass(frozen=True)
-class _Solved:
+class SolvedInputs:
     """The exact inputs and limits a request was built from."""
 
     inputs: PlanningInputs
@@ -214,9 +279,25 @@ class _Solved:
         return _input_revision(self.inputs, self.constraints)
 
 
+def _explanation(
+    request: ScheduleRequest,
+    result: SolveResult,
+    changes: PlanDiff | None,
+    titles: dict[str, str],
+) -> str | None:
+    """Explain an outcome from the solved request (see ``SchedulePreview``)."""
+    status = result.status
+    if status == SolveStatus.INFEASIBLE:
+        return explain_infeasible(request, titles)
+    if status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL):
+        lines = explain_changes(changes, request, titles) if changes else []
+        return "\n".join(lines) or None
+    return STATUS_TEXT[status]
+
+
 def _draft_response(
     adapted: IntakeScheduleRequest,
-    solved: _Solved,
+    solved: SolvedInputs,
     owner: str,
     store: PlanStore,
     result: SolveResult | ReplanResult,
@@ -234,15 +315,15 @@ def _draft_response(
         result = result.schedule
     version_id = None
     entry = None
+    titles = {
+        task["id"]: task["title"]
+        for task in inputs["tasks"]
+        if task["id"] not in adapted.excluded_task_ids
+    }
     if (result.sessions or changes is not None) and result.status in (
         SolveStatus.FEASIBLE,
         SolveStatus.OPTIMAL,
     ):
-        titles = {
-            task["id"]: task["title"]
-            for task in inputs["tasks"]
-            if task["id"] not in adapted.excluded_task_ids
-        }
         stored = store.create_draft(
             owner,
             adapted.request,
@@ -260,6 +341,7 @@ def _draft_response(
         version_id,
         changes,
         entry,
+        _explanation(adapted.request, result, changes, titles),
     )
 
 
@@ -270,13 +352,69 @@ def preview_schedule(
     """Solve confirmed work against the saved busy intervals in this workspace."""
     inputs = planning_inputs(owner)
     constraints = store.constraints(owner)
-    adapted = _adapt_workspace(inputs, body, now, constraints)
+    adapted = _adapt_workspace(inputs, body, now, constraints, logged_work(owner))
     return _draft_response(
         adapted,
-        _Solved(inputs, constraints),
+        SolvedInputs(inputs, constraints),
         owner,
         store,
         solve_schedule(adapted.request),
+    )
+
+
+@dataclass(frozen=True)
+class ReplanInputs:
+    """A replan's baseline, the exact request to solve and what it came from."""
+
+    previous: StoredPlanVersion
+    adapted: IntakeScheduleRequest
+    solved: SolvedInputs
+
+
+def replan_request(
+    owner: str, version_id: str, body: PreviewRequest, now: datetime, store: PlanStore
+) -> ReplanInputs:
+    """Build the request a replan of ``version_id`` solves, for any caller.
+
+    The request uses current confirmed work, busy times and logged work, and
+    keeps the baseline's prerequisites and completed sessions. Declared
+    constraints replace the baseline's daily limit and study windows once a
+    workspace has saved them; otherwise the baseline's apply. Raises
+    HTTPException 404 for an unknown version, 409 for calendars that need a
+    reimport or prerequisites that no longer resolve, and 422 for bad input.
+    """
+    previous = _owned_version(owner, version_id, store)
+    inputs = planning_inputs(owner)
+    constraints = store.constraints(owner)
+    adapted = _adapt_workspace(inputs, body, now, constraints, logged_work(owner))
+    old_request = previous.request
+    prerequisites = {task.id: task.prerequisite_ids for task in old_request.tasks}
+    request = adapted.request
+    try:
+        request = replace(
+            request,
+            tasks=tuple(
+                replace(task, prerequisite_ids=prerequisites.get(task.id, ()))
+                for task in request.tasks
+            ),
+            study_windows=(
+                old_request.study_windows
+                if constraints is None
+                else request.study_windows
+            ),
+            daily_max_minutes=(
+                old_request.daily_max_minutes
+                if constraints is None
+                else constraints.daily_max_minutes
+            ),
+            completed_sessions=old_request.completed_sessions,
+        )
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    return ReplanInputs(
+        previous,
+        replace(adapted, request=request),
+        SolvedInputs(inputs, constraints),
     )
 
 
@@ -289,39 +427,14 @@ def replan_version(
     store: PlanStorage,
 ) -> SchedulePreview:
     """Revise a prior workspace plan using current confirmed work and busy times."""
-    previous = _owned_version(owner, version_id, store)
-    inputs = planning_inputs(owner)
-    constraints = store.constraints(owner)
-    adapted = _adapt_workspace(inputs, body, now, constraints)
-    old_request = previous.request
-    # Declared constraints replace the baseline limit once a student sets them.
-    daily_max = (
-        old_request.daily_max_minutes
-        if constraints is None
-        else constraints.daily_max_minutes
-    )
-    prerequisites = {task.id: task.prerequisite_ids for task in old_request.tasks}
+    plan = replan_request(owner, version_id, body, now, store)
     try:
-        request = replace(
-            adapted.request,
-            tasks=tuple(
-                replace(task, prerequisite_ids=prerequisites.get(task.id, ()))
-                for task in adapted.request.tasks
-            ),
-            study_windows=old_request.study_windows,
-            daily_max_minutes=daily_max,
-            completed_sessions=old_request.completed_sessions,
+        outcome = replan_schedule(
+            plan.adapted.request, previous_sessions=plan.previous.sessions
         )
-        outcome = replan_schedule(request, previous_sessions=previous.sessions)
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
-    return _draft_response(
-        replace(adapted, request=request),
-        _Solved(inputs, constraints),
-        owner,
-        store,
-        outcome,
-    )
+    return _draft_response(plan.adapted, plan.solved, owner, store, outcome)
 
 
 @router.post("/versions/{version_id}/approve")

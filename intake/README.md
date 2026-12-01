@@ -15,7 +15,7 @@ npm run build --prefix intake/ui
 python -m uvicorn intake.api:app --reload
 ```
 
-Open http://127.0.0.1:8000. The built React interface and API use the same origin. No model key is required. Set `DEADLINE_DB` to choose the SQLite path. The default is `deadline.sqlite3` in the working directory. Browser workspaces use an HTTP-only cookie. For HTTPS deployment set `COOKIE_SECURE=1` and use the team's authenticated session dependency.
+Open http://127.0.0.1:8000. The built React interface and API use the same origin. No model key is required. Set `DEADLINE_DB` to choose the SQLite path. The default is `deadline.sqlite3` in the working directory. Keep it a separate file from `DEADLINE_PLAN_DB` and `DEADLINE_AGENT_DB`: intake and scheduling each track their schema version in the file's `PRAGMA user_version`, so a shared file would make one package skip the other's migrations. Browser workspaces use an HTTP-only, `SameSite=Strict` cookie. It is re-issued on every request and expires after 180 days without a visit. For HTTPS deployment set `COOKIE_SECURE=1` and use the team's authenticated session dependency.
 
 ### Interface development
 
@@ -47,12 +47,40 @@ Person 2 can read `planning_inputs(owner)` with the trusted identifier supplied 
 | POST /parse/text | JSON with text | Editable candidate list |
 | POST /parse/pdf | Multipart file | Candidates with filename, page and excerpt |
 | POST /confirm | JSON with timezone and reviewed tasks | Atomic upsert by workspace and candidate UUID |
-| POST /calendar | Multipart file, start (YYYY-MM-DD), timezone | Replaces the same filename's busy intervals after successful parsing |
+| POST /calendar | Multipart file, start (YYYY-MM-DD), timezone | `{count, source, replaced}`. Replaces the same filename's busy intervals after successful parsing; `replaced` is true when a calendar with that filename already existed |
 | POST /tasks/{task_id}/work | JSON with entry_id (retry UUID) and minutes | Log partial or completed work |
-| GET /workspace | Workspace cookie | Tasks with remaining effort, busy intervals and plan versions |
+| GET /workspace | Workspace cookie | Tasks with remaining effort, busy intervals, calendar windows and plan versions |
 | GET /search | q and optional course | Ranked task IDs matching title or source evidence |
+| DELETE /tasks/{task_id} | Task UUID | 204 after deleting the task and its logged work; 404 if it is not in this workspace |
+| DELETE /calendars/{source} | Stored base filename, percent-encoded | 204 after deleting that calendar's window and busy intervals; 404 if unknown |
+| DELETE /workspace | Workspace cookie | 204 after deleting every intake record for the workspace (tasks, work, busy intervals, calendars, legacy plan snapshots); the response expires the cookie so the next request starts a fresh workspace |
 
-The offline extractor recognizes common assignment headings, due cues, course codes and explicit English month or ISO dates with a local time. Relative dates, missing years/times, and conflicting dates require review. Scans need pasted text. Complex layouts can require manual corrections. Raw uploads and calendar descriptions are discarded. The saved source excerpt remains visible to the student.
+`DELETE /workspace` clears intake data only. Scheduling plan versions (`DEADLINE_PLAN_DB`) and agent memory (`DEADLINE_AGENT_DB`) belong to their own packages and are not removed by this route.
+
+Calendar imports keep replace-by-filename semantics: importing `classes.ics` twice keeps only the second import. Two different calendars that share a filename therefore overwrite each other, so the UI should warn when `replaced` is true.
+
+### Limits
+
+| Limit | Value | Response |
+| --- | --- | --- |
+| Pasted text | 80,000 characters | 422 |
+| PDF upload | 5 MiB, 50 pages, 80,000 extracted characters | 413 / 422 |
+| PDF content streams | 512 KiB decoded per page, 4 MiB per file | 422 (“Page N is too complex”) |
+| PDF reading time | 15 s wall clock in a child process | 422 |
+| Calendar upload | 1 MiB, 1,500 events | 413 / 422 |
+| Calendar recurrence work | 200,000 rule periods walked from each DTSTART (or up to `COUNT`), summed over the file | 422 |
+| Calendar expansion time | 10 s wall clock in a child process | 422 |
+| Parser child memory | 256 MiB address space per PDF or calendar child (where the OS enforces `RLIMIT_AS`, such as Linux) | 422 |
+| Parser child start | A child that the OS refuses to start (out of processes or memory) | 422, "The server is busy. Retry in a moment." |
+| Calendars per workspace | 20 filenames (replacing an existing filename is always allowed) | 422 |
+| Confirmed tasks per workspace | 30 | 422 |
+| Declared request body | 5 MiB + 64 KiB (`Content-Length`, checked before the body is parsed) | 413 |
+
+PDF reading and calendar expansion run in a child process (`intake/sandbox.py`, started from a `forkserver`) that is killed when its time limit is reached, because a few kilobytes of hostile input can otherwise occupy a CPU for minutes. Each child also caps its own address space, so a PDF stream that inflates to tens of megabytes fails alone instead of adding up across concurrent uploads. Request bodies are capped at `MAX_BODY_BYTES`: a larger declared `Content-Length` is refused before reading, and a chunked body is counted as it streams in and refused with 413 once it passes the cap. A production deployment should still rate-limit upload routes at the reverse proxy.
+
+The SQLite schema is versioned with `PRAGMA user_version`. `intake.api.migrate` upgrades older databases in place on first use, and INSERT statements name their columns, so later migrations can add columns safely. A database written by a newer release is refused rather than downgraded.
+
+The offline extractor recognizes common assignment headings, due cues, course codes at the start of a line and explicit English month or ISO dates with a local time. Times may follow the date (“Nov 29, 2026 at 11:59 p.m.”) or precede it (“11:59 PM on Nov 29, 2026”), and `noon` is understood. A time without AM/PM is only pre-filled when it is clearly 24-hour (13:00 or later, a leading zero such as 09:00, or any time after an ISO date). Otherwise, and for “midnight”, explicit or named time zones such as “(ET)” or “Pacific”, relative dates, missing years/times and conflicting dates, the deadline is left blank with a note to review. A date-only deadline is rejected at confirmation (422) instead of becoming midnight. Scans need pasted text. Complex layouts can require manual corrections. Raw uploads and calendar descriptions are discarded. The saved source excerpt remains visible to the student.
 
 Calendar support includes weekly/daily recurrence, exclusions, exceptions, all-day events, floating times in the chosen zone, and time-zone-aware events. Transparent/canceled events do not block time. Subdaily recurrence rules are rejected. Reimport the calendar when the planning window moves.
 
@@ -64,4 +92,4 @@ python -m pytest --cov          # or: python -m unittest discover -v -s intake/t
 npm test --prefix intake/ui     # interface tests: API client, helpers and React components (Vitest + Testing Library)
 ```
 
-These development tests cover source evidence, both upload formats, ambiguity, atomic confirmation, repeat submissions, browser-workspace isolation, calendar reimport, recurrence exclusions, transparency and daylight-saving transitions. See the [24-bundle results](../evaluation/intake/README.md) and [memory design, history integration and upload transcript](DESIGN.md).
+These development tests cover source evidence, both upload formats, multi-page page attribution, clock and time-zone ambiguity, atomic confirmation, repeat submissions, deletion and browser-workspace isolation, cookie attributes, calendar reimport and limits, recurrence exclusions and overrides, transparency, daylight-saving transitions, extreme UTC offsets, schema migration and the hostile-input time limits. See the [extraction evaluation](../evaluation/intake/README.md) (24 development/held-out bundles plus a 10-bundle stress split) and [memory design, history integration and upload transcript](DESIGN.md).

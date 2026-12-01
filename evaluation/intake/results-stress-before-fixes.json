@@ -1,0 +1,231 @@
+{
+  "summary": {
+    "stress": {
+      "bundles": 10,
+      "deadline_recall": {
+        "correct": 10,
+        "n": 18,
+        "percent": 55.6
+      },
+      "dated_candidate_precision": {
+        "correct": 10,
+        "n": 15,
+        "percent": 66.7
+      },
+      "candidate_precision": {
+        "correct": 18,
+        "n": 33,
+        "percent": 54.5
+      },
+      "assignment_recall": {
+        "correct": 18,
+        "n": 30,
+        "percent": 60.0
+      },
+      "review_flag_recall": {
+        "correct": 4,
+        "n": 12,
+        "percent": 33.3
+      },
+      "false_review_flags": 2,
+      "spurious_candidates": 15,
+      "page_attribution": {
+        "correct": 4,
+        "n": 4,
+        "percent": 100.0
+      },
+      "round_trip_tasks": {
+        "correct": 10,
+        "n": 10,
+        "percent": 100.0
+      },
+      "round_trip_calendar": {
+        "correct": 10,
+        "n": 10,
+        "percent": 100.0
+      }
+    }
+  },
+  "bundles": [
+    {
+      "bundle": 25,
+      "split": "stress",
+      "tp": 0,
+      "fp": 0,
+      "fn": 2,
+      "candidates": 2,
+      "matched": 0,
+      "spurious": 2,
+      "gold": 2,
+      "missing": 0,
+      "flagged": 0,
+      "false_flags": 0,
+      "pages_checked": 0,
+      "pages_correct": 0,
+      "round_trip_tasks": true,
+      "round_trip_calendar": true
+    },
+    {
+      "bundle": 26,
+      "split": "stress",
+      "tp": 1,
+      "fp": 1,
+      "fn": 0,
+      "candidates": 2,
+      "matched": 2,
+      "spurious": 0,
+      "gold": 2,
+      "missing": 1,
+      "flagged": 0,
+      "false_flags": 0,
+      "pages_checked": 2,
+      "pages_correct": 2,
+      "round_trip_tasks": true,
+      "round_trip_calendar": true
+    },
+    {
+      "bundle": 27,
+      "split": "stress",
+      "tp": 0,
+      "fp": 1,
+      "fn": 2,
+      "candidates": 3,
+      "matched": 2,
+      "spurious": 1,
+      "gold": 3,
+      "missing": 1,
+      "flagged": 0,
+      "false_flags": 1,
+      "pages_checked": 0,
+      "pages_correct": 0,
+      "round_trip_tasks": true,
+      "round_trip_calendar": true
+    },
+    {
+      "bundle": 28,
+      "split": "stress",
+      "tp": 2,
+      "fp": 1,
+      "fn": 0,
+      "candidates": 4,
+      "matched": 2,
+      "spurious": 2,
+      "gold": 3,
+      "missing": 1,
+      "flagged": 0,
+      "false_flags": 0,
+      "pages_checked": 0,
+      "pages_correct": 0,
+      "round_trip_tasks": true,
+      "round_trip_calendar": true
+    },
+    {
+      "bundle": 29,
+      "split": "stress",
+      "tp": 0,
+      "fp": 2,
+      "fn": 2,
+      "candidates": 5,
+      "matched": 0,
+      "spurious": 5,
+      "gold": 4,
+      "missing": 2,
+      "flagged": 0,
+      "false_flags": 0,
+      "pages_checked": 0,
+      "pages_correct": 0,
+      "round_trip_tasks": true,
+      "round_trip_calendar": true
+    },
+    {
+      "bundle": 30,
+      "split": "stress",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "candidates": 4,
+      "matched": 3,
+      "spurious": 1,
+      "gold": 4,
+      "missing": 2,
+      "flagged": 1,
+      "false_flags": 0,
+      "pages_checked": 0,
+      "pages_correct": 0,
+      "round_trip_tasks": true,
+      "round_trip_calendar": true
+    },
+    {
+      "bundle": 31,
+      "split": "stress",
+      "tp": 1,
+      "fp": 0,
+      "fn": 1,
+      "candidates": 2,
+      "matched": 1,
+      "spurious": 1,
+      "gold": 3,
+      "missing": 1,
+      "flagged": 0,
+      "false_flags": 0,
+      "pages_checked": 0,
+      "pages_correct": 0,
+      "round_trip_tasks": true,
+      "round_trip_calendar": true
+    },
+    {
+      "bundle": 32,
+      "split": "stress",
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "candidates": 4,
+      "matched": 2,
+      "spurious": 2,
+      "gold": 3,
+      "missing": 2,
+      "flagged": 1,
+      "false_flags": 0,
+      "pages_checked": 2,
+      "pages_correct": 2,
+      "round_trip_tasks": true,
+      "round_trip_calendar": true
+    },
+    {
+      "bundle": 33,
+      "split": "stress",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "candidates": 3,
+      "matched": 3,
+      "spurious": 0,
+      "gold": 3,
+      "missing": 1,
+      "flagged": 1,
+      "false_flags": 0,
+      "pages_checked": 0,
+      "pages_correct": 0,
+      "round_trip_tasks": true,
+      "round_trip_calendar": true
+    },
+    {
+      "bundle": 34,
+      "split": "stress",
+      "tp": 1,
+      "fp": 0,
+      "fn": 1,
+      "candidates": 4,
+      "matched": 3,
+      "spurious": 1,
+      "gold": 3,
+      "missing": 1,
+      "flagged": 1,
+      "false_flags": 1,
+      "pages_checked": 0,
+      "pages_correct": 0,
+      "round_trip_tasks": true,
+      "round_trip_calendar": true
+    }
+  ]
+}

@@ -8,6 +8,7 @@ from unittest.mock import patch
 import httpx2
 
 from agent.llm import (
+    MAX_OUTPUT_TOKENS,
     OPENROUTER_URL,
     ModelError,
     ModelErrorKind,
@@ -126,6 +127,84 @@ class OpenRouterModelTests(unittest.TestCase):
         ):
             self.model.complete([], [])
         self.assertEqual(caught.exception.kind, ModelErrorKind.MALFORMED)
+
+
+class ProviderQuirkTests(unittest.TestCase):
+    """Real providers vary: reasoning fields, content parts, 408 and Retry-After."""
+
+    def setUp(self) -> None:
+        """Create a client with a placeholder credential."""
+        self.model = OpenRouterModel(api_key="test-key", model="vendor/model:free")
+
+    def test_requests_bound_the_output_length(self) -> None:
+        """Every request carries max_tokens."""
+        with patch(
+            "agent.llm.httpx2.post", return_value=completion({"content": "x"})
+        ) as post:
+            self.model.complete([], [])
+        self.assertEqual(post.call_args.kwargs["json"]["max_tokens"], MAX_OUTPUT_TOKENS)
+
+    def test_content_parts_are_joined(self) -> None:
+        """A list of text parts becomes one string; other parts are ignored."""
+        message = {
+            "content": [
+                {"type": "text", "text": "Hello "},
+                {"type": "image_url", "image_url": {"url": "x"}},
+                {"type": "text", "text": "there."},
+            ]
+        }
+        with patch("agent.llm.httpx2.post", return_value=completion(message)):
+            reply = self.model.complete([], [])
+        self.assertEqual(reply.content, "Hello there.")
+
+    def test_reasoning_fields_are_kept_for_echoing(self) -> None:
+        """Reasoning text and details come back so the loop can echo them."""
+        details = [{"type": "reasoning.text", "text": "think"}]
+        message = {
+            "content": "ok",
+            "reasoning": "think",
+            "reasoning_details": details,
+        }
+        with patch("agent.llm.httpx2.post", return_value=completion(message)):
+            reply = self.model.complete([], [])
+        self.assertEqual(
+            reply.reasoning, {"reasoning": "think", "reasoning_details": details}
+        )
+        with patch("agent.llm.httpx2.post", return_value=completion({"content": "ok"})):
+            self.assertEqual(self.model.complete([], []).reasoning, {})
+
+    def test_request_timeout_status_is_a_timeout(self) -> None:
+        """HTTP 408 is retryable like a transport timeout."""
+        with (
+            patch(
+                "agent.llm.httpx2.post",
+                return_value=httpx2.Response(408, request=REQUEST),
+            ),
+            self.assertRaises(ModelError) as caught,
+        ):
+            self.model.complete([], [])
+        self.assertEqual(caught.exception.kind, ModelErrorKind.TIMEOUT)
+
+    def test_retry_after_is_parsed_from_rate_limits(self) -> None:
+        """Seconds and HTTP dates are read; junk is ignored."""
+        cases: tuple[tuple[dict[str, str], float | None], ...] = (
+            ({"Retry-After": "7"}, 7.0),
+            ({"Retry-After": "2.5"}, 2.5),
+            ({"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"}, 0.0),
+            ({"Retry-After": "soon"}, None),
+            ({"Retry-After": "-4"}, None),
+            ({}, None),
+        )
+        for headers, expected in cases:
+            with self.subTest(headers=headers):
+                response = httpx2.Response(429, request=REQUEST, headers=headers)
+                with (
+                    patch("agent.llm.httpx2.post", return_value=response),
+                    self.assertRaises(ModelError) as caught,
+                ):
+                    self.model.complete([], [])
+                self.assertEqual(caught.exception.kind, ModelErrorKind.RATE_LIMITED)
+                self.assertEqual(caught.exception.retry_after, expected)
 
 
 class ModelFromEnvTests(unittest.TestCase):

@@ -22,7 +22,7 @@ from pypdf import PageObject, PdfWriter
 
 from intake.api import app
 from intake.calendars import busy_intervals
-from intake.documents import extract, pdf_pages
+from intake.documents import extract, pdf_pages, read_pdf
 
 BASE = "/api/intake"
 NY = "America/New_York"
@@ -294,7 +294,7 @@ class DocumentTests(unittest.TestCase):
             patch.object(PageObject, "extract_text", return_value="x" * 40_001),
             self.assertRaisesRegex(ValueError, "shorter PDF"),
         ):
-            pdf_pages(blank_pdf(2))
+            read_pdf(blank_pdf(2))  # patches apply in-process only
 
     def test_pdf_library_value_errors_are_replaced(self) -> None:
         """Library ValueErrors from pypdf never reach the student verbatim."""
@@ -303,7 +303,7 @@ class DocumentTests(unittest.TestCase):
             patch("intake.documents.PdfReader", side_effect=boom),
             self.assertRaisesRegex(ValueError, "^The PDF could not be read"),
         ):
-            pdf_pages(b"%PDF-1.4")
+            read_pdf(b"%PDF-1.4")
 
 
 if __name__ == "__main__":
