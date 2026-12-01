@@ -17,6 +17,18 @@ python -m uvicorn intake.api:app --reload
 
 Open http://127.0.0.1:8000. The built React interface and API use the same origin. No model key is required. Set `DEADLINE_DB` to choose the SQLite path. The default is `deadline.sqlite3` in the working directory. Browser workspaces use an HTTP-only cookie. For HTTPS deployment set `COOKIE_SECURE=1` and use the team's authenticated session dependency.
 
+### Interface development
+
+For hot reload while editing the React code, keep the API running on port 8000 (as above, or `python -m uvicorn agent.api:app --reload` for the full app with scheduling and the assistant) and start Vite in a second terminal:
+
+```sh
+npm run dev --prefix intake/ui
+```
+
+Open the URL Vite prints (usually http://localhost:5173). `intake/ui/vite.config.js` proxies `/api` to http://127.0.0.1:8000, so cookies and the assistant's `X-Requested-With` header work without CORS settings.
+
+The page has three areas: intake (paste or upload, calendar import, review), a planning region (planning window, draft/replan/approve, explanation and weekly calendar on the left, the planning assistant on the right; stacked below 1000px wide), and saved data (checklist, study limits, busy times, plan history, delete all data). Controls for optional routes (study limits, removing assignments or calendars, deleting all data) hide themselves when the server answers 404/405, so the standalone intake server still works.
+
 ## Try the development example
 
 1. Upload `intake/examples/assignments.pdf`, or paste the contents of the matching text file. Choose America/New_York.
@@ -49,7 +61,7 @@ Calendar support includes weekly/daily recurrence, exclusions, exceptions, all-d
 ```sh
 python -m pip install -r requirements-dev.txt
 python -m pytest --cov          # or: python -m unittest discover -v -s intake/tests
-npm test --prefix intake/ui     # API client unit tests (Vitest)
+npm test --prefix intake/ui     # interface tests: API client, helpers and React components (Vitest + Testing Library)
 ```
 
 These development tests cover source evidence, both upload formats, ambiguity, atomic confirmation, repeat submissions, browser-workspace isolation, calendar reimport, recurrence exclusions, transparency and daylight-saving transitions. See the [24-bundle results](../evaluation/intake/README.md) and [memory design, history integration and upload transcript](DESIGN.md).
