@@ -116,6 +116,13 @@ class ZoneConversionTests(unittest.TestCase):
         self.assert_due("Lab 1 due Nov 29, 2026 at 5 PM GMT", "2026-11-29T12:00")
         self.assert_due("Lab 1 due Nov 29, 2026 at 5 PM +05:30", "2026-11-29T06:30")
 
+    def test_offsets_written_after_utc(self) -> None:
+        """``UTC+05:30`` is that offset, not UTC; impossible offsets need review."""
+        self.assert_due("Lab 1 due Nov 29, 2026 at 5 PM UTC+05:30", "2026-11-29T06:30")
+        self.assert_due("Lab 1 due Nov 29, 2026 at 5 PM GMT-3", "2026-11-29T15:00")
+        self.assert_review("Lab 1 due Nov 29, 2026 at 5 PM +24:00")
+        self.assert_review("Lab 1 due Nov 29, 2026 at 5 PM +05:75")
+
     def test_explicit_standard_or_daylight_must_match_the_date(self) -> None:
         """EST in November and EDT in June convert; the mismatched ones need review.
 
@@ -137,6 +144,8 @@ class ZoneConversionTests(unittest.TestCase):
         self.assert_review("Lab 1 due Mar 8, 2026 at 2:30 AM ET")
         # 5:30 AM UTC on November 1, 2026 is 1:30 AM in New York, which happens twice.
         self.assert_review("Lab 1 due Nov 1, 2026 at 5:30 AM UTC")
+        # 6:30 AM UTC is the second 1:30 AM in New York that morning.
+        self.assert_review("Lab 1 due Nov 1, 2026 at 6:30 AM UTC")
 
     def test_without_a_workspace_zone_the_old_review_note_stays(self) -> None:
         """Callers that do not know the workspace zone still get a review note."""
@@ -188,6 +197,12 @@ class EffortTests(unittest.TestCase):
         self.assert_minutes(due + "Expect 2 hours. Part B should take 5 hours.", None)
         self.assert_minutes(due + "Expect about 0 hours.", None)
         self.assert_minutes(due + "Expect about 400 hours.", None)
+
+    def test_enormous_numbers_do_not_break_the_parse(self) -> None:
+        """A number too large for a float is left blank, not an error."""
+        self.assert_minutes(
+            "Lab 1 due Nov 29, 2026 at 5 PM. Expect " + "9" * 400 + " hours.", None
+        )
 
     def test_repeated_identical_estimates_count_once(self) -> None:
         """Saying the same estimate twice is not a conflict."""

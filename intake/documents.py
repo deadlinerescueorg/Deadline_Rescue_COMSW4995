@@ -89,7 +89,7 @@ CLOCK = re.compile(
     rf"^[\s,]*(?:T|@|(?:at|by|before)\b)?\s*{TIME}(?![\w:])", re.IGNORECASE
 )
 ZONE = (
-    r"\(?\s*(?:UTC|GMT|Z|[ECMP][DS]?T"
+    r"\(?\s*(?:(?:UTC|GMT)(?:\s*[+-]\d{1,2}(?::?\d{2})?)?|Z|[ECMP][DS]?T"
     r"|(?:Eastern|Central|Mountain|Pacific)(?:\s+(?:Standard|Daylight))?"
     r"(?:\s+Time)?)\b\)?|[+-]\d{2}:?\d{2}"
 )
@@ -141,7 +141,9 @@ REGIONS = {
     "M": "America/Denver",
     "P": "America/Los_Angeles",
 }
-OFFSET = re.compile(r"([+-])(\d{2}):?(\d{2})")
+OFFSET = re.compile(r"(?:UTC|GMT)?\s*([+-])(\d{1,2})(?::?(\d{2}))?")
+# Real UTC offsets run from -12:00 to +14:00.
+MAX_OFFSET_HOURS = 14
 
 MONTHS_PER_YEAR = 12
 MINUTES_PER_HOUR = 60
@@ -343,9 +345,11 @@ def source_zone(text: str, wall: datetime) -> tzinfo | None:
         return UTC
     offset = OFFSET.fullmatch(name)
     if offset:
+        hours, minutes = int(offset[2]), int(offset[3] or 0)
+        if hours > MAX_OFFSET_HOURS or minutes >= MINUTES_PER_HOUR:
+            return None
         sign = -1 if offset[1] == "-" else 1
-        minutes = int(offset[2]) * MINUTES_PER_HOUR + int(offset[3])
-        return timezone(sign * timedelta(minutes=minutes))
+        return timezone(sign * timedelta(hours=hours, minutes=minutes))
     words = name.split()
     region = ZoneInfo(REGIONS[name[0]])
     if len(words) == 1 and len(name) == len("EST") and name[1] in "SD":
@@ -372,7 +376,9 @@ def convert(wall: datetime, text: str, workspace: ZoneInfo) -> datetime | None:
     if aware.utcoffset() != aware.replace(fold=1).utcoffset():
         return None
     local = aware.astimezone(workspace)
-    if local.utcoffset() != local.replace(fold=1).utcoffset():
+    # astimezone sets fold=1 for the second occurrence of a repeated hour, so
+    # compare both folds rather than the result with fold=1.
+    if local.replace(fold=0).utcoffset() != local.replace(fold=1).utcoffset():
         return None
     return local.replace(tzinfo=None)
 
@@ -438,11 +444,12 @@ def effort(text: str) -> int | None:
     for match in EFFORT.finditer(text):
         amount = float(match["high"] or match["low"])
         hours = match["unit"].lower().startswith("h")
-        found.add(round(amount * (MINUTES_PER_HOUR if hours else 1)))
-    if len(found) != 1:
-        return None
-    minutes = found.pop()
-    return minutes if 0 < minutes <= MAX_EFFORT_MINUTES else None
+        minutes = amount * (MINUTES_PER_HOUR if hours else 1)
+        # Checked before rounding: a huge number parses as infinity.
+        if not 0 < minutes <= MAX_EFFORT_MINUTES:
+            return None
+        found.add(round(minutes))
+    return found.pop() if len(found) == 1 else None
 
 
 def candidate(
