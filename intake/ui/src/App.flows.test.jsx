@@ -772,6 +772,31 @@ describe("removing data", () => {
     expect(screen.getByText("No assignments saved yet.")).toBeTruthy();
     expect(calls(fetchMock, "DELETE /api/intake/workspace")).toHaveLength(1);
   });
+  it("locks the delete confirmation while another action is running", async () => {
+    let finish;
+    const fetchMock = serve({
+      [WORKSPACE]: ok({ tasks: [TASK], busy: [] }),
+      "POST /api/scheduling/preview": () =>
+        new Promise((resolve) => (finish = () => resolve(reply(200, DRAFT)))),
+      "DELETE /api/intake/workspace": noContent(),
+    });
+    await open();
+    selectPlanningWindow();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Delete all my data" }),
+    );
+    const confirm = screen.getByRole("button", { name: "Delete everything" });
+    expect(confirm.disabled).toBe(false);
+    // A draft request started while the dialog is open makes the page busy.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Generate draft" }),
+    );
+    await waitFor(() => expect(confirm.disabled).toBe(true));
+    fireEvent.click(confirm);
+    expect(calls(fetchMock, "DELETE /api/intake/workspace")).toHaveLength(0);
+    finish();
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+  });
 });
 
 describe("study limits", () => {

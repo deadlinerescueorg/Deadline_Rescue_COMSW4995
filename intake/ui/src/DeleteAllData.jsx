@@ -4,7 +4,8 @@
  * The confirmation is an inline `alertdialog` rather than `window.confirm`,
  * so it can list exactly what is deleted, keeps keyboard focus inside the
  * page, and works the same in tests. Escape or Cancel closes it and returns
- * focus to the button that opened it.
+ * focus to the button that opened it. While the page is busy the dialog stays
+ * open but "Delete everything" is locked, like every other action.
  */
 import { useEffect, useId, useRef, useState } from "react";
 import SectionStatus from "./SectionStatus.jsx";
@@ -58,6 +59,9 @@ export default function DeleteAllData({
   }
 
   async function confirmDelete() {
+    // The page may have become busy after the dialog opened (a chat turn
+    // or a draft request); deleting now would race with that work.
+    if (disabled) return;
     setOpen(false);
     await onDelete();
   }
@@ -96,7 +100,12 @@ export default function DeleteAllData({
             </p>
           </div>
           <div className="row">
-            <button type="button" className="danger" onClick={confirmDelete}>
+            <button
+              type="button"
+              className="danger"
+              disabled={disabled}
+              onClick={confirmDelete}
+            >
               Delete everything
             </button>
             <button
