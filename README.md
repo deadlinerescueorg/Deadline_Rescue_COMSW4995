@@ -1,5 +1,10 @@
 # Deadline_Rescue_COMSW4995
 
+[![CI](https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/badge)](https://scorecard.dev/viewer/?uri=github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995)
+![Python 3.11 | 3.12 | 3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
+
 See the [final project proposal](docs/proposal.md) ([PDF](docs/proposal.pdf)) for the scope, agent design, guardrails, and evaluation targets.
 
 ## Assignment intake
@@ -57,3 +62,13 @@ npm test && npm run build                 # Vitest and the production build
 ```
 
 `.github/workflows/audit.yml` audits Python and npm dependencies weekly. Dependabot opens grouped update PRs every Monday, and CodeRabbit reviews pull requests once its GitHub App is installed (settings in `.coderabbit.yaml`).
+
+### Merging and security checks
+
+Changes reach `main` only through pull requests. A ruleset (`.github/rulesets/main.json`, applied by `scripts/make-public.sh`) requires these checks to pass before a merge:
+
+- CI: lint and type check, tests on Python 3.11–3.13, and the UI build
+- CodeQL code scanning (`codeql.yml`) for Python, JavaScript and the workflow files
+- Dependency review (`dependency-review.yml`), which blocks pull requests that add dependencies with known high-severity vulnerabilities
+
+Organization admins can bypass the ruleset in an emergency. OpenSSF Scorecard (`scorecard.yml`) grades the repository's supply-chain practices weekly. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
