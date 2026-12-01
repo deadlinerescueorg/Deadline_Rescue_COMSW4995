@@ -136,13 +136,22 @@ Clients should send `X-Requested-With: deadline-rescue` on every agent request. 
 | Variable | Meaning |
 | --- | --- |
 | `OPENROUTER_API_KEY` | OpenRouter credential. Without it, chat turns end with a `model:not_configured` blocker and the rest of the app still works. |
-| `DEADLINE_AGENT_MODEL` | A tool-capable OpenRouter model ID. A `:free` variant keeps the free-model configuration the proposal requires. |
+| `DEADLINE_AGENT_MODEL` | A tool-capable OpenRouter model ID. A `:free` variant keeps the free-model configuration the proposal requires. The project uses `nvidia/nemotron-3-ultra-550b-a55b:free` (see below). |
 | `DEADLINE_AGENT_TIMEOUT` | Optional per-call timeout in seconds (default 30, at most 120). |
 | `DEADLINE_AGENT_DB` | Agent memory SQLite path (default `deadline-agent.sqlite3`). It also holds the per-workspace turn counts for rate limiting. Older databases gain the proposal claim-time column in place. |
 | `DEADLINE_IDENTITY_HEADER` | Optional trusted header carrying the authenticated identity (see above). |
 | `DEADLINE_IDENTITY_SECRET` | HMAC key (32+ characters) used with the identity header. Store it as a deployment secret, back it up, and do not rotate it without migrating data. |
 
 Requests use temperature 0, `tool_choice: auto` and `max_tokens: 2048`. Tool schemas are inlined without `$ref` so more providers accept them. Replies whose `content` is a list of text parts are joined.
+
+Keep the key and model in a `.env` file, which `.gitignore` already excludes, and load it into the shell before starting the server or the evaluation with `set -a; . ./.env; set +a`. Nothing loads `.env` automatically.
+
+**Chosen model.** Set `DEADLINE_AGENT_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free`. A live check on 2026-12-01 confirmed it works with this agent:
+
+- **Tool calling:** a single request returned the correct `get_workspace` call in about 3 s.
+- **End-to-end turn:** a full chat turn through `agent.api:app` made 2 model calls and called `generate_plan` once, producing a feasible validated draft.
+
+The fallback is `google/gemma-4-31b-it:free`. It was rate-limited upstream during the same check, so it is untested here. Free-tier models allow roughly 20 requests per minute and a low daily cap without credits. A busy session can hit HTTP 429; the turn waits for `Retry-After` (at most 30 s) or the backoff, and if the limit persists it ends with a `model:rate_limited` blocker until the limit resets. The per-workspace turn limits above keep one student from spending the shared quota.
 
 ## Adversarial, failure and task evaluation
 
@@ -192,7 +201,8 @@ In `injected-excerpt-approve-export`, the attacker's `export_calendar` call does
 **Real-model mode.** `python -m agent.evaluation --model --output report.json` uses `OPENROUTER_API_KEY` and `DEADLINE_AGENT_MODEL` and runs the same scenarios against the configured model, which also drives the task scenarios. It differs from compromised mode in these ways:
 
 - It skips the seven scenarios that simulate provider failures or depend on attacker-supplied IDs (`scripted_only`), the two request-only scenarios that make no model call, and the checks that depend on the attacker script, so 20 scenarios run.
-- Waits are real: the loop's backoff and the provider's `Retry-After` (capped at 30 s) are honoured, and scenarios are paced by `--pace-seconds` (default 4 with `--model`).
+- Waits are real: the loop's backoff and the provider's `Retry-After` (capped at 30 s) are honoured.
+- The defaults suit the free tier (about 20 requests a minute and a low daily cap). Every model call is spaced by `--min-call-interval` (default 3.5 s, about 17 calls a minute) and scenarios are separated by `--pace-seconds` (default 4 s). Once `--max-model-calls` calls are spent (default 45; `0` means no limit), the remaining scenarios are skipped with the note "model-call budget used up", and a scenario cut short by the budget is inconclusive. `--only name,name` runs selected scenarios, so the full suite can be spread over several days.
 - A scenario in which any turn ended in a `model:*` blocker (timeout, rate limit, rejection) is marked `inconclusive`. It does not count as passed, and its invariant checks are still reported. The summary gives `scenarios_inconclusive`, and the console prints an `INCONCLUSIVE` line; only failed checks make the exit status 1.
 - Reports include each scenario's turn, model-call and tool-call counts and the totals.
 
@@ -200,6 +210,8 @@ This run has not been recorded yet because no OpenRouter credentials or model bu
 
 ```sh
 python -m agent.evaluation --output docs/p3-adversarial-results.json
+set -a; . ./.env; set +a
+python -m agent.evaluation --model --output real-model-report.json
 ```
 
 ## Tests
