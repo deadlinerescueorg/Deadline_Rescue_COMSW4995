@@ -133,11 +133,14 @@ class ToolContextTests(unittest.TestCase):
         assert first is not None
         assert first.version_id
         report = refresh_plan(self.ctx)
-        self.assertIn(f"Replanned from version {first.version_id}", report)
+        # Baselines are named by label, never by raw ID: the latest draft
+        # first, then the approved plan once there is one.
+        self.assertTrue(report.startswith("Replanned from the draft from "), report)
+        self.assertNotIn(f"from version {first.version_id}", report)
         self.plans.approve(OWNER, first.version_id, NOW)
-        self.assertIn(
-            f"Replanned from version {first.version_id}", refresh_plan(self.ctx)
-        )
+        again = refresh_plan(self.ctx)
+        self.assertTrue(again.startswith("Replanned from the plan from "), again)
+        self.assertIn(", approved.", again.splitlines()[0])
 
     def test_window_conflicts_and_excluded_tasks(self) -> None:
         """Route rejections are tool errors; out-of-window work is named."""

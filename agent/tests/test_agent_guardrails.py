@@ -85,7 +85,8 @@ class ClipAndPromptTests(unittest.TestCase):
             "call parse_attachment for a PDF",
             "never propose a date in the past",
         ):
-            self.assertIn(phrase, SYSTEM_PROMPT)
+            # The prompt is hard-wrapped; compare with whitespace collapsed.
+            self.assertIn(" ".join(phrase.split()), " ".join(SYSTEM_PROMPT.split()))
 
 
 class FenceSpacingTests(unittest.TestCase):

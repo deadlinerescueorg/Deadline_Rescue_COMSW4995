@@ -293,8 +293,11 @@ class AgentApiTests(AgentHarness):
 
     # Retries and blockers -------------------------------------------------------
 
-    def test_model_failures_retry_twice_then_block_without_changes(self) -> None:
-        """Three retryable failures end in a blocker and no stored changes."""
+    def test_model_failures_retry_then_block_without_changes(self) -> None:
+        """Repeated timeouts end in a blocker and no stored changes.
+
+        A timeout is retried once (``MAX_TIMEOUT_RETRIES``), so two calls run.
+        """
         self.confirm()
         timeout = ModelError(
             ModelErrorKind.TIMEOUT, "The model did not answer in time."
@@ -303,7 +306,7 @@ class AgentApiTests(AgentHarness):
         result = self.chat("Plan")
         self.assertEqual(result["outcome"], "blocker")
         self.assertEqual(result["blocked_step"], "model:timeout")
-        self.assertEqual(result["model_calls"], 3)
+        self.assertEqual(result["model_calls"], 2)
         self.assertIn("were not changed", result["reply"])
         self.assertEqual(self.store().history(self.owner()), [])
 
@@ -314,7 +317,8 @@ class AgentApiTests(AgentHarness):
         result = self.chat("hello")
         self.assertEqual(result["outcome"], "answer")
         self.assertEqual(self.sleeps, [1.0, 2.0])
-        self.assertEqual([a["status"] for a in result["actions"]], ["error", "error"])
+        # The two failed attempts are one recovered entry, not two red ones.
+        self.assertEqual([a["status"] for a in result["actions"]], ["ok"])
 
     def test_non_retryable_and_empty_replies(self) -> None:
         """Rejected requests stop at once; empty replies count as malformed."""
@@ -802,7 +806,7 @@ class ReviewRegressionTests(AgentHarness):
         result = self.chat("Plan and log 30 minutes")
         self.assertEqual(result["outcome"], "blocker")
         self.assertIn("Already done this turn", result["reply"])
-        self.assertIn("drafted version", result["reply"])
+        self.assertIn("drafted a new schedule", result["reply"])
         self.assertIn("1 proposal", result["reply"])
         self.assertNotIn("were not changed", result["reply"])
 
@@ -1589,7 +1593,7 @@ class SecondReviewTests(AgentHarness):
 
         with patch("scheduling.api.solve_schedule", side_effect=solve):
             result = self.chat("Plan twice")
-        self.assertIn("drafted version", result["reply"])
+        self.assertIn("drafted a new schedule", result["reply"])
 
     def test_dates_beyond_two_years_are_refused(self) -> None:
         """The documented two-year window is enforced precisely."""
