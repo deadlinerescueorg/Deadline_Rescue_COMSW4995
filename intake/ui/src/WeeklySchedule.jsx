@@ -1,74 +1,181 @@
-/** A two-week view of the work blocks in a validated schedule. */
-import { useId, useState } from "react";
+/**
+ * The week calendar: study blocks on a time-of-day grid, around busy times
+ * and deadlines.
+ *
+ * The solver works in 30-minute blocks; back-to-back blocks of the same
+ * assignment are merged so a two-hour session reads as one block. Each
+ * assignment keeps its own colour. Busy times appear as muted, hatched
+ * blocks and deadlines as a marker line, so the student can see why study
+ * time landed where it did. Times are shown without a zone on every block;
+ * the zone is named once above the grid.
+ *
+ * On phones (or whenever `compact` is set) the same data is shown one day at
+ * a time as an agenda, with day buttons and swipe to move between days.
+ *
+ * Each day is a list item with a heading, and every block, busy time and
+ * deadline is a list item with a full text description, so the calendar
+ * reads sensibly without the visual grid.
+ */
+import { useId, useRef, useState } from "react";
+import {
+  clock,
+  clockRange,
+  colorSlots,
+  localDay,
+  mergeSessions,
+  shortTitle,
+  zoneName,
+} from "./plan.js";
+import { zonedToIso } from "./time.js";
+import useMediaQuery from "./useMediaQuery.js";
 import "./WeeklySchedule.css";
 
 const DAYS_PER_WEEK = 7;
-const DAY_LABEL = { weekday: "short", month: "short", day: "numeric" };
+const MINUTES_PER_DAY = 24 * 60;
+/** The grid always shows at least this span of the day. */
+const DEFAULT_FIRST_HOUR = 8;
+const DEFAULT_LAST_HOUR = 21;
+
 const dayHeading = new Intl.DateTimeFormat("en-US", {
-  ...DAY_LABEL,
+  weekday: "short",
+  month: "short",
+  day: "numeric",
   timeZone: "UTC",
 });
-const weekHeading = new Intl.DateTimeFormat("en-US", {
+const weekdayShort = new Intl.DateTimeFormat("en-US", {
+  weekday: "short",
+  timeZone: "UTC",
+});
+const weekRange = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
   year: "numeric",
   timeZone: "UTC",
 });
 
+/** The seven calendar dates of week 0 or 1 of the window. */
 function weekDays(startDate, week) {
   return Array.from({ length: DAYS_PER_WEEK }, (_, index) => {
     // UTC arithmetic advances a calendar date through months and clock changes.
     const date = new Date(`${startDate}T00:00:00Z`);
     date.setUTCDate(date.getUTCDate() + week * DAYS_PER_WEEK + index);
-    return { date, key: date.toISOString().slice(0, 10), sessions: [] };
+    return { date, key: date.toISOString().slice(0, 10) };
   });
 }
 
-function localDate(formatter, instant) {
-  const fields = Object.fromEntries(
-    formatter.formatToParts(instant).map(({ type, value }) => [type, value]),
+/** Local midnight of `key` and of the following day, as epoch ms. */
+function dayBounds(key, timeZone) {
+  const start = Date.parse(zonedToIso(`${key}T00:00`, timeZone));
+  const next = new Date(`${key}T00:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  const end = Date.parse(
+    zonedToIso(`${next.toISOString().slice(0, 10)}T00:00`, timeZone),
   );
-  return `${fields.year}-${fields.month}-${fields.day}`;
+  return { start, end };
 }
 
 function sessionKey(session) {
   return `${session.task_id}@${Date.parse(session.start)}`;
 }
 
-/** Cached formatters for one zone; building Intl formatters is not cheap. */
-const zoneFormats = new Map();
+/** Minutes after local midnight, clamped to the day. */
+function minuteOfDay(ms, bounds) {
+  const span = (bounds.end - bounds.start) / 60000 || MINUTES_PER_DAY;
+  return Math.min(span, Math.max(0, (ms - bounds.start) / 60000));
+}
 
-function formatsFor(timeZone) {
-  let formats = zoneFormats.get(timeZone);
-  if (!formats) {
-    formats = {
-      dateParts: new Intl.DateTimeFormat("en-US", {
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        timeZone,
-      }),
-      day: new Intl.DateTimeFormat("en-US", { ...DAY_LABEL, timeZone }),
-      clock: new Intl.DateTimeFormat("en-US", {
-        hourCycle: "h23",
-        hour: "2-digit",
-        minute: "2-digit",
-        timeZoneName: "short",
-        timeZone,
-      }),
-    };
-    zoneFormats.set(timeZone, formats);
-  }
-  return formats;
+/** "Tue, Dec 1, 1:00 PM" in a zone. */
+function dayAndTime(iso, timeZone) {
+  const at = new Date(iso);
+  const day = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  }).format(at);
+  const time = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(at);
+  return `${day}, ${time}`;
 }
 
 /**
- * Render a plan from its local start date and UTC session timestamps.
- *
- * When supplied, `changes` describes the difference from the previous
- * version: `moved` pairs previous and current records (shown on the moved
- * block), `added` blocks are marked new, and `removed` blocks are listed
- * under the calendar because they no longer appear in it.
+ * Lay out one week: what falls on each day, and the hours worth showing.
+ */
+function layout({ days, timeZone, sessions, busy, tasks, changes }) {
+  const blocks = mergeSessions(sessions);
+  const movedFrom = new Map(
+    (changes?.moved ?? []).map((m) => [sessionKey(m.current), m.previous]),
+  );
+  const added = new Set((changes?.added ?? []).map(sessionKey));
+  let first = DEFAULT_FIRST_HOUR * 60;
+  let last = DEFAULT_LAST_HOUR * 60;
+  const columns = days.map((day) => {
+    const bounds = dayBounds(day.key, timeZone);
+    // Clocks change today: name the zone so repeated times stay distinct.
+    const shift = bounds.end - bounds.start !== MINUTES_PER_DAY * 60000;
+    const items = [];
+    for (const block of blocks) {
+      if (localDay(block.start, timeZone) !== day.key) continue;
+      const moved = block.parts
+        .map((p) => movedFrom.get(sessionKey(p)))
+        .filter(Boolean);
+      items.push({
+        kind: "study",
+        shift,
+        block,
+        from: minuteOfDay(Date.parse(block.start), bounds),
+        to: minuteOfDay(Date.parse(block.end), bounds),
+        moved,
+        isNew: block.parts.some((p) => added.has(sessionKey(p))),
+      });
+    }
+    for (const interval of busy ?? []) {
+      const s = Date.parse(interval.start);
+      const e = Date.parse(interval.end);
+      if (!(s < bounds.end && e > bounds.start)) continue;
+      items.push({
+        kind: "busy",
+        interval,
+        from: minuteOfDay(s, bounds),
+        to: minuteOfDay(e, bounds),
+      });
+    }
+    for (const task of tasks ?? []) {
+      const due = Date.parse(task.due);
+      if (Number.isNaN(due) || due < bounds.start || due >= bounds.end)
+        continue;
+      const at = minuteOfDay(due, bounds);
+      items.push({ kind: "due", task, from: at, to: at });
+    }
+    items.sort((a, b) => a.from - b.from || a.to - b.to);
+    for (const item of items) {
+      // A whole-day busy entry should not stretch the grid to midnight.
+      if (item.kind === "busy" && item.to - item.from >= MINUTES_PER_DAY - 60)
+        continue;
+      first = Math.min(first, item.from);
+      last = Math.max(last, item.to);
+    }
+    return { ...day, items };
+  });
+  return {
+    columns,
+    firstHour: Math.max(0, Math.floor(first / 60)),
+    lastHour: Math.min(24, Math.ceil(last / 60)),
+  };
+}
+
+/**
+ * @param {object} props
+ * @param {string} props.startDate First day of the 14-day window.
+ * @param {string} props.timeZone IANA zone of the plan.
+ * @param {object[]} props.tasks Assignments, for titles, colours and deadlines.
+ * @param {object[]} props.sessions Validated sessions (UTC timestamps).
+ * @param {object} [props.changes] Difference from the previous version.
+ * @param {object[]} [props.busy] Saved busy intervals `{source, start, end}`.
+ * @param {boolean} [props.compact] Force the one-day agenda view.
  */
 export default function WeeklySchedule({
   startDate,
@@ -76,91 +183,336 @@ export default function WeeklySchedule({
   tasks,
   sessions,
   changes,
+  busy = [],
+  compact,
 }) {
   const [week, setWeek] = useState(0);
   const titleId = useId();
+  const narrow = useMediaQuery("(max-width: 700px)");
+  const agenda = compact ?? narrow;
   const days = weekDays(startDate, week);
-  const byDay = new Map(days.map((day) => [day.key, day.sessions]));
-  const formats = formatsFor(timeZone);
-  for (const session of sessions ?? []) {
-    const key = localDate(formats.dateParts, new Date(session.start));
-    byDay.get(key)?.push(session);
-  }
   const byTask = new Map((tasks ?? []).map((task) => [task.id, task]));
-  const movedFrom = new Map(
-    (changes?.moved ?? []).map((move) => [
-      sessionKey(move.current),
-      move.previous,
-    ]),
+  const colors = colorSlots(tasks);
+  const { columns, firstHour, lastHour } = layout({
+    days,
+    timeZone,
+    sessions,
+    busy,
+    tasks,
+    changes,
+  });
+  const empty = columns.every(
+    (day) => !day.items.some((i) => i.kind === "study"),
   );
-  const added = new Set((changes?.added ?? []).map(sessionKey));
 
   return (
     <section aria-labelledby={titleId} className="weekly-schedule">
-      <div className="row">
+      <div className="weekly-schedule__head">
         <h3 id={titleId}>Weekly schedule</h3>
-        <div className="row">
+        <div className="weekly-schedule__weeks">
           <button
             type="button"
-            className="secondary"
+            className="secondary icon"
+            aria-label="Previous week"
             disabled={week === 0}
             onClick={() => setWeek(0)}
           >
-            Previous week
+            ‹
           </button>
+          <span className="weekly-schedule__range">
+            {weekRange.formatRange(days[0].date, days.at(-1).date)}
+          </span>
           <button
             type="button"
-            className="secondary"
+            className="secondary icon"
+            aria-label="Next week"
             disabled={week === 1}
             onClick={() => setWeek(1)}
           >
-            Next week
+            ›
           </button>
         </div>
       </div>
-      <p className="weekly-schedule__range">
-        {weekHeading.formatRange(days[0].date, days.at(-1).date)} · {timeZone}
-      </p>
-      <div
-        className="weekly-schedule__scroll"
-        role="region"
-        aria-label="Week calendar"
-        tabIndex={0}
-      >
-        <ol className="weekly-schedule__days">
-          {days.map((day) => (
-            <li key={day.key} className="weekly-schedule__day">
+      <p className="weekly-schedule__zone">Times in {zoneName(timeZone)}.</p>
+      {agenda ? (
+        <Agenda
+          key={week}
+          columns={columns}
+          timeZone={timeZone}
+          byTask={byTask}
+          colors={colors}
+        />
+      ) : (
+        <TimeGrid
+          columns={columns}
+          firstHour={firstHour}
+          lastHour={lastHour}
+          timeZone={timeZone}
+          byTask={byTask}
+          colors={colors}
+        />
+      )}
+      {empty && <p role="status">No study sessions this week.</p>}
+      <ChangeList changes={changes} byTask={byTask} timeZone={timeZone} />
+    </section>
+  );
+}
+
+function hourLabel(hour) {
+  if (hour === 0 || hour === 24) return "12 AM";
+  if (hour === 12) return "12 PM";
+  return hour < 12 ? `${hour} AM` : `${hour - 12} PM`;
+}
+
+/** Seven day columns on a shared hour scale. */
+function TimeGrid({ columns, firstHour, lastHour, timeZone, byTask, colors }) {
+  const hours = Math.max(1, lastHour - firstHour);
+  const span = hours * 60;
+  const position = (from, to) => ({
+    top: `${((from - firstHour * 60) / span) * 100}%`,
+    height: `${(Math.max(to - from, 0) / span) * 100}%`,
+  });
+  return (
+    <div
+      className="weekly-schedule__scroll"
+      role="region"
+      aria-label="Week calendar"
+      // A scrollable region must be reachable by keyboard to scroll it.
+      tabIndex={0}
+      style={{ "--hours": hours }}
+    >
+      <div className="time-grid">
+        <ol className="time-grid__hours" aria-hidden="true">
+          {Array.from({ length: hours }, (_, i) => (
+            <li key={i}>{hourLabel(firstHour + i)}</li>
+          ))}
+        </ol>
+        <ol className="time-grid__days">
+          {columns.map((day) => (
+            <li key={day.key} className="time-grid__day">
               <h4>
-                <time dateTime={day.key}>{dayHeading.format(day.date)}</time>
+                <time dateTime={day.key}>
+                  <span className="visually-hidden">
+                    {dayHeading.format(day.date)}
+                  </span>
+                  <span className="weekday" aria-hidden="true">
+                    {weekdayShort.format(day.date)}
+                  </span>
+                  <span className="date" aria-hidden="true">
+                    {day.date.getUTCDate()}
+                  </span>
+                </time>
               </h4>
-              {day.sessions.length > 0 && (
-                <ol className="weekly-schedule__blocks">
-                  {day.sessions
-                    .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
-                    .map((session) => {
-                      const key = sessionKey(session);
-                      return (
-                        <StudyBlock
-                          key={key}
-                          session={session}
-                          task={byTask.get(session.task_id)}
-                          previous={movedFrom.get(key)}
-                          isNew={added.has(key)}
-                          formats={formats}
-                        />
-                      );
-                    })}
-                </ol>
-              )}
+              <ol className="time-grid__column">
+                {day.items.map((item, i) => (
+                  <GridItem
+                    key={i}
+                    item={item}
+                    style={position(item.from, item.to)}
+                    timeZone={timeZone}
+                    byTask={byTask}
+                    colors={colors}
+                  />
+                ))}
+              </ol>
             </li>
           ))}
         </ol>
       </div>
-      {days.every((day) => day.sessions.length === 0) && (
-        <p role="status">No study sessions this week.</p>
+    </div>
+  );
+}
+
+/** One block, busy time or deadline, positioned on the grid. */
+function GridItem({ item, style, timeZone, byTask, colors }) {
+  if (item.kind === "busy") {
+    const { start, end } = item.interval;
+    return (
+      <li className="grid-busy" style={style}>
+        <span aria-hidden="true">Busy</span>
+        <span className="visually-hidden">
+          Busy {clockRange(start, end, timeZone)}
+        </span>
+      </li>
+    );
+  }
+  if (item.kind === "due") {
+    const { task } = item;
+    return (
+      <li
+        className={`grid-due${parseFloat(style.top) > 90 ? " above" : ""}`}
+        style={{ top: style.top }}
+        data-color={colors.get(task.id) ?? 0}
+      >
+        <span className="due-label">
+          {shortTitle(task.title) === task.title ? (
+            task.title
+          ) : (
+            <>
+              <span className="visually-hidden">{task.title}</span>
+              <span aria-hidden="true">{shortTitle(task.title)}</span>
+            </>
+          )}{" "}
+          due {clock(task.due, timeZone)}
+        </span>
+      </li>
+    );
+  }
+  return (
+    <StudyBlock
+      item={item}
+      style={style}
+      timeZone={timeZone}
+      task={byTask.get(item.block.task_id)}
+      color={colors.get(item.block.task_id) ?? 0}
+    />
+  );
+}
+
+function StudyBlock({ item, style, timeZone, task, color, asRow = false }) {
+  const { block, moved, isNew } = item;
+  const title = task?.title ?? "Study session";
+  const short = shortTitle(title);
+  const time = clockRange(block.start, block.end, timeZone, item.shift);
+  const minutes = (Date.parse(block.end) - Date.parse(block.start)) / 60000;
+  const movedText = moved.length
+    ? `Moved from ${dayAndTime(moved[0].start, timeZone)}` +
+      (moved.length > 1 ? ` and ${moved.length - 1} more` : "")
+    : "";
+  let className = asRow ? "agenda-block" : "grid-block";
+  if (minutes <= 30 && !asRow) className += " short";
+  if (moved.length) className += " moved";
+  else if (isNew) className += " added";
+  return (
+    <li
+      className={className}
+      style={style}
+      data-color={color}
+      title={`${title}\n${time}${movedText ? `\n${movedText}` : ""}`}
+    >
+      <strong className="block-title">
+        {short === title ? (
+          title
+        ) : (
+          <>
+            <span aria-hidden="true">{short}</span>
+            <span className="visually-hidden">{title}</span>
+          </>
+        )}
+      </strong>
+      <span className="block-time">{time}</span>
+      {task?.course && asRow && <small>{task.course}</small>}
+      {isNew && !moved.length && <span className="tag">New</span>}
+      {moved.length > 0 && (
+        <>
+          <span className="tag" aria-hidden="true">
+            Moved
+          </span>
+          <span className="visually-hidden">{movedText}</span>
+        </>
       )}
-      <ChangeList changes={changes} byTask={byTask} formats={formats} />
-    </section>
+    </li>
+  );
+}
+
+/** One day at a time, for small screens. */
+function Agenda({ columns, timeZone, byTask, colors }) {
+  const firstBusy = columns.findIndex((d) =>
+    d.items.some((i) => i.kind === "study"),
+  );
+  const [index, setIndex] = useState(Math.max(0, firstBusy));
+  const touch = useRef(null);
+  const day = columns[index];
+  const move = (step) =>
+    setIndex((i) => Math.min(columns.length - 1, Math.max(0, i + step)));
+  return (
+    <div
+      className="agenda"
+      onTouchStart={(e) => {
+        touch.current = e.touches[0]?.clientX ?? null;
+      }}
+      onTouchEnd={(e) => {
+        const start = touch.current;
+        const end = e.changedTouches[0]?.clientX;
+        touch.current = null;
+        if (start == null || end == null || Math.abs(end - start) < 50) return;
+        move(end < start ? 1 : -1);
+      }}
+    >
+      <div className="agenda__days" role="group" aria-label="Choose a day">
+        {columns.map((d, i) => (
+          <button
+            type="button"
+            key={d.key}
+            aria-pressed={i === index}
+            className={
+              d.items.some((x) => x.kind === "study") ? "has-work" : ""
+            }
+            onClick={() => setIndex(i)}
+          >
+            <span>{weekdayShort.format(d.date)}</span>
+            <strong>{d.date.getUTCDate()}</strong>
+          </button>
+        ))}
+      </div>
+      <h4 className="agenda__title">
+        <time dateTime={day.key}>{dayHeading.format(day.date)}</time>
+      </h4>
+      {day.items.length === 0 ? (
+        <p className="hint">Nothing planned. A free day.</p>
+      ) : (
+        <ol className="agenda__list">
+          {day.items.map((item, i) =>
+            item.kind === "study" ? (
+              <StudyBlock
+                key={i}
+                item={item}
+                timeZone={timeZone}
+                task={byTask.get(item.block.task_id)}
+                color={colors.get(item.block.task_id) ?? 0}
+                asRow
+              />
+            ) : item.kind === "busy" ? (
+              <li key={i} className="agenda-busy">
+                <span className="block-time">
+                  {clockRange(item.interval.start, item.interval.end, timeZone)}
+                </span>
+                <span>Busy</span>
+              </li>
+            ) : (
+              <li
+                key={i}
+                className="agenda-due"
+                data-color={colors.get(item.task.id) ?? 0}
+              >
+                <span className="block-time">
+                  {clock(item.task.due, timeZone)}
+                </span>
+                <span>{shortTitle(item.task.title)} due</span>
+              </li>
+            ),
+          )}
+        </ol>
+      )}
+      <div className="agenda__nav">
+        <button
+          type="button"
+          className="secondary"
+          disabled={index === 0}
+          onClick={() => move(-1)}
+        >
+          Previous day
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          disabled={index === columns.length - 1}
+          onClick={() => move(1)}
+        >
+          Next day
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -168,64 +520,28 @@ export default function WeeklySchedule({
  * List the blocks a replan added and removed, in words.
  *
  * Removed blocks are no longer in the calendar, so this is the only place the
- * student can see what was taken out. Moved blocks are shown on the block.
+ * student can see what was taken out. Moved blocks are marked on the block.
  */
-function ChangeList({ changes, byTask, formats }) {
+function ChangeList({ changes, byTask, timeZone }) {
   const rows = [
     ...(changes?.removed ?? []).map((session) => ["Removed", session]),
     ...(changes?.added ?? []).map((session) => ["Added", session]),
   ];
   if (!rows.length) return null;
-  const when = (session) =>
-    `${formats.day.format(new Date(session.start))}, ` +
-    `${formats.clock.format(new Date(session.start))}`;
   return (
-    <div className="weekly-schedule__changes">
-      <h4>Changes from the previous version</h4>
+    <details className="weekly-schedule__changes">
+      <summary>What changed from the previous version</summary>
       <ul>
         {rows.map(([kind, session]) => (
           <li key={`${kind}:${sessionKey(session)}`}>
             <strong>{kind}:</strong>{" "}
-            {byTask.get(session.task_id)?.title ?? "Study session"} ·{" "}
-            <time dateTime={session.start}>{when(session)}</time>
+            {byTask.get(session.task_id)?.title ?? "Study session"},{" "}
+            <time dateTime={session.start}>
+              {dayAndTime(session.start, timeZone)}
+            </time>
           </li>
         ))}
       </ul>
-    </div>
-  );
-}
-
-function StudyBlock({ session, task, previous, isNew, formats }) {
-  const start = new Date(session.start);
-  const end = new Date(session.end);
-  const crossesMidnight =
-    localDate(formats.dateParts, start) !== localDate(formats.dateParts, end);
-  let className = "weekly-schedule__block";
-  if (previous) className += " weekly-schedule__block--moved";
-  else if (isNew) className += " weekly-schedule__block--added";
-
-  return (
-    <li className={className}>
-      {isNew && <p className="weekly-schedule__change">New</p>}
-      <p className="weekly-schedule__time">
-        <time dateTime={session.start}>{formats.clock.format(start)}</time>
-        {" – "}
-        <time dateTime={session.end}>
-          {crossesMidnight && `${formats.day.format(end)}, `}
-          {formats.clock.format(end)}
-        </time>
-      </p>
-      <strong>{task?.title ?? "Study session"}</strong>
-      {task?.course && <small>{task.course}</small>}
-      {previous && (
-        <p className="weekly-schedule__change">
-          Moved from{" "}
-          <time dateTime={previous.start}>
-            {formats.day.format(new Date(previous.start))},{" "}
-            {formats.clock.format(new Date(previous.start))}
-          </time>
-        </p>
-      )}
-    </li>
+    </details>
   );
 }
