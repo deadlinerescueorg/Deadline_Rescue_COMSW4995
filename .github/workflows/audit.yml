@@ -1,6 +1,9 @@
 # Dependency vulnerability audit.
 #
-#   pip-audit - the runtime Python requirements (intake, scheduling, agent).
+#   pip-audit - the exact versions pinned in requirements.lock (what CI and the
+#               README quickstart install, dev tools included), plus the ranged
+#               runtime requirements (intake, scheduling, agent) at their newest
+#               allowed versions.
 #   npm audit - every UI package, including dev dependencies (ESLint, Vite,
 #               Vitest), because they run on developer machines and in CI.
 #
@@ -17,6 +20,7 @@ on:
       - "scheduling/requirements.txt"
       - "agent/requirements.txt"
       - "requirements-dev.txt"
+      - "requirements.lock"
       - "intake/ui/package.json"
       - "intake/ui/package-lock.json"
       - ".github/workflows/audit.yml"
@@ -26,6 +30,7 @@ on:
       - "scheduling/requirements.txt"
       - "agent/requirements.txt"
       - "requirements-dev.txt"
+      - "requirements.lock"
       - "intake/ui/package.json"
       - "intake/ui/package-lock.json"
       - ".github/workflows/audit.yml"
@@ -48,6 +53,14 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.12"
+      - name: Audit the pinned lock
+        # --disable-pip audits the hashed pins as written, without resolving.
+        run: >-
+          uvx --from 'pip-audit>=2.7,<3' pip-audit
+          --requirement requirements.lock
+          --require-hashes
+          --disable-pip
+          --progress-spinner off
       - name: Audit runtime requirements
         run: >-
           uvx --from 'pip-audit>=2.7,<3' pip-audit

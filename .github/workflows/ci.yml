@@ -2,7 +2,7 @@
 #
 # Jobs run in parallel:
 #   lint        - pre-commit hooks (ruff, formatting, YAML/actionlint), mypy --strict
-#                 and a check that requirements.lock still satisfies the ranges
+#                 and a check that requirements.lock still matches the ranges
 #   test        - pytest with coverage on every supported Python version
 #   evaluations - reruns the intake, scheduling and agent evaluations and fails if
 #                 the committed results JSON no longer matches (timings ignored)
@@ -60,11 +60,16 @@ jobs:
       - name: mypy --strict
         run: mypy
       - name: requirements.lock satisfies the ranged requirements
-        # A Dependabot bump outside the locked version leaves the lock stale.
+        # Re-resolve the ranges with the current lock as the preferred versions
+        # and compare the pinned lines (comments and hashes aside). A Dependabot
+        # bump outside a locked version, a new dependency or a removed one all
+        # change the pins, for every Python version the universal lock covers.
         run: |
-          out="$(uv pip install --dry-run -r requirements-dev.txt 2>&1)"
-          echo "$out"
-          if ! grep -q "Would make no changes" <<<"$out"; then
+          fresh="$RUNNER_TEMP/requirements.lock"
+          cp requirements.lock "$fresh"
+          uv pip compile requirements-dev.txt -o "$fresh" --python-version 3.11 --universal --generate-hashes --quiet
+          pins() { grep -E '^[A-Za-z0-9]' "$1"; }
+          if ! diff -u <(pins requirements.lock) <(pins "$fresh"); then
             echo "::error file=requirements.lock::requirements.lock is stale. Regenerate it with: uv pip compile requirements-dev.txt -o requirements.lock --python-version 3.11 --universal --generate-hashes"
             exit 1
           fi
