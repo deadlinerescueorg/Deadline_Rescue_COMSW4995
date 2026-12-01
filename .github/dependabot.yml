@@ -2,7 +2,9 @@
 # grouped PR, only when a release falls outside a requirement's range. npm
 # minor/patch bumps are grouped and npm majors arrive as separate PRs. React
 # packages and GitHub Actions are always grouped (majors included) because
-# they are upgraded together.
+# they are upgraded together. A 7-day cooldown skips releases younger than a
+# week, which keeps freshly published (possibly compromised or yanked) versions
+# out; security updates are not delayed.
 version: 2
 updates:
   - package-ecosystem: pip
@@ -12,6 +14,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     # Requirements use compatible ranges (e.g. >=7.0,<8), so only open a PR
     # when a release falls outside them instead of raising every lower bound.
     versioning-strategy: increase-if-necessary
@@ -27,6 +31,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(deps)"
@@ -45,6 +51,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "ci(deps)"
     groups:

@@ -53,6 +53,13 @@ repos:
     hooks:
       - id: shellcheck
 
+  # Security audit of workflows, Dependabot and this file (template
+  # injection, credential persistence, excessive permissions, unpinned uses).
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.33.1
+    hooks:
+      - id: zizmor
+
   # ruff runs from the active virtualenv so requirements-dev.txt is the single
   # source of its version (activate .venv before committing).
   - repo: local
