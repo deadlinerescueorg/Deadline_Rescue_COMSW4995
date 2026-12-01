@@ -34,6 +34,32 @@ select = [
     "PTH",      # prefer pathlib
     "PL",       # pylint
     "RUF",      # ruff-specific
+    "A",        # shadowed builtins
+    "ARG",      # unused arguments
+    "ASYNC",    # blocking calls in async code
+    "BLE",      # blind `except Exception` without re-raise or logging
+    "ERA",      # commented-out code
+    "EXE",      # shebangs
+    "FAST",     # FastAPI
+    "FLY",      # static str.join -> f-string
+    "FURB",     # refurb: modern idioms
+    "G",        # logging format strings
+    "ISC002", "ISC003",  # implicit string concatenation (ISC001 clashes with ruff format)
+    "LOG",      # logging misuse
+    "PERF",     # performance anti-patterns
+    "PGH",      # blanket noqa / type: ignore
+    "PIE",      # unnecessary code
+    "PT",       # pytest style
+    "RSE",      # raise parentheses
+    "SLOT",     # __slots__ on str/tuple subclasses
+    "T10",      # leftover debugger calls
+    "TID",      # tidy imports
+    "TRY",      # exception handling
+]
+ignore = [
+    # Student- and model-facing error text is written where the error is
+    # raised, by design, so long messages in exceptions are intentional.
+    "TRY003",
 ]
 # Assignment text uses en dashes ("Due – Friday"), so they are intentional.
 allowed-confusables = ["–"]
@@ -42,12 +68,12 @@ allowed-confusables = ["–"]
 convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
-# The test suite uses unittest.TestCase; its assertion methods and literal
-# expected values are idiomatic there.
-"intake/tests/**" = ["PT009", "PLR2004", "S101"]
-"scheduling/tests/**" = ["PT009", "PLR2004", "S101"]
-"agent/tests/**" = ["PT009", "PLR2004", "S101"]
-"scripts/tests/**" = ["PT009", "PLR2004", "S101"]
+# The test suite uses unittest.TestCase; its assertion methods (assertEqual,
+# assertRaises) and literal expected values are idiomatic there.
+"intake/tests/**" = ["PT009", "PT027", "PLR2004", "S101"]
+"scheduling/tests/**" = ["PT009", "PT027", "PLR2004", "S101"]
+"agent/tests/**" = ["PT009", "PT027", "PLR2004", "S101"]
+"scripts/tests/**" = ["PT009", "PT027", "PLR2004", "S101"]
 
 [tool.ruff.format]
 docstring-code-format = true
