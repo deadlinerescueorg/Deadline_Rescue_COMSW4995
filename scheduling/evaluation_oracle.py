@@ -289,13 +289,13 @@ def check(request: ScheduleRequest, sessions: Sequence[Session]) -> list[str]:
     for task in request.tasks:
         if count.get(task.id, 0) != _blocks_needed(task.remaining_minutes):
             problems.append(f"{task.id} has the wrong number of blocks")
-        for prerequisite in task.prerequisite_ids:
-            if (
-                task.id in first
-                and prerequisite in last
-                and last[prerequisite] > first[task.id]
-            ):
-                problems.append(f"{task.id} starts before {prerequisite} ends")
+        problems.extend(
+            f"{task.id} starts before {prerequisite} ends"
+            for prerequisite in task.prerequisite_ids
+            if task.id in first
+            and prerequisite in last
+            and last[prerequisite] > first[task.id]
+        )
     caps = _day_caps(request)
     if caps is not None:
         problems.extend(
