@@ -20,9 +20,11 @@ from agent.memory import AgentStore, Proposal
 from agent.proposals import apply_proposal
 from agent.tools import (
     TOOLS,
+    Attachment,
     BlockArgs,
     ConstraintArgs,
     NoArgs,
+    ParseArgs,
     TaskUpdateArgs,
     ToolContext,
     ToolError,
@@ -31,6 +33,8 @@ from agent.tools import (
     export_calendar,
     generate_plan,
     get_workspace,
+    parse_attachment,
+    parse_instructions,
     propose_constraints,
     propose_task_update,
     refresh_plan,
@@ -95,6 +99,24 @@ class ToolContextTests(unittest.TestCase):
     def confirm(self, *tasks: Task) -> None:
         """Save tasks for the owner."""
         confirm(Confirmation(tasks=list(tasks or [saved_task()]), timezone=ZONE), OWNER)
+
+    def test_pasted_zoned_deadline_is_filled_in_workspace_zone(self) -> None:
+        """ "5:00 PM ET" converts to the workspace zone instead of going blank."""
+        text = "Lab 4 due Dec 4, 2026 at 5:00 PM ET"
+        parse_instructions(self.ctx, ParseArgs(text=text))
+        self.assertEqual(len(self.ctx.candidates), 1)
+        self.assertEqual(self.ctx.candidates[0]["due"], "2026-12-04T17:00")
+        self.assertFalse(self.ctx.candidates[0]["needs_date_review"])
+
+    def test_attached_pdf_zoned_deadline_is_filled(self) -> None:
+        """An uploaded PDF's zoned deadline also converts to the workspace zone."""
+        self.ctx.attachment = Attachment("syllabus.pdf", b"%PDF")
+        with patch(
+            "agent.tools.pdf_pages",
+            return_value=["Lab 4 due Dec 4, 2026 at 5:00 PM ET"],
+        ):
+            parse_attachment(self.ctx, NoArgs())
+        self.assertEqual(self.ctx.candidates[0]["due"], "2026-12-04T17:00")
 
     def test_schemas_inline_nested_models(self) -> None:
         """Tool schemas carry no $ref so every provider can read them."""

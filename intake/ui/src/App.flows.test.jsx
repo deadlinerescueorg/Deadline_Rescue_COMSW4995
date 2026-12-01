@@ -193,6 +193,47 @@ afterEach(() => {
   localStorage.clear();
 });
 
+describe("extraction time zone", () => {
+  it("sends the workspace zone with pasted text and uploaded PDFs", async () => {
+    const fetchMock = serve({
+      [WORKSPACE]: ok({ tasks: [], busy: [] }),
+      "POST /api/intake/parse/text": ok(CANDIDATES),
+      "POST /api/intake/parse/pdf": ok(CANDIDATES),
+    });
+    await open();
+    await selectPlanningWindow();
+
+    await userEvent.type(
+      screen.getByLabelText("Paste assignment instructions"),
+      "Lab 4 due Dec 4, 2026 at 5:00 PM ET",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Find assignments" }),
+    );
+    await screen.findByRole("heading", { name: "Check details" });
+    const [, textOptions] = calls(fetchMock, "POST /api/intake/parse/text")[0];
+    expect(JSON.parse(textOptions.body)).toEqual({
+      text: "Lab 4 due Dec 4, 2026 at 5:00 PM ET",
+      timezone: ZONE,
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Add more" }));
+    await userEvent.upload(
+      screen.getByLabelText("Syllabus or assignment PDF"),
+      new File(["%PDF"], "syllabus.pdf", { type: "application/pdf" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Find assignments" }),
+    );
+    await waitFor(() =>
+      expect(calls(fetchMock, "POST /api/intake/parse/pdf")).toHaveLength(1),
+    );
+    const [, pdfOptions] = calls(fetchMock, "POST /api/intake/parse/pdf")[0];
+    expect(pdfOptions.body.get("timezone")).toBe(ZONE);
+    expect(pdfOptions.body.get("file").name).toBe("syllabus.pdf");
+  });
+});
+
 describe("intake path", () => {
   it("extracts, edits, discards, adds manually and confirms", async () => {
     const fetchMock = serve({

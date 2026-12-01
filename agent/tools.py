@@ -508,7 +508,7 @@ def _candidates(
     ``label`` names the envelope when ``source`` is an untrusted file name.
     """
     try:
-        found = extract(pages, source)
+        found = extract(pages, source, ctx.timezone)
     except DocumentError as error:
         raise ToolError(str(error), retryable=False) from error
     _flag_untrusted(ctx, "\n".join(pages), source)
