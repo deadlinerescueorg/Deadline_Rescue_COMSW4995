@@ -101,7 +101,7 @@ flowchart LR
 
 | Boundary | What crosses it | How it is constrained |
 | --- | --- | --- |
-| Documents into the app | PDF text, pasted text, calendar events, file names | Size, page and event limits. Parsed into candidates that the student must review and confirm. Document-derived text reaches the model only JSON-encoded inside an escaped `<untrusted_data>` envelope, and instruction-like phrases are logged as `guardrail` actions. |
+| Documents into the app | PDF text, pasted text, calendar events, file names | Size, page and event limits. Parsed into candidates that the student must review and confirm. Text the student pastes into chat is their own message and reaches the model as the user turn. Text derived from documents and saved records (parsed candidates, excerpts, calendar names, task titles) reaches the model only JSON-encoded inside an escaped `<untrusted_data>` envelope, and instruction-like phrases are logged as `guardrail` actions. |
 | Model into the app | Tool calls and reply text | Tool arguments are validated by pydantic models with `extra="forbid"`. The owner, clock and planning window come from the server. There is no approve tool, export only links to an existing current approval, and writes to confirmed records become proposals. |
 | Student clicks | Confirm, Apply, Approve plan, Download | Only these HTTP routes change confirmed records or approvals. Apply re-validates the proposal and goes through intake's and scheduling's own checks. |
 | Identity proxy | The authenticated user header | Optional. The proxy must strip client copies of the header and be the only route to the app. A missing secret answers 503; missing, duplicated or oversized identities answer 401. The raw identity is never stored. See [Appendix C](p3-agent.md#identity-and-workspaces). |
@@ -242,7 +242,7 @@ The proposal's section 3 lists these guardrails. Status is as of `232645f`.
 | Calendar events normalized to the chosen zone | `intake/calendars.py` | Implemented (recurrence, exceptions, all-day, floating and transparent events) |
 | SQLite memory of records, availability, progress, plan versions and decisions | Three stores in section 5 | Implemented |
 | Retrieval with filters plus full-text search over excerpts and prior decisions | `intake.api.search_tasks`, `agent.memory` decision search | Implemented |
-| Tool: parse course documents | `parse_instructions`, `parse_attachment` | Implemented with a deterministic parser instead of a model, so documents are never sent to the LLM (rationale in [Appendix A](../intake/DESIGN.md#assignment-and-calendar-parsing)) |
+| Tool: parse course documents | `parse_instructions`, `parse_attachment` | Implemented with a deterministic parser instead of a model, so parsing sends nothing to the LLM and uploaded files never reach it. The model does see text the student pastes into chat (as their message) and the parsed candidates and excerpts (fenced, in tool results) (rationale in [Appendix A](../intake/DESIGN.md#assignment-and-calendar-parsing)) |
 | Tool: import calendar | `import_calendar_attachment`, `POST /api/intake/calendar` | Implemented |
 | Tool: solve schedule (constraint solver) | `scheduling/solver.py` (OR-Tools CP-SAT) | Implemented; replanning maximizes retained blocks |
 | Tool: validate plan (independent) | `scheduling/validation.py` | Implemented; every saved, shown or exported plan is validated |

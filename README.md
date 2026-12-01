@@ -117,8 +117,10 @@ Read the [identity section](docs/p3-agent.md#identity-and-workspaces) before
 enabling the identity proxy.
 
 OpenRouter's `:free` models have per-minute and daily request limits. When a
-limit is hit, the turn ends with a `model:rate_limited` blocker and no plan or
-record changes. Wait, or switch to the fallback model.
+limit is hit, the turn ends with a `model:rate_limited` blocker. Approvals
+never change, but work the turn already did stays (a draft, a pending proposal
+or an imported calendar attachment), and the reply lists it. Review it before
+retrying, wait, or switch to the fallback model.
 
 ## Results
 
@@ -229,6 +231,7 @@ pytest --cov                              # tests, fails below 96% coverage
 cd intake/ui
 npm run lint && npm run format:check      # ESLint and Prettier
 npm test && npm run build                 # Vitest and the production build
+cd ../..                                  # back to the repository root
 ```
 
 After changing any `requirements*.txt` range, regenerate the lock. CI
