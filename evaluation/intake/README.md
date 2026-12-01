@@ -19,7 +19,7 @@ The [manifest](bundles.json) has three splits.
 
 Gold labels follow the system's policy. A deadline counts as explicit only with a year, an unambiguous date order, a local clock time with AM/PM or an unambiguous 24-hour time, and no time zone. Titles are the assignment name as written, without the due phrase.
 
-**Protocol for the stress split.** The stress bundles and gold labels were written and committed (commit `ab2d67a`) before the parser fixes in this change. The pre-fix scorecard is kept in [results-stress-before-fixes.json](results-stress-before-fixes.json). The parser fixes implement the findings of an independent code review (AM/PM handling, zone names, course-code context, heading titles, mid-line due cues). They were not chosen from stress results, and the parser was not changed after the post-fix stress run.
+**Protocol for the stress split.** The stress bundles and gold labels were written and committed (commit `ab2d67a`) before the parser fixes in this change. The pre-fix scorecard is kept in [results-stress-before-fixes.json](results-stress-before-fixes.json). The parser fixes implement the findings of an independent code review (AM/PM handling, zone names, course-code context, heading titles, mid-line due cues). They were not chosen from stress results, and the parser was not changed after the post-fix stress run. Two later review fixes (`12 AM` is left for review like `midnight`, and a zone after a comma such as `11:59 PM, Eastern` is recognized) came from a second code review, not from stress results, and left every recorded score unchanged.
 
 ## Method
 

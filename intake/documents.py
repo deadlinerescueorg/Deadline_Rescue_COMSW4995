@@ -9,8 +9,8 @@ empty and ``note`` explains what the student must check.
 Clock times are read conservatively (see :func:`clock`): ``11:59 p.m.``,
 ``5 PM``, ``noon`` and 24-hour times such as ``17:00``, ``09:00`` or any time
 after an ISO ``YYYY-MM-DD`` date are accepted; a bare ``5:00`` could be morning
-or evening and ``midnight`` could start or end the day, so both are left for
-review. A time may follow the date (``Nov 29, 2026 at 5 PM``) or directly
+or evening and ``midnight`` (or ``12 AM``) could start or end the day, so both
+are left for review. A time may follow the date (``Nov 29, 2026 at 5 PM``) or directly
 precede it (``11:59 PM on Nov 29, 2026``).
 """
 
@@ -81,11 +81,12 @@ ZONE = (
     r"|(?:Eastern|Central|Mountain|Pacific)(?:\s+(?:Standard|Daylight))?"
     r"(?:\s+Time)?)\b\)?|[+-]\d{2}:?\d{2}"
 )
-ZONE_SUFFIX = re.compile(rf"\s*(?:{ZONE})", re.I)
+# "5 PM ET" and "5 PM, Eastern" both name a zone.
+ZONE_SUFFIX = re.compile(rf"[\s,]*(?:{ZONE})", re.I)
 WEEKDAY = r"(?:Mon|Tues?|Wed(?:nes)?|Thu(?:rs?)?|Fri|Sat(?:ur)?|Sun)(?:day)?\.?"
 # A time right before the date: "11:59 PM on Nov 29", "by noon on Monday, ...".
 CLOCK_BEFORE = re.compile(
-    rf"(?:^|[\s(])(?:at\s+|by\s+)?{TIME}(?P<zone>\s*(?:{ZONE}))?"
+    rf"(?:^|[\s(])(?:at\s+|by\s+)?{TIME}(?P<zone>[\s,]*(?:{ZONE}))?"
     rf"[\s,]*(?:on\s+)?(?:{WEEKDAY},?\s+)?$",
     re.I,
 )
@@ -119,7 +120,7 @@ NOTE_MERIDIEM = (
     "The source time has no AM or PM. Check the source and enter the full time."
 )
 NOTE_MIDNIGHT = (
-    "“Midnight” can mean the start or end of the day. "
+    "“Midnight” (12 AM) can mean the start or end of the day. "
     "Check the source before choosing a deadline."
 )
 NOTE_VERIFY = "Verify the deadline in the selected time zone."
@@ -234,13 +235,17 @@ def twelve_hour(hour: int, minute: int, half: str) -> tuple[int, int] | str:
     """Convert a 12-hour time; ``half`` is ``"a"``, ``"p"`` or ``"n"`` (noon).
 
     Returns:
-        ``(hour, minute)`` on a 24-hour clock, or :data:`NOTE_MISSING` for an
-        impossible value such as ``13 PM`` or ``5 noon``.
+        ``(hour, minute)`` on a 24-hour clock, :data:`NOTE_MIDNIGHT` for
+        ``12:00 AM`` (like "midnight", it could start or end the day), or
+        :data:`NOTE_MISSING` for an impossible value such as ``13 PM`` or
+        ``5 noon``.
     """
     if half == "n":
         return (NOON, 0) if (hour, minute) == (NOON, 0) else NOTE_MISSING
     if not 1 <= hour <= HOURS_PER_HALF_DAY:
         return NOTE_MISSING
+    if (half, hour, minute) == ("a", HOURS_PER_HALF_DAY, 0):
+        return NOTE_MIDNIGHT
     return hour % HOURS_PER_HALF_DAY + HOURS_PER_HALF_DAY * (half == "p"), minute
 
 

@@ -48,7 +48,7 @@ class ClockTests(unittest.TestCase):
             )
         self.assert_due("Lab 1 due Nov 29, 2026 at 11:59pm", "2026-11-29T23:59")
         self.assert_due("Lab 1 due Nov 29, 2026 at 9:15 a.m.", "2026-11-29T09:15")
-        self.assert_due("Lab 1 due Nov 29, 2026 at 12 AM", "2026-11-29T00:00")
+        self.assert_due("Lab 1 due Nov 29, 2026 at 12:30 AM", "2026-11-29T00:30")
         self.assert_due("Lab 1 due Nov 29, 2026 at 12 PM", "2026-11-29T12:00")
 
     def test_bare_twelve_hour_clock_needs_meridiem(self) -> None:
@@ -89,6 +89,15 @@ class ClockTests(unittest.TestCase):
         """``midnight`` could mean the start or end of the day."""
         self.assert_review("Lab 1 due Nov 29, 2026 at midnight", NOTE_MIDNIGHT)
 
+    def test_twelve_am_is_midnight_and_left_for_review(self) -> None:
+        """``12 AM`` is midnight, with the same start-or-end-of-day ambiguity."""
+        for spelling in ("12 AM", "12:00 a.m.", "12am", "12:00 AM"):
+            with self.subTest(spelling):
+                self.assert_review(
+                    f"Lab 1 due Nov 29, 2026 at {spelling}", NOTE_MIDNIGHT
+                )
+        self.assert_review("Lab 1 due 12 AM on Nov 29, 2026", NOTE_MIDNIGHT)
+
     def test_time_before_date(self) -> None:
         """``11:59 PM on Nov 29, 2026`` and ``by noon on ...`` are recognized."""
         self.assert_due("Lab 1 due 11:59 PM on Nov 29, 2026", "2026-11-29T23:59")
@@ -116,6 +125,12 @@ class ClockTests(unittest.TestCase):
             self.assert_review(f"Lab 1 due Nov 29, 2026 at 5 PM {suffix}", NOTE_ZONED)
         self.assert_review("Lab 1 due 11:59 PM ET on Nov 29, 2026", NOTE_ZONED)
         self.assert_review("Lab 1 due 11:59 PM on Nov 29, 2026 (ET)", NOTE_ZONED)
+
+    def test_zone_after_a_comma(self) -> None:
+        """``11:59 PM, Eastern`` names a zone as much as ``11:59 PM Eastern``."""
+        self.assert_review("Lab 1 due Nov 29, 2026, 11:59 PM, Eastern", NOTE_ZONED)
+        self.assert_review("Lab 1 due Nov 29, 2026 at 5 PM, ET", NOTE_ZONED)
+        self.assert_review("Lab 1 due 11:59 PM, ET, on Nov 29, 2026", NOTE_ZONED)
 
     def test_words_after_time_are_not_zones(self) -> None:
         """Ordinary words after the time do not look like a time zone."""
