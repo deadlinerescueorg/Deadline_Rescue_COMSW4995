@@ -3,10 +3,12 @@
 The proposal lists transcripts among the final deliverables. This folder holds
 transcripts of the chat agent working with a real model.
 
-**Status: pending.** No real-model transcript has been recorded yet because the
-team has not provisioned an OpenRouter API key and model budget. The same gap
-applies to the agent's real-model adversarial run and the scheduling
-single-shot LLM baseline (see the [design document](../design.md#results)).
+**Status: pending.** No real-model transcript has been recorded yet. The team
+has chosen `nvidia/nemotron-3-ultra-550b-a55b:free` (fallback
+`google/gemma-4-31b-it:free`) and plans to record transcripts once the pending
+agent changes are merged. The agent's real-model adversarial run and the
+scheduling single-shot LLM baseline are also still `not_run` (see the
+[design document](../design.md#8-results)).
 The upload transcript in [`intake/DESIGN.md`](../../intake/DESIGN.md#upload-transcript)
 is a scripted trace of the intake routes and does not involve a model.
 
@@ -32,11 +34,17 @@ Every assistant reply, outcome, tool call, plan summary, explanation,
 proposal and download link is written as Markdown.
 
 ```sh
-# From the repository root, with requirements-dev.txt installed.
-export OPENROUTER_API_KEY=...                 # never commit this
-export DEADLINE_AGENT_MODEL=vendor/model:free # a tool-capable OpenRouter model ID
-python -m scripts.record_transcript           # writes docs/transcripts/<date>-<model>.md
+# From the repository root, with requirements-dev.txt installed. Keep the key
+# in the ignored .env file (see the README) and load it into this shell:
+#   OPENROUTER_API_KEY=...
+#   DEADLINE_AGENT_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free
+set -a; . ./.env; set +a
+python -m scripts.record_transcript   # writes docs/transcripts/<date>-<model>.md
 ```
+
+One run makes roughly 10 to 20 model calls. OpenRouter's `:free` models have
+per-minute and daily request limits. If a turn ends with a
+`model:rate_limited` blocker, wait and rerun, or switch to the fallback model.
 
 Without both variables the script refuses to run. `--output PATH` chooses
 another file. Before committing a transcript, review it and redact anything
