@@ -95,6 +95,16 @@ class DryRunTests(unittest.TestCase):
         # With the header honored, every request would answer 401 and raise.
         self.assertIn("# Deadline Rescue chat transcript", out.getvalue())
 
+    def test_dry_run_keeps_its_workspace_with_secure_cookies(self) -> None:
+        """``COOKIE_SECURE=1`` from a sourced .env does not drop the workspace."""
+        with patch.dict(os.environ, {"COOKIE_SECURE": "1"}):
+            transcript = record(ScriptedModel(), dry_run=True)
+            self.assertEqual(os.environ["COOKIE_SECURE"], "1")
+        # These steps need the workspace seeded in the first request.
+        self.assertIn("6 moved", transcript)
+        self.assertIn("Log 60 completed minutes on Lab report 4", transcript)
+        self.assertIn("**Student clicks Approve plan:** approved", transcript)
+
     def test_dry_run_writes_the_requested_file(self) -> None:
         """``--output`` writes Markdown, creating parent folders."""
         with tempfile.TemporaryDirectory() as folder:

@@ -169,8 +169,11 @@ def _isolated_app(model: ChatModel) -> Iterator[TestClient]:
             "DEADLINE_AGENT_DB": str(Path(folder) / "agent.sqlite3"),
         }
         with patch.dict(os.environ, databases):
-            # Use the cookie workspace even if an identity proxy is configured.
+            # Use the cookie workspace even if an identity proxy is configured,
+            # and keep it over the test client's plain-HTTP base URL even if a
+            # sourced .env marks the cookie Secure.
             os.environ.pop("DEADLINE_IDENTITY_HEADER", None)
+            os.environ.pop("COOKIE_SECURE", None)
             overrides = {
                 planning_time: lambda: SCENARIO_NOW,
                 chat_model: lambda: model,
