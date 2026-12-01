@@ -1275,6 +1275,24 @@ class MemoryHygieneTests(AgentHarness):
         stale = self.client.post(f"/api/agent/proposals/{old['id']}/apply", json=WINDOW)
         self.assertEqual(stale.status_code, 409)
 
+    def test_same_turn_supersede_returns_only_the_live_proposal(self) -> None:
+        """A proposal superseded within one turn is not offered to the student."""
+        self.confirm()
+        self.script(
+            call("propose_task_update", {"task_id": TASK_ID, "total_minutes": 120}),
+            call(
+                "propose_task_update",
+                {"task_id": TASK_ID, "total_minutes": 150},
+                "second",
+            ),
+            say("Apply the 150-minute estimate."),
+        )
+        result = self.chat("Make it two hours. No, two and a half.")
+        (live,) = result["proposals"]
+        self.assertIn("150 minutes", live["summary"])
+        pending = self.client.get("/api/agent/history").json()["proposals"]
+        self.assertEqual([p["id"] for p in pending], [live["id"]])
+
     def test_memory_lists_ten_pending_proposals_and_is_clipped(self) -> None:
         """Memory stays bounded however much is pending or saved."""
         store = AgentStore(Path(os.environ["DEADLINE_AGENT_DB"]))

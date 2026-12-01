@@ -737,8 +737,13 @@ def _propose(ctx: ToolContext, kind: str, summary: str, payload: dict[str, Any])
             turn=ctx.turn, kind=kind, summary=summary, payload=payload, created=ctx.now
         ),
     )
+    superseded = ctx.memory.supersede(ctx.owner, proposal)
+    ctx.superseded.extend(superseded)
+    # A proposal made earlier in this turn may just have been superseded; only
+    # the live one should be offered to the student.
+    dismissed = {old.id for old in superseded}
+    ctx.proposals = [p for p in ctx.proposals if p.id not in dismissed]
     ctx.proposals.append(proposal)
-    ctx.superseded.extend(ctx.memory.supersede(ctx.owner, proposal))
     return (
         "Proposal created. Nothing has changed yet; the student must select "
         "Apply. Tell them what will happen when they do.\n"
