@@ -391,6 +391,19 @@ class PlanQualityTests(unittest.TestCase):
         self.assertEqual(validate_schedule(request, result.sessions), ())
         self.assertLessEqual(max(daily_hours(request, result.sessions).values()), 4)
 
+    def test_first_draft_without_a_complete_hint_finds_then_improves(self) -> None:
+        """CP-SAT first finds any plan, then levels it, within one budget."""
+        request = light_fortnight(chained=True)
+        with (
+            patch("scheduling.solver._relabel", return_value=None),
+            patch("scheduling.solver._greedy_assignment", return_value={}),
+        ):
+            solved = solve_schedule(request, deterministic_time_limit=10)
+            spent = solve_schedule(request, time_limit_seconds=0)
+        self.assertEqual(solved.status, SolveStatus.FEASIBLE)
+        self.assertEqual(validate_schedule(request, solved.sessions), ())
+        self.assertEqual(spent.status, SolveStatus.UNRESOLVED)
+
     def test_retention_outranks_a_heavy_day(self) -> None:
         """A replan keeps a previous eight-hour day rather than spreading it."""
         base = light_fortnight(chained=False)
