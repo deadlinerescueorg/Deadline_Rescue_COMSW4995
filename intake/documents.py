@@ -5,6 +5,13 @@ assignment candidates, and keeps the original excerpt next to every draft so
 the student can verify it. A deadline is only pre-filled when the source names
 exactly one unambiguous date with a year and a local time; otherwise ``due`` is
 empty and ``note`` explains what the student must check.
+
+Clock times are read conservatively (see :func:`clock`): ``11:59 p.m.``,
+``5 PM``, ``noon`` and 24-hour times such as ``17:00``, ``09:00`` or any time
+after an ISO ``YYYY-MM-DD`` date are accepted; a bare ``5:00`` could be morning
+or evening and ``midnight`` could start or end the day, so both are left for
+review. A time may follow the date (``Nov 29, 2026 at 5 PM``) or directly
+precede it (``11:59 PM on Nov 29, 2026``).
 """
 
 import re
@@ -23,7 +30,12 @@ MAX_TEXT = 80_000
 MAX_PAGES = 50
 MAX_CANDIDATES = 100
 MAX_TITLE = 200
+# Department code, optional school/section letters and a catalogue number,
+# e.g. "COMS W4111" or "HIST UN2001". Room numbers ("CSB 451") and standards
+# ("ISO 8601") share this shape, so a code only sets the course when it opens a
+# line (see COURSE_LINE).
 COURSE = re.compile(r"\b[A-Z]{2,6}\s*[A-Z]{0,2}\d{3,4}[A-Z]?\b")
+COURSE_LINE = re.compile(rf"^{COURSE.pattern}")
 TASK = re.compile(
     r"\b(?:problem set|assignment|homework|lab|essay|report|project|quiz|exam"
     r"|draft|worksheet|presentation|reflection|paper|pset|hw)\b",
@@ -43,10 +55,33 @@ DATE = re.compile(
     rf"|{MONTH}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?)(?![\dA-SU-Z])",
     re.I,
 )
-CLOCK = re.compile(
-    r"^\s*(?:[,T]|at)?\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})(?!\w)", re.I
+ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# One clock time: "noon", "midnight", "5 PM", "11:59 p.m.", "12:00 noon" or a
+# bare "17:00". Groups are interpreted by clock().
+TIME = (
+    r"(?:(?P<word>noon|midnight)"
+    r"|(?P<hour>\d{1,2})(?::(?P<minute>[0-5]\d))?"
+    r"(?:\s*(?P<meridiem>[ap])\.?\s?m\b\.?|\s*(?P<noon>noon)\b)?)"
 )
-ZONE_SUFFIX = re.compile(r"(?:UTC|GMT|[ECMP][DS]?T|Z)\b|[+-]\d{2}:?\d{2}", re.I)
+# A time right after the date: "Nov 29, 2026 at 5 PM", "2026-11-29T16:30".
+CLOCK = re.compile(rf"^[\s,]*(?:T|@|(?:at|by|before)\b)?\s*{TIME}(?![\w:])", re.I)
+ZONE = (
+    r"\(?\s*(?:UTC|GMT|Z|[ECMP][DS]?T"
+    r"|(?:Eastern|Central|Mountain|Pacific)(?:\s+(?:Standard|Daylight))?"
+    r"(?:\s+Time)?)\b\)?|[+-]\d{2}:?\d{2}"
+)
+ZONE_SUFFIX = re.compile(rf"\s*(?:{ZONE})", re.I)
+WEEKDAY = r"(?:Mon|Tues?|Wed(?:nes)?|Thu(?:rs?)?|Fri|Sat(?:ur)?|Sun)(?:day)?\.?"
+# A time right before the date: "11:59 PM on Nov 29", "by noon on Monday, ...".
+CLOCK_BEFORE = re.compile(
+    rf"(?:^|[\s(])(?:at\s+|by\s+)?{TIME}(?P<zone>\s*(?:{ZONE}))?"
+    rf"[\s,]*(?:on\s+)?(?:{WEEKDAY},?\s+)?$",
+    re.I,
+)
+# A relative date right after a due cue: "due next Friday", "due tomorrow".
+RELATIVE = re.compile(
+    rf"(?:(?:next|this|on)\s+)?{WEEKDAY}(?!\w)|(?:tomorrow|tonight|today)\b", re.I
+)
 HEADING = re.compile(r"Course:\s*(.+)", re.I)
 # Imperative instructions such as "Submit your report online" belong to the
 # preceding assignment, even when they repeat its name.
@@ -56,6 +91,9 @@ CONTINUATION = re.compile(
 
 
 MONTHS_PER_YEAR = 12
+HOURS_PER_HALF_DAY = 12
+HOURS_PER_DAY = 24
+NOON = 12
 # Reviewer notes shown beside each candidate.
 NOTE_MISSING = "Enter the full deadline, including its local time."
 NOTE_MULTIPLE = "Multiple dates found. Check the source before choosing a deadline."
@@ -65,6 +103,13 @@ NOTE_ZONED = (
 )
 NOTE_AMBIGUOUS = (
     "Numeric date order is ambiguous. Check the source before choosing a deadline."
+)
+NOTE_MERIDIEM = (
+    "The source time has no AM or PM. Check the source and enter the full time."
+)
+NOTE_MIDNIGHT = (
+    "“Midnight” can mean the start or end of the day. "
+    "Check the source before choosing a deadline."
 )
 NOTE_VERIFY = "Verify the deadline in the selected time zone."
 
@@ -127,6 +172,63 @@ def pdf_pages(data: bytes) -> list[str]:
     return pages
 
 
+def clock(match: re.Match[str], iso: bool) -> tuple[int, int] | str:
+    """Interpret a :data:`TIME` match as a 24-hour ``(hour, minute)``.
+
+    Args:
+        match: A match of a pattern embedding :data:`TIME`.
+        iso: Whether the date was written as ``YYYY-MM-DD``, which implies a
+            24-hour clock.
+
+    Returns:
+        ``(hour, minute)``, or the reviewer note explaining why the time cannot
+        be pre-filled (:data:`NOTE_MERIDIEM`, :data:`NOTE_MIDNIGHT` or
+        :data:`NOTE_MISSING` for an impossible time).
+    """
+    word = (match["word"] or "").lower()
+    if word:
+        return (NOON, 0) if word == "noon" else NOTE_MIDNIGHT
+    half = "n" if match["noon"] else (match["meridiem"] or "").lower()
+    if half:
+        return twelve_hour(int(match["hour"]), int(match["minute"] or 0), half)
+    return twenty_four_hour(match["hour"], match["minute"], iso)
+
+
+def twelve_hour(hour: int, minute: int, half: str) -> tuple[int, int] | str:
+    """Convert a 12-hour time; ``half`` is ``"a"``, ``"p"`` or ``"n"`` (noon).
+
+    Returns:
+        ``(hour, minute)`` on a 24-hour clock, or :data:`NOTE_MISSING` for an
+        impossible value such as ``13 PM`` or ``5 noon``.
+    """
+    if half == "n":
+        return (NOON, 0) if (hour, minute) == (NOON, 0) else NOTE_MISSING
+    if not 1 <= hour <= HOURS_PER_HALF_DAY:
+        return NOTE_MISSING
+    return hour % HOURS_PER_HALF_DAY + HOURS_PER_HALF_DAY * (half == "p"), minute
+
+
+def twenty_four_hour(
+    digits: str, minutes: str | None, iso: bool
+) -> tuple[int, int] | str:
+    """Accept a time without AM/PM only when it is clearly on a 24-hour clock.
+
+    ``17:00`` and ``09:00`` (leading zero) qualify, as does any time after an
+    ISO date. ``5:00`` could be morning or evening.
+
+    Returns:
+        ``(hour, minute)``, :data:`NOTE_MERIDIEM` when AM/PM is needed, or
+        :data:`NOTE_MISSING` when there is no valid time at all.
+    """
+    hour = int(digits)
+    if minutes is None or hour >= HOURS_PER_DAY:
+        # A bare number such as "2026 5" is not a time.
+        return NOTE_MISSING
+    if iso or hour > HOURS_PER_HALF_DAY or digits.startswith("0"):
+        return hour, int(minutes)
+    return NOTE_MERIDIEM
+
+
 def deadline(tail: str) -> tuple[str, str]:
     """Infer a local deadline from the text that follows a due cue.
 
@@ -138,23 +240,29 @@ def deadline(tail: str) -> tuple[str, str]:
     if len(dates) != 1:
         return "", NOTE_MULTIPLE if dates else NOTE_MISSING
     found = dates[0]
-    clock = CLOCK.match(tail[found.end() :])
-    zone_suffix = tail[found.end() + clock.end() :].lstrip() if clock else ""
+    after = tail[found.end() :]
+    time = CLOCK.match(after)
+    before = None if time else CLOCK_BEFORE.search(tail[: found.start()])
+    match = time or before
     numeric = found[0].split("/")[:2] if "/" in found[0] else []
-    note = NOTE_MISSING
-    if ZONE_SUFFIX.match(zone_suffix):
-        note = NOTE_ZONED
+    when: tuple[int, int] | str = NOTE_MISSING
+    if (before and before["zone"]) or ZONE_SUFFIX.match(
+        after[time.end() :] if time else after
+    ):
+        when = NOTE_ZONED
     elif numeric and all(int(n) <= MONTHS_PER_YEAR for n in numeric):
         # 01/02/2027 could be January 2 or February 1.
-        note = NOTE_AMBIGUOUS
-    elif clock and re.search(r"\d{4}", found[0]):
-        try:
-            due = parse(found[0] + " " + clock[1]).isoformat(timespec="minutes")
-        except ValueError:
-            pass
-        else:
-            return due, NOTE_VERIFY
-    return "", note
+        when = NOTE_AMBIGUOUS
+    elif match and re.search(r"\d{4}", found[0]):
+        when = clock(match, bool(ISO_DATE.fullmatch(found[0])))
+    if isinstance(when, str):
+        return "", when
+    try:
+        day = parse(found[0])
+    except ValueError:
+        return "", NOTE_MISSING
+    due = day.replace(hour=when[0], minute=when[1], second=0, microsecond=0)
+    return due.isoformat(timespec="minutes"), NOTE_VERIFY
 
 
 def candidate(lines: list[str], course: str, source: str, page: int) -> Candidate:
@@ -163,7 +271,7 @@ def candidate(lines: list[str], course: str, source: str, page: int) -> Candidat
     due = DUE.search(excerpt)
     when, note = deadline(excerpt[due.end() :] if due else excerpt)
     title = DUE.split(lines[0], maxsplit=1)[0]
-    title = COURSE.sub("", title).strip(" #•|:–—-\t")
+    title = COURSE_LINE.sub("", title).strip(" #•|:–—-\t")
     return {
         "id": str(uuid4()),
         "title": title[:MAX_TITLE],
@@ -200,13 +308,19 @@ def extract(pages: Sequence[str], source: str) -> list[Candidate]:
             line = raw.strip()
             if not line:
                 continue
-            match = COURSE.search(line)
+            match = COURSE_LINE.search(line)
             heading = HEADING.fullmatch(line)
             cue = DUE.search(line)
             continuation = pending and CONTINUATION.match(line)
-            starts = not continuation and (
-                TASK.search(line) or (cue and cue.start() > 0)
+            # A due cue inside a sentence ("Late work is due within 48 hours")
+            # only starts an assignment when an absolute date follows it or a
+            # relative one ("next Friday") immediately follows the cue.
+            dated_cue = (
+                cue
+                and cue.start() > 0
+                and (DATE.search(line, cue.end()) or RELATIVE.match(line, cue.end()))
             )
+            starts = not continuation and (TASK.search(line) or dated_cue)
             # A new assignment or course heading closes the pending candidate.
             if pending and (starts or match or heading):
                 result.append(candidate(pending, course, source, number))
@@ -217,13 +331,13 @@ def extract(pages: Sequence[str], source: str) -> list[Candidate]:
                 course = heading[1].strip()
             if starts:
                 pending = [line]
-            elif cue and not pending:
-                # A bare "Due ..." line takes its title from the line above.
-                pending = (
-                    [previous, line]
-                    if previous and not COURSE.fullmatch(previous)
-                    else [line]
+            elif cue and cue.start() == 0 and not pending:
+                # A bare "Due ..." line takes its title from the line above,
+                # unless that line is a course heading.
+                titled = previous and not (
+                    COURSE_LINE.match(previous) or HEADING.fullmatch(previous)
                 )
+                pending = [previous, line] if titled else [line]
             elif pending:
                 pending.append(line)
             previous = line
