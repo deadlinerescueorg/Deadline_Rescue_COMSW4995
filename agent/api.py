@@ -435,8 +435,9 @@ def delete_workspace(
 
     Agent memory (chat, action log, decisions, proposals) goes first, then
     scheduling (plans, approvals, limits), then intake (assignments, work,
-    calendars). Chat-turn rate-limit rows are kept on purpose, so deleting a
-    workspace cannot reset its turn allowance; they hold only timestamps.
+    calendars). Chat-turn rate-limit rows (timestamps only) are kept on
+    purpose: in sign-in mode the owner is stable, so deleting must not reset
+    the user's turn allowance. A cookie workspace gets a new owner anyway.
 
     Raises:
         HTTPException: 503 if a store fails. Each step is idempotent and the

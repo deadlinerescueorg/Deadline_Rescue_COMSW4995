@@ -4,7 +4,7 @@ The full app layers three SQLite stores: intake (assignments, work, calendars),
 scheduling (plan versions, approvals, study limits) and agent memory (chat,
 action log, decisions, proposals). ``DELETE /api/intake/workspace`` must clear
 all three for the requesting owner. It keeps the chat-turn rate-limit rows, so
-deleting a workspace cannot reset a chat quota.
+a signed-in user (whose owner is stable) cannot reset a chat quota by deleting.
 """
 
 import os

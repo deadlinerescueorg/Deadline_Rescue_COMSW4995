@@ -479,8 +479,8 @@ class AgentStore:
     def clear(self, owner: str) -> None:
         """Delete all of the owner's chat memory, log entries and proposals.
 
-        Chat-turn rate-limit rows (``agent_turns``) are kept, so clearing the
-        history or deleting the workspace cannot reset the turn allowance.
+        Chat-turn rate-limit rows (``agent_turns``) are kept, so a signed-in
+        user, whose owner is stable, cannot reset the turn allowance this way.
         """
         with self._database() as database:
             database.execute("DELETE FROM agent_messages WHERE owner=?", (owner,))

@@ -9,6 +9,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx2
+from fastapi.testclient import TestClient
+
 from agent.api import app, chat_model
 from agent.llm import Message, ModelError, ModelErrorKind, ModelReply, ToolCall
 from evaluation.smoke.run import end_to_end_turn, main, run, single_tool_call
@@ -20,6 +23,19 @@ from scheduling.api import planning_time
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 SETTINGS = ("DEADLINE_DB", "DEADLINE_PLAN_DB", "DEADLINE_AGENT_DB")
 SETTINGS_AND_IDENTITY = (*SETTINGS, "DEADLINE_IDENTITY_HEADER")
+
+
+class ForgetfulClient(TestClient):
+    """A test client whose cookie jar never keeps a cookie between requests."""
+
+    @property
+    def cookies(self) -> httpx2.Cookies:
+        """Return a fresh, empty jar every time."""
+        return httpx2.Cookies()
+
+    @cookies.setter
+    def cookies(self, _: object) -> None:
+        """Ignore cookies the client would otherwise store."""
 
 
 class ScriptedModel:
@@ -145,6 +161,19 @@ class SmokeTests(unittest.TestCase):
         self.assertTrue(turn["ok"], turn)
         self.assertEqual(turn["plan_status"], "feasible")
         self.assertEqual(len(turn["sessions"]), 6)
+
+    def test_feasible_empty_draft_is_not_ok(self) -> None:
+        """A turn that never saw the seeded assignment fails, even if feasible.
+
+        A client that drops its cookie between requests plans an empty
+        workspace: no blocker and a feasible draft, but no sessions.
+        """
+        with patch("evaluation.smoke.run.TestClient", ForgetfulClient):
+            turn = end_to_end_turn(_plan_turn(), now=NOW)
+        self.assertIsNone(turn["blocked_step"])
+        self.assertEqual(turn["plan_status"], "feasible")
+        self.assertEqual(turn["sessions"], [])
+        self.assertFalse(turn["ok"])
 
     def test_end_to_end_turn_records_failures_and_restores_state(self) -> None:
         """HTTP errors and crashes become records; settings and overrides survive."""
