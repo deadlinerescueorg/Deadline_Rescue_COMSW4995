@@ -24,6 +24,7 @@ from scripts.record_transcript import (
     Recorder,
     ScriptedModel,
     _isolated_app,
+    _plan_lines,
     default_output,
     main,
     record,
@@ -122,6 +123,16 @@ class DryRunTests(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "Chat turn 1 failed: HTTP 422"),
         ):
             Recorder(client).chat(" ")
+
+
+class PlanSummaryTests(unittest.TestCase):
+    """Plan summaries for results without a saved draft."""
+
+    def test_infeasible_result_says_no_draft_was_saved(self) -> None:
+        """An infeasible preview has no version, so no draft is named."""
+        plan = {"result": {"status": "infeasible", "sessions": []}, "version_id": None}
+        (line,) = _plan_lines(plan, None)
+        self.assertIn("status `infeasible`, 0 study blocks, no draft saved", line)
 
 
 class RealModelTests(unittest.TestCase):

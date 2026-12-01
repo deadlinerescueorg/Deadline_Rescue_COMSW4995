@@ -204,9 +204,11 @@ def _plan_lines(plan: dict[str, Any] | None, explanation: str | None) -> list[st
         return []
     result = plan.get("result") or {}
     sessions = result.get("sessions") or []
+    version = plan.get("version_id")
+    saved = f"draft `{version}` (unapproved)" if version else "no draft saved"
     lines = [
         f"- Plan: status `{result.get('status')}`, {len(sessions)} study blocks, "
-        f"draft `{plan.get('version_id')}` (unapproved)"
+        + saved
     ]
     changes = plan.get("changes") or {}
     if changes:
