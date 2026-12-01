@@ -385,16 +385,19 @@ def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
         "pending_proposals_total": len(pending),
     }
     # Titles, calendar names, labels and proposal summaries derive from
-    # documents, so the whole snapshot is fenced as data and scanned.
+    # documents, so the whole snapshot is fenced as data and scanned. Saved
+    # text is in every turn's memory, so each flagged item is reported only
+    # the first time it is seen; a harmless title such as "Act as a
+    # reviewer" then warns once instead of on every later message.
+    saved = [
+        *(f"{task['title']}\n{task['course']}" for task in tasks),
+        *calendars,
+        *(block.label for block in constraints.blocked),
+    ]
+    flagged = [item for item in saved if injection_signals(item)]
     _flag_untrusted(
         ctx,
-        "\n".join(
-            [
-                *(f"{task['title']}\n{task['course']}" for task in tasks),
-                *calendars,
-                *(block.label for block in constraints.blocked),
-            ]
-        ),
+        "\n".join(ctx.memory.first_sightings(ctx.owner, flagged)),
         "Saved assignment titles, calendar names or labels",
     )
     return (

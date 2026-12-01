@@ -8,6 +8,7 @@ clarification). They are searchable with a per-query FTS5 index, mirroring
 instead of relying on raw chat history.
 """
 
+import hashlib
 import json
 import math
 import re
@@ -42,6 +43,8 @@ CREATE TABLE IF NOT EXISTS agent_proposals (
     PRIMARY KEY (owner, id));
 CREATE TABLE IF NOT EXISTS agent_turns (owner TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS turns_by_owner ON agent_turns(owner, at);
+CREATE TABLE IF NOT EXISTS agent_seen_findings (
+    owner TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY (owner, digest));
 """
 
 # Columns added after the first release, created on older databases in place.
@@ -352,6 +355,25 @@ class AgentStore:
             _proposal(row).model_copy(update={"status": "dismissed"}) for row in rows
         ]
 
+    def first_sightings(self, owner: str, items: Sequence[str]) -> list[str]:
+        """Return the items this owner has not been shown before, and record them.
+
+        Items are remembered by a SHA-256 digest, so saved text that was
+        flagged once is not flagged again on every later turn. Clearing the
+        owner's memory forgets them.
+        """
+        new: list[str] = []
+        with self._database() as database:
+            for item in dict.fromkeys(items):
+                digest = hashlib.sha256(item.encode()).hexdigest()
+                cursor = database.execute(
+                    "INSERT OR IGNORE INTO agent_seen_findings VALUES (?,?)",
+                    (owner, digest),
+                )
+                if cursor.rowcount == 1:
+                    new.append(item)
+        return new
+
     def open_clarification(self, owner: str) -> str | None:
         """Return the question the latest assistant message asked, if any.
 
@@ -439,6 +461,7 @@ class AgentStore:
             database.execute("DELETE FROM agent_actions WHERE owner=?", (owner,))
             database.execute("DELETE FROM agent_decisions WHERE owner=?", (owner,))
             database.execute("DELETE FROM agent_proposals WHERE owner=?", (owner,))
+            database.execute("DELETE FROM agent_seen_findings WHERE owner=?", (owner,))
 
 
 def _migrate(database: sqlite3.Connection) -> None:

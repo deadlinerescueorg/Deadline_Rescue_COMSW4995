@@ -198,6 +198,14 @@ class AgentStoreTests(unittest.TestCase):
         pending = {p.id for p in self.store.proposals("alice")}
         self.assertEqual(pending, {both.id, narrower.id})
 
+    def test_seen_findings_are_reported_once_per_owner(self) -> None:
+        """Only items not seen before come back, per owner, until cleared."""
+        self.assertEqual(self.store.first_sightings("alice", ["a", "b"]), ["a", "b"])
+        self.assertEqual(self.store.first_sightings("alice", ["b", "c"]), ["c"])
+        self.assertEqual(self.store.first_sightings("bob", ["a"]), ["a"])
+        self.store.clear("alice")
+        self.assertEqual(self.store.first_sightings("alice", ["a"]), ["a"])
+
     def test_stale_claims_return_to_pending(self) -> None:
         """A proposal stuck in applying for over ten minutes is released."""
         proposal = self.store.add_proposal("alice", self.proposal())
