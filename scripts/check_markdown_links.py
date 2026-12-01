@@ -33,15 +33,22 @@ SKIPPED_DIRS = frozenset(
     {".git", ".venv", "node_modules", "dist", ".claude", ".pytest_cache"}
 )
 
-FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
 INLINE_CODE = re.compile(r"(`+)(?:.+?)\1")
 # [text](target) or ![alt](target); the target may be <wrapped> and may carry
-# a "title". Nested brackets one level deep cover [`code` [x]](y)-style text.
+# a "title". Nested brackets one level deep cover [`code` [x]](y)-style text,
+# and balanced parentheses one level deep keep docs/guide(v2).md whole.
 INLINE_LINK = re.compile(
-    r"!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+\"[^\"]*\")?\s*\)"
+    r"!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]"
+    r"\(\s*(<[^>]*>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+\"[^\"]*\")?\s*\)"
 )
 REFERENCE = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)")
 HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
+# A setext underline: "Title" over "=====" or "-----".
+SETEXT = re.compile(r"^\s{0,3}(?:=+|-+)\s*$")
+# Lines that cannot be setext heading text: blank, ATX headings, list items,
+# block quotes, tables and HTML blocks.
+NOT_PARAGRAPH = re.compile(r"^\s*$|^\s{0,3}(?:#|[-*+]\s|\d+[.)]\s|>|\||<)")
 HTML_ANCHOR = re.compile(r"<a\s[^>]*\b(?:id|name)=\"([^\"]+)\"", re.IGNORECASE)
 SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 # Characters GitHub drops when it turns heading text into an anchor.
@@ -72,12 +79,15 @@ def _prose_lines(text: str) -> Iterator[tuple[int, str]]:
     for number, line in enumerate(text.splitlines(), start=1):
         match = FENCE.match(line)
         if match:
-            marker = match.group(1)
+            marker, rest = match.groups()
             if fence is None:
-                fence = marker[0] * len(marker)
-            elif marker.startswith(fence):
+                fence = marker
+                continue
+            # A closing fence repeats the opening character at least as many
+            # times and has nothing but whitespace after it.
+            if marker.startswith(fence) and not rest.strip():
                 fence = None
-            continue
+                continue
         if fence is None:
             yield number, line
 
@@ -112,11 +122,18 @@ def anchors(path: Path) -> frozenset[str]:
     seen: dict[str, int] = {}
     found: set[str] = set()
     text = path.read_text(encoding="utf-8")
+    previous = ""
     for _, line in _prose_lines(text):
         found.update(anchor.lower() for anchor in HTML_ANCHOR.findall(line))
         heading = HEADING.match(line)
-        if heading:
-            slug = slugify(heading.group(2))
+        title = heading.group(2) if heading else None
+        # An underline after paragraph text makes that text a heading; after a
+        # blank line, "---" is a thematic break instead.
+        if title is None and SETEXT.match(line) and not NOT_PARAGRAPH.match(previous):
+            title = previous.strip()
+        previous = line
+        if title is not None:
+            slug = slugify(title)
             count = seen.get(slug, 0)
             seen[slug] = count + 1
             found.add(slug if count == 0 else f"{slug}-{count}")

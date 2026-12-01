@@ -65,6 +65,34 @@ class LinkCheckTests(unittest.TestCase):
         )
         self.assertEqual(check(self.root), [])
 
+    def test_balanced_parentheses_stay_in_the_destination(self) -> None:
+        """``[x](docs/guide(v2).md)`` is a valid link to ``guide(v2).md``."""
+        self.write("docs/guide(v2).md", "# Guide\n")
+        self.write(
+            "README.md",
+            '[v2](docs/guide(v2).md) [titled](docs/guide(v2).md#guide "Guide")\n'
+            "[gone](docs/guide(v3).md)\n",
+        )
+        errors = check(self.root)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("guide(v3).md does not exist", errors[0])
+
+    def test_a_fence_with_trailing_text_does_not_close_a_block(self) -> None:
+        """Only whitespace may follow a closing fence, so ``~~~ example`` is text."""
+        self.write("README.md", "~~~text\n~~~ example\n[x](missing.md)\n~~~\n")
+        self.assertEqual(check(self.root), [])
+
+    def test_setext_headings_define_anchors(self) -> None:
+        """``Guide`` underlined with ``=`` or ``-`` is a heading; a break is not."""
+        self.write(
+            "README.md",
+            "Guide\n=====\n\nMore notes\n---\n\nText\n\n---\n\n"
+            "[back](#guide) [notes](#more-notes) [rule](#text)\n",
+        )
+        errors = check(self.root)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("#text", errors[0])
+
     def test_local_only_folders_are_skipped(self) -> None:
         """Markdown in dependencies and virtualenvs is not checked."""
         self.write("intake/ui/node_modules/pkg/README.md", "[x](missing.md)\n")
