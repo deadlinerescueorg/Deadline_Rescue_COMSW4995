@@ -487,8 +487,8 @@ def _run_calls(
             turn.log("tool", name, "rejected", result.summary)
         else:
             turn.tool_calls += 1
-            turn.planning_calls += call.name in PLANNING_TOOLS
             result = run_tool(ctx, call.name, call.arguments)
+            turn.planning_calls += result.ran and call.name in PLANNING_TOOLS
             turn.log("tool", name, "ok" if result.ok else "error", result.summary)
         _report_side_effects(turn)
         messages.append(

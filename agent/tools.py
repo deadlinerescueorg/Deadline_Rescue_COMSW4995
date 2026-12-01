@@ -1088,13 +1088,18 @@ def attachment_note(ctx: ToolContext) -> str:
 
 @dataclass(frozen=True)
 class ToolOutcome:
-    """The text returned to the model and whether the call succeeded."""
+    """The text returned to the model and whether the call succeeded.
+
+    ``ran`` is False when the call was rejected before the tool ran (an
+    unknown tool or invalid arguments), so it used no tool budget.
+    """
 
     ok: bool
     content: str
     retryable: bool = False
     summary: str = ""
     refusal: bool = False
+    ran: bool = True
 
 
 def run_tool(ctx: ToolContext, name: str, arguments: str) -> ToolOutcome:
@@ -1106,6 +1111,7 @@ def run_tool(ctx: ToolContext, name: str, arguments: str) -> ToolOutcome:
             f"Unknown tool {name!r}. Use only the listed tools.",
             retryable=True,
             summary=f"Rejected unknown tool {name[:60]!r}.",
+            ran=False,
         )
     try:
         args = tool.args.model_validate_json(arguments.strip() or "{}")
@@ -1119,6 +1125,7 @@ def run_tool(ctx: ToolContext, name: str, arguments: str) -> ToolOutcome:
             f"Invalid arguments for {name}: {problems}",
             retryable=True,
             summary=f"Rejected invalid arguments: {problems}"[:300],
+            ran=False,
         )
     try:
         content = tool.run(ctx, args)

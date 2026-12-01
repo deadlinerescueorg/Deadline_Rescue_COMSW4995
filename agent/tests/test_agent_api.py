@@ -1021,6 +1021,21 @@ class TurnBudgetTests(AgentHarness):
         self.assertEqual(result["outcome"], "plan")
         self.assertEqual(len(self.store().history(self.owner())), 2)
 
+    def test_calls_rejected_before_running_do_not_use_the_planning_budget(
+        self,
+    ) -> None:
+        """Malformed planning calls never reach the solver, so they are free."""
+        self.confirm()
+        self.script(
+            call("generate_plan", "{oops", "g1"),
+            call("generate_plan", '{"extra": 1}', "g3"),
+            call("generate_plan", call_id="g2"),
+            say("Drafted."),
+        )
+        result = self.chat("Plan")
+        self.assertEqual(result["outcome"], "plan")
+        self.assertEqual(result["plan"]["result"]["status"], "feasible")
+
     def test_deadline_is_checked_before_each_tool_call(self) -> None:
         """A turn past its budget does not start another tool."""
         self.confirm()
