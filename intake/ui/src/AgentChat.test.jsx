@@ -300,14 +300,14 @@ describe("AgentChat", () => {
     expect(await screen.findByText("Needs your answer")).toBeTruthy();
     await sendMessage("Export it");
     await userEvent.click(
-      await screen.findByRole("button", { name: "Download approved calendar" }),
+      await screen.findByRole("button", { name: "Download your calendar" }),
     );
     await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
     expect(writes(fetchMock)[2][0]).toBe(
       "/api/scheduling/versions/v1/calendar.ics",
     );
     await sendMessage("Again");
-    expect(await screen.findByText("Blocked")).toBeTruthy();
+    expect(await screen.findByText("Couldn’t finish")).toBeTruthy();
   });
 
   it("stages parsed candidates and refreshes after a calendar import", async () => {
@@ -333,7 +333,7 @@ describe("AgentChat", () => {
       ),
     );
     const handlers = renderChat();
-    const input = await screen.findByLabelText(/Attach a syllabus PDF/);
+    const input = await screen.findByLabelText(/Attach a PDF or .ics/);
     const file = new File(["BEGIN:VCALENDAR"], "classes.ics", {
       type: "text/calendar",
     });
@@ -584,7 +584,7 @@ describe("AgentChat", () => {
     await sendMessage("Export");
     expect(await within(transcript()).findByText("Here you go.")).toBeTruthy();
     expect(
-      screen.queryByRole("button", { name: "Download approved calendar" }),
+      screen.queryByRole("button", { name: "Download your calendar" }),
     ).toBeNull();
   });
 
@@ -683,5 +683,88 @@ describe("AgentChat", () => {
       "Database is locked.",
     );
     expect(screen.getByText("hello")).toBeTruthy();
+  });
+
+  it("renders replies as Markdown without raw HTML, images or unsafe links", async () => {
+    stub({
+      ...EMPTY_HISTORY,
+      messages: [
+        {
+          role: "assistant",
+          content:
+            "**Thu** is busy.\n\n| Day | Focus |\n| --- | --- |\n| Wed | Essay |\n\n" +
+            '<script>alert(1)</script> <img src="x" onerror="alert(2)">\n\n' +
+            "![pixel](https://tracker.example/p.gif) " +
+            "[bad](javascript:alert(3)) [docs](https://example.com/help)",
+        },
+      ],
+    });
+    renderChat();
+    const list = await screen.findByRole("list", { name: "Conversation" });
+    const message = await within(list).findByText("Thu");
+    expect(message.tagName).toBe("STRONG");
+    expect(within(list).getByRole("table")).toBeTruthy();
+    expect(within(list).getByRole("cell", { name: "Essay" })).toBeTruthy();
+    expect(list.querySelector("script, img")).toBeNull();
+    expect(within(list).getByText("bad").closest("a")).toBeNull();
+    const link = within(list).getByRole("link", { name: "docs" });
+    expect(link.getAttribute("href")).toBe("https://example.com/help");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
+  it("groups repeated model failures without naming the model", async () => {
+    const failure = {
+      turn: "t",
+      kind: "model",
+      name: "nvidia/some-model:free",
+      status: "error",
+      summary: "The model did not answer in time.",
+      created: "x",
+    };
+    stub({ ...EMPTY_HISTORY, actions: [failure, failure, failure] });
+    renderChat();
+    const log = (await screen.findByText("Action log (3)")).closest("details");
+    // Errors no longer force the log open; only flagged documents do.
+    expect(log.open).toBe(false);
+    const rows = within(log).getAllByRole("listitem");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toBe(
+      "Failed: Assistant. The model did not answer in time. (×3)",
+    );
+    expect(log.textContent).not.toContain("nvidia");
+  });
+
+  it("offers starters in an empty conversation and takes a prefilled question", async () => {
+    stub(EMPTY_HISTORY);
+    const { rerender } = render(
+      <AgentChat
+        startDate={START}
+        timeZone={ZONE}
+        disabled={false}
+        onPlan={vi.fn()}
+        onCandidates={vi.fn()}
+        onWorkspaceChange={vi.fn()}
+      />,
+    );
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "I lost Thursday evening to a club event.",
+      }),
+    );
+    expect(box.value).toBe("I lost Thursday evening to a club event.");
+    rerender(
+      <AgentChat
+        startDate={START}
+        timeZone={ZONE}
+        disabled={false}
+        onPlan={vi.fn()}
+        onCandidates={vi.fn()}
+        onWorkspaceChange={vi.fn()}
+        prefill={{ text: "What should I change?", nonce: 1 }}
+      />,
+    );
+    expect(box.value).toBe("What should I change?");
+    expect(document.activeElement).toBe(box);
   });
 });

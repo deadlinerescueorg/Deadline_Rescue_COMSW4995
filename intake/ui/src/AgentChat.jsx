@@ -9,6 +9,12 @@
  *
  * The server is the source of truth for proposals and the action log, so the
  * panel reloads both after settling a proposal or when a settle is rejected.
+ *
+ * Assistant replies are Markdown (lists, tables, emphasis) and are rendered
+ * as such, without raw HTML or images. A failed model call is retried by the
+ * server; the action log groups identical consecutive entries ("×3") and
+ * never shows the model's id, so one slow provider does not fill the panel
+ * with red lines.
  */
 import { useEffect, useId, useRef, useState } from "react";
 import {
@@ -18,11 +24,13 @@ import {
   requestNoContent,
   saveCalendar,
 } from "./api.js";
+import { groupActions } from "./chatLog.js";
+import MessageBody from "./MessageBody.jsx";
 
 export const AGENT = "/api/agent";
 const OUTCOME_LABELS = {
   clarification: "Needs your answer",
-  blocker: "Blocked",
+  blocker: "Couldn’t finish",
 };
 const STATUS_LABELS = {
   ok: "Done",
@@ -52,7 +60,15 @@ const ACTION_NAMES = {
   set_constraints: "Limit change",
   untrusted_data: "Document instructions ignored",
 };
+/** Log entries whose name is a model id are shown under this label. */
+const MODEL_LABEL = "Assistant";
 const STATUS_NAMES = { feasible: "ready", optimal: "ready" };
+/** Starters shown in an empty conversation; a tap puts one in the box. */
+const STARTERS = [
+  "Plan my week around what’s due.",
+  "I finished an hour of my lab report.",
+  "I lost Thursday evening to a club event.",
+];
 
 /** Keep only well-formed history entries so one bad item cannot crash the page. */
 function messageList(items) {
@@ -87,6 +103,11 @@ function safeDownload(url) {
   return typeof url === "string" && url.startsWith("/api/") ? url : null;
 }
 
+function actionName(entry) {
+  if (entry.kind === "model") return MODEL_LABEL;
+  return ACTION_NAMES[entry.name] ?? entry.name;
+}
+
 function sentence(text) {
   const trimmed = text.trim();
   return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
@@ -102,6 +123,8 @@ function sentence(text) {
  * @param {(candidates: object[]) => void} props.onCandidates Stage parsed drafts.
  * @param {() => Promise<void>} props.onWorkspaceChange Reload saved inputs.
  * @param {(busy: boolean) => void} [props.onBusy] Report an in-flight request.
+ * @param {{text: string, nonce: number}|null} [props.prefill] Text to place in
+ *   the message box (for example from "Ask the assistant what to change").
  */
 export default function AgentChat({
   startDate,
@@ -111,6 +134,7 @@ export default function AgentChat({
   onCandidates,
   onWorkspaceChange,
   onBusy = () => {},
+  prefill = null,
 }) {
   const titleId = useId();
   const [available, setAvailable] = useState(null);
@@ -164,6 +188,16 @@ export default function AgentChat({
       list.scrollTop = list.scrollHeight;
     shownCount.current = messages.length;
   }, [messages.length]);
+
+  // Put a suggested question in the box (once per request), without sending.
+  const [seenPrefill, setSeenPrefill] = useState(null);
+  if (prefill?.text && prefill !== seenPrefill) {
+    setSeenPrefill(prefill);
+    setText(prefill.text);
+  }
+  useEffect(() => {
+    if (prefill?.text) messageBox.current?.focus();
+  }, [prefill]);
 
   if (available === false) return null;
 
@@ -332,34 +366,41 @@ export default function AgentChat({
 
   const unavailable = disabled || available !== true;
   const locked = unavailable || pending;
-  const attention = actions.some(
-    (a) => a.status === "flagged" || a.status === "error",
-  );
+  // Open the log by itself only when a document tried to give instructions.
+  const attention = actions.some((a) => a.status === "flagged");
   return (
-    <section aria-labelledby={titleId} className="assistant">
-      <div className="row">
-        <h2 id={titleId}>Planning assistant</h2>
-        {messages.length > 0 && (
-          <button
-            type="button"
-            className="link"
-            disabled={locked}
-            onClick={forget}
-          >
-            Clear conversation
-          </button>
-        )}
-      </div>
-      <p>
-        Tell the assistant what changed, for example “I lost Thursday evening”
-        or “I finished an hour of the lab report”. It drafts plans and proposes
-        changes; you review, apply and approve them.
+    <section aria-labelledby={titleId} className="assistant panel">
+      <h2 id={titleId}>Planning assistant</h2>
+      <p className="hint">
+        Tell it what changed, like “I lost Thursday evening” or “I finished an
+        hour of the lab report.” It suggests changes; nothing happens until you
+        apply or approve it.
       </p>
       {!configured && (
         <p className="notice">
           The assistant is not configured on this server. Everything else on the
           page still works.
         </p>
+      )}
+      {messages.length === 0 && configured && available === true && (
+        <div className="starters">
+          <p className="hint">Try one of these:</p>
+          <div className="chips">
+            {STARTERS.map((starter) => (
+              <button
+                type="button"
+                key={starter}
+                disabled={locked}
+                onClick={() => {
+                  setText(starter);
+                  messageBox.current?.focus();
+                }}
+              >
+                {starter}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
       <ol className="transcript" aria-label="Conversation" ref={transcript}>
         {messages.map((m, i) => (
@@ -374,7 +415,11 @@ export default function AgentChat({
                 {OUTCOME_LABELS[m.outcome]}
               </span>
             )}
-            <p>{m.content}</p>
+            {m.role === "assistant" ? (
+              <MessageBody text={m.content} />
+            ) : (
+              <p>{m.content}</p>
+            )}
             {m.explanation && <p className="explanation">{m.explanation}</p>}
             {m.download && (
               <button
@@ -383,7 +428,7 @@ export default function AgentChat({
                 disabled={locked}
                 onClick={() => download(m.download)}
               >
-                Download approved calendar
+                Download your calendar
               </button>
             )}
           </li>
@@ -419,13 +464,21 @@ export default function AgentChat({
           ))}
         </ul>
       )}
-      <p role="status">{pending ? "Assistant is working…" : ""}</p>
+      <p role="status" className="status-line">
+        {pending && (
+          <span className="thinking">
+            <i aria-hidden="true" />
+            <i aria-hidden="true" />
+            <i aria-hidden="true" /> Assistant is working…
+          </span>
+        )}
+      </p>
       {error && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
-      <form onSubmit={send}>
+      <form onSubmit={send} className="composer">
         <label>
           Message
           <textarea
@@ -445,39 +498,58 @@ export default function AgentChat({
             placeholder="I lost Thursday evening to a club event. Replan my week."
           />
         </label>
+        <div className="attach">
+          <label>
+            {file ? `Attached: ${file.name}` : "Attach a PDF or .ics"}
+            <span className="visually-hidden">
+              {" "}
+              (optional syllabus PDF or calendar)
+            </span>
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".pdf,.ics"
+              disabled={locked}
+              onChange={(e) => setFile(e.target.files[0] ?? null)}
+            />
+          </label>
+          <button disabled={locked || !text.trim()}>Send</button>
+        </div>
         <p id={hintId} className="hint">
-          Press Ctrl+Enter (⌘+Enter on a Mac) to send.
+          Ctrl+Enter (⌘+Enter on a Mac) sends.
         </p>
-        <label>
-          Attach a syllabus PDF or calendar (.ics) · optional
-          <input
-            ref={fileInput}
-            type="file"
-            accept=".pdf,.ics"
-            disabled={locked}
-            onChange={(e) => setFile(e.target.files[0] ?? null)}
-          />
-        </label>
-        <button disabled={locked || !text.trim()}>Send</button>
       </form>
-      <details className="action-log" open={attention || undefined}>
-        <summary>Action log ({actions.length})</summary>
-        {actions.length === 0 ? (
-          <p>No assistant actions yet.</p>
-        ) : (
-          <ol>
-            {actions.map((a, i) => (
-              <li
-                key={i}
-                className={`action kind-${a.kind} status-${a.status}`}
-              >
-                <strong>{STATUS_LABELS[a.status] ?? a.status}</strong> ·{" "}
-                {ACTION_NAMES[a.name] ?? a.name} — {a.summary}
-              </li>
-            ))}
-          </ol>
+      <div className="chat-footer">
+        <details className="action-log" open={attention || undefined}>
+          <summary>Action log ({actions.length})</summary>
+          {actions.length === 0 ? (
+            <p>No assistant actions yet.</p>
+          ) : (
+            <ol>
+              {groupActions(actions).map(({ entry: a, count }, i) => (
+                <li
+                  key={i}
+                  className={`action kind-${a.kind} status-${a.status}`}
+                >
+                  <strong>{STATUS_LABELS[a.status] ?? a.status}</strong>:{" "}
+                  {actionName(a)}. {a.summary}
+                  {count > 1 && <span className="hint"> (×{count})</span>}
+                </li>
+              ))}
+            </ol>
+          )}
+        </details>
+        {messages.length > 0 && (
+          <button
+            type="button"
+            className="link"
+            disabled={locked}
+            onClick={forget}
+          >
+            Clear conversation
+          </button>
         )}
-      </details>
+      </div>
     </section>
   );
 }
