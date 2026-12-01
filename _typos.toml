@@ -5,6 +5,10 @@ extend-ignore-re = [
   "st\\|nd\\|rd\\|th",
 ]
 
+[default.extend-words]
+# Time zone abbreviation (India Standard Time) in timezone tests.
+IST = "IST"
+
 [files]
 extend-exclude = [
   # Lock files are generated and full of hashes.
