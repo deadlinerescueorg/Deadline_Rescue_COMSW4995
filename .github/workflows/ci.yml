@@ -28,6 +28,7 @@ concurrency:
 
 jobs:
   lint:
+    # Required by .github/rulesets/main.json; see scripts/check_required_checks.py.
     name: Lint & type-check (Python)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -75,6 +76,7 @@ jobs:
           fi
 
   test:
+    # Required by .github/rulesets/main.json; see scripts/check_required_checks.py.
     name: Tests (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -145,6 +147,7 @@ jobs:
           python -m scripts.compare_results docs/p3-adversarial-results.json "$RUNNER_TEMP/agent.json"
 
   ui:
+    # Required by .github/rulesets/main.json; see scripts/check_required_checks.py.
     name: UI (lint, test, build)
     runs-on: ubuntu-latest
     timeout-minutes: 10
