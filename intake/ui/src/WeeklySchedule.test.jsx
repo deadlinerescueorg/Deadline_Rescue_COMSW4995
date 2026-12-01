@@ -1,12 +1,21 @@
 // @vitest-environment jsdom
-/** Component tests for calendar grouping, navigation, and changed blocks. */
+/**
+ * Component tests for the week calendar: grouping by local day, merging
+ * back-to-back blocks, busy times and deadlines, changed blocks, clock
+ * changes, and the one-day agenda used on phones.
+ */
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import WeeklySchedule from "./WeeklySchedule.jsx";
 
 const tasks = [
-  { id: "lab", title: "Lab report", course: "CHEM 101" },
+  {
+    id: "lab",
+    title: "Lab report",
+    course: "CHEM 101",
+    due: "2026-11-27T22:00:00Z",
+  },
   { id: "essay", title: "Essay outline", course: "HIST 225" },
 ];
 const timeZone = "America/New_York";
@@ -14,6 +23,11 @@ const startDate = "2026-11-25";
 
 function block(task_id, start, end) {
   return { task_id, start, end };
+}
+
+/** The list item for one local day, found by its heading. */
+function day(name) {
+  return within(screen.getByRole("heading", { name }).closest("li"));
 }
 
 afterEach(cleanup);
@@ -32,12 +46,11 @@ describe("WeeklySchedule", () => {
       />,
     );
 
-    const firstDay = screen.getByRole("heading", { name: "Wed, Nov 25" });
-    const day = within(firstDay.closest("li"));
     expect(screen.getAllByRole("heading", { level: 4 })).toHaveLength(7);
-    expect(day.getByText("Lab report")).toBeTruthy();
-    expect(day.getByText("CHEM 101")).toBeTruthy();
-    expect(day.getByText("21:00 EST")).toBeTruthy();
+    // 02:00 UTC on the 26th is 9 PM on the 25th in New York.
+    expect(day("Wed, Nov 25").getByText("Lab report")).toBeTruthy();
+    expect(day("Wed, Nov 25").getByText("9:00–9:30 PM")).toBeTruthy();
+    expect(screen.getByText("Times in Eastern Time.")).toBeTruthy();
     expect(screen.queryByText("Essay outline")).toBeNull();
 
     const previous = screen.getByRole("button", { name: "Previous week" });
@@ -50,6 +63,68 @@ describe("WeeklySchedule", () => {
     expect(screen.queryByText("Lab report")).toBeNull();
     await userEvent.click(previous);
     expect(screen.getByText("Lab report")).toBeTruthy();
+  });
+
+  it("merges back-to-back blocks of one assignment into one block", () => {
+    render(
+      <WeeklySchedule
+        startDate={startDate}
+        timeZone={timeZone}
+        tasks={tasks}
+        sessions={[
+          block("lab", "2026-11-25T19:00:00Z", "2026-11-25T19:30:00Z"),
+          block("lab", "2026-11-25T19:30:00Z", "2026-11-25T20:00:00Z"),
+          block("essay", "2026-11-25T20:00:00Z", "2026-11-25T20:30:00Z"),
+        ]}
+      />,
+    );
+
+    const wednesday = day("Wed, Nov 25");
+    expect(wednesday.getAllByText("Lab report")).toHaveLength(1);
+    expect(wednesday.getByText("2:00–3:00 PM")).toBeTruthy();
+    expect(wednesday.getByText("Essay outline")).toBeTruthy();
+  });
+
+  it("shows a short title on the block and keeps the full title readable", () => {
+    render(
+      <WeeklySchedule
+        startDate={startDate}
+        timeZone={timeZone}
+        tasks={[{ id: "lab", title: "Lab Report 4 (indexing benchmark)." }]}
+        sessions={[
+          block("lab", "2026-11-25T19:00:00Z", "2026-11-25T20:00:00Z"),
+        ]}
+      />,
+    );
+
+    const wednesday = day("Wed, Nov 25");
+    expect(wednesday.getByText("Lab Report 4")).toBeTruthy();
+    expect(
+      wednesday.getByText("Lab Report 4 (indexing benchmark)."),
+    ).toBeTruthy();
+  });
+
+  it("draws busy times and deadlines on their days", () => {
+    render(
+      <WeeklySchedule
+        startDate={startDate}
+        timeZone={timeZone}
+        tasks={tasks}
+        sessions={[]}
+        busy={[
+          {
+            source: "classes.ics",
+            start: "2026-11-26T15:00:00Z",
+            end: "2026-11-26T16:15:00Z",
+          },
+        ]}
+      />,
+    );
+
+    expect(day("Thu, Nov 26").getByText("Busy 10:00–11:15 AM")).toBeTruthy();
+    expect(day("Fri, Nov 27").getByText(/Lab report/).textContent).toBe(
+      "Lab report due 5:00 PM",
+    );
   });
 
   it("marks the matching moved block and shows where it was before", () => {
@@ -89,8 +164,9 @@ describe("WeeklySchedule", () => {
       .getAllByText("Lab report")
       .map((title) => title.closest("li"));
     expect(cards).toHaveLength(2);
-    expect(within(cards[0]).getByText(/Moved from/).textContent).toContain(
-      "09:30 EST",
+    expect(cards[0].className).toContain("moved");
+    expect(within(cards[0]).getByText(/Moved from/).textContent).toBe(
+      "Moved from Wed, Nov 25, 9:30 AM",
     );
     expect(within(cards[1]).queryByText(/Moved from/)).toBeNull();
   });
@@ -119,17 +195,17 @@ describe("WeeklySchedule", () => {
 
     const calendar = screen.getByRole("region", { name: "Week calendar" });
     const newCard = within(calendar).getByText("Essay outline").closest("li");
-    expect(newCard.className).toContain("weekly-schedule__block--added");
+    expect(newCard.className).toContain("added");
     expect(within(newCard).getByText("New")).toBeTruthy();
     const summary = screen
-      .getByRole("heading", { name: "Changes from the previous version" })
-      .closest("div");
+      .getByText("What changed from the previous version")
+      .closest("details");
     const rows = within(summary)
       .getAllByRole("listitem")
       .map((li) => li.textContent);
     expect(rows).toEqual([
-      "Removed: Lab report · Fri, Nov 27, 10:00 EST",
-      "Added: Essay outline · Thu, Nov 26, 10:00 EST",
+      "Removed: Lab report, Fri, Nov 27, 10:00 AM",
+      "Added: Essay outline, Thu, Nov 26, 10:00 AM",
     ]);
   });
 
@@ -144,9 +220,7 @@ describe("WeeklySchedule", () => {
     );
     expect(screen.getByText("No study sessions this week.")).toBeTruthy();
     expect(
-      screen.queryByRole("heading", {
-        name: "Changes from the previous version",
-      }),
+      screen.queryByText("What changed from the previous version"),
     ).toBeNull();
   });
 
@@ -163,14 +237,12 @@ describe("WeeklySchedule", () => {
       />,
     );
 
-    const day = within(
-      screen.getByRole("heading", { name: "Sun, Nov 1" }).closest("li"),
-    );
-    expect(day.getByText("01:00 EDT")).toBeTruthy();
-    expect(day.getByText("01:00 EST")).toBeTruthy();
+    const sunday = day("Sun, Nov 1");
+    expect(sunday.getByText("1:00–1:30 AM EDT")).toBeTruthy();
+    expect(sunday.getByText("1:00–1:30 AM EST")).toBeTruthy();
   });
 
-  it("shows the following local date when a block ends at midnight", () => {
+  it("keeps a block that ends at midnight on the day it starts", () => {
     render(
       <WeeklySchedule
         startDate={startDate}
@@ -182,11 +254,9 @@ describe("WeeklySchedule", () => {
       />,
     );
 
-    const day = within(
-      screen.getByRole("heading", { name: "Wed, Nov 25" }).closest("li"),
-    );
-    expect(day.getByText("Lab report")).toBeTruthy();
-    expect(day.getByText("Thu, Nov 26, 00:00 EST")).toBeTruthy();
+    const wednesday = day("Wed, Nov 25");
+    expect(wednesday.getByText("Lab report")).toBeTruthy();
+    expect(wednesday.getByText("11:30 PM–12:00 AM")).toBeTruthy();
   });
 
   it("shows a message for an empty week", () => {
@@ -202,5 +272,33 @@ describe("WeeklySchedule", () => {
     expect(screen.getByRole("status").textContent).toBe(
       "No study sessions this week.",
     );
+  });
+
+  it("shows one day at a time in the compact agenda", async () => {
+    render(
+      <WeeklySchedule
+        startDate={startDate}
+        timeZone={timeZone}
+        tasks={tasks}
+        compact
+        sessions={[
+          block("lab", "2026-11-26T15:00:00Z", "2026-11-26T16:00:00Z"),
+          block("essay", "2026-11-27T15:00:00Z", "2026-11-27T15:30:00Z"),
+        ]}
+      />,
+    );
+
+    // Opens on the first day with study time.
+    expect(screen.getByRole("heading", { name: "Thu, Nov 26" })).toBeTruthy();
+    expect(screen.getByText("Lab report")).toBeTruthy();
+    expect(screen.getByText("CHEM 101")).toBeTruthy();
+    expect(screen.queryByText("Essay outline")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Next day" }));
+    expect(screen.getByRole("heading", { name: "Fri, Nov 27" })).toBeTruthy();
+    expect(screen.getByText("Essay outline")).toBeTruthy();
+    expect(screen.getByText("Lab report due")).toBeTruthy();
+    const days = screen.getByRole("group", { name: "Choose a day" });
+    await userEvent.click(within(days).getAllByRole("button")[0]);
+    expect(screen.getByText("Nothing planned. A free day.")).toBeTruthy();
   });
 });

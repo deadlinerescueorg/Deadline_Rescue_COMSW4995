@@ -60,7 +60,7 @@ export always act on one workspace.
 ```mermaid
 flowchart LR
     subgraph Client["Browser (untrusted client)"]
-        UI["React UI<br/>review form, weekly calendar,<br/>checklist, chat, action log"]
+        UI["React UI<br/>summary, review, week grid,<br/>assignments, chat, settings"]
     end
 
     Proxy["Optional authenticating<br/>reverse proxy<br/>(DEADLINE_IDENTITY_HEADER)"]
@@ -141,9 +141,9 @@ sequenceDiagram
     A->>T: replan from latest version (CP-SAT + validator)
     T->>P: save new draft version
     A-->>UI: moved sessions + deterministic explanation
-    S->>UI: Approve plan
+    S->>UI: Approve this plan
     UI->>P: POST /api/scheduling/versions/{id}/approve
-    S->>UI: Download .ics
+    S->>UI: Download calendar
     UI->>P: GET /api/scheduling/versions/{id}/calendar.ics
     P-->>UI: calendar (only if approved, latest, inputs unchanged, valid)
 ```
@@ -252,7 +252,7 @@ The proposal's section 3 lists these guardrails. Status is as of `232645f`.
 | Tool: export calendar | `scheduling/export.py`, `export_calendar` | Implemented; approval-gated |
 | Decision flow ending in a plan, clarification or blocker | `agent/loop.py` | Implemented, plus an `answer` outcome for replies that need no planning |
 | Infeasible cases explained; timeouts reported as unresolved | `agent/explain.py`, solver statuses | Implemented with deterministic explanations |
-| React UI: chat, weekly calendar, checklist, source-linked deadlines, action log, highlighted moves | `intake/ui/src` | Implemented |
+| React UI: one-sentence summary, guided steps, week time grid (agenda on phones), source-linked deadlines, Markdown chat, grouped action log, highlighted moves, one-click fixes for plans that do not fit, Settings drawer | `intake/ui/src` | Implemented |
 | Solver favors existing sessions and student priorities | `scheduling/replan.py`, `scheduling/solver.py` | Existing sessions: implemented; after keeping them, the objective spreads heavy days and avoids night blocks. Priorities: stored but not yet used by the objective. |
 | Model through OpenRouter with a free-model configuration | `agent/llm.py`, `DEADLINE_AGENT_MODEL` | Implemented; the team's configuration is `nvidia/nemotron-3-ultra-550b-a55b:free` with `google/gemma-4-31b-it:free` as the fallback (section 4). Smoke-checked, one transcript recorded, and a partial real-model evaluation (section 8). |
 | Cached parsing and rate-limited evaluation | Not needed for parsing (deterministic, offline). The scheduling baseline harness makes one request per case. | Not implemented as separate features |

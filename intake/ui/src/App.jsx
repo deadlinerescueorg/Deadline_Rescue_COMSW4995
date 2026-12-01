@@ -1,21 +1,25 @@
 /**
- * Deadline Rescue: intake, planning and the planning assistant on one page.
+ * Deadline Rescue: one calm page from "what's due" to an approved plan.
  *
  * Layout, top to bottom:
- * 1. Intake: paste text or upload a PDF to get draft assignments, import an
- *    .ics calendar, review each draft against its source excerpt, confirm.
- * 2. Planning: a two-column region on wide screens. Left: "Plan study time"
- *    (planning window, actions, status, explanation, weekly calendar).
- *    Right: the planning assistant chat. Stacks on narrow screens.
- * 3. Saved data: remaining-work checklist, study limits, busy times, plan
- *    history, and deleting everything.
+ * 1. A one-sentence summary of where the student stands, with the single
+ *    most useful next step ("Let's get you a plan.", "You're on track.").
+ * 2. The three steps (Add work, Check details, Your plan) as a short track.
+ * 3. The flow: only the steps that matter right now are open. Finished
+ *    steps shrink to one line. Beside it on wide screens (behind a tab on
+ *    phones) sits the planning assistant.
+ * 4. Settings, in a drawer: time zone and first day, study limits, imported
+ *    calendars, plan history, and deleting everything.
  *
  * One `busy` flag (an intake action, an assistant turn or a schedule request
  * in flight) locks every control that would make the in-flight request stale.
  * Each action reports its result next to the form that caused it and then
- * moves focus to a sensible place (the section heading, or the first field
- * the server rejected), because the form's own controls were disabled while
- * it ran. Every major panel sits in its own error boundary.
+ * moves focus to a sensible place (a heading, or the first field the server
+ * rejected), because the form's own controls were disabled while it ran.
+ * Every major panel sits in its own error boundary.
+ *
+ * Found assignments that are not saved yet survive a reload (localStorage),
+ * and so does the latest unapproved draft (it is restored from plan history).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -37,21 +41,26 @@ import {
   MAX_REVIEW,
   mergeDrafts,
   mergeSummary,
-  taskHeadingId,
 } from "./drafts.js";
 import ErrorBoundary from "./ErrorBoundary.jsx";
+import Hero from "./Hero.jsx";
+import { loadReview, saveReview } from "./persist.js";
 import PlanningWindow from "./PlanningWindow.jsx";
 import ReviewDrafts from "./ReviewDrafts.jsx";
 import ScheduleDraft from "./ScheduleDraft.jsx";
+import SectionStatus from "./SectionStatus.jsx";
+import SettingsDrawer from "./SettingsDrawer.jsx";
 import StudyLimits from "./StudyLimits.jsx";
 import { deviceTimeZone, formatInstant, localToday } from "./time.js";
 
 const EMPTY_WORKSPACE = { tasks: [], busy: [], plans: [] };
 const NO_FEEDBACK = { section: "", status: "", error: "" };
+const NO_PLAN = { phase: "none", sessions: [], excluded: 0 };
 const INPUTS_CHANGED =
-  "Your saved inputs changed, so the calendar was cleared. Replan to update it.";
+  "Your details changed, so this plan was set aside. Replan to update it.";
 const WINDOW_CHANGED =
-  "The planning window changed. Generate a draft for the new window.";
+  "The planning dates changed. Make a plan for the new dates.";
+const STEPS = ["Add work", "Check details", "Your plan"];
 
 /** Keep list fields usable even if the server omits them. */
 function workspaceShape(data) {
@@ -63,9 +72,33 @@ function workspaceShape(data) {
   };
 }
 
+/**
+ * The newest plan in history when it is a draft worth showing again: newer
+ * than the approved plan and not started yet (an approval would be refused).
+ */
+function restorableDraft(plans, approved, start, tz, now = Date.now()) {
+  const latest = plans[0];
+  if (!latest?.version || latest.version === approved?.version_id) return null;
+  if (
+    approved?.approved_at &&
+    Date.parse(latest.recorded) <= Date.parse(approved.approved_at)
+  )
+    return null;
+  const sessions = Array.isArray(latest.sessions) ? latest.sessions : [];
+  if (!sessions.length || sessions.some((s) => Date.parse(s.start) < now))
+    return null;
+  return {
+    version_id: latest.version,
+    start_date: start,
+    timezone: tz,
+    result: { status: "feasible", sessions },
+    restored: true,
+  };
+}
+
 export default function App() {
   const [saved, setSaved] = useState(EMPTY_WORKSPACE);
-  const [drafts, setDrafts] = useState([]);
+  const [drafts, setDrafts] = useState(loadReview);
   const draftsRef = useRef(drafts);
   draftsRef.current = drafts;
   const [tz, setTz] = useState(deviceTimeZone);
@@ -79,11 +112,17 @@ export default function App() {
   const [restoredPlan, setRestoredPlan] = useState(null);
   // Why the calendar disappeared, shown until the next draft.
   const [planNotice, setPlanNotice] = useState("");
-  // The latest validated draft produced by the assistant, shown for review.
+  // The latest validated draft from the assistant (or restored on load).
   const [agentDraft, setAgentDraft] = useState(null);
+  // What the schedule panel shows, for the summary at the top.
+  const [planState, setPlanState] = useState(NO_PLAN);
   // Requests in flight elsewhere; any of them pauses conflicting edits.
   const [assistantBusy, setAssistantBusy] = useState(false);
   const [scheduleBusy, setScheduleBusy] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [tab, setTab] = useState("plan");
+  const [prefill, setPrefill] = useState(null);
   // Delete routes are optional; hide each after the server says it has none.
   const [removable, setRemovable] = useState({
     task: true,
@@ -97,18 +136,26 @@ export default function App() {
   // Called once the current action ends and its controls are enabled again.
   const pendingFocus = useRef(null);
   const headings = {
-    extract: useRef(null),
-    calendar: useRef(null),
+    add: useRef(null),
     review: useRef(null),
+    plan: useRef(null),
     checklist: useRef(null),
     busy: useRef(null),
     data: useRef(null),
   };
   const extractField = useRef(null);
+  const settingsButton = useRef(null);
+  const planControls = useRef(null);
   const busy = working || assistantBusy || scheduleBusy;
   const hasPlan = Boolean(previousVersion);
   const hasPlanRef = useRef(hasPlan);
   hasPlanRef.current = hasPlan;
+  // The window when a load starts; later changes go through changeWindow.
+  const windowRef = useRef({ start, tz });
+  windowRef.current = { start, tz };
+
+  // Unsaved review drafts survive a reload.
+  useEffect(() => saveReview(drafts), [drafts]);
 
   /**
    * Reload saved tasks and busy times after a successful write. The schedule
@@ -141,12 +188,27 @@ export default function App() {
           }
         }
         if (!active) return;
-        setSaved(workspaceShape(data));
+        const workspace = workspaceShape(data);
+        setSaved(workspace);
+        let windowStart = windowRef.current.start;
+        let windowZone = windowRef.current.tz;
         if (plan?.version_id) {
           setRestoredPlan(plan);
           setPreviousVersion(plan.version_id);
-          if (plan.start_date) setStart(plan.start_date);
-          if (plan.timezone) setTz(plan.timezone);
+          if (plan.start_date) windowStart = plan.start_date;
+          if (plan.timezone) windowZone = plan.timezone;
+          setStart(windowStart);
+          setTz(windowZone);
+        }
+        const draft = restorableDraft(
+          workspace.plans,
+          plan,
+          windowStart,
+          windowZone,
+        );
+        if (draft) {
+          setAgentDraft(draft);
+          setPreviousVersion(draft.version_id);
         }
         setReady(true);
       },
@@ -223,11 +285,12 @@ export default function App() {
           rows = await api("/parse/pdf", { method: "POST", body: data });
         }
         if (!rows?.length)
-          return "No assignments identified. Add one manually in Review.";
+          return "No assignments found in that. Try pasting the part with the due date, or add one by hand.";
         const result = stage(rows);
+        setAddOpen(false);
         return (
-          mergeSummary(result, "ready for review") ||
-          "Nothing new to review: every candidate is already in your list."
+          mergeSummary(result, "found. Check the details below") ||
+          "Nothing new: every assignment found is already in your list."
         );
       },
       (error) =>
@@ -235,7 +298,7 @@ export default function App() {
           ? extractField.current
           : draftsRef.current.length
             ? headings.review.current
-            : headings.extract.current,
+            : extractField.current,
     );
   }
 
@@ -247,9 +310,10 @@ export default function App() {
         await api("/confirm", json({ timezone: tz, tasks: drafts }));
         await refresh();
         setDrafts([]);
-        return `${count} assignment${count === 1 ? "" : "s"} confirmed and saved to your checklist.`;
+        return `${count} assignment${count === 1 ? "" : "s"} saved. Next, make your plan.`;
       },
       (error) => {
+        if (!error) return headings.plan.current;
         // Focus the first field the server rejected, e.g. task 2's deadline.
         for (const { loc } of error?.fields ?? []) {
           const at = loc.indexOf("tasks");
@@ -277,10 +341,10 @@ export default function App() {
         const result = await api("/calendar", { method: "POST", body: data });
         await refresh();
         return result.replaced
-          ? `Replaced the busy times from ${result.source}: ${result.count} interval(s) now saved.`
-          : `${result.count} busy interval(s) imported from ${result.source}.`;
+          ? `Updated ${result.source}: ${result.count} busy time${result.count === 1 ? "" : "s"} now saved.`
+          : `Added ${result.source}: ${result.count} busy time${result.count === 1 ? "" : "s"}. Plans will work around them.`;
       },
-      () => headings.calendar.current,
+      () => headings.add.current,
     );
   }
 
@@ -298,7 +362,7 @@ export default function App() {
       (error) =>
         error && input.isConnected
           ? input
-          : document.getElementById(taskHeadingId(task)),
+          : document.getElementById(`task-${task.id}-title`),
     );
   }
 
@@ -382,10 +446,11 @@ export default function App() {
         setAgentDraft(null);
         setPreviousVersion(null);
         setPlanNotice("");
+        setPlanState(NO_PLAN);
         setGeneration((n) => n + 1);
         setWorkspaceRevision((n) => n + 1);
         setSaved(workspaceShape(await api("/workspace")));
-        return "All your data was deleted. This page now shows an empty workspace.";
+        return "All your data was deleted. You’re starting fresh.";
       },
       () => headings.data.current,
     );
@@ -404,6 +469,12 @@ export default function App() {
     setRestoredPlan(null);
     setPreviousVersion(version);
     setPlanNotice("");
+    // An older note (say "Limits saved") no longer describes the page.
+    setFeedback((current) =>
+      current.section === "limits" || current.section === "review"
+        ? NO_FEEDBACK
+        : current,
+    );
   }, []);
   const showAgentPlan = useCallback(
     (preview) => {
@@ -412,7 +483,7 @@ export default function App() {
     },
     [showDraftVersion],
   );
-  /** A draft made in the calendar panel replaces any assistant draft. */
+  /** A draft made in the plan panel replaces any assistant draft. */
   const showManualDraft = useCallback(
     (version, entry) => {
       showDraftVersion(version, entry);
@@ -427,8 +498,8 @@ export default function App() {
     setFeedback({
       section: "review",
       status:
-        mergeSummary(result, "from the assistant to review") ||
-        "The assistant's candidates are already in your review list.",
+        mergeSummary(result, "from the assistant to check") ||
+        "The assistant’s assignments are already in your list to check.",
       error: "",
     });
   }
@@ -445,135 +516,329 @@ export default function App() {
     setTz(nextTz);
   }
 
+  /** Start a blank assignment in the review list and focus its title. */
+  function addByHand() {
+    const draft = blankDraft();
+    setDrafts((ds) => (ds.length >= MAX_REVIEW ? ds : [...ds, draft]));
+    setAddOpen(false);
+    requestAnimationFrame(() =>
+      document.getElementById(draftFieldId(draft, "title"))?.focus(),
+    );
+  }
+
+  function openAdd() {
+    setAddOpen(true);
+    setTab("plan");
+    // Wait for the form to render before focusing it.
+    requestAnimationFrame(() => extractField.current?.focus());
+  }
+
+  function goTo(ref) {
+    setTab("plan");
+    requestAnimationFrame(() => {
+      ref.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+      ref.current?.focus({ preventScroll: true });
+    });
+  }
+
+  function makePlan() {
+    planControls.current?.generate();
+    goTo(headings.plan);
+  }
+
+  function ask(text) {
+    setPrefill({ text, nonce: Date.now() });
+    setTab("assistant");
+  }
+
+  function closeSettings() {
+    setSettingsOpen(false);
+    requestAnimationFrame(() => settingsButton.current?.focus());
+  }
+
   const time = (value) => formatInstant(value, tz);
   const tasks = saved.tasks;
+  const calendars = new Set(saved.busy.map((b) => b.source)).size;
+  const showAdd = ready && ((!tasks.length && !drafts.length) || addOpen);
+  const step = drafts.length ? 1 : tasks.length ? 2 : 0;
+  const approved = planState.phase === "approved";
+  const showPlan = ready && (tasks.length > 0 || Boolean(previousVersion));
   return (
     <>
-      <header>
-        <span className="brand">Deadline Rescue</span>
-        <span>Student workspace</span>
-      </header>
-      <main>
-        <h1>Your study plan</h1>
-        <p className="intro">
-          Bring in your coursework, check each deadline, then plan and approve
-          study time around your calendar.
-        </p>
-        {loadError && (
-          <div className="error" role="alert">
-            {loadError}
-            {!ready && (
-              <>
-                {" "}
-                <button type="button" className="link" onClick={retryLoad}>
-                  Try again
-                </button>
-              </>
-            )}
-          </div>
-        )}
-        <ErrorBoundary name="assignment intake">
-          <fieldset disabled={busy || !ready} className="intake">
-            <legend className="visually-hidden">Assignment intake</legend>
-            <div className="columns">
-              <AddAssignments
-                onExtract={extract}
-                feedback={feedback}
-                headingRef={headings.extract}
-                fieldRef={extractField}
-              />
-              <CalendarImport
-                startDate={start}
-                timeZone={tz}
-                onImport={importCalendar}
-                feedback={feedback}
-                headingRef={headings.calendar}
-              />
-            </div>
-            <ReviewDrafts
-              drafts={drafts}
-              onEdit={edit}
-              onDiscard={(id) =>
-                setDrafts((ds) => ds.filter((v) => v.id !== id))
-              }
-              onAdd={() =>
-                setDrafts((ds) =>
-                  ds.length >= MAX_REVIEW ? ds : [...ds, blankDraft()],
-                )
-              }
-              onConfirm={confirm}
-              feedback={feedback}
-              headingRef={headings.review}
-            />
-          </fieldset>
-        </ErrorBoundary>
-        <div className="planning">
-          <ErrorBoundary name="the schedule">
-            <section aria-labelledby="plan-title" className="plan">
-              <h2 id="plan-title">Plan study time</h2>
-              <PlanningWindow
-                timeZone={tz}
-                startDate={start}
-                onTimeZone={(zone) => changeWindow(start, zone)}
-                onStartDate={(date) => changeWindow(date, tz)}
-                disabled={busy}
-              />
-              {planNotice && <p className="notice">{planNotice}</p>}
-              {!ready ? (
-                <p>Loading your workspace…</p>
-              ) : tasks.length > 0 || previousVersion ? (
-                <ScheduleDraft
-                  key={`${generation}:${workspaceRevision}:${start}:${tz}:${agentDraft?.version_id ?? ""}`}
-                  startDate={start}
-                  timeZone={tz}
-                  tasks={tasks}
-                  disabled={working || assistantBusy}
-                  previousVersion={previousVersion}
-                  initialDraft={
-                    agentDraft?.start_date === start &&
-                    agentDraft.timezone === tz
-                      ? agentDraft
-                      : null
-                  }
-                  restoredPlan={
-                    restoredPlan?.start_date === start &&
-                    restoredPlan.timezone === tz
-                      ? restoredPlan
-                      : null
-                  }
-                  onDraftVersion={showManualDraft}
-                  onBusy={setScheduleBusy}
-                />
-              ) : (
-                <p>Confirm assignments above to plan study time for them.</p>
-              )}
-            </section>
-          </ErrorBoundary>
-          {ready && (
-            <ErrorBoundary name="the planning assistant">
-              <AgentChat
-                key={generation}
-                startDate={start}
-                timeZone={tz}
-                disabled={working || scheduleBusy}
-                onPlan={showAgentPlan}
-                onCandidates={stageCandidates}
-                onWorkspaceChange={refresh}
-                onBusy={setAssistantBusy}
-              />
-            </ErrorBoundary>
-          )}
-        </div>
-        <ErrorBoundary name="your saved work">
-          <Checklist
+      <div inert={settingsOpen || undefined}>
+        <header className="page-header">
+          <span className="brand">Deadline Rescue</span>
+          <button
+            type="button"
+            className="secondary"
+            ref={settingsButton}
+            aria-haspopup="dialog"
+            onClick={() => setSettingsOpen(true)}
+          >
+            Settings
+          </button>
+        </header>
+        <main>
+          <Hero
+            ready={ready}
             tasks={tasks}
+            drafts={drafts}
+            planState={planState}
             timeZone={tz}
-            disabled={busy || !ready}
-            onLog={logWork}
-            onRemove={removable.task ? removeTask : null}
-            feedback={feedback}
-            headingRef={headings.checklist}
+            canPlan={!busy}
+            onPlan={makePlan}
+            onAdd={openAdd}
+            onReview={() => goTo(headings.review)}
+            addVisible={showAdd}
           />
+          {loadError && (
+            <div className="error" role="alert">
+              {loadError}
+              {!ready && (
+                <>
+                  {" "}
+                  <button type="button" className="link" onClick={retryLoad}>
+                    Try again
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+          <ol className="steps" aria-label="Steps">
+            {STEPS.map((name, i) => {
+              const done = i < step || (i === 2 && approved);
+              return (
+                <li key={name} className={done ? "done" : undefined}>
+                  <button
+                    type="button"
+                    aria-current={i === step ? "step" : undefined}
+                    onClick={() =>
+                      i === 0
+                        ? openAdd()
+                        : goTo(i === 1 ? headings.review : headings.plan)
+                    }
+                    disabled={
+                      (i === 1 && !drafts.length) || (i === 2 && !showPlan)
+                    }
+                  >
+                    <span className="dot" aria-hidden="true">
+                      {done ? "✓" : i + 1}
+                    </span>
+                    <span className="label">{name}</span>
+                    {done && <span className="visually-hidden"> (done)</span>}
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+          <div className="workspace" data-tab={tab}>
+            <div className="flow">
+              <ErrorBoundary name="assignment intake">
+                <fieldset disabled={busy || !ready} className="intake">
+                  <legend className="visually-hidden">Assignment intake</legend>
+                  {showAdd ? (
+                    <section aria-labelledby="add-title" className="panel">
+                      <div className="panel-head">
+                        <h2 id="add-title" ref={headings.add} tabIndex={-1}>
+                          Add work
+                        </h2>
+                        {tasks.length > 0 && (
+                          <button
+                            type="button"
+                            className="link"
+                            onClick={() => setAddOpen(false)}
+                          >
+                            Done adding
+                          </button>
+                        )}
+                      </div>
+                      <AddAssignments
+                        onExtract={extract}
+                        feedback={feedback}
+                        fieldRef={extractField}
+                      />
+                      <p className="hint by-hand">
+                        No document?{" "}
+                        <button
+                          type="button"
+                          className="link"
+                          onClick={addByHand}
+                        >
+                          Type one in by hand
+                        </button>
+                      </p>
+                      <CalendarImport
+                        startDate={start}
+                        timeZone={tz}
+                        onImport={importCalendar}
+                        feedback={feedback}
+                        calendars={calendars}
+                      />
+                    </section>
+                  ) : (
+                    ready && (
+                      <div className="step-summary">
+                        <span>
+                          <strong>Add work</strong>
+                          {", "}
+                          {tasks.length
+                            ? `${tasks.length} assignment${tasks.length === 1 ? "" : "s"} saved`
+                            : `${drafts.length} found so far`}
+                          {calendars
+                            ? `, ${calendars} calendar${calendars === 1 ? "" : "s"}`
+                            : ""}
+                          .
+                        </span>
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={openAdd}
+                        >
+                          Add more
+                        </button>
+                      </div>
+                    )
+                  )}
+                  {drafts.length > 0 && (
+                    <section aria-labelledby="review-title" className="panel">
+                      <div className="panel-head">
+                        <h2
+                          id="review-title"
+                          ref={headings.review}
+                          tabIndex={-1}
+                        >
+                          Check details
+                        </h2>
+                        <p>Fix anything that looks off, then save.</p>
+                      </div>
+                      {!showAdd && (
+                        <SectionStatus section="extract" feedback={feedback} />
+                      )}
+                      <SectionStatus section="review" feedback={feedback} />
+                      <ReviewDrafts
+                        drafts={drafts}
+                        onEdit={edit}
+                        onDiscard={(id) =>
+                          setDrafts((ds) => ds.filter((v) => v.id !== id))
+                        }
+                        onAdd={() =>
+                          setDrafts((ds) =>
+                            ds.length >= MAX_REVIEW
+                              ? ds
+                              : [...ds, blankDraft()],
+                          )
+                        }
+                        onConfirm={confirm}
+                      />
+                    </section>
+                  )}
+                </fieldset>
+              </ErrorBoundary>
+              {showPlan && (
+                <ErrorBoundary name="the schedule">
+                  <section aria-labelledby="plan-title" className="panel plan">
+                    <div className="panel-head">
+                      <h2 id="plan-title" ref={headings.plan} tabIndex={-1}>
+                        Your plan
+                      </h2>
+                    </div>
+                    {!drafts.length && (
+                      <SectionStatus section="review" feedback={feedback} />
+                    )}
+                    {planNotice && <p className="attention">{planNotice}</p>}
+                    <ScheduleDraft
+                      key={`${generation}:${workspaceRevision}:${start}:${tz}:${agentDraft?.version_id ?? ""}`}
+                      startDate={start}
+                      timeZone={tz}
+                      tasks={tasks}
+                      busy={saved.busy}
+                      disabled={working || assistantBusy}
+                      previousVersion={previousVersion}
+                      initialDraft={
+                        agentDraft?.start_date === start &&
+                        agentDraft.timezone === tz
+                          ? agentDraft
+                          : null
+                      }
+                      restoredPlan={
+                        restoredPlan?.start_date === start &&
+                        restoredPlan.timezone === tz
+                          ? restoredPlan
+                          : null
+                      }
+                      onDraftVersion={showManualDraft}
+                      onBusy={setScheduleBusy}
+                      onState={setPlanState}
+                      controlsRef={planControls}
+                      onAsk={ask}
+                    />
+                  </section>
+                </ErrorBoundary>
+              )}
+              {ready && tasks.length > 0 && (
+                <ErrorBoundary name="your assignments">
+                  <Checklist
+                    tasks={tasks}
+                    timeZone={tz}
+                    disabled={busy || !ready}
+                    onLog={logWork}
+                    onRemove={removable.task ? removeTask : null}
+                    feedback={feedback}
+                    headingRef={headings.checklist}
+                  />
+                </ErrorBoundary>
+              )}
+            </div>
+            <div className="assistant-column">
+              {ready && (
+                <ErrorBoundary name="the planning assistant">
+                  <AgentChat
+                    key={generation}
+                    startDate={start}
+                    timeZone={tz}
+                    disabled={working || scheduleBusy}
+                    onPlan={showAgentPlan}
+                    onCandidates={stageCandidates}
+                    onWorkspaceChange={refresh}
+                    onBusy={setAssistantBusy}
+                    prefill={prefill}
+                  />
+                </ErrorBoundary>
+              )}
+            </div>
+          </div>
+        </main>
+        <nav className="mobile-tabs" aria-label="Sections">
+          <button
+            type="button"
+            aria-pressed={tab === "plan"}
+            onClick={() => setTab("plan")}
+          >
+            Plan
+          </button>
+          <button
+            type="button"
+            aria-pressed={tab === "assistant"}
+            onClick={() => setTab("assistant")}
+          >
+            Assistant
+          </button>
+        </nav>
+      </div>
+      <SettingsDrawer open={settingsOpen} onClose={closeSettings}>
+        <ErrorBoundary name="settings">
+          <section aria-labelledby="window-title" className="panel">
+            <h2 id="window-title" className="visually-hidden">
+              Planning dates
+            </h2>
+            <PlanningWindow
+              timeZone={tz}
+              startDate={start}
+              onTimeZone={(zone) => changeWindow(start, zone)}
+              onStartDate={(date) => changeWindow(date, tz)}
+              disabled={busy}
+            />
+          </section>
           {ready && (
             <StudyLimits
               key={generation}
@@ -592,26 +857,26 @@ export default function App() {
             feedback={feedback}
             headingRef={headings.busy}
           />
-          <section aria-labelledby="history-title">
+          <section aria-labelledby="history-title" className="panel">
             <h2 id="history-title">Plan history</h2>
             {saved.plans.length ? (
-              saved.plans.map((plan) => (
+              saved.plans.map((plan, i) => (
                 <details key={plan.version}>
                   <summary>
-                    Version {String(plan.version).slice(0, 8)} ·{" "}
-                    {time(plan.recorded)}
+                    {i === 0 ? "Latest plan" : `Plan ${saved.plans.length - i}`}
+                    , made {time(plan.recorded)}
                   </summary>
                   <ol>
-                    {(plan.sessions ?? []).map((slot, i) => (
-                      <li key={i}>
-                        {slot.title} · {time(slot.start)} – {time(slot.end)}
+                    {(plan.sessions ?? []).map((slot, j) => (
+                      <li key={j}>
+                        {slot.title}: {time(slot.start)} to {time(slot.end)}
                       </li>
                     ))}
                   </ol>
                 </details>
               ))
             ) : (
-              <p>No validated schedules saved yet.</p>
+              <p className="hint">No plans yet.</p>
             )}
           </section>
           {ready && (
@@ -624,7 +889,7 @@ export default function App() {
             />
           )}
         </ErrorBoundary>
-      </main>
+      </SettingsDrawer>
     </>
   );
 }

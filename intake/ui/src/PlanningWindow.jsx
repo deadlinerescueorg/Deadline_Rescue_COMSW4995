@@ -12,6 +12,7 @@
  * its window change underneath it.
  */
 import { memo, useId, useState } from "react";
+import { zoneCity, zoneName } from "./plan.js";
 import {
   isListedZone,
   isPlanningDay,
@@ -19,6 +20,13 @@ import {
   timeZones,
   windowRange,
 } from "./time.js";
+
+/** "Eastern Time, New York" for a suggestion. */
+function friendly(zone) {
+  const name = zoneName(zone);
+  const city = zoneCity(zone);
+  return name === zone ? city : `${name}, ${city}`;
+}
 
 /**
  * The ~420 zone suggestions. The list itself is computed once per page
@@ -29,7 +37,7 @@ const ZoneOptions = memo(function ZoneOptions({ id }) {
   return (
     <datalist id={id}>
       {timeZones().map((zone) => (
-        <option key={zone} value={zone} />
+        <option key={zone} value={zone} label={friendly(zone)} />
       ))}
     </datalist>
   );
@@ -92,10 +100,10 @@ export default function PlanningWindow({
   const range = windowRange(startDate);
   return (
     <fieldset className="planning-window" disabled={disabled}>
-      <legend>Planning window</legend>
+      <legend>When and where you plan</legend>
       <div className="fields">
         <label>
-          Workspace time zone
+          Time zone
           <input
             required
             value={text}
@@ -109,7 +117,7 @@ export default function PlanningWindow({
           />
         </label>
         <label>
-          First day of the 14-day window
+          Plans start on
           <input
             required
             type="date"
@@ -123,11 +131,14 @@ export default function PlanningWindow({
       {invalid && (
         <p id={errorId} className="error">
           “{text}” is not a time zone this browser knows. Pick one from the
-          list, for example America/New_York. Still planning in {timeZone}.
+          list, for example America/New_York. Still planning in{" "}
+          {zoneName(timeZone)}.
         </p>
       )}
       <p className="hint">
-        {range ? `${range} · ${timeZone}` : "Choose the first day to plan."}
+        {range
+          ? `${zoneName(timeZone)}. Each plan covers two weeks: ${range}.`
+          : "Choose the first day to plan."}
       </p>
     </fieldset>
   );

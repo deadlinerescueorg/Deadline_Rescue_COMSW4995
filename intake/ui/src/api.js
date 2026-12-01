@@ -27,8 +27,8 @@ const SERVER_ERROR =
 const FIELD_NAMES = {
   title: "Assignment",
   course: "Course",
-  due: "Deadline",
-  minutes: "Remaining effort",
+  due: "Due date",
+  minutes: "Time needed",
   priority: "Priority",
   source: "Source",
   page: "Page",

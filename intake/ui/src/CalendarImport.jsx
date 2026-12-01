@@ -1,64 +1,65 @@
 /**
- * "Import busy times": upload an .ics file for the current planning window.
+ * Optional busy calendar: upload an .ics file so study time avoids classes,
+ * shifts and other commitments.
  *
- * The window (first day and time zone) is the same one the schedule uses and
- * is edited under "Plan study time"; this form only names it, so a calendar
- * cannot silently be imported for a different window than the plan.
+ * Events are imported for the current planning window (first day and time
+ * zone, set in Settings); this form names that window so a calendar cannot
+ * silently be imported for a different one than the plan. Imported
+ * calendars are listed, and can be removed, in Settings.
  */
 import { useId, useState } from "react";
+import DropZone from "./DropZone.jsx";
+import { zoneName } from "./plan.js";
 import SectionStatus from "./SectionStatus.jsx";
 import { windowRange } from "./time.js";
 
 /**
  * @param {object} props
  * @param {string} props.startDate First day of the planning window.
- * @param {string} props.timeZone Planning time zone.
+ * @param {string} props.timeZone Planning time zone (named in the hint).
  * @param {(file: File) => void} props.onImport Upload the chosen file.
  * @param {object} props.feedback Latest action feedback (see SectionStatus).
- * @param {import("react").Ref<HTMLHeadingElement>} props.headingRef
- *   Focus target after an import.
+ * @param {number} [props.calendars] How many calendars are saved already.
  */
 export default function CalendarImport({
   startDate,
   timeZone,
   onImport,
   feedback,
-  headingRef,
+  calendars = 0,
 }) {
-  const titleId = useId();
   const windowId = useId();
   const [file, setFile] = useState(null);
   const range = windowRange(startDate);
   return (
-    <section aria-labelledby={titleId}>
-      <h2 id={titleId} ref={headingRef} tabIndex={-1}>
-        Import busy times
-      </h2>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          onImport(file);
-        }}
-      >
-        <label>
-          Calendar file (.ics)
-          <input
-            required
-            type="file"
-            accept=".ics"
-            aria-describedby={windowId}
-            onChange={(e) => setFile(e.target.files[0] ?? null)}
-          />
-        </label>
-        <p id={windowId} className="hint">
-          {range
-            ? `Imports events in the planning window: ${range} (${timeZone}). ` +
-              "Change the window under Plan study time."
-            : "Choose the first day of the planning window under Plan study time."}
-        </p>
-        <button disabled={!range}>Import calendar</button>
-      </form>
+    <form
+      className="calendar-import"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onImport(file);
+        setFile(null);
+      }}
+    >
+      <h3>Plan around your calendar</h3>
+      <p className="hint" id={windowId}>
+        {calendars
+          ? `${calendars} calendar${calendars === 1 ? "" : "s"} added. Add another, or manage them in Settings.`
+          : "Optional. Add your class or work calendar so study time lands in your free hours."}
+        {range ? ` Covers ${range} (${zoneName(timeZone)}).` : ""}
+      </p>
+      <DropZone
+        label="Calendar file (.ics)"
+        prompt="Drop an .ics calendar here"
+        hint="Export it from Google Calendar, Outlook or Apple Calendar."
+        accept=".ics"
+        file={file}
+        onFile={setFile}
+        describedBy={windowId}
+      />
+      <button className="secondary" disabled={!range || !file}>
+        Add calendar
+      </button>
       <SectionStatus section="calendar" feedback={feedback} />
-    </section>
+    </form>
   );
 }

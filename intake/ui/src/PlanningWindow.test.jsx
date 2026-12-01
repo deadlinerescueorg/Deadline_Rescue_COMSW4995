@@ -24,7 +24,7 @@ describe("PlanningWindow", () => {
   it("builds the zone suggestions only once the field is focused", async () => {
     renderWindow();
     expect(document.querySelectorAll("datalist option")).toHaveLength(0);
-    await userEvent.click(screen.getByLabelText("Workspace time zone"));
+    await userEvent.click(screen.getByLabelText("Time zone"));
     const options = [...document.querySelectorAll("datalist option")];
     expect(options.length).toBeGreaterThan(100);
     expect(options.map((o) => o.value)).toContain("Europe/Rome");
@@ -32,7 +32,7 @@ describe("PlanningWindow", () => {
 
   it("commits a listed zone at once and ignores half-typed text", async () => {
     const { onTimeZone } = renderWindow();
-    const zone = screen.getByLabelText("Workspace time zone");
+    const zone = screen.getByLabelText("Time zone");
     await userEvent.clear(zone);
     await userEvent.type(zone, "Europe/Ro");
     expect(onTimeZone).not.toHaveBeenCalled();
@@ -42,14 +42,12 @@ describe("PlanningWindow", () => {
 
   it("commits an alias on blur and keeps the old zone for unknown text", async () => {
     const { onTimeZone } = renderWindow();
-    const zone = screen.getByLabelText("Workspace time zone");
+    const zone = screen.getByLabelText("Time zone");
     fireEvent.change(zone, { target: { value: "Nowhere/Place" } });
     fireEvent.blur(zone);
     expect(onTimeZone).not.toHaveBeenCalled();
     expect(zone.getAttribute("aria-invalid")).toBe("true");
-    expect(
-      screen.getByText(/Still planning in America\/New_York/),
-    ).toBeTruthy();
+    expect(screen.getByText(/Still planning in Eastern Time/)).toBeTruthy();
     fireEvent.change(zone, { target: { value: "UTC" } });
     fireEvent.blur(zone);
     expect(onTimeZone).toHaveBeenCalledWith("UTC");
@@ -65,10 +63,8 @@ describe("PlanningWindow", () => {
         onStartDate={onStartDate}
       />,
     );
-    expect(screen.getByLabelText("Workspace time zone").value).toBe(
-      "Asia/Tokyo",
-    );
-    fireEvent.change(screen.getByLabelText("First day of the 14-day window"), {
+    expect(screen.getByLabelText("Time zone").value).toBe("Asia/Tokyo");
+    fireEvent.change(screen.getByLabelText("Plans start on"), {
       target: { value: "2026-12-01" },
     });
     expect(onStartDate).toHaveBeenCalledWith("2026-12-01");
@@ -76,7 +72,7 @@ describe("PlanningWindow", () => {
 
   it("commits only complete dates and restores the day on blur", () => {
     const { onStartDate } = renderWindow();
-    const day = screen.getByLabelText("First day of the 14-day window");
+    const day = screen.getByLabelText("Plans start on");
     // Typing a year digit by digit passes through implausible years.
     for (const value of ["", "0002-12-01", "0020-12-01", "0202-12-01"])
       fireEvent.change(day, { target: { value } });
@@ -90,10 +86,7 @@ describe("PlanningWindow", () => {
   it("locks both fields while the page is busy", () => {
     renderWindow({ disabled: true });
     // The fieldset disables its controls; the inputs' own flag stays false.
-    for (const name of [
-      "Workspace time zone",
-      "First day of the 14-day window",
-    ])
+    for (const name of ["Time zone", "Plans start on"])
       expect(screen.getByLabelText(name).matches(":disabled")).toBe(true);
   });
 });

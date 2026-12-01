@@ -73,7 +73,8 @@ export function mergeDrafts(existing, candidates) {
  */
 export function mergeSummary({ added, duplicates, overflow }, found) {
   const parts = [];
-  if (added) parts.push(`${added} candidate(s) ${found}.`);
+  if (added)
+    parts.push(`${added} assignment${added === 1 ? "" : "s"} ${found}.`);
   if (duplicates)
     parts.push(
       `${duplicates} already in your review list ${duplicates === 1 ? "was" : "were"} skipped.`,
@@ -81,7 +82,7 @@ export function mergeSummary({ added, duplicates, overflow }, found) {
   if (overflow)
     parts.push(
       `Review holds at most ${MAX_REVIEW} assignments at a time, so ${overflow} ` +
-        `${overflow === 1 ? "was" : "were"} not added. Confirm these first, ` +
+        `${overflow === 1 ? "was" : "were"} not added. Save these first, ` +
         "then add the rest.",
     );
   return parts.join(" ");

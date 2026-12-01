@@ -135,20 +135,62 @@ async function open() {
   });
 }
 
+/** Open the settings drawer. */
+async function openSettings() {
+  await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+  return within(screen.getByRole("dialog", { name: "Settings" }));
+}
+
+/** Close the settings drawer. */
+async function closeSettings() {
+  await userEvent.click(screen.getByRole("button", { name: "Close" }));
+}
+
+/** Change the first day of the window in Settings. */
+async function changeStartDay(value) {
+  const settings = await openSettings();
+  fireEvent.change(settings.getByLabelText("Plans start on"), {
+    target: { value },
+  });
+  await closeSettings();
+}
+
 /** Choose a fixed planning window (the device's may differ). */
-function selectPlanningWindow() {
-  fireEvent.change(screen.getByLabelText("Workspace time zone"), {
+async function selectPlanningWindow() {
+  const settings = await openSettings();
+  fireEvent.change(settings.getByLabelText("Time zone"), {
     target: { value: ZONE },
   });
-  fireEvent.change(screen.getByLabelText("First day of the 14-day window"), {
+  fireEvent.change(settings.getByLabelText("Plans start on"), {
     target: { value: START },
   });
+  await closeSettings();
+}
+
+/** The "Your plan" panel. */
+const plan = () => within(screen.getByRole("region", { name: "Your plan" }));
+
+/** Click the plan panel's first-plan button. */
+async function makePlan() {
+  await userEvent.click(
+    await plan().findByRole("button", { name: "Make my plan" }),
+  );
+}
+
+/** Open the log form for an assignment and log the default amount. */
+async function logTime(title = "Lab report") {
+  const item = screen.getByRole("listitem", { name: title });
+  await userEvent.click(within(item).getByRole("button", { name: "Log time" }));
+  await userEvent.click(
+    within(item).getByRole("button", { name: "Log completed work" }),
+  );
 }
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
 describe("intake path", () => {
@@ -162,45 +204,56 @@ describe("intake path", () => {
       "POST /api/intake/confirm": ok({ saved: 2 }),
     });
     await open();
-    selectPlanningWindow();
+    await selectPlanningWindow();
 
     await userEvent.type(
-      screen.getByLabelText("Assignment instructions"),
+      screen.getByLabelText("Paste assignment instructions"),
       "Problem Set 3 due November 29",
     );
     await userEvent.click(
-      screen.getByRole("button", { name: "Extract assignments" }),
+      screen.getByRole("button", { name: "Find assignments" }),
     );
 
-    // The status sits beside the extraction form; focus moves to the review.
-    const review = screen.getByRole("heading", { name: "Review assignments" });
+    // The add form folds away; the status and focus move to the review.
+    const review = await screen.findByRole("heading", {
+      name: "Check details",
+    });
     await waitFor(() => expect(document.activeElement).toBe(review));
-    const add = screen
-      .getByRole("heading", { name: "Add assignments" })
-      .closest("section");
-    expect(within(add).getByRole("status").textContent).toBe(
-      "2 candidate(s) ready for review.",
+    const reviewPanel = review.closest("section");
+    expect(within(reviewPanel).getAllByRole("status")[0].textContent).toBe(
+      "2 assignments found. Check the details below.",
     );
-    expect(screen.getByText("Deadline needs clarification.")).toBeTruthy();
+    expect(
+      screen.getByText("The text didn’t say clearly. When is it due?"),
+    ).toBeTruthy();
+    // Unsaved drafts are kept in case the page reloads.
+    expect(
+      JSON.parse(localStorage.getItem("deadline-rescue:review")),
+    ).toHaveLength(2);
 
-    // Fix the relative date, discard nothing yet, add a manual entry.
-    const due = screen.getAllByLabelText("Deadline (local)")[1];
+    // Fix the relative date, then try a quick estimate and exact hours.
+    const due = screen.getAllByLabelText("Due")[1];
     fireEvent.change(due, { target: { value: "2026-12-04T17:00" } });
-    for (const effort of screen.getAllByLabelText("Remaining effort (minutes)"))
-      fireEvent.change(effort, { target: { value: "90" } });
-    await userEvent.click(screen.getByRole("button", { name: "Add manually" }));
-    expect(screen.getByRole("heading", { name: "Candidate 3" })).toBeTruthy();
     await userEvent.click(
-      screen.getByRole("button", { name: "Discard candidate 3" }),
+      within(
+        screen.getByRole("group", { name: "Quick estimates for assignment 1" }),
+      ).getByRole("button", { name: "2 hours" }),
     );
-    expect(screen.queryByRole("heading", { name: "Candidate 3" })).toBeNull();
+    for (const effort of screen.getAllByLabelText("Time needed (hours)"))
+      fireEvent.change(effort, { target: { value: "1.5" } });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Add one by hand" }),
+    );
+    expect(screen.getByRole("heading", { name: "Assignment 3" })).toBeTruthy();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Discard assignment 3" }),
+    );
+    expect(screen.queryByRole("heading", { name: "Assignment 3" })).toBeNull();
 
     await userEvent.click(
-      screen.getByRole("button", { name: "Confirm and save 2 assignments" }),
+      screen.getByRole("button", { name: "Save 2 assignments" }),
     );
-    await screen.findByText(
-      "2 assignments confirmed and saved to your checklist.",
-    );
+    await screen.findByText("2 assignments saved. Next, make your plan.");
     const [[, options]] = calls(fetchMock, "POST /api/intake/confirm");
     expect(options.headers).toMatchObject(CSRF);
     const body = JSON.parse(options.body);
@@ -209,15 +262,20 @@ describe("intake path", () => {
       ["c1", "2026-11-29T17:00", "90"],
       ["c2", "2026-12-04T17:00", "90"],
     ]);
-    expect(screen.queryByRole("heading", { name: "Candidate 1" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Assignment 1" })).toBeNull();
+    expect(localStorage.getItem("deadline-rescue:review")).toBeNull();
     expect(
       within(
         screen
-          .getByRole("heading", { name: /Remaining-work checklist/ })
+          .getByRole("heading", { name: "Your assignments" })
           .closest("section"),
       ).getByRole("heading", { name: "Lab report" }),
     ).toBeTruthy();
-    await waitFor(() => expect(document.activeElement).toBe(review));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: "Your plan" }),
+      ),
+    );
   });
 
   it("names and focuses the field the server rejected", async () => {
@@ -237,34 +295,34 @@ describe("intake path", () => {
     });
     await open();
     await userEvent.type(
-      screen.getByLabelText("Assignment instructions"),
+      screen.getByLabelText("Paste assignment instructions"),
       "Problem Set 3",
     );
     await userEvent.click(
-      screen.getByRole("button", { name: "Extract assignments" }),
+      screen.getByRole("button", { name: "Find assignments" }),
     );
-    await screen.findByRole("heading", { name: "Candidate 2" });
-    const due = screen.getAllByLabelText("Deadline (local)")[1];
+    await screen.findByRole("heading", { name: "Assignment 2" });
+    const due = screen.getAllByLabelText("Due")[1];
     fireEvent.change(due, { target: { value: "2026-12-04T17:00" } });
-    for (const effort of screen.getAllByLabelText("Remaining effort (minutes)"))
-      fireEvent.change(effort, { target: { value: "30" } });
+    for (const effort of screen.getAllByLabelText("Time needed (hours)"))
+      fireEvent.change(effort, { target: { value: "0.5" } });
     await userEvent.click(
-      screen.getByRole("button", { name: "Confirm and save 2 assignments" }),
+      screen.getByRole("button", { name: "Save 2 assignments" }),
     );
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe(
-      "Deadline (task 2): Input should be a valid datetime.",
+      "Due date (task 2): Input should be a valid datetime.",
     );
     // The error sits in the review section, not at the top of the page.
     expect(
       screen
-        .getByRole("heading", { name: "Review assignments" })
+        .getByRole("heading", { name: "Check details" })
         .closest("section")
         .contains(alert),
     ).toBe(true);
     await waitFor(() => expect(document.activeElement).toBe(due));
-    expect(screen.getByRole("heading", { name: "Candidate 2" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Assignment 2" })).toBeTruthy();
   });
 
   it("skips duplicates on re-extract and stops at 30 drafts", async () => {
@@ -278,27 +336,38 @@ describe("intake path", () => {
       "POST /api/intake/parse/text": [ok(many), ok(CANDIDATES)],
     });
     await open();
-    const text = screen.getByLabelText("Assignment instructions");
-    await userEvent.type(text, "readings");
-    const extract = screen.getByRole("button", { name: "Extract assignments" });
-    await userEvent.click(extract);
-    await screen.findByRole("heading", { name: "Candidate 29" });
-    await userEvent.click(extract);
+    await userEvent.type(
+      screen.getByLabelText("Paste assignment instructions"),
+      "readings",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Find assignments" }),
+    );
+    await screen.findByRole("heading", { name: "Assignment 29" });
+    // The add form folded away; open it again to extract more.
+    await userEvent.click(screen.getByRole("button", { name: "Add more" }));
+    await userEvent.type(
+      screen.getByLabelText("Paste assignment instructions"),
+      "more",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Find assignments" }),
+    );
 
-    const add = screen
-      .getByRole("heading", { name: "Add assignments" })
+    const review = screen
+      .getByRole("heading", { name: "Check details" })
       .closest("section");
     await waitFor(() =>
-      expect(within(add).getByRole("status").textContent).toBe(
-        "1 candidate(s) ready for review. Review holds at most 30 " +
-          "assignments at a time, so 1 was not added. Confirm these first, " +
+      expect(within(review).getAllByRole("status")[0].textContent).toBe(
+        "1 assignment found. Check the details below. Review holds at most " +
+          "30 assignments at a time, so 1 was not added. Save these first, " +
           "then add the rest.",
       ),
     );
-    expect(screen.getByRole("heading", { name: "Candidate 30" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add manually" }).disabled).toBe(
-      true,
-    );
+    expect(screen.getByRole("heading", { name: "Assignment 30" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Add one by hand" }).disabled,
+    ).toBe(true);
     expect(
       screen.getByText(/Review holds at most 30 assignments/, {
         selector: ".hint",
@@ -312,16 +381,20 @@ describe("intake path", () => {
       "POST /api/intake/parse/text": ok(CANDIDATES),
     });
     await open();
-    await userEvent.type(
-      screen.getByLabelText("Assignment instructions"),
-      "same text",
-    );
-    const extract = screen.getByRole("button", { name: "Extract assignments" });
-    await userEvent.click(extract);
-    await screen.findByRole("heading", { name: "Candidate 2" });
-    await userEvent.click(extract);
+    for (let i = 0; i < 2; i += 1) {
+      if (i)
+        await userEvent.click(screen.getByRole("button", { name: "Add more" }));
+      await userEvent.type(
+        screen.getByLabelText("Paste assignment instructions"),
+        "same text",
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Find assignments" }),
+      );
+      await screen.findByRole("heading", { name: "Assignment 2" });
+    }
     await screen.findByText("2 already in your review list were skipped.");
-    expect(screen.queryByRole("heading", { name: "Candidate 3" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Assignment 3" })).toBeNull();
   });
 });
 
@@ -332,25 +405,21 @@ describe("planning messages", () => {
       "POST /api/scheduling/preview": ok(DRAFT),
     });
     await open();
-    selectPlanningWindow();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Generate draft" }),
-    );
+    await selectPlanningWindow();
+    await makePlan();
     await screen.findByRole("region", { name: "Weekly schedule" });
 
-    fireEvent.change(screen.getByLabelText("First day of the 14-day window"), {
-      target: { value: "2026-11-26" },
-    });
+    await changeStartDay("2026-11-26");
     expect(
       screen.getByText(
-        "The planning window changed. Generate a draft for the new window.",
+        "The planning dates changed. Make a plan for the new dates.",
       ),
     ).toBeTruthy();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Generate draft" }),
-    );
+    // The old draft is still the replan baseline, so starting over is the
+    // quieter option next to "Replan".
+    await userEvent.click(plan().getByRole("button", { name: "Start fresh" }));
     await screen.findByRole("region", { name: "Weekly schedule" });
-    expect(screen.queryByText(/The planning window changed/)).toBeNull();
+    expect(screen.queryByText(/The planning dates changed/)).toBeNull();
   });
 
   it("keeps the draft while a time zone is half typed", async () => {
@@ -359,13 +428,12 @@ describe("planning messages", () => {
       "POST /api/scheduling/preview": ok(DRAFT),
     });
     await open();
-    selectPlanningWindow();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Generate draft" }),
-    );
+    await selectPlanningWindow();
+    await makePlan();
     await screen.findByRole("region", { name: "Weekly schedule" });
 
-    const zone = screen.getByLabelText("Workspace time zone");
+    const settings = await openSettings();
+    const zone = settings.getByLabelText("Time zone");
     await userEvent.clear(zone);
     await userEvent.type(zone, "Europe/Ro");
     expect(
@@ -388,7 +456,7 @@ describe("planning messages", () => {
     expect(
       document
         .querySelector(".planning-window .hint")
-        .textContent.includes("Europe/Rome"),
+        .textContent.includes("Central European Time"),
     ).toBeTruthy();
   });
 
@@ -399,22 +467,16 @@ describe("planning messages", () => {
       "POST /api/intake/tasks/lab/work": ok({ logged_minutes: 30 }),
     });
     await open();
-    selectPlanningWindow();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Generate draft" }),
-    );
+    await selectPlanningWindow();
+    await makePlan();
     await screen.findByRole("region", { name: "Weekly schedule" });
-    await userEvent.click(
-      screen.getByRole("button", { name: "Log completed work" }),
-    );
-    expect(await screen.findByText(/Your saved inputs changed/)).toBeTruthy();
+    await logTime();
+    expect(await screen.findByText(/Your details changed/)).toBeTruthy();
     expect(
       screen.queryByRole("region", { name: "Weekly schedule" }),
     ).toBeNull();
     // Progress feedback sits with the assignment, focus on its heading.
-    const article = screen
-      .getByRole("heading", { name: "Lab report" })
-      .closest("article");
+    const article = screen.getByRole("listitem", { name: "Lab report" });
     expect(within(article).getByRole("status").textContent).toBe(
       "Progress saved.",
     );
@@ -441,22 +503,28 @@ describe("planning messages", () => {
       [WORKSPACE]: ok({ tasks: [TASK], busy: [] }),
       "POST /api/scheduling/preview": ok(DRAFT),
       "POST /api/scheduling/versions/draft-a/replan": ok(replanned),
+      "POST /api/intake/tasks/lab/work": ok({ logged_minutes: 30 }),
     });
     await open();
-    selectPlanningWindow();
+    await selectPlanningWindow();
+    await makePlan();
+    await plan().findByRole("button", { name: "Approve this plan" });
+    // A draft that was just made has nothing to keep, so no replan yet.
+    expect(
+      plan().queryByRole("button", { name: "Replan, keeping what I can" }),
+    ).toBeNull();
+    // Logging time changes the inputs; replanning keeps what still fits.
+    await logTime();
     await userEvent.click(
-      screen.getByRole("button", { name: "Generate draft" }),
-    );
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Replan schedule" }),
+      await plan().findByRole("button", { name: "Replan, keeping what I can" }),
     );
     expect(
       await screen.findByText(
         "Lab report: moved because Thursday evening is blocked.",
       ),
     ).toBeTruthy();
-    expect(screen.getByText("Removed:").closest("li").textContent).toMatch(
-      /^Removed: Lab report · Wed, Nov 25, 10:30 EST$/,
+    expect(screen.getByText("Removed:").closest("li").textContent).toBe(
+      "Removed: Lab report, Wed, Nov 25, 10:30 AM",
     );
   });
 
@@ -471,13 +539,11 @@ describe("planning messages", () => {
       }),
     });
     await open();
-    selectPlanningWindow();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Generate draft" }),
-    );
+    await selectPlanningWindow();
+    await makePlan();
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(
-      "The confirmed work cannot fit within this planning window.",
+      "The work doesn’t fit in these two weeks as things stand.",
     );
     expect(alert.textContent).toContain(
       "Lab report needs 60 minutes but only 30 are free.",
@@ -494,25 +560,24 @@ describe("planning messages", () => {
       }),
     });
     await open();
-    selectPlanningWindow();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Generate draft" }),
-    );
+    await selectPlanningWindow();
+    await makePlan();
     const status = () =>
       screen
-        .getByRole("heading", { name: "Plan study time" })
+        .getByRole("heading", { name: "Your plan" })
         .closest("section")
         .querySelector(".status-line");
     await waitFor(() =>
-      expect(status().textContent).toBe("Draft ready for review."),
+      expect(status().textContent).toBe(
+        "Draft ready. Look it over, then approve it.",
+      ),
     );
-    const approve = screen.getByRole("button", {
-      name: /^Approve draft from \d{1,2}:\d{2}/,
-    });
+    const approve = screen.getByRole("button", { name: "Approve this plan" });
     await userEvent.click(approve);
     const download = await screen.findByRole("button", {
-      name: "Download .ics",
+      name: "Download calendar (.ics)",
     });
+    // The sessions are in the past by now, so nothing is left to summarise.
     expect(status().textContent).toBe("Plan approved.");
     await waitFor(() => expect(document.activeElement).toBe(download));
     // Scheduling writes carry the CSRF header like every other write.
@@ -541,7 +606,14 @@ describe("planning messages", () => {
       }),
     });
     await open();
-    expect(await screen.findByText("Approved, now out of date.")).toBeTruthy();
+    expect(
+      await screen.findByText(
+        "Approved earlier, but your details changed since.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+      "Your plan needs a quick refresh.",
+    );
     // Missing titles must not crash the calendar.
     expect(
       screen.getByRole("region", { name: "Weekly schedule" }),
@@ -552,26 +624,23 @@ describe("planning messages", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     serve({
       [WORKSPACE]: ok({ tasks: [TASK], busy: [] }),
+      // A malformed change list makes the calendar throw while rendering.
       "POST /api/scheduling/preview": ok({
         ...DRAFT,
-        result: {
-          ...DRAFT.result,
-          sessions: [{ task_id: "lab", start: "garbage", end: "garbage" }],
-        },
+        changes: { moved: "not a list" },
       }),
     });
     await open();
-    selectPlanningWindow();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Generate draft" }),
-    );
+    await selectPlanningWindow();
+    await makePlan();
     expect(
       (await screen.findByText(/Something went wrong in the schedule/))
         .textContent,
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Reload page" })).toBeTruthy();
     expect(intake().disabled).toBe(false);
-    expect(screen.getByLabelText("Assignment instructions")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Add more" }));
+    expect(screen.getByLabelText("Paste assignment instructions")).toBeTruthy();
   });
 });
 
@@ -591,6 +660,7 @@ describe("page-wide busy lock", () => {
     await open();
     const box = await screen.findByRole("textbox", { name: "Message" });
     await waitFor(() => expect(box.disabled).toBe(false));
+    await userEvent.click(screen.getByRole("button", { name: "Log time" }));
     await userEvent.type(box, "Plan my week");
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
 
@@ -606,9 +676,9 @@ describe("page-wide busy lock", () => {
     expect(
       screen.getByRole("button", { name: "Remove Lab report" }).disabled,
     ).toBe(true);
-    expect(
-      screen.getByRole("button", { name: "Generate draft" }).disabled,
-    ).toBe(true);
+    expect(plan().getByRole("button", { name: "Make my plan" }).disabled).toBe(
+      true,
+    );
     finish(
       reply(200, {
         turn: "t",
@@ -637,12 +707,11 @@ describe("page-wide busy lock", () => {
       "POST /api/scheduling/preview": () => new Promise((r) => (finish = r)),
     });
     await open();
-    selectPlanningWindow();
+    await selectPlanningWindow();
     const box = await screen.findByRole("textbox", { name: "Message" });
     await waitFor(() => expect(box.disabled).toBe(false));
-    await userEvent.click(
-      screen.getByRole("button", { name: "Generate draft" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Log time" }));
+    await makePlan();
 
     const log = screen.getByRole("button", { name: "Log completed work" });
     await waitFor(() =>
@@ -673,16 +742,14 @@ describe("removing data", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Remove Lab report" }),
     );
-    await screen.findByText("Removed “Lab report”.");
-    expect(screen.getByText("No assignments saved yet.")).toBeTruthy();
+    // The last assignment is gone, so the page starts over from the top.
+    await screen.findByRole("heading", { name: "Let’s get you a plan." });
+    expect(
+      screen.queryByRole("heading", { name: "Your assignments" }),
+    ).toBeNull();
     const removals = calls(fetchMock, "DELETE /api/intake/tasks/lab");
     expect(removals).toHaveLength(1);
     expect(removals[0][1].headers).toMatchObject(CSRF);
-    await waitFor(() =>
-      expect(document.activeElement).toBe(
-        screen.getByRole("heading", { name: /Remaining-work checklist/ }),
-      ),
-    );
   });
 
   it("hides removal when the server has no delete route", async () => {
@@ -723,13 +790,16 @@ describe("removing data", () => {
       "DELETE /api/intake/calendars/classes%20%26%20labs.ics": noContent(),
     });
     await open();
+    const settings = await openSettings();
     await userEvent.click(
-      screen.getByRole("button", {
+      settings.getByRole("button", {
         name: "Remove calendar classes & labs.ics",
       }),
     );
-    await screen.findByText("Removed the busy times from classes & labs.ics.");
-    expect(screen.getByText("No busy intervals saved yet.")).toBeTruthy();
+    await settings.findByText(
+      "Removed the busy times from classes & labs.ics.",
+    );
+    expect(settings.getByText(/No calendars yet/)).toBeTruthy();
     expect(
       calls(fetchMock, "DELETE /api/intake/calendars/classes%20%26%20labs.ics"),
     ).toHaveLength(1);
@@ -750,14 +820,15 @@ describe("removing data", () => {
         reply(404, { detail: "Calendar not found." }),
     });
     await open();
+    const settings = await openSettings();
     await userEvent.click(
-      screen.getByRole("button", { name: "Remove calendar classes.ics" }),
+      settings.getByRole("button", { name: "Remove calendar classes.ics" }),
     );
-    await screen.findByText(
+    await settings.findByText(
       "The busy times from classes.ics were already removed.",
     );
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByText("No busy intervals saved yet.")).toBeTruthy();
+    expect(settings.getByText(/No calendars yet/)).toBeTruthy();
     // The route exists, so removal stays available.
     expect(screen.queryByText(/not available on this server/)).toBeNull();
   });
@@ -771,6 +842,7 @@ describe("removing data", () => {
       "DELETE /api/intake/workspace": noContent(),
     });
     await open();
+    await openSettings();
     const opener = screen.getByRole("button", { name: "Delete all my data" });
     await userEvent.click(opener);
     const dialog = screen.getByRole("alertdialog", {
@@ -782,6 +854,8 @@ describe("removing data", () => {
     );
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("alertdialog")).toBeNull();
+    // Escape closed only the confirmation, not the settings around it.
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy();
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Delete all my data" }),
     );
@@ -794,9 +868,12 @@ describe("removing data", () => {
       screen.getByRole("button", { name: "Delete everything" }),
     );
     await screen.findByText(
-      "All your data was deleted. This page now shows an empty workspace.",
+      "All your data was deleted. You’re starting fresh.",
     );
-    expect(screen.getByText("No assignments saved yet.")).toBeTruthy();
+    await closeSettings();
+    expect(
+      screen.getByRole("heading", { name: "Let’s get you a plan." }),
+    ).toBeTruthy();
     expect(calls(fetchMock, "DELETE /api/intake/workspace")).toHaveLength(1);
   });
   it("locks the delete confirmation while another action is running", async () => {
@@ -808,16 +885,16 @@ describe("removing data", () => {
       "DELETE /api/intake/workspace": noContent(),
     });
     await open();
-    selectPlanningWindow();
+    await selectPlanningWindow();
+    await openSettings();
     await userEvent.click(
       screen.getByRole("button", { name: "Delete all my data" }),
     );
     const confirm = screen.getByRole("button", { name: "Delete everything" });
     expect(confirm.disabled).toBe(false);
-    // A draft request started while the dialog is open makes the page busy.
-    await userEvent.click(
-      screen.getByRole("button", { name: "Generate draft" }),
-    );
+    // Any request that starts while the confirmation is open (here a draft,
+    // started behind the drawer) makes the page busy.
+    await makePlan();
     await waitFor(() => expect(confirm.disabled).toBe(true));
     fireEvent.click(confirm);
     expect(calls(fetchMock, "DELETE /api/intake/workspace")).toHaveLength(0);
@@ -830,6 +907,7 @@ describe("study limits", () => {
   it("stays hidden when the server has no constraints route", async () => {
     serve({ [WORKSPACE]: ok({ tasks: [], busy: [] }) });
     await open();
+    await openSettings();
     await waitFor(() =>
       expect(
         screen.queryByRole("heading", { name: "Study limits" }),
@@ -854,7 +932,8 @@ describe("study limits", () => {
       [`PUT ${CONSTRAINTS}`]: (options) => reply(200, JSON.parse(options.body)),
     });
     await open();
-    selectPlanningWindow();
+    await selectPlanningWindow();
+    await openSettings();
     const section = (
       await screen.findByRole("heading", { name: "Study limits" })
     ).closest("section");
@@ -870,12 +949,13 @@ describe("study limits", () => {
     );
     expect(limits.queryByLabelText("Study hours start")).toBeNull();
 
-    await userEvent.selectOptions(
-      limits.getByLabelText("Most study time per day"),
-      "90",
-    );
+    expect(limits.getByText("2 h a day")).toBeTruthy();
+    fireEvent.change(limits.getByLabelText("Most study time per day"), {
+      target: { value: "90" },
+    });
+    expect(limits.getByText("1 h 30 min a day")).toBeTruthy();
     await userEvent.click(
-      limits.getByRole("button", { name: "Add blocked period" }),
+      limits.getByRole("button", { name: "Add a time I can’t study" }),
     );
     fireEvent.change(limits.getAllByLabelText("Starts")[1], {
       target: { value: "2026-11-28T09:00" },
@@ -886,7 +966,7 @@ describe("study limits", () => {
     await userEvent.click(limits.getByRole("button", { name: "Save limits" }));
 
     expect(
-      await limits.findByText(/Study limits saved. Replan the schedule/),
+      await limits.findByText("Limits saved. Your next plan will follow them."),
     ).toBeTruthy();
     const [[, options]] = calls(fetchMock, `PUT ${CONSTRAINTS}`);
     expect(JSON.parse(options.body)).toEqual({
@@ -914,6 +994,13 @@ describe("study limits", () => {
       [`PUT ${CONSTRAINTS}`]: (options) => reply(200, JSON.parse(options.body)),
     });
     await open();
+    await openSettings();
+    // No daily limit is set, so the slider stays hidden until switched on.
+    const limit = await screen.findByLabelText(
+      "Limit how much I study each day",
+    );
+    expect(limit.checked).toBe(false);
+    expect(screen.queryByLabelText("Most study time per day")).toBeNull();
     const end = await screen.findByLabelText("Study hours end");
     const start = screen.getByLabelText("Study hours start");
     expect(start.value).toBe("08:00");
@@ -922,7 +1009,7 @@ describe("study limits", () => {
       expect(input.getAttribute("step")).toBe("1800");
     fireEvent.change(end, { target: { value: "22:00" } });
     await userEvent.click(screen.getByRole("button", { name: "Save limits" }));
-    await screen.findByText(/Study limits saved/);
+    await screen.findByText(/Limits saved/);
     const [[, options]] = calls(fetchMock, `PUT ${CONSTRAINTS}`);
     expect(JSON.parse(options.body)).toEqual({
       daily_max_minutes: null,
@@ -947,8 +1034,9 @@ describe("study limits", () => {
         }),
     });
     await open();
+    await openSettings();
     await userEvent.click(
-      await screen.findByRole("button", { name: "Add blocked period" }),
+      await screen.findByRole("button", { name: "Add a time I can’t study" }),
     );
     const startInput = screen.getByLabelText("Starts");
     fireEvent.change(startInput, { target: { value: "2026-11-28T12:00" } });
@@ -961,5 +1049,188 @@ describe("study limits", () => {
       "Blocked period 1: A blocked period must end after it starts.",
     );
     await waitFor(() => expect(document.activeElement).toBe(startInput));
+  });
+});
+
+describe("calm defaults", () => {
+  it("keeps found assignments when the page reloads", async () => {
+    serve({
+      [WORKSPACE]: ok({ tasks: [], busy: [] }),
+      "POST /api/intake/parse/text": ok(CANDIDATES),
+    });
+    await open();
+    await userEvent.type(
+      screen.getByLabelText("Paste assignment instructions"),
+      "Problem Set 3",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Find assignments" }),
+    );
+    await screen.findByRole("heading", { name: "Assignment 2" });
+    cleanup();
+
+    await open();
+    expect(screen.getByRole("heading", { name: "Assignment 2" })).toBeTruthy();
+    expect(screen.getByDisplayValue("Problem Set 3")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+      "Check these 2 assignments, then we’ll plan.",
+    );
+  });
+
+  it("brings back the latest unapproved draft after a reload", async () => {
+    const later = {
+      task_id: "lab",
+      start: "2099-01-05T15:00:00Z",
+      end: "2099-01-05T16:00:00Z",
+      title: "Lab report",
+    };
+    const fetchMock = serve({
+      [WORKSPACE]: ok({
+        tasks: [{ ...TASK, due: "2099-01-06T16:00:00Z" }],
+        busy: [],
+        plans: [
+          {
+            version: "draft-z",
+            recorded: "2098-12-31T12:00:00Z",
+            sessions: [later],
+          },
+        ],
+      }),
+      "POST /api/scheduling/versions/draft-z/approve": ok({
+        version_id: "draft-z",
+        approved_at: "2098-12-31T12:05:00Z",
+      }),
+    });
+    await open();
+    expect(
+      await plan().findByText("Your last draft, waiting for approval."),
+    ).toBeTruthy();
+    await userEvent.click(
+      plan().getByRole("button", { name: "Approve this plan" }),
+    );
+    await plan().findByRole("button", { name: "Download calendar (.ics)" });
+    expect(
+      calls(fetchMock, "POST /api/scheduling/versions/draft-z/approve"),
+    ).toHaveLength(1);
+  });
+
+  it("does not restore a draft whose sessions already started", async () => {
+    serve({
+      [WORKSPACE]: ok({
+        tasks: [TASK],
+        busy: [],
+        plans: [
+          {
+            version: "draft-old",
+            recorded: "2026-11-20T12:00:00Z",
+            sessions: [{ ...DRAFT.result.sessions[0], title: "Lab report" }],
+          },
+        ],
+      }),
+    });
+    await open();
+    expect(plan().getByRole("button", { name: "Make my plan" })).toBeTruthy();
+    expect(
+      plan().queryByRole("button", { name: "Approve this plan" }),
+    ).toBeNull();
+  });
+
+  it("starts a plan from the summary at the top", async () => {
+    const fetchMock = serve({
+      [WORKSPACE]: ok({
+        tasks: [{ ...TASK, due: "2099-01-06T16:00:00Z" }],
+        busy: [],
+      }),
+      "POST /api/scheduling/preview": ok(DRAFT),
+    });
+    await open();
+    const hero = screen.getByRole("heading", { level: 1 }).closest(".hero");
+    expect(hero.querySelector("h1").textContent).toBe(
+      "You have 1 hour of work before Tue, Jan 6.",
+    );
+    await userEvent.click(
+      within(hero).getByRole("button", { name: "Make my plan" }),
+    );
+    await screen.findByRole("region", { name: "Weekly schedule" });
+    expect(calls(fetchMock, "POST /api/scheduling/preview")).toHaveLength(1);
+  });
+
+  it("offers one-click ways to make an over-full plan fit", async () => {
+    const infeasible = {
+      ...DRAFT,
+      version_id: null,
+      explanation: "Lab report needs 60 minutes but only 30 are free.",
+      result: { status: "infeasible", sessions: [], violations: [] },
+    };
+    const fetchMock = serve({
+      [WORKSPACE]: ok({ tasks: [TASK], busy: [] }),
+      "GET /api/agent/history": ok({
+        messages: [],
+        actions: [],
+        proposals: [],
+        configured: true,
+      }),
+      [`GET ${CONSTRAINTS}`]: ok({
+        daily_max_minutes: 120,
+        blocked: [],
+        study_start: "09:00",
+        study_end: "17:00",
+      }),
+      [`PUT ${CONSTRAINTS}`]: (options) => reply(200, JSON.parse(options.body)),
+      "POST /api/scheduling/preview": [ok(infeasible), ok(DRAFT)],
+    });
+    await open();
+    await selectPlanningWindow();
+    await makePlan();
+    expect(
+      await screen.findByRole("heading", { name: "Ways to make it fit" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+      "This stretch is tight, but there are options.",
+    );
+    expect(
+      screen.getByRole("button", { name: "Study from 7 AM to 11 PM" }),
+    ).toBeTruthy();
+
+    // Asking the assistant only fills in the question; nothing is sent.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Ask the assistant what to change" }),
+    );
+    expect(screen.getByRole("textbox", { name: "Message" }).value).toMatch(
+      /^My plan doesn’t fit/,
+    );
+    expect(calls(fetchMock, "POST /api/agent/chat")).toHaveLength(0);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Allow up to 4 h a day" }),
+    );
+    await screen.findByRole("region", { name: "Weekly schedule" });
+    const [[, options]] = calls(fetchMock, `PUT ${CONSTRAINTS}`);
+    expect(JSON.parse(options.body)).toEqual({
+      daily_max_minutes: 240,
+      blocked: [],
+      study_start: "09:00",
+      study_end: "17:00",
+    });
+    expect(options.headers).toMatchObject(CSRF);
+    expect(calls(fetchMock, "POST /api/scheduling/preview")).toHaveLength(2);
+  });
+
+  it("closes settings with Escape and returns focus to the button", async () => {
+    serve({ [WORKSPACE]: ok({ tasks: [], busy: [] }) });
+    await open();
+    await openSettings();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: "Settings" }),
+      ),
+    );
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Settings" }),
+      ),
+    );
   });
 });

@@ -20,6 +20,10 @@ Introduction to Designing LLM Agents (Fall 2026).
   proposal mapping, results and limitations
 - [Final project proposal](docs/proposal.md) ([PDF](docs/proposal.pdf))
 
+![The plan view: a one-line summary ("You're on track."), the next session, and the week on a time grid next to the planning assistant](docs/screenshots/desktop-3-on-track.jpg)
+
+More screenshots are under [Screenshots](#screenshots).
+
 ## Team
 
 | Member | Role | Owns | Handoff |
@@ -61,13 +65,20 @@ set -a; . ./.env; set +a                  # nothing loads .env automatically
 python -m uvicorn agent.api:app --reload
 ```
 
-Open [the local workspace](http://127.0.0.1:8000). Then:
+Open [the local workspace](http://127.0.0.1:8000). The page opens on one
+sentence about where you stand and follows three steps:
 
-1. Upload a course PDF or paste instructions. Check each draft against its
-   source excerpt, fix the deadline, add an effort estimate, and confirm.
-2. Import your busy times from an `.ics` file for the planning window.
-3. Select **Generate draft** to see the weekly schedule.
-4. Review the draft and select **Approve plan**, then **Download .ics**.
+1. **Add work.** Paste assignment instructions or drop a course PDF, then
+   select **Find assignments**. Optionally drop an `.ics` calendar so study
+   time avoids your classes and shifts.
+2. **Check details.** Only the fields that need you are highlighted (a
+   deadline the text did not state clearly, a missing time estimate). Fix
+   them and select **Save assignments**.
+3. **Your plan.** Select **Make my plan** to see the week on a time grid,
+   then **Approve this plan** and **Download calendar (.ics)**.
+
+Time zone, the first day of the two-week window, study limits, imported
+calendars, plan history and deleting your data are under **Settings**.
 
 Without `OPENROUTER_API_KEY` and `DEADLINE_AGENT_MODEL`, everything except the
 chat works, and chat turns report that the assistant is not configured.
@@ -80,7 +91,8 @@ calendars when the planning window or time zone changes.
 ### Progress and replanning
 
 Log completed minutes on the remaining-work checklist, or tell the assistant.
-After updating progress, assignments or busy times, select **Replan schedule**.
+After updating progress, assignments or busy times, select **Replan, keeping
+what I can**.
 The new draft keeps usable blocks from the previous plan and highlights the
 moves. Each successful draft or replan appears in Plan history, including after
 a page reload. A work update makes the prior approval stale, so replan and
@@ -209,6 +221,17 @@ docs/                design document, proposal, handoffs, results JSON
 requirements.lock    exact Python versions used by CI (generated)
 requirements-dev.txt development tools plus the three runtime requirement files
 ```
+
+## Screenshots
+
+| | |
+| --- | --- |
+| ![Empty workspace: "Let's get you a plan." with one form to paste or drop assignments](docs/screenshots/desktop-1-empty.jpg) | ![Check details: only the unclear deadline and missing estimate are highlighted](docs/screenshots/desktop-2-check-details.jpg) |
+| ![The week on a time grid, with busy times hatched and deadlines marked](docs/screenshots/desktop-4-week.jpg) | ![A plan that does not fit, with one-click ways to make it fit](docs/screenshots/desktop-5-tight.jpg) |
+
+| | | |
+| --- | --- | --- |
+| ![Phone: the summary and the plan](docs/screenshots/mobile-1-plan.jpg) | ![Phone: one day at a time](docs/screenshots/mobile-2-agenda.jpg) | ![Phone: the assistant tab](docs/screenshots/mobile-3-assistant.jpg) |
 
 ## Development
 

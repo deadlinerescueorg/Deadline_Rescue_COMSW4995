@@ -1,6 +1,8 @@
 /**
- * "Saved busy times": imported calendar intervals, grouped by source file,
- * with a "Remove calendar" action per source when the server supports it.
+ * "Your calendars": imported busy times, grouped by source file, with a
+ * "Remove calendar" action per source when the server supports it. Each
+ * calendar shows how many busy times it holds; the times themselves are one
+ * click away, since the week calendar already draws them.
  */
 import { useId } from "react";
 import SectionStatus from "./SectionStatus.jsx";
@@ -36,13 +38,16 @@ export default function BusyTimes({
 }) {
   const titleId = useId();
   return (
-    <section aria-labelledby={titleId}>
+    <section aria-labelledby={titleId} className="panel">
       <h2 id={titleId} ref={headingRef} tabIndex={-1}>
-        Saved busy times <small>{busy.length}</small>
+        Your calendars
       </h2>
       <SectionStatus section="busy" feedback={feedback} />
       {busy.length === 0 ? (
-        <p>No busy intervals saved yet.</p>
+        <p className="hint">
+          No calendars yet. Add one from the first step so plans avoid your
+          classes and shifts.
+        </p>
       ) : (
         bySource(busy).map(([source, intervals]) => {
           const seen = new Set();
@@ -62,20 +67,26 @@ export default function BusyTimes({
                   </button>
                 )}
               </div>
-              <ul>
-                {intervals.map((b, i) => {
-                  // Overlapping imports can repeat an interval; keep keys unique.
-                  let key = `${b.source}|${b.start}|${b.end}`;
-                  if (seen.has(key)) key += `#${i}`;
-                  seen.add(key);
-                  return (
-                    <li key={key}>
-                      {formatInstant(b.start, timeZone)} –{" "}
-                      {formatInstant(b.end, timeZone)}
-                    </li>
-                  );
-                })}
-              </ul>
+              <details>
+                <summary>
+                  {intervals.length} busy time
+                  {intervals.length === 1 ? "" : "s"}
+                </summary>
+                <ul>
+                  {intervals.map((b, i) => {
+                    // Overlapping imports can repeat an interval; keep keys unique.
+                    let key = `${b.source}|${b.start}|${b.end}`;
+                    if (seen.has(key)) key += `#${i}`;
+                    seen.add(key);
+                    return (
+                      <li key={key}>
+                        {formatInstant(b.start, timeZone)} –{" "}
+                        {formatInstant(b.end, timeZone)}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </details>
             </div>
           );
         })

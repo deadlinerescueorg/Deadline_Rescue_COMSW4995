@@ -68,10 +68,13 @@ describe("mergeSummary", () => {
         "ready for review",
       ),
     ).toBe(
-      "2 candidate(s) ready for review. 1 already in your review list was " +
+      "2 assignments ready for review. 1 already in your review list was " +
         "skipped. Review holds at most 30 assignments at a time, so 3 were " +
-        "not added. Confirm these first, then add the rest.",
+        "not added. Save these first, then add the rest.",
     );
+    expect(
+      mergeSummary({ added: 1, duplicates: 0, overflow: 0 }, "found"),
+    ).toBe("1 assignment found.");
     expect(mergeSummary({ added: 0, duplicates: 0, overflow: 0 }, "x")).toBe(
       "",
     );
