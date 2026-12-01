@@ -141,7 +141,7 @@ REGIONS = {
     "M": "America/Denver",
     "P": "America/Los_Angeles",
 }
-OFFSET = re.compile(r"(?:UTC|GMT)?\s*([+-])(\d{1,2})(?::?(\d{2}))?")
+OFFSET = re.compile(r"(?:UTC|GMT)? ?([+-])(\d{1,2})(?::?(\d{2}))?")
 # Real UTC offsets run from -12:00 to +14:00.
 MAX_OFFSET_HOURS = 14
 
@@ -340,7 +340,8 @@ def source_zone(text: str, wall: datetime) -> tzinfo | None:
     Returns:
         The zone, or ``None`` when the name is ambiguous for that date.
     """
-    name = text.strip(" ,()").upper()
+    # Collapse whitespace first so the offset pattern needs at most one space.
+    name = " ".join(text.strip(" ,()").upper().split())
     if name in {"UTC", "GMT", "Z"}:
         return UTC
     offset = OFFSET.fullmatch(name)

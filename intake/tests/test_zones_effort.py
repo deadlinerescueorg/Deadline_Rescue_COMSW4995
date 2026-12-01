@@ -8,7 +8,9 @@ and no effort was pre-filled.
 
 import os
 import tempfile
+import time
 import unittest
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,6 +24,7 @@ from intake.documents import (
     Candidate,
     DocumentError,
     extract,
+    source_zone,
 )
 
 SYLLABUS = (
@@ -122,6 +125,19 @@ class ZoneConversionTests(unittest.TestCase):
         self.assert_due("Lab 1 due Nov 29, 2026 at 5 PM GMT-3", "2026-11-29T15:00")
         self.assert_review("Lab 1 due Nov 29, 2026 at 5 PM +24:00")
         self.assert_review("Lab 1 due Nov 29, 2026 at 5 PM +05:75")
+
+    def test_offset_spacing_is_normalized_and_bounded(self) -> None:
+        """Extra spaces before an offset still parse, and long runs stay fast."""
+        # source_zone takes the naive local wall time of the deadline.
+        wall = datetime(2026, 11, 29, 17, tzinfo=UTC).replace(tzinfo=None)
+        self.assertEqual(
+            source_zone("UTC   +05:30", wall), timezone(timedelta(hours=5, minutes=30))
+        )
+        started = time.perf_counter()
+        self.assertEqual(
+            source_zone("UTC" + " " * 50_000 + "+5", wall), timezone(timedelta(hours=5))
+        )
+        self.assertLess(time.perf_counter() - started, 0.5)
 
     def test_explicit_standard_or_daylight_must_match_the_date(self) -> None:
         """EST in November and EDT in June convert; the mismatched ones need review.
