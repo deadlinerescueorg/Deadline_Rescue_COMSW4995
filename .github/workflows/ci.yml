@@ -126,11 +126,11 @@ jobs:
       # Each step reruns one evaluation offline (no model credentials) and diffs
       # it against the JSON committed in this tree, ignoring latency and the
       # runtime block. If a change is intended, rerun the command and commit it.
-      - name: Intake 24-bundle evaluation
+      - name: Intake evaluation
         run: |
           python -m evaluation.intake.run > "$RUNNER_TEMP/intake.json"
           python -m scripts.compare_results evaluation/intake/results.json "$RUNNER_TEMP/intake.json"
-      - name: Scheduling 60-scenario evaluation
+      - name: Scheduling evaluation
         run: |
           python -m scheduling.evaluation --output "$RUNNER_TEMP/scheduling.json"
           python -m scripts.compare_results docs/p2-evaluation-results.json "$RUNNER_TEMP/scheduling.json"
