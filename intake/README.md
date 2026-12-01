@@ -55,7 +55,7 @@ Person 2 can read `planning_inputs(owner)` with the trusted identifier supplied 
 | DELETE /calendars/{source} | Stored base filename, percent-encoded | 204 after deleting that calendar's window and busy intervals; 404 if unknown |
 | DELETE /workspace | Workspace cookie | 204 after deleting every intake record for the workspace (tasks, work, busy intervals, calendars, legacy plan snapshots); the response expires the cookie so the next request starts a fresh workspace |
 
-`DELETE /workspace` clears intake data only. Scheduling plan versions (`DEADLINE_PLAN_DB`) and agent memory (`DEADLINE_AGENT_DB`) belong to their own packages and are not removed by this route.
+Served alone, `DELETE /workspace` clears intake data, which is all this server stores. In the full app (`agent.api:app`) the same path deletes agent memory (`DEADLINE_AGENT_DB`), then scheduling plan versions, approvals and study limits (`DEADLINE_PLAN_DB`), then intake records; `scheduling.api:app` alone deletes scheduling and intake data. The stores are separate files, so a store error answers 503 and keeps the cookie; intake goes last, so a retry finishes the delete. Chat-turn rate-limit timestamps are kept so deleting a workspace cannot reset its turn allowance.
 
 Calendar imports keep replace-by-filename semantics: importing `classes.ics` twice keeps only the second import. Two different calendars that share a filename therefore overwrite each other, so the UI should warn when `replaced` is true.
 

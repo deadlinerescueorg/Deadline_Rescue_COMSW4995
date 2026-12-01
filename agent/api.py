@@ -11,6 +11,7 @@ otherwise the browser cookie.
 
 import logging
 import os
+import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -35,12 +36,20 @@ from intake.api import (
     MAX_PDF_BYTES,
     Owner,
     Short,
+    expire_workspace_cookie,
     filename,
     upload_bytes,
 )
 from intake.api import app as intake_app
 from intake.calendars import CalendarError, zone
-from scheduling.api import PlanningTime, PlanStorage, PreviewRequest, SchedulePreview
+from scheduling.api import (
+    DELETE_FAILED,
+    PlanningTime,
+    PlanStorage,
+    PreviewRequest,
+    SchedulePreview,
+    delete_workspace_data,
+)
 from scheduling.api import app as scheduling_app
 from scheduling.plan_store import PlanStore
 
@@ -412,6 +421,35 @@ def dismiss(proposal_id: str, ws: Workspace) -> Proposal:
 
 app = FastAPI(title="Deadline Rescue")
 app.include_router(router)
+
+
+@app.delete(
+    "/api/intake/workspace",
+    status_code=204,
+    dependencies=[Depends(same_origin)],
+)
+def delete_workspace(
+    owner: Owner, memory: AgentMemory, plans: PlanStorage, response: Response
+) -> None:
+    """Delete everything this workspace stored, in every store, then expire it.
+
+    Agent memory (chat, action log, decisions, proposals) goes first, then
+    scheduling (plans, approvals, limits), then intake (assignments, work,
+    calendars). Chat-turn rate-limit rows are kept on purpose, so deleting a
+    workspace cannot reset its turn allowance; they hold only timestamps.
+
+    Raises:
+        HTTPException: 503 if a store fails. Each step is idempotent and the
+            cookie is only expired after the last one, so a retry finishes.
+    """
+    try:
+        memory.clear(owner)
+        delete_workspace_data(owner, plans)
+    except sqlite3.Error as error:
+        raise HTTPException(503, DELETE_FAILED) from error
+    expire_workspace_cookie(response)
+
+
 # Resolve every route's owner from a trusted identity header when configured.
 identity.install(app, scheduling_app, intake_app)
 # Scheduling mounts intake and the built UI at "/", so it must come last.

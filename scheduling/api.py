@@ -2,6 +2,7 @@
 
 import json
 import os
+import sqlite3
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
@@ -11,10 +12,18 @@ from typing import Annotated, cast
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Response
 from pydantic import BaseModel, ConfigDict
 
-from intake.api import Owner, PlanningInputs, PlanVersion, Short, planning_inputs
+from intake.api import (
+    Owner,
+    PlanningInputs,
+    PlanVersion,
+    Short,
+    expire_workspace_cookie,
+    planning_inputs,
+)
 from intake.api import Session as HistorySession
 from intake.api import app as intake_app
 from intake.api import database as intake_database
+from intake.api import delete_owner_data as delete_intake_data
 
 from .constraints import StudentConstraints, apply_constraints
 from .explain import STATUS_TEXT, explain_changes, explain_infeasible
@@ -537,6 +546,36 @@ def combined_workspace(owner: Owner, store: PlanStorage) -> PlanningInputs:
         reverse=True,
     )
     return inputs
+
+
+DELETE_FAILED = "Some of your data could not be deleted. Retry to finish deleting it."
+
+
+def delete_workspace_data(owner: str, store: PlanStore) -> None:
+    """Delete ``owner``'s scheduling data, then its intake data.
+
+    The stores are separate SQLite files, so this is not one transaction. Each
+    step is idempotent and intake goes last: if a step fails, the assignments
+    are still visible and the cookie still names this workspace, so the
+    student can retry and the delete picks up where it stopped.
+    """
+    store.delete_owner(owner)
+    delete_intake_data(owner)
+
+
+@app.delete("/api/intake/workspace", status_code=204)
+def delete_workspace(owner: Owner, store: PlanStorage, response: Response) -> None:
+    """Delete plans, approvals, limits and intake records, then expire the cookie.
+
+    Raises:
+        HTTPException: 503 if a store fails; nothing is half-hidden and a retry
+            finishes the delete.
+    """
+    try:
+        delete_workspace_data(owner, store)
+    except sqlite3.Error as error:
+        raise HTTPException(503, DELETE_FAILED) from error
+    expire_workspace_cookie(response)
 
 
 # The intake app also serves the built UI, so mount it after the preview route.

@@ -189,6 +189,15 @@ class PlanStore:
             )
             return replace(plan, approved_at=stamp)
 
+    def delete_owner(self, owner: str) -> None:
+        """Delete every version, approval and declared limit of ``owner``."""
+        with self._database() as database:
+            database.execute("BEGIN IMMEDIATE")
+            database.execute("DELETE FROM plan_versions WHERE owner = ?", (owner,))
+            database.execute(
+                "DELETE FROM workspace_constraints WHERE owner = ?", (owner,)
+            )
+
     def constraints(self, owner: str) -> StudentConstraints | None:
         """Read the owner's declared constraints, or None if never saved."""
         with self._database() as database:
