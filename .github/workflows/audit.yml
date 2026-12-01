@@ -55,8 +55,18 @@ jobs:
           python-version: "3.12"
       - name: Audit the pinned lock
         # --disable-pip audits the hashed pins as written, without resolving.
+        # Markers are evaluated for the running interpreter, so this covers
+        # the Python 3.12+ pins.
         run: >-
           uvx --from 'pip-audit>=2.7,<3' pip-audit
+          --requirement requirements.lock
+          --require-hashes
+          --disable-pip
+          --progress-spinner off
+      - name: Audit the pinned lock (Python 3.11 pins)
+        # The lock is universal; some pins (numpy) apply only below 3.12.
+        run: >-
+          uvx --python 3.11 --from 'pip-audit>=2.7,<3' pip-audit
           --requirement requirements.lock
           --require-hashes
           --disable-pip
