@@ -27,6 +27,7 @@ from scripts.record_transcript import (
     ScriptedModel,
     _isolated_app,
     _plan_lines,
+    _quote,
     default_output,
     main,
     record,
@@ -172,6 +173,24 @@ class PlanSummaryTests(unittest.TestCase):
         plan = {"result": {"status": "infeasible", "sessions": []}, "version_id": None}
         (line,) = _plan_lines(plan, None)
         self.assertIn("status `infeasible`, 0 study blocks, no draft saved", line)
+
+
+class QuoteTests(unittest.TestCase):
+    """Model replies are quoted as Markdown that passes markdownlint."""
+
+    def test_lists_get_a_blank_quote_line_before_and_after(self) -> None:
+        """A list right after or before a paragraph is separated by ">"."""
+        text = "**Summary**\n- one\n- two\nAfter.\n1. first\n2. second"
+        self.assertEqual(
+            _quote(text),
+            "> **Summary**\n>\n> - one\n> - two\n>\n> After.\n>\n"
+            "> 1. first\n> 2. second",
+        )
+
+    def test_continuation_and_blank_lines_are_kept(self) -> None:
+        """Indented list continuations stay in the list; blanks stay blank."""
+        text = "Intro\n\n- item\n  more\n\nEnd"
+        self.assertEqual(_quote(text), "> Intro\n>\n> - item\n>   more\n>\n> End")
 
 
 class RealModelTests(unittest.TestCase):
