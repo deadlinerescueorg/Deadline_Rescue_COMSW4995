@@ -93,7 +93,7 @@ The combined app at `scheduling.api:app` mounts the existing intake application 
 | Outcome | `explanation` |
 | --- | --- |
 | `infeasible` | The first deadline whose work exceeds the free study time before it, with minutes needed and available, or a note that only the combination of ordering, limits and busy time fails. |
-| `feasible` / `optimal` replan with changes | One line per moved, added or removed future block, joined with `\n` (moves say whether the old time now overlaps busy or blocked time). |
+| `feasible` / `optimal` replan with changes | One line per moved, added or removed future block, joined with `\n` (moves say whether the old time now overlaps busy or blocked time or falls outside the study hours). |
 | `feasible` / `optimal` first draft or unchanged replan | null |
 | `unresolved` | "The solver ran out of time before finding a schedule. This does not prove that the work cannot fit; nothing was changed." |
 | `solver_error` / `invalid_plan` | The matching status text; nothing was changed. |

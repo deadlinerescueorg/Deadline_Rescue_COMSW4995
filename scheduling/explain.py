@@ -142,6 +142,24 @@ def _overlaps_busy(session: Session, request: ScheduleRequest) -> bool:
     )
 
 
+def _outside_study_hours(session: Session, request: ScheduleRequest) -> bool:
+    """Report whether a block no longer fits inside any study window."""
+    windows = request.study_windows
+    return windows is not None and not any(
+        window.start <= session.start and session.end <= window.end
+        for window in windows
+    )
+
+
+def _move_reason(previous: Session, request: ScheduleRequest) -> str:
+    """Name the input change that displaced a block from its old time."""
+    if _overlaps_busy(previous, request):
+        return "its old time now overlaps busy or blocked time"
+    if _outside_study_hours(previous, request):
+        return "its old time is now outside your study hours"
+    return "other changes needed that time"
+
+
 def explain_changes(
     changes: PlanDiff, request: ScheduleRequest, titles: Mapping[str, str]
 ) -> list[str]:
@@ -150,11 +168,7 @@ def explain_changes(
     lines: list[str] = []
     for move in changes.moved:
         title = titles.get(move.current.task_id, "Study block")
-        reason = (
-            "its old time now overlaps busy or blocked time"
-            if _overlaps_busy(move.previous, request)
-            else "other changes needed that time"
-        )
+        reason = _move_reason(move.previous, request)
         lines.append(
             f"{title}: moved from {local_label(move.previous.start, zone)} to "
             f"{local_label(move.current.start, zone)} because {reason}."
