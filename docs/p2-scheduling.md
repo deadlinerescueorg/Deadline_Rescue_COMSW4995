@@ -140,7 +140,7 @@ python -m scheduling.evaluation --output docs/p2-evaluation-results.json
 python -m scheduling.evaluation --split stress   # one split, printed
 ```
 
-The OpenRouter comparison is recorded as `not_run`. This run had no OpenRouter credentials or allocated model budget. The harness accepts `--baseline-model PROVIDER/MODEL` with `OPENROUTER_API_KEY` set. It makes one JSON-mode request per case at temperature 0, records usage and cost when the provider supplies them, and scores the output using the same rules. The model only returns `status` and `sessions`; recorded history is read from the request. Automated tests exercise the integration with mocked responses. [OpenRouter chat completions API](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion)
+The OpenRouter comparison is recorded as `not_run`. On 2026-12-01 the team's free-tier key used its 50 daily requests on the agent's real-model run and transcript first (see [`evaluation/real-model/`](../evaluation/real-model/README.md)), so the baseline, which needs 72 requests (12 for `--split stress`), has not run. The harness accepts `--baseline-model PROVIDER/MODEL` with `OPENROUTER_API_KEY` set. It makes one JSON-mode request per case at temperature 0, records usage and cost when the provider supplies them, and scores the output using the same rules. The model only returns `status` and `sessions`; recorded history is read from the request. Automated tests exercise the integration with mocked responses. [OpenRouter chat completions API](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion)
 
 ## Verification and team integration
 

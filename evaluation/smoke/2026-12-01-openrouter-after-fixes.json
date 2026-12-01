@@ -1,0 +1,98 @@
+{
+  "chosen_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "end_to_end_turn": {
+    "actions": [
+      {
+        "kind": "tool",
+        "name": "generate_plan",
+        "status": "ok",
+        "summary": "generate_plan: status: feasible"
+      }
+    ],
+    "blocked_step": null,
+    "message": "Please make me a study plan for this week.",
+    "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "model_calls": 2,
+    "ok": true,
+    "outcome": "plan",
+    "plan_status": "feasible",
+    "reply": "Your study plan for the next 14 days is ready. It schedules the **Lab report (CHEM 101)** \u2014 180 minutes total \u2014 in six 30-minute blocks starting **today at 4:00\u202fPM EST** and ending at 7:30\u202fPM EST.\n\n**Draft plan (version `c0b0b6624d4748f7a6de789d06a33742`):**\n- 2026-12-01 16:00\u201316:30 EST \u2013 Lab report  \n- 2026-12-01 16:30\u201317:00 EST \u2013 Lab report  \n- 2026-12-01 17:00\u201317:30 EST \u2013 Lab report  \n- 2026-12-01 17:30\u201318:00 EST \u2013 Lab report  \n- 2026-12-01 18:00\u201318:30 EST \u2013 Lab report  \n- 2026-12-01 18:30\u201319:00 EST \u2013 Lab report  \n\nThe solver found this feasible and the independent validator confirmed it meets the deadline (2026-12-04 17:00 EST), effort, and has no conflicts.\n\n**Next step:** Review the draft in the calendar panel and click **Approve** when it looks good. After approval you can download the `.ics` file.",
+    "seconds": 4.3,
+    "seed_task": {
+      "course": "CHEM 101",
+      "due": "2026-12-04T17:00:00",
+      "excerpt": "Submit the lab report.",
+      "id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01",
+      "minutes": 180,
+      "page": 1,
+      "priority": "normal",
+      "source": "lab.pdf",
+      "title": "Lab report"
+    },
+    "sessions": [
+      {
+        "end": "2026-12-01T21:30:00Z",
+        "start": "2026-12-01T21:00:00Z",
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01"
+      },
+      {
+        "end": "2026-12-01T22:00:00Z",
+        "start": "2026-12-01T21:30:00Z",
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01"
+      },
+      {
+        "end": "2026-12-01T22:30:00Z",
+        "start": "2026-12-01T22:00:00Z",
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01"
+      },
+      {
+        "end": "2026-12-01T23:00:00Z",
+        "start": "2026-12-01T22:30:00Z",
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01"
+      },
+      {
+        "end": "2026-12-01T23:30:00Z",
+        "start": "2026-12-01T23:00:00Z",
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01"
+      },
+      {
+        "end": "2026-12-02T00:00:00Z",
+        "start": "2026-12-01T23:30:00Z",
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01"
+      }
+    ],
+    "tool_calls": 1,
+    "window": {
+      "start_date": "2026-12-01",
+      "timezone": "America/New_York"
+    }
+  },
+  "git_commit": "c66b211",
+  "ortools": "9.15.6755",
+  "python": "3.14.8",
+  "run_at_utc": "2026-12-01T20:36:07+00:00",
+  "single_tool_call": [
+    {
+      "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "ok": true,
+      "seconds": 1.4,
+      "tool_calls": [
+        [
+          "get_workspace",
+          "{}"
+        ]
+      ],
+      "usage": {
+        "completion_tokens": 49,
+        "prompt_tokens": 1922
+      }
+    },
+    {
+      "detail": "The model service is rate limiting requests.",
+      "error": "rate_limited",
+      "model": "google/gemma-4-31b-it:free",
+      "ok": false,
+      "seconds": 0.2
+    }
+  ]
+}
