@@ -54,6 +54,9 @@ ActionKind = Literal["tool", "guardrail", "model", "proposal"]
 ActionStatus = Literal["ok", "error", "rejected", "flagged", "applied", "dismissed"]
 ProposalStatus = Literal["pending", "applying", "applied", "dismissed"]
 SUMMARY_CHARS = 500
+# Proposal kinds whose effects add up, so a newer one never replaces an older
+# one: two pending progress logs record two separate sessions of work.
+ADDITIVE_KINDS = frozenset({"log_progress"})
 
 
 def _clip(value: object) -> object:
@@ -312,21 +315,34 @@ class AgentStore:
             return cursor.rowcount
 
     def supersede(self, owner: str, newer: Proposal) -> list[Proposal]:
-        """Dismiss older pending proposals of the same kind for the same task.
+        """Dismiss older pending proposals that ``newer`` fully replaces.
 
-        Proposals without a ``task_id`` (limit changes, which add up) are never
-        superseded. Returns the proposals that were dismissed.
+        An older proposal is replaced when it has the same kind and task and
+        every field it changes is changed by ``newer`` too, so applying both
+        could only leave ``newer``'s values. Progress logs (which add up,
+        ``ADDITIVE_KINDS``) and proposals without a ``task_id`` (limit
+        changes) are never superseded, and an older edit that also changes a
+        field ``newer`` leaves alone stays pending. The read and the dismissal
+        run in one immediate transaction, so a proposal claimed for applying
+        meanwhile is never reported as dismissed. Returns the dismissed ones.
         """
         task_id = newer.payload.get("task_id")
-        if task_id is None:
+        if task_id is None or newer.kind in ADDITIVE_KINDS:
             return []
+        fields = set(newer.payload) - {"task_id"}
         with self._database() as database:
-            rows = database.execute(
-                "SELECT id, turn, kind, summary, payload, status, created"
-                " FROM agent_proposals WHERE owner=? AND kind=? AND status='pending'"
-                " AND id<>? AND json_extract(payload, '$.task_id')=? ORDER BY rowid",
-                (owner, newer.kind, newer.id, str(task_id)),
-            ).fetchall()
+            database.execute("BEGIN IMMEDIATE")
+            rows = [
+                row
+                for row in database.execute(
+                    "SELECT id, turn, kind, summary, payload, status, created"
+                    " FROM agent_proposals WHERE owner=? AND kind=?"
+                    " AND status='pending' AND id<>?"
+                    " AND json_extract(payload, '$.task_id')=? ORDER BY rowid",
+                    (owner, newer.kind, newer.id, str(task_id)),
+                )
+                if set(json.loads(row["payload"])) - {"task_id"} <= fields
+            ]
             database.executemany(
                 "UPDATE agent_proposals SET status='dismissed'"
                 " WHERE owner=? AND id=? AND status='pending'",

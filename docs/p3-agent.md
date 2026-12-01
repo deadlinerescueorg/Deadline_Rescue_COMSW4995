@@ -80,7 +80,7 @@ The deterministic explanations from `agent/explain.py` still use short labels wi
 
 The system prompt also sets tool-sequencing rules: after a successful `propose_*` call, explain the proposal and stop (applying it replans automatically); call `ask_student` instead of guessing; call the matching attachment tool when a file is attached; and keep tool calls per reply and planning runs per turn low.
 
-A new proposal of the same kind for the same task supersedes older pending ones; they are marked dismissed and the action log says so. Limit changes have no task and add up, so they are never superseded.
+A new proposal replaces an older pending one of the same kind for the same task only when it changes every field the older one changes; the older one is marked dismissed and the action log says so. A deadline change therefore leaves a separate pending estimate change alone, and a narrower edit never drops a field. Progress logs add up ("30 minutes Monday" and "45 minutes Tuesday" are two sessions), and so do limit changes, so neither is ever superseded. The check and the dismissal run in one immediate transaction, so a proposal being applied at that moment is never reported as dismissed.
 
 Explanations are deterministic. They come from `agent/explain.py`, not from the model:
 

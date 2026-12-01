@@ -144,6 +144,60 @@ class AgentStoreTests(unittest.TestCase):
         )
         self.assertEqual(self.store.supersede("alice", constraint), [])
 
+    def test_progress_proposals_add_up_and_never_supersede(self) -> None:
+        """Two pending progress logs for one task both stay pending."""
+        monday = self.store.add_proposal(
+            "alice",
+            Proposal(
+                turn="t1",
+                kind="log_progress",
+                summary="Log 30",
+                payload={"task_id": "t1", "minutes": 30},
+                created=NOW,
+            ),
+        )
+        tuesday = self.store.add_proposal(
+            "alice",
+            Proposal(
+                turn="t2",
+                kind="log_progress",
+                summary="Log 45",
+                payload={"task_id": "t1", "minutes": 45},
+                created=NOW,
+            ),
+        )
+        self.assertEqual(self.store.supersede("alice", tuesday), [])
+        pending = {p.id for p in self.store.proposals("alice")}
+        self.assertEqual(pending, {monday.id, tuesday.id})
+
+    def test_task_updates_supersede_only_what_they_replace(self) -> None:
+        """A newer edit dismisses an older one only if it changes every field."""
+
+        def update(**fields: object) -> Proposal:
+            return self.store.add_proposal(
+                "alice",
+                Proposal(
+                    turn="t",
+                    kind="update_task",
+                    summary=str(fields),
+                    payload={"task_id": "t1", **fields},
+                    created=NOW,
+                ),
+            )
+
+        estimate = update(total_minutes=120)
+        deadline = update(due_local="2026-12-04T17:00")
+        # A deadline change leaves the separate estimate change pending.
+        self.assertEqual(self.store.supersede("alice", deadline), [])
+        both = update(total_minutes=150, due_local="2026-12-05T17:00")
+        replaced = self.store.supersede("alice", both)
+        self.assertEqual({p.id for p in replaced}, {estimate.id, deadline.id})
+        # A narrower edit never drops a field the older proposal also changes.
+        narrower = update(total_minutes=180)
+        self.assertEqual(self.store.supersede("alice", narrower), [])
+        pending = {p.id for p in self.store.proposals("alice")}
+        self.assertEqual(pending, {both.id, narrower.id})
+
     def test_stale_claims_return_to_pending(self) -> None:
         """A proposal stuck in applying for over ten minutes is released."""
         proposal = self.store.add_proposal("alice", self.proposal())
