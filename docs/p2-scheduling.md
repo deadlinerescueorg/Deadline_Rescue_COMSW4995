@@ -77,7 +77,7 @@ Declared constraints apply to every new draft and replan in the workspace. Block
 
 ## Replanning walkthrough
 
-This walkthrough was verified in Chrome against the combined app and in its HTTP integration tests. The server clock was fixed at 09:00 on November 25, 2026, in `America/New_York`. See the [browser startup steps](../README.md#scheduling-preview).
+This walkthrough was verified in Chrome against the combined app and in its HTTP integration tests. The server clock was fixed at 09:00 on November 25, 2026, in `America/New_York`. See the [browser startup steps](../README.md#run-the-app).
 
 | Turn | Action | Observed result |
 | --- | --- | --- |
