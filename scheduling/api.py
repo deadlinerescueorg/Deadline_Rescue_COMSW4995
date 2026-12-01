@@ -21,7 +21,7 @@ from .explain import STATUS_TEXT, explain_changes, explain_infeasible
 from .export import StoredPlanVersion, export_plan_ics
 from .intake_adapter import IntakeScheduleRequest, request_from_intake
 from .models import ScheduleRequest, Session
-from .plan_store import PlanStore
+from .plan_store import MAX_UNAPPROVED_DRAFTS, PlanStore, UnreadableVersionError
 from .replan import PlanDiff, ReplanResult, replan_schedule
 from .solver import SolveResult, SolveStatus, solve_schedule
 from .validation import validate_schedule
@@ -156,10 +156,27 @@ def _input_revision(
 
 
 def _owned_version(owner: str, version_id: str, store: PlanStore) -> StoredPlanVersion:
-    """Find a version belonging to the current workspace."""
-    plan = store.get(owner, version_id)
+    """Find a version belonging to the current workspace.
+
+    Unknown versions answer 404, which also covers unapproved drafts pruned
+    beyond the newest ``MAX_UNAPPROVED_DRAFTS``. A stored version that no
+    longer decodes answers 410 rather than a server error.
+    """
+    try:
+        plan = store.get(owner, version_id)
+    except UnreadableVersionError as error:
+        raise HTTPException(
+            410,
+            "This plan version can no longer be read, for example because its "
+            "time zone is no longer supported. Generate a new draft.",
+        ) from error
     if plan is None:
-        raise HTTPException(404, "The requested plan version is unavailable.")
+        raise HTTPException(
+            404,
+            "The requested plan version is unavailable. Only the newest "
+            f"{MAX_UNAPPROVED_DRAFTS} unapproved drafts are kept; generate a new "
+            "draft.",
+        )
     return plan
 
 

@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS workspace_constraints (
 _PLAN_TYPE: TypeAdapter[StoredPlanVersion] = TypeAdapter(StoredPlanVersion)
 
 
+class UnreadableVersionError(ValueError):
+    """A stored snapshot no longer decodes, e.g. its time zone was retired."""
+
+
 class PlanStore:
     """SQLite storage for workspace-bound plan versions."""
 
@@ -109,7 +113,11 @@ class PlanStore:
         return plan
 
     def get(self, owner: str, version_id: str) -> StoredPlanVersion | None:
-        """Read the exact version scoped to the trusted owner."""
+        """Read the exact version scoped to the trusted owner.
+
+        Raises ``UnreadableVersionError`` when the row exists but no longer
+        decodes.
+        """
         with self._database() as database:
             return _read_version(database, owner, version_id)
 
@@ -149,9 +157,10 @@ class PlanStore:
     ) -> StoredPlanVersion:
         """Record explicit approval, preserving an existing timestamp.
 
-        Every call moves the version to the end of the approval sequence, so
-        approving an earlier approved version again makes it the latest one
-        (a rollback). Its original approval timestamp is kept.
+        Approving an earlier approved version again moves it to the end of
+        the approval sequence, so it becomes the latest one (a rollback). Its
+        original approval timestamp is kept. Approving the owner's latest
+        approval again changes nothing.
         """
         approved_at = as_utc(approved_at)
         with self._database() as database:
@@ -161,6 +170,14 @@ class PlanStore:
                 raise LookupError("The requested plan version is unavailable.")
             if validate_schedule(plan.request, plan.sessions):
                 raise ValueError("The requested plan failed independent validation.")
+            latest = database.execute(
+                "SELECT version_id FROM plan_versions"
+                " WHERE owner = ? AND approved_at IS NOT NULL"
+                " ORDER BY approval_seq DESC, rowid DESC LIMIT 1",
+                (owner,),
+            ).fetchone()
+            if plan.approved_at is not None and latest == (version_id,):
+                return plan
             (sequence,) = database.execute(
                 "SELECT COALESCE(MAX(approval_seq), 0) + 1 FROM plan_versions"
             ).fetchone()
@@ -234,7 +251,7 @@ def _readable(
     """Restore a snapshot for listing, or log and skip a corrupt row."""
     try:
         return _restore_version(owner, version_id, snapshot, stamp)
-    except (ValidationError, ValueError) as error:
+    except ValueError as error:
         _LOG.warning("Skipping unreadable plan version %s: %s", version_id, error)
         return None
 
@@ -258,7 +275,10 @@ def _restore_version(
     owner: str, version_id: str, snapshot: bytes, stamp: str | None
 ) -> StoredPlanVersion:
     """Decode the version and verify that it belongs to the requested owner."""
-    plan = _PLAN_TYPE.validate_json(snapshot)
+    try:
+        plan = _PLAN_TYPE.validate_json(snapshot)
+    except ValidationError as error:
+        raise UnreadableVersionError(str(error)) from error
     if (plan.owner, plan.version_id) != (owner, version_id):
         raise ValueError("The stored plan identity is inconsistent.")
     approved_at = as_utc(datetime.fromisoformat(stamp)) if stamp is not None else None

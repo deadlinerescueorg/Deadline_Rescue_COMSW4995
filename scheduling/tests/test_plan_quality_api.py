@@ -2,8 +2,10 @@
 
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
@@ -363,6 +365,55 @@ class PlanQualityApiTests(unittest.TestCase):
         self.assertEqual(
             self.client.get(versions + first + "/calendar.ics").status_code, 200
         )
+
+    def test_unreadable_version_is_gone_rather_than_a_server_error(self) -> None:
+        """A snapshot whose time zone is no longer supported answers HTTP 410."""
+        self.confirm(task(due="2026-11-26T23:00:00"))
+        version = str(self.preview()["version_id"])
+        with closing(sqlite3.connect(self.plan_path)) as database, database:
+            (raw,) = database.execute(
+                "SELECT snapshot FROM plan_versions WHERE version_id = ?", (version,)
+            ).fetchone()
+            snapshot = json.loads(raw)
+            snapshot["request"]["timezone"] = "Factory"
+            database.execute(
+                "UPDATE plan_versions SET snapshot = ? WHERE version_id = ?",
+                (json.dumps(snapshot).encode(), version),
+            )
+        versions = "/api/scheduling/versions/"
+        for response in (
+            self.client.get(versions + version + "/calendar.ics"),
+            self.client.post(versions + version + "/approve"),
+            self.client.post(versions + version + "/replan", json=PREVIEW),
+        ):
+            with self.subTest(url=str(response.url)):
+                self.assertEqual(response.status_code, 410)
+                self.assertIn("can no longer be read", response.json()["detail"])
+
+    def test_missing_version_mentions_draft_pruning(self) -> None:
+        """A 404 tells the student old unapproved drafts are removed."""
+        response = self.client.get(
+            f"/api/scheduling/versions/{uuid4().hex}/calendar.ics"
+        )
+        self.assertEqual(response.status_code, 404)
+        self.assertIn("newest", response.json()["detail"])
+
+    def test_approving_the_latest_version_again_changes_nothing(self) -> None:
+        """A repeated approval of the latest version keeps its sequence number."""
+        self.confirm(task(due="2026-11-26T23:00:00"))
+        version = str(self.preview()["version_id"])
+        approve = f"/api/scheduling/versions/{version}/approve"
+        first = self.client.post(approve).json()
+        with closing(sqlite3.connect(self.plan_path)) as database:
+            before = database.execute(
+                "SELECT approval_seq FROM plan_versions"
+            ).fetchall()
+        self.assertEqual(self.client.post(approve).json(), first)
+        with closing(sqlite3.connect(self.plan_path)) as database:
+            after = database.execute(
+                "SELECT approval_seq FROM plan_versions"
+            ).fetchall()
+        self.assertEqual(before, after)
 
     def test_clearing_constraints_drops_baseline_study_windows_on_replan(self) -> None:
         """Saved constraints replace the baseline's windows, like its limit."""
