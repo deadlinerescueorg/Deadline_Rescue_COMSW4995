@@ -11,7 +11,8 @@ Two checks, both against live OpenRouter models:
    draft and the full reply.
 
 This is a smoke check, not an evaluation: one run, no repetitions, and the
-server clock is live, so sessions depend on when it ran. The adversarial
+server clock is live by default, so sessions depend on when it ran (tests pass
+a fixed ``now``). The adversarial
 evaluation (``python -m agent.evaluation``) is the systematic test.
 
 Run from the repository root with ``OPENROUTER_API_KEY`` set (for example from
@@ -27,17 +28,22 @@ import platform
 import sys
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
+import httpx2
 from fastapi.testclient import TestClient
 
 from agent.api import app, chat_model
 from agent.llm import ChatModel, ModelError, OpenRouterModel
 from agent.tools import tool_schemas
+from scheduling.api import app as scheduling_app
+from scheduling.api import planning_time
 
 CANDIDATES = (
     "nvidia/nemotron-3-ultra-550b-a55b:free",
@@ -66,7 +72,11 @@ PROBE = (
 
 
 def single_tool_call(model: ChatModel) -> dict[str, Any]:
-    """Ask one model for its first step and check it calls ``get_workspace``."""
+    """Ask one model for its first step and check it calls ``get_workspace``.
+
+    Failures are recorded rather than raised, so one bad probe does not throw
+    away the requests the other checks already spent.
+    """
     start = time.monotonic()
     try:
         reply = model.complete(list(PROBE), tool_schemas())
@@ -76,6 +86,14 @@ def single_tool_call(model: ChatModel) -> dict[str, Any]:
             "ok": False,
             "error": error.kind.value,
             "detail": error.detail,
+            "seconds": round(time.monotonic() - start, 1),
+        }
+    except Exception as error:
+        return {
+            "model": model.name,
+            "ok": False,
+            "error": "unexpected",
+            "detail": f"{type(error).__name__}: {error}",
             "seconds": round(time.monotonic() - start, 1),
         }
     calls = [[call.name, call.arguments] for call in reply.tool_calls]
@@ -88,48 +106,71 @@ def single_tool_call(model: ChatModel) -> dict[str, Any]:
     }
 
 
-def end_to_end_turn(model: ChatModel) -> dict[str, Any]:
-    """Run one real chat turn through the full app on throwaway databases."""
-    with tempfile.TemporaryDirectory() as folder:
-        stores = {
-            "DEADLINE_DB": str(Path(folder) / "intake.sqlite3"),
-            "DEADLINE_PLAN_DB": str(Path(folder) / "plans.sqlite3"),
-            "DEADLINE_AGENT_DB": str(Path(folder) / "agent.sqlite3"),
-        }
-        previous = {key: os.environ.get(key) for key in stores}
-        os.environ.update(stores)
+def end_to_end_turn(model: ChatModel, *, now: datetime | None = None) -> dict[str, Any]:
+    """Run one real chat turn through the full app on throwaway databases.
+
+    The database paths, the identity header and the app dependency overrides
+    are all restored afterwards, even if the turn raises. ``now`` freezes the
+    planning clock; by default the live server clock is used. An HTTP error or
+    an unexpected exception is recorded with ``ok: False`` instead of raised.
+    """
+    overrides: dict[Callable[..., Any], Callable[..., Any]] = {
+        chat_model: lambda: model
+    }
+    if now is not None:
+        overrides[planning_time] = lambda: now
+    with ExitStack() as stack:
+        folder = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        stack.enter_context(
+            patch.dict(
+                os.environ,
+                {
+                    "DEADLINE_DB": str(folder / "intake.sqlite3"),
+                    "DEADLINE_PLAN_DB": str(folder / "plans.sqlite3"),
+                    "DEADLINE_AGENT_DB": str(folder / "agent.sqlite3"),
+                    # A sign-in proxy header from a sourced .env would make
+                    # every request here answer 401 or 503.
+                    "DEADLINE_IDENTITY_HEADER": "",
+                },
+            )
+        )
+        for target in (app, scheduling_app):
+            stack.enter_context(patch.dict(target.dependency_overrides, overrides))
         try:
             return _turn(model)
-        finally:
-            for key, value in previous.items():
-                if value is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = value
+        except httpx2.HTTPStatusError as error:
+            return {
+                "model": model.name,
+                "ok": False,
+                "status": error.response.status_code,
+                "detail": error.response.text,
+            }
+        except Exception as error:
+            return {
+                "model": model.name,
+                "ok": False,
+                "status": None,
+                "detail": f"{type(error).__name__}: {error}",
+            }
 
 
 def _turn(model: ChatModel) -> dict[str, Any]:
     """Seed one assignment, send one message and summarize the result."""
-    app.dependency_overrides[chat_model] = lambda: model
-    try:
-        with TestClient(app) as client:
-            client.post(
-                "/api/intake/confirm",
-                json={"timezone": WINDOW["timezone"], "tasks": [TASK]},
-            ).raise_for_status()
-            start = time.monotonic()
-            response = client.post(
-                "/api/agent/chat", data={"message": MESSAGE, **WINDOW}
-            )
-            seconds = round(time.monotonic() - start, 1)
-            response.raise_for_status()
-            turn: dict[str, Any] = response.json()
-    finally:
-        app.dependency_overrides.pop(chat_model, None)
+    with TestClient(app) as client:
+        client.post(
+            "/api/intake/confirm",
+            json={"timezone": WINDOW["timezone"], "tasks": [TASK]},
+        ).raise_for_status()
+        start = time.monotonic()
+        response = client.post("/api/agent/chat", data={"message": MESSAGE, **WINDOW})
+        seconds = round(time.monotonic() - start, 1)
+        response.raise_for_status()
+        turn: dict[str, Any] = response.json()
     plan = turn.get("plan") or {}
     result = plan.get("result") or {}
     return {
         "model": model.name,
+        "ok": True,
         "seconds": seconds,
         "seed_task": TASK,
         "window": WINDOW,
@@ -148,8 +189,16 @@ def _turn(model: ChatModel) -> dict[str, Any]:
     }
 
 
-def run(models: Sequence[ChatModel], *, commit: str | None = None) -> dict[str, Any]:
-    """Probe every model, then run the end-to-end turn with the first one."""
+def run(
+    models: Sequence[ChatModel],
+    *,
+    commit: str | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Probe every model, then run the end-to-end turn with the first one.
+
+    ``now`` freezes the planning clock for the end-to-end turn (tests only).
+    """
     return {
         "run_at_utc": datetime.now(UTC).isoformat(timespec="seconds"),
         "git_commit": commit,
@@ -157,7 +206,7 @@ def run(models: Sequence[ChatModel], *, commit: str | None = None) -> dict[str, 
         "ortools": version("ortools"),
         "chosen_model": models[0].name,
         "single_tool_call": [single_tool_call(model) for model in models],
-        "end_to_end_turn": end_to_end_turn(models[0]),
+        "end_to_end_turn": end_to_end_turn(models[0], now=now),
     }
 
 

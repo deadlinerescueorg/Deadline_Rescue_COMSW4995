@@ -5,11 +5,21 @@ import os
 import tempfile
 import unittest
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
+from agent.api import app, chat_model
 from agent.llm import Message, ModelError, ModelErrorKind, ModelReply, ToolCall
 from evaluation.smoke.run import end_to_end_turn, main, run, single_tool_call
+from scheduling.api import app as scheduling_app
+from scheduling.api import planning_time
+
+# The smoke check seeds a lab report due Fri 2026-12-04 17:00 New York time, so
+# the tests pin the planning clock to the morning of the recorded run.
+NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+SETTINGS = ("DEADLINE_DB", "DEADLINE_PLAN_DB", "DEADLINE_AGENT_DB")
+SETTINGS_AND_IDENTITY = (*SETTINGS, "DEADLINE_IDENTITY_HEADER")
 
 
 class ScriptedModel:
@@ -30,8 +40,28 @@ class ScriptedModel:
         return step
 
 
+class ExplodingModel:
+    """Raises an unexpected (non-model) error on every call."""
+
+    name = "exploding"
+
+    def complete(
+        self, messages: Sequence[Message], tools: Sequence[Message]
+    ) -> ModelReply:
+        """Fail the way a provider bug might, outside ``ModelError``."""
+        raise IndexError("list index out of range")
+
+
 def _call(name: str) -> ModelReply:
     return ModelReply("", (ToolCall("c1", name, "{}"),))
+
+
+def _plan_turn(name: str = "scripted") -> ScriptedModel:
+    return ScriptedModel(name, _call("generate_plan"), ModelReply("Done."))
+
+
+def _environment() -> dict[str, str | None]:
+    return {key: os.environ.get(key) for key in SETTINGS_AND_IDENTITY}
 
 
 class SmokeTests(unittest.TestCase):
@@ -48,21 +78,63 @@ class SmokeTests(unittest.TestCase):
             ScriptedModel("busy", ModelError(ModelErrorKind.RATE_LIMITED, "Slow down."))
         )
         self.assertEqual((limited["ok"], limited["error"]), (False, "rate_limited"))
+        broken = single_tool_call(ExplodingModel())
+        self.assertEqual((broken["ok"], broken["error"]), (False, "unexpected"))
+        self.assertEqual(broken["detail"], "IndexError: list index out of range")
 
     def test_end_to_end_turn_restores_the_environment(self) -> None:
-        """A scripted turn drafts a plan and leaves database settings untouched."""
-        before = {k: os.environ.get(k) for k in ("DEADLINE_DB", "DEADLINE_PLAN_DB")}
-        turn = end_to_end_turn(
-            ScriptedModel("scripted", _call("generate_plan"), ModelReply("Done."))
-        )
+        """A scripted turn drafts a plan and leaves every setting untouched."""
+        before = _environment()
+        turn = end_to_end_turn(_plan_turn(), now=NOW)
+        self.assertTrue(turn["ok"])
         self.assertEqual(turn["outcome"], "plan")
         self.assertEqual(turn["plan_status"], "feasible")
         self.assertEqual(len(turn["sessions"]), 6)
         self.assertEqual(turn["reply"], "Done.")
-        self.assertEqual(
-            {k: os.environ.get(k) for k in ("DEADLINE_DB", "DEADLINE_PLAN_DB")},
-            before,
+        self.assertEqual(_environment(), before)
+
+    def test_end_to_end_turn_does_not_depend_on_the_wall_clock(self) -> None:
+        """The frozen clock decides the plan, so CI keeps passing after Dec 4."""
+        frozen = end_to_end_turn(_plan_turn(), now=NOW)
+        self.assertEqual(frozen["plan_status"], "feasible")
+        # The first session starts at the frozen clock, not when the test ran.
+        self.assertEqual(frozen["sessions"][0]["start"], "2026-12-01T12:00:00Z")
+        # Past the deadline the same seed is infeasible, which is what the
+        # unfrozen test hit on the real clock after Dec 4.
+        late = end_to_end_turn(
+            _plan_turn(), now=datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
         )
+        self.assertEqual((late["plan_status"], late["sessions"]), ("infeasible", []))
+
+    def test_end_to_end_turn_ignores_a_sign_in_header(self) -> None:
+        """A sourced .env that enables sign-in does not break the throwaway run."""
+        with patch.dict(os.environ, {"DEADLINE_IDENTITY_HEADER": "X-Forwarded-User"}):
+            turn = end_to_end_turn(_plan_turn(), now=NOW)
+            self.assertEqual(os.environ["DEADLINE_IDENTITY_HEADER"], "X-Forwarded-User")
+        self.assertTrue(turn["ok"])
+        self.assertEqual(turn["outcome"], "plan")
+
+    def test_end_to_end_turn_records_failures_and_restores_state(self) -> None:
+        """HTTP errors and crashes become records; settings and overrides survive."""
+        previous = {chat_model: lambda: None}
+        before = _environment()
+        with (
+            patch.dict(app.dependency_overrides, previous, clear=True),
+            patch.dict(scheduling_app.dependency_overrides, {}, clear=True),
+        ):
+            crashed = end_to_end_turn(ExplodingModel(), now=NOW)
+            self.assertEqual(app.dependency_overrides, previous)
+            self.assertEqual(scheduling_app.dependency_overrides, {})
+        self.assertFalse(crashed["ok"])
+        self.assertIsNone(crashed["status"])
+        self.assertIn("IndexError", crashed["detail"])
+        self.assertEqual(_environment(), before)
+        with patch("evaluation.smoke.run.MESSAGE", " "):
+            rejected = end_to_end_turn(_plan_turn(), now=NOW)
+        self.assertEqual((rejected["ok"], rejected["status"]), (False, 422))
+        self.assertIn("detail", rejected)
+        self.assertNotIn(planning_time, app.dependency_overrides)
+        self.assertEqual(_environment(), before)
 
     def test_run_record_shape(self) -> None:
         """The record names the chosen model and probes every candidate."""
@@ -77,6 +149,7 @@ class SmokeTests(unittest.TestCase):
                 ScriptedModel("second", _call("get_workspace")),
             ],
             commit="abc1234",
+            now=NOW,
         )
         self.assertEqual(record["chosen_model"], "first")
         self.assertEqual(record["git_commit"], "abc1234")
