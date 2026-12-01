@@ -21,6 +21,7 @@ concurrency:
 
 jobs:
   lint:
+    # Required by .github/rulesets/main.json; see scripts/check_required_checks.py.
     name: Lint & type-check (Python)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -53,6 +54,7 @@ jobs:
         run: mypy
 
   test:
+    # Required by .github/rulesets/main.json; see scripts/check_required_checks.py.
     name: Tests (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -86,6 +88,7 @@ jobs:
           retention-days: 14
 
   ui:
+    # Required by .github/rulesets/main.json; see scripts/check_required_checks.py.
     name: UI (lint, test, build)
     runs-on: ubuntu-latest
     timeout-minutes: 10
