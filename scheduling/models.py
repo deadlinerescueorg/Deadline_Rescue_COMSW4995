@@ -140,14 +140,37 @@ def _completed_intervals(
 
 
 @dataclass(frozen=True)
+class LoggedWork:
+    """Study minutes logged on one local day without exact session times.
+
+    Intake work entries record how long the student worked and when they
+    logged it, not when the work happened, so the time counts against the
+    logging day's daily limit instead of becoming a completed session.
+    """
+
+    day: date
+    minutes: int
+
+    def __post_init__(self) -> None:
+        """Require a nonnegative whole number of minutes."""
+        if (
+            not isinstance(self.minutes, int)
+            or isinstance(self.minutes, bool)
+            or self.minutes < 0
+        ):
+            raise ValueError("Logged minutes must be a nonnegative integer.")
+
+
+@dataclass(frozen=True)
 class ScheduleRequest:
     """Confirmed hard inputs for the 14 local days beginning on start_date.
 
     Study windows are absolute intervals. None allows any unoccupied time and
     an empty tuple allows no study time. An absent daily limit is unrestricted.
     Prerequisites refer to tasks in this request. Zero remaining minutes mark
-    work that is already complete. Completed sessions count against the
-    daily budget. Tasks carry remaining effort after recorded progress.
+    work that is already complete. Completed sessions and logged work count
+    against the daily budget of their local day. Tasks carry remaining effort
+    after recorded progress.
     """
 
     start_date: date
@@ -158,6 +181,7 @@ class ScheduleRequest:
     study_windows: tuple[TimeInterval, ...] | None = None
     daily_max_minutes: int | None = None
     completed_sessions: tuple[Session, ...] = ()
+    logged_work: tuple[LoggedWork, ...] = ()
     window_start: datetime = field(init=False)
     window_end: datetime = field(init=False)
     _day_boundaries: tuple[datetime, ...] = field(init=False, repr=False)
@@ -206,9 +230,13 @@ class ScheduleRequest:
         if self.daily_max_minutes is None:
             return
         limit = self.daily_max_minutes * SECONDS_PER_MINUTE
+        logged: dict[date, int] = {}
+        for entry in self.logged_work:
+            logged[entry.day] = logged.get(entry.day, 0) + entry.minutes
         for day, start, end in self.local_days():
             spent = sum(
                 max(0, (min(end, record.end) - max(start, record.start)) // SECOND)
                 for record in self._completed_work
             )
+            spent += logged.get(day, 0) * SECONDS_PER_MINUTE
             yield day, start, end, max(0, limit - spent)

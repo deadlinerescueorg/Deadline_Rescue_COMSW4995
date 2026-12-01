@@ -18,7 +18,7 @@ latest explicit approval and a matching input fingerprint.
 import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from io import BytesIO
 from typing import Annotated, Any, Literal, cast
@@ -34,6 +34,7 @@ from scheduling.api import (
     PreviewRequest,
     SchedulePreview,
     preview_schedule,
+    replan_request,
     replan_version,
     workspace_request,
     workspace_revision,
@@ -415,30 +416,13 @@ def import_calendar_attachment(ctx: ToolContext, _: NoArgs) -> str:
 def _infeasible_request(ctx: ToolContext, baseline: str | None) -> ScheduleRequest:
     """Rebuild the request a draft or replan solved, for the capacity certificate.
 
-    Replans carry the baseline's prerequisites, study windows and completed
-    sessions (see ``scheduling.api.replan_version``), so include them too.
+    Replans use ``scheduling.api.replan_request``, the same helper the replan
+    route solves, so the certificate describes exactly the solved request.
     """
-    request = workspace_request(ctx.owner, ctx.window, ctx.now, ctx.plans).request
-    previous = ctx.plans.get(ctx.owner, baseline) if baseline else None
-    if previous is None:
-        return request
-    old = previous.request
-    prerequisites = {task.id: task.prerequisite_ids for task in old.tasks}
-    known = {task.id for task in request.tasks}
-    return replace(
-        request,
-        tasks=tuple(
-            replace(
-                task,
-                prerequisite_ids=tuple(
-                    p for p in prerequisites.get(task.id, ()) if p in known
-                ),
-            )
-            for task in request.tasks
-        ),
-        study_windows=old.study_windows,
-        completed_sessions=old.completed_sessions,
-    )
+    if baseline is None:
+        return workspace_request(ctx.owner, ctx.window, ctx.now, ctx.plans).request
+    plan = replan_request(ctx.owner, baseline, ctx.window, ctx.now, ctx.plans)
+    return plan.adapted.request
 
 
 def _plan_report(
