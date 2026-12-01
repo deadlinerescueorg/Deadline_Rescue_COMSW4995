@@ -35,6 +35,7 @@ from agent.tools import (
     refresh_plan,
     replan,
     run_tool,
+    tool_schemas,
     validate_plan,
     when,
 )
@@ -101,6 +102,11 @@ class ToolContextTests(unittest.TestCase):
             self.assertNotIn("$ref", str(schema))
             self.assertNotIn("$defs", str(schema))
             self.assertEqual(schema["function"]["parameters"]["type"], "object")
+        self.assertEqual(len(tool_schemas()), len(TOOLS))
+        offered = {t["function"]["name"] for t in tool_schemas(self.ctx)}
+        self.assertEqual(
+            set(TOOLS) - offered, {"parse_attachment", "import_calendar_attachment"}
+        )
         blocked = TOOLS["propose_constraints"].schema()["function"]["parameters"]
         item = blocked["properties"]["add_blocked"]["items"]
         self.assertEqual(set(item["required"]), {"start", "end"})

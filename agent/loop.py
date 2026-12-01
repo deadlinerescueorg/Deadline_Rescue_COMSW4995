@@ -35,6 +35,7 @@ from .memory import ActionEntry, ActionKind, ActionStatus, Proposal
 from .tools import (
     NoArgs,
     ToolContext,
+    attachment_note,
     clock_line,
     get_workspace,
     run_tool,
@@ -137,7 +138,9 @@ def _context_messages(ctx: ToolContext, message: str) -> list[Message]:
     }
     memory = (
         clock_line(ctx)
-        + "\nWorkspace memory retrieved for this turn.\n"
+        + "\n"
+        + attachment_note(ctx)
+        + "Workspace memory retrieved for this turn.\n"
         + get_workspace(ctx, NoArgs())
         + "\nRelated earlier decisions:\n"
         + fence(
@@ -279,7 +282,7 @@ def _final(turn: _Turn, text: str, outstanding: dict[str, str]) -> TurnResult:
 def _route(model: ChatModel, turn: _Turn, messages: list[Message]) -> TurnResult:
     """Alternate model calls and tool calls until the turn reaches an outcome."""
     ctx = turn.ctx
-    tools = tool_schemas()
+    tools = tool_schemas(ctx)
     failures: Counter[str] = Counter()
     # Tools whose latest call failed; a later success of the same tool clears it.
     outstanding: dict[str, str] = {}

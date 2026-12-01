@@ -607,6 +607,30 @@ class AgentApiTests(AgentHarness):
         )
         self.assertEqual(rejected.status_code, 422)
 
+    def test_model_is_told_about_attachments_and_sees_matching_tools(self) -> None:
+        """The memory names the attached file; only its matching tool is offered."""
+        pdf = (EXAMPLES / "assignments.pdf").read_bytes()
+        ics = (EXAMPLES / "classes.ics").read_bytes()
+        cases = (
+            ("course.pdf", pdf, "a PDF", "parse_attachment"),
+            ("classes.ics", ics, "a calendar (.ics)", "import_calendar_attachment"),
+        )
+        attachment_tools = {"parse_attachment", "import_calendar_attachment"}
+        for name, data, kind, tool in cases:
+            with self.subTest(kind=kind):
+                model = self.script(say("Noted."))
+                self.chat("Here you go", files={"file": (name, data)})
+                memory = model.requests[0][1]["content"]
+                self.assertIn(f"The student attached {kind} to this message:", memory)
+                self.assertIn(f'"{name}"', memory)
+                self.assertIn(f"Call {tool}", memory)
+                self.assertEqual(attachment_tools & set(model.tools), {tool})
+        model = self.script(say("Hi."))
+        self.chat("No file this time")
+        self.assertNotIn("attached", model.requests[0][1]["content"])
+        self.assertEqual(attachment_tools & set(model.tools), set())
+        self.assertIn("generate_plan", model.tools)
+
     def test_bad_attachment_contents_are_tool_errors(self) -> None:
         """Unreadable PDFs and calendars fail visibly without retries looping."""
         self.script(call("parse_attachment"), say("That file did not work."))

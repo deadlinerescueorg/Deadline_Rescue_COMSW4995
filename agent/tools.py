@@ -895,9 +895,46 @@ TOOLS: dict[str, Tool] = {
 }
 
 
-def tool_schemas() -> list[dict[str, Any]]:
-    """Return every tool's function schema for the model."""
-    return [tool.schema() for tool in TOOLS.values()]
+# Tools that only make sense with a matching attachment on the same message.
+ATTACHMENT_TOOLS: dict[str, Literal["pdf", "ics"]] = {
+    "parse_attachment": "pdf",
+    "import_calendar_attachment": "ics",
+}
+
+
+def tool_schemas(ctx: ToolContext | None = None) -> list[dict[str, Any]]:
+    """Return the function schemas offered to the model for this turn.
+
+    With a context, attachment tools are offered only when a file of their
+    kind is attached, so the model is not tempted to call a tool that can only
+    fail. Without one, every tool is listed.
+    """
+    kind = None if ctx is None or ctx.attachment is None else ctx.attachment.kind
+    return [
+        tool.schema()
+        for name, tool in TOOLS.items()
+        if ctx is None or ATTACHMENT_TOOLS.get(name, kind) == kind
+    ]
+
+
+def attachment_note(ctx: ToolContext) -> str:
+    """Tell the model about this message's attachment and the tool to read it."""
+    attachment = ctx.attachment
+    if attachment is None:
+        return ""
+    if attachment.kind == "pdf":
+        kind, tool, purpose = "a PDF", "parse_attachment", "read its assignments"
+    else:
+        kind, tool, purpose = (
+            "a calendar (.ics)",
+            "import_calendar_attachment",
+            "import its busy times",
+        )
+    return (
+        f"The student attached {kind} to this message:\n"
+        + fence(attachment.filename, source="attachment file name")
+        + f"\nCall {tool} to {purpose} before answering about it.\n"
+    )
 
 
 @dataclass(frozen=True)
