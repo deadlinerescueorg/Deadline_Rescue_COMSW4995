@@ -190,6 +190,17 @@ export default function AgentChat({
     setProposals(proposalList(history?.proposals));
   }
 
+  /** Reload pending proposals after a turn, saying so if the reload failed. */
+  async function reloadProposals() {
+    try {
+      await reloadHistory();
+    } catch {
+      setError(
+        "The proposal list could not refresh. Reload the page to see which proposals are still pending.",
+      );
+    }
+  }
+
   /** Reload saved inputs, saying so if the change succeeded but reload failed. */
   async function refreshWorkspace() {
     try {
@@ -250,18 +261,19 @@ export default function AgentChat({
       const turnActions = actionList(turn.actions);
       setActions((current) => [...current, ...turnActions]);
       setProposals((current) => [...current, ...proposalList(turn.proposals)]);
-      // A new proposal can supersede one from an earlier turn; the server's
-      // pending list is then the only accurate one.
-      const superseded = turnActions.some(
-        (a) => a.kind === "proposal" && a.status === "dismissed",
-      );
-      if (superseded) await reloadHistory();
       if (turn.candidates?.length) onCandidates(turn.candidates);
       const imported = turnActions.some(
         (a) => a.name === "import_calendar_attachment" && a.status === "ok",
       );
-      if (imported && !(await refreshWorkspace())) return;
-      if (turn.plan?.version_id) onPlan(turn.plan);
+      const refreshed = !imported || (await refreshWorkspace());
+      if (refreshed && turn.plan?.version_id) onPlan(turn.plan);
+      // A new proposal can supersede one from an earlier turn; the server's
+      // pending list is then the only accurate one. This runs last so that a
+      // failed reload cannot discard the turn's draft or candidates.
+      const superseded = turnActions.some(
+        (a) => a.kind === "proposal" && a.status === "dismissed",
+      );
+      if (superseded) await reloadProposals();
     });
   }
 

@@ -424,6 +424,44 @@ describe("AgentChat", () => {
     expect(screen.getByText("Change the estimate")).toBeTruthy();
   });
 
+  it("keeps a turn's results when the proposal reload fails", async () => {
+    const candidates = [{ id: "c1", title: "Essay" }];
+    stub(
+      [
+        { ...EMPTY_HISTORY, proposals: [PROPOSAL] },
+        reply(500, { detail: "Database is busy." }),
+      ],
+      reply(
+        200,
+        turn({
+          outcome: "plan",
+          reply: "Here is a new draft.",
+          plan: PLAN,
+          candidates,
+          actions: [
+            {
+              turn: "t2",
+              kind: "proposal",
+              name: "set_constraints",
+              status: "dismissed",
+              summary: "Superseded by a newer proposal",
+              created: "x",
+            },
+          ],
+        }),
+      ),
+    );
+    const handlers = renderChat();
+    await screen.findByText(PROPOSAL.summary);
+    await sendMessage("Make me a new plan");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The proposal list could not refresh. Reload the page to see which proposals are still pending.",
+    );
+    expect(within(transcript()).getByText("Here is a new draft.")).toBeTruthy();
+    expect(handlers.onCandidates).toHaveBeenCalledWith(candidates);
+    expect(handlers.onPlan).toHaveBeenCalledWith(PLAN);
+  });
+
   it("drops a proposal that was already settled elsewhere", async () => {
     stub(
       [{ ...EMPTY_HISTORY, proposals: [PROPOSAL] }, EMPTY_HISTORY],
