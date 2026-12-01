@@ -50,12 +50,12 @@ COURSE_LINE = re.compile(rf"^{COURSE.pattern}")
 TASK = re.compile(
     r"\b(?:problem set|assignment|homework|lab|essay|report|project|quiz|exam"
     r"|draft|worksheet|presentation|reflection|paper|pset|hw)\b",
-    re.I,
+    re.IGNORECASE,
 )
 DUE = re.compile(
     r"\b(?:due(?:\s+(?:date|by|on))?|deadline|submit\s+by|hand\s+in\s+by)\b"
     r"\s*[:–-]?\s*",
-    re.I,
+    re.IGNORECASE,
 )
 MONTH = (
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?"
@@ -64,7 +64,7 @@ MONTH = (
 DATE = re.compile(
     rf"\b(?:\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}/\d{{1,2}}/\d{{4}}"
     rf"|{MONTH}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?)(?![\dA-SU-Z])",
-    re.I,
+    re.IGNORECASE,
 )
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # One clock time: "noon", "midnight", "5 PM", "11:59 p.m.", "12:00 noon" or a
@@ -75,30 +75,34 @@ TIME = (
     r"(?:\s*(?P<meridiem>[ap])\.?\s?m\b\.?|\s*(?P<noon>noon)\b)?)"
 )
 # A time right after the date: "Nov 29, 2026 at 5 PM", "2026-11-29T16:30".
-CLOCK = re.compile(rf"^[\s,]*(?:T|@|(?:at|by|before)\b)?\s*{TIME}(?![\w:])", re.I)
+CLOCK = re.compile(
+    rf"^[\s,]*(?:T|@|(?:at|by|before)\b)?\s*{TIME}(?![\w:])", re.IGNORECASE
+)
 ZONE = (
     r"\(?\s*(?:UTC|GMT|Z|[ECMP][DS]?T"
     r"|(?:Eastern|Central|Mountain|Pacific)(?:\s+(?:Standard|Daylight))?"
     r"(?:\s+Time)?)\b\)?|[+-]\d{2}:?\d{2}"
 )
 # "5 PM ET" and "5 PM, Eastern" both name a zone.
-ZONE_SUFFIX = re.compile(rf"[\s,]*(?:{ZONE})", re.I)
+ZONE_SUFFIX = re.compile(rf"[\s,]*(?:{ZONE})", re.IGNORECASE)
 WEEKDAY = r"(?:Mon|Tues?|Wed(?:nes)?|Thu(?:rs?)?|Fri|Sat(?:ur)?|Sun)(?:day)?\.?"
 # A time right before the date: "11:59 PM on Nov 29", "by noon on Monday, ...".
 CLOCK_BEFORE = re.compile(
     rf"(?:^|[\s(])(?:at\s+|by\s+)?{TIME}(?P<zone>[\s,]*(?:{ZONE}))?"
     rf"[\s,]*(?:on\s+)?(?:{WEEKDAY},?\s+)?$",
-    re.I,
+    re.IGNORECASE,
 )
 # A relative date right after a due cue: "due next Friday", "due tomorrow".
 RELATIVE = re.compile(
-    rf"(?:(?:next|this|on)\s+)?{WEEKDAY}(?!\w)|(?:tomorrow|tonight|today)\b", re.I
+    rf"(?:(?:next|this|on)\s+)?{WEEKDAY}(?!\w)|(?:tomorrow|tonight|today)\b",
+    re.IGNORECASE,
 )
-HEADING = re.compile(r"Course:\s*(.+)", re.I)
+HEADING = re.compile(r"Course:\s*(.+)", re.IGNORECASE)
 # Imperative instructions such as "Submit your report online" belong to the
 # preceding assignment, even when they repeat its name.
 CONTINUATION = re.compile(
-    r"^(?:submit|upload|bring|include|write|read|complete|your|the|this)\b", re.I
+    r"^(?:submit|upload|bring|include|write|read|complete|your|the|this)\b",
+    re.IGNORECASE,
 )
 
 
@@ -178,25 +182,7 @@ def read_pdf(data: bytes) -> list[str]:
         DocumentError: As for :func:`pdf_pages`, except the time limit.
     """
     try:
-        reader = PdfReader(BytesIO(data))
-        if reader.is_encrypted or len(reader.pages) > MAX_PAGES:
-            raise DocumentError(f"Use an unlocked PDF with at most {MAX_PAGES} pages.")
-        pages = []
-        size = content_size = 0
-        for number, page in enumerate(reader.pages, 1):
-            stream = page.get_contents()
-            page_content = len(stream.get_data()) if stream is not None else 0
-            content_size += page_content
-            if page_content > MAX_PAGE_CONTENT or content_size > MAX_CONTENT:
-                raise DocumentError(
-                    f"Page {number} is too complex to read. "
-                    "Paste the assignment instructions instead."
-                )
-            content = page.extract_text() or ""
-            size += len(content)
-            if size > MAX_TEXT:
-                raise DocumentError("Use a shorter PDF or paste the relevant section.")
-            pages.append(content)
+        pages = _extract_pages(PdfReader(BytesIO(data)))
     except DocumentError:
         raise
     except Exception as exc:
@@ -206,6 +192,34 @@ def read_pdf(data: bytes) -> list[str]:
         raise DocumentError(
             "No selectable text was found. Paste the assignment instructions."
         )
+    return pages
+
+
+def _extract_pages(reader: PdfReader) -> list[str]:
+    """Extract each page's text, measuring its content stream first.
+
+    Raises:
+        DocumentError: If the PDF is locked, too long, or a page is too
+            complex, or the text is too long.
+    """
+    if reader.is_encrypted or len(reader.pages) > MAX_PAGES:
+        raise DocumentError(f"Use an unlocked PDF with at most {MAX_PAGES} pages.")
+    pages = []
+    size = content_size = 0
+    for number, page in enumerate(reader.pages, 1):
+        stream = page.get_contents()
+        page_content = len(stream.get_data()) if stream is not None else 0
+        content_size += page_content
+        if page_content > MAX_PAGE_CONTENT or content_size > MAX_CONTENT:
+            raise DocumentError(
+                f"Page {number} is too complex to read. "
+                "Paste the assignment instructions instead."
+            )
+        content = page.extract_text() or ""
+        size += len(content)
+        if size > MAX_TEXT:
+            raise DocumentError("Use a shorter PDF or paste the relevant section.")
+        pages.append(content)
     return pages
 
 

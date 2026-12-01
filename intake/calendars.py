@@ -125,6 +125,18 @@ def recurrence_steps(
     return periods if count is None else min(periods, max(count, 0))
 
 
+def _parse(data: bytes | str) -> Calendar:
+    """Parse iCalendar content and require a VCALENDAR at the top level.
+
+    Raises:
+        CalendarError: If the top-level component is not a VCALENDAR.
+    """
+    cal = Calendar.from_ical(data)
+    if cal.name != "VCALENDAR":
+        raise CalendarError("Expected a VCALENDAR file.")
+    return cal
+
+
 def _validate(events: list[Any], last: date) -> None:
     """Reject events outside the supported scope before expanding recurrences.
 
@@ -232,9 +244,7 @@ def expand(job: tuple[bytes | str, date, str]) -> list[BusyInterval]:
     first = start - timedelta(days=PAD_DAYS)
     last = start + timedelta(days=WINDOW_DAYS + PAD_DAYS)
     try:
-        cal = Calendar.from_ical(data)
-        if cal.name != "VCALENDAR":
-            raise CalendarError("Expected a VCALENDAR file.")
+        cal = _parse(data)
         _validate(cal.walk("VEVENT"), last)
         spans = []
         # Date bounds cover floating, all-day and far-offset events near the

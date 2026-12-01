@@ -58,6 +58,12 @@ export default function DeleteAllData({
     setOpen(false);
   }
 
+  // Focus stays on the dialog's two buttons, so they carry the Escape key
+  // handler (the alertdialog container itself is not interactive).
+  function closeOnEscape(event) {
+    if (event.key === "Escape") close();
+  }
+
   async function confirmDelete() {
     // The page may have become busy after the dialog opened (a chat turn
     // or a draft request); deleting now would race with that work.
@@ -82,9 +88,6 @@ export default function DeleteAllData({
           aria-labelledby={dialogTitle}
           aria-describedby={dialogText}
           className="confirm"
-          onKeyDown={(e) => {
-            if (e.key === "Escape") close();
-          }}
         >
           <h3 id={dialogTitle}>Delete all your data?</h3>
           <div id={dialogText}>
@@ -105,6 +108,7 @@ export default function DeleteAllData({
               className="danger"
               disabled={disabled}
               onClick={confirmDelete}
+              onKeyDown={closeOnEscape}
             >
               Delete everything
             </button>
@@ -113,6 +117,7 @@ export default function DeleteAllData({
               className="secondary"
               ref={cancel}
               onClick={close}
+              onKeyDown={closeOnEscape}
             >
               Cancel
             </button>

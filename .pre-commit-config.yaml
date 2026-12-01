@@ -19,6 +19,47 @@ repos:
         args: [--fix=lf]
         exclude: ^intake/examples/
 
+  # Markdown style; rules live in .markdownlint-cli2.yaml.
+  - repo: https://github.com/DavidAnson/markdownlint-cli2
+    rev: v0.24.2
+    hooks:
+      - id: markdownlint-cli2
+
+  # Relative links and #anchors in every Markdown file resolve (offline).
+  - repo: local
+    hooks:
+      - id: markdown-links
+        name: markdown links resolve
+        entry: python scripts/check_markdown_links.py
+        language: python
+        files: \.md$
+        pass_filenames: false
+
+  # Spelling in code, docs and config; allowed words live in _typos.toml.
+  - repo: https://github.com/crate-ci/typos
+    rev: v1.53.0
+    hooks:
+      - id: typos
+
+  # YAML structure beyond "it parses": duplicate keys, indentation, spacing.
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.38.0
+    hooks:
+      - id: yamllint
+        args: [--strict]
+
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+
+  # Security audit of workflows, Dependabot and this file (template
+  # injection, credential persistence, excessive permissions, unpinned uses).
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.33.1
+    hooks:
+      - id: zizmor
+
   # ruff runs from the active virtualenv so requirements-dev.txt is the single
   # source of its version (activate .venv before committing).
   - repo: local

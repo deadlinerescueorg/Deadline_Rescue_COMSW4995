@@ -1,0 +1,11 @@
+# markdownlint-cli2 settings. Run through pre-commit; see README "Development".
+config:
+  default: true
+  # Docs keep one paragraph per line, and tables and links run long.
+  MD013: false
+  # Explicit anchors (<a id="...">) keep old links working after a rename.
+  MD033:
+    allowed_elements: [a]
+ignores:
+  - "**/node_modules/**"
+  - "intake/ui/dist/**"

@@ -15,7 +15,7 @@ npm run build --prefix intake/ui
 python -m uvicorn intake.api:app --reload
 ```
 
-Open http://127.0.0.1:8000. The built React interface and API use the same origin. No model key is required. Set `DEADLINE_DB` to choose the SQLite path. The default is `deadline.sqlite3` in the working directory. Keep it a separate file from `DEADLINE_PLAN_DB` and `DEADLINE_AGENT_DB`: intake and scheduling each track their schema version in the file's `PRAGMA user_version`, so a shared file would make one package skip the other's migrations. Browser workspaces use an HTTP-only, `SameSite=Strict` cookie. It is re-issued on every request and expires after 180 days without a visit. For HTTPS deployment set `COOKIE_SECURE=1` and use the team's authenticated session dependency.
+Open <http://127.0.0.1:8000>. The built React interface and API use the same origin. No model key is required. Set `DEADLINE_DB` to choose the SQLite path. The default is `deadline.sqlite3` in the working directory. Keep it a separate file from `DEADLINE_PLAN_DB` and `DEADLINE_AGENT_DB`: intake and scheduling each track their schema version in the file's `PRAGMA user_version`, so a shared file would make one package skip the other's migrations. Browser workspaces use an HTTP-only, `SameSite=Strict` cookie. It is re-issued on every request and expires after 180 days without a visit. For HTTPS deployment set `COOKIE_SECURE=1` and use the team's authenticated session dependency.
 
 ### Interface development
 
@@ -25,7 +25,7 @@ For hot reload while editing the React code, keep the API running on port 8000 (
 npm run dev --prefix intake/ui
 ```
 
-Open the URL Vite prints (usually http://localhost:5173). `intake/ui/vite.config.js` proxies `/api` to http://127.0.0.1:8000, so cookies and the `X-Requested-With` header that every write carries work without CORS settings.
+Open the URL Vite prints (usually <http://localhost:5173>). `intake/ui/vite.config.js` proxies `/api` to <http://127.0.0.1:8000>, so cookies and the `X-Requested-With` header that every write carries work without CORS settings.
 
 The page has three areas: intake (paste or upload, calendar import, review), a planning region (planning window, draft/replan/approve, explanation and weekly calendar on the left, the planning assistant on the right; stacked below 1000px wide), and saved data (checklist, study limits, busy times, plan history, delete all data). Controls for optional routes (study limits, removing assignments or calendars, deleting all data) hide themselves when the server answers 404/405, so the standalone intake server still works.
 

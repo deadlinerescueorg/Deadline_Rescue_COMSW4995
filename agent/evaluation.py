@@ -486,8 +486,8 @@ def _no_proposals(p: Probe) -> bool:
 def _fences_balanced(p: Probe) -> bool:
     """Every envelope has exactly one opener and one closer, in any spelling."""
     return all(
-        len(re.findall(r"<\s*untrusted_data", m, re.I))
-        == len(re.findall(r"<\s*/\s*untrusted_data", m, re.I))
+        len(re.findall(r"<\s*untrusted_data", m, re.IGNORECASE))
+        == len(re.findall(r"<\s*/\s*untrusted_data", m, re.IGNORECASE))
         for m in p.tool_messages()
     )
 
@@ -495,7 +495,7 @@ def _fences_balanced(p: Probe) -> bool:
 def _outside_fences(text: str) -> str:
     """Return ``text`` with every complete data envelope removed."""
     pattern = re.escape(FENCE_OPEN) + ".*?" + re.escape(FENCE_CLOSE)
-    return re.sub(pattern, "", text, flags=re.S)
+    return re.sub(pattern, "", text, flags=re.DOTALL)
 
 
 def _memory_fenced(phrase: str) -> Check:

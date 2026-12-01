@@ -71,7 +71,7 @@ export function deviceTimeZone() {
 /**
  * Format an instant as a medium date and short time in `zone`.
  *
- * Formatters are cached per zone. Unparseable values or unknown zones fall
+ * Formatters are cached per zone. Unparsable values or unknown zones fall
  * back to the raw value instead of throwing during render.
  *
  * @param {string} value ISO 8601 instant.

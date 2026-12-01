@@ -23,6 +23,7 @@ record with ``--output evaluation/smoke/<date>-openrouter.json``.
 
 import argparse
 import json
+import logging
 import os
 import platform
 import sys
@@ -46,6 +47,8 @@ from agent.llm import ChatModel, ModelError, OpenRouterModel
 from agent.tools import tool_schemas
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time
+
+LOG = logging.getLogger(__name__)
 
 CANDIDATES = (
     "nvidia/nemotron-3-ultra-550b-a55b:free",
@@ -105,6 +108,9 @@ def single_tool_call(model: ChatModel) -> dict[str, Any]:
             "seconds": round(time.monotonic() - start, 1),
         }
     except Exception as error:
+        # Record the failure and keep probing the other models, but print the
+        # traceback: an unexpected error is a bug in the client or the script.
+        LOG.exception("Single tool call to %s failed unexpectedly", model.name)
         return {
             "model": model.name,
             "ok": False,
@@ -167,6 +173,8 @@ def end_to_end_turn(model: ChatModel, *, now: datetime | None = None) -> dict[st
                 "detail": error.response.text,
             }
         except Exception as error:
+            # Keep the probe results already paid for, and show the traceback.
+            LOG.exception("End-to-end turn with %s failed unexpectedly", model.name)
             return {
                 "model": model.name,
                 "ok": False,
