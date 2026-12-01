@@ -3,15 +3,24 @@
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from functools import cache
 from graphlib import CycleError, TopologicalSorter
 from itertools import pairwise
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 WINDOW_DAYS = 14
 BLOCK_MINUTES = 30
 BLOCK = timedelta(minutes=BLOCK_MINUTES)
 SECOND = timedelta(seconds=1)
 SECONDS_PER_MINUTE = 60
+# Names zoneinfo can load that are not IANA zones a student can plan in.
+_PSEUDO_ZONES = frozenset({"localtime", "Factory", "posixrules"})
+
+
+@cache
+def supported_timezones() -> frozenset[str]:
+    """Return the IANA zone names accepted for planning (computed once)."""
+    return frozenset(available_timezones()) - _PSEUDO_ZONES
 
 
 def as_utc(value: datetime) -> datetime:
@@ -190,6 +199,8 @@ class ScheduleRequest:
     def __post_init__(self) -> None:
         """Resolve local day boundaries, study windows and daily capacity."""
         try:
+            if self.timezone not in supported_timezones():
+                raise ValueError(self.timezone)
             zone = ZoneInfo(self.timezone)
             boundaries = tuple(
                 datetime.combine(

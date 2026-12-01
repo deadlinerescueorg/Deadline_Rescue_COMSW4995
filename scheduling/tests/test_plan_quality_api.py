@@ -323,6 +323,25 @@ class PlanQualityApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 409)
 
+    def test_reapproving_an_earlier_version_rolls_back(self) -> None:
+        """Approving an earlier, still-current version makes it the latest."""
+        self.confirm(task(due="2026-11-26T23:00:00"))
+        versions = "/api/scheduling/versions/"
+        first = str(self.preview()["version_id"])
+        self.client.post(versions + first + "/approve").raise_for_status()
+        second = str(self.preview()["version_id"])
+        self.client.post(versions + second + "/approve").raise_for_status()
+        latest = "/api/scheduling/versions/latest-approved"
+        self.assertEqual(self.client.get(latest).json()["plan"]["version_id"], second)
+        self.assertEqual(
+            self.client.get(versions + first + "/calendar.ics").status_code, 409
+        )
+        self.client.post(versions + first + "/approve").raise_for_status()
+        self.assertEqual(self.client.get(latest).json()["plan"]["version_id"], first)
+        self.assertEqual(
+            self.client.get(versions + first + "/calendar.ics").status_code, 200
+        )
+
     def test_clearing_constraints_drops_baseline_study_windows_on_replan(self) -> None:
         """Saved constraints replace the baseline's windows, like its limit."""
         self.confirm(task(due="2026-11-26T23:00:00"))

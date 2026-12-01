@@ -27,7 +27,10 @@ class StoredPlanVersion:
 
 
 def export_plan_ics(plan: StoredPlanVersion, *, owner: str, version_id: str) -> bytes:
-    """Return the authorized snapshot's future blocks as calendar events.
+    """Return every block of the authorized snapshot as calendar events.
+
+    Blocks that have already passed are exported too, so the calendar shows
+    the whole approved plan, including history.
 
     The caller supplies the authenticated owner and the stored version record.
     The approval timestamp comes from the explicit approval of that version.

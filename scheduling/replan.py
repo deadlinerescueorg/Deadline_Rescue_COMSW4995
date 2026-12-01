@@ -68,7 +68,13 @@ def _session_order(session: Session) -> tuple[datetime, str]:
 def plan_changes(
     previous: Sequence[Session], current: Sequence[Session], now: datetime
 ) -> PlanDiff:
-    """Keep exact matches and pair the remaining blocks of each task by time."""
+    """Keep exact matches and pair the remaining blocks of each task by time.
+
+    Only blocks starting at or after ``now`` take part. A block that has
+    already started, including one in progress at replan time, is history:
+    it is neither kept nor reported as removed, and the solver cannot reuse
+    it. Its work still counts as remaining until the student logs progress.
+    """
     before = normalize_future_sessions(previous, now)
     after = normalize_future_sessions(current, now)
     unmatched: dict[str, deque[Session]] = defaultdict(deque)

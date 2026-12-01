@@ -1,5 +1,13 @@
-"""Persist versioned scheduling drafts and their explicit approvals."""
+"""Persist versioned scheduling drafts and their explicit approvals.
 
+Each approval takes the next value of a per-database approval sequence, so
+"latest approved" follows the order approvals happened even when clocks
+disagree, and approving an earlier still-current version again rolls back to
+it. Unapproved drafts beyond the newest ``MAX_UNAPPROVED_DRAFTS`` per
+workspace are pruned; approved versions are never deleted.
+"""
+
+import logging
 import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
@@ -8,19 +16,24 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from .constraints import StudentConstraints
 from .export import StoredPlanVersion
 from .models import ScheduleRequest, Session, as_utc
 from .validation import validate_schedule
 
+MAX_UNAPPROVED_DRAFTS = 50
+# PRAGMA user_version 1 added plan_versions.approval_seq.
+_SCHEMA_VERSION = 1
+_LOG = logging.getLogger(__name__)
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS plan_versions (
     owner TEXT NOT NULL,
     version_id TEXT NOT NULL,
     snapshot BLOB NOT NULL,
     approved_at TEXT,
+    approval_seq INTEGER,
     PRIMARY KEY (owner, version_id)
 );
 CREATE TABLE IF NOT EXISTS workspace_constraints (
@@ -41,9 +54,11 @@ class PlanStore:
     @contextmanager
     def _database(self) -> Iterator[sqlite3.Connection]:
         """Open one transaction and release the connection on exit."""
-        with closing(sqlite3.connect(self.path, timeout=10)) as database, database:
+        with closing(sqlite3.connect(self.path, timeout=10)) as database:
             database.executescript(_SCHEMA)
-            yield database
+            _migrate(database)
+            with database:
+                yield database
 
     def create_draft(
         self,
@@ -85,6 +100,12 @@ class PlanStore:
                 " VALUES (?, ?, ?)",
                 (owner, plan.version_id, snapshot),
             )
+            database.execute(
+                "DELETE FROM plan_versions WHERE owner = ? AND approved_at IS NULL"
+                " AND rowid NOT IN (SELECT rowid FROM plan_versions WHERE owner = ?"
+                " AND approved_at IS NULL ORDER BY rowid DESC LIMIT ?)",
+                (owner, owner, MAX_UNAPPROVED_DRAFTS),
+            )
         return plan
 
     def get(self, owner: str, version_id: str) -> StoredPlanVersion | None:
@@ -93,33 +114,45 @@ class PlanStore:
             return _read_version(database, owner, version_id)
 
     def history(self, owner: str) -> list[StoredPlanVersion]:
-        """Read all of this workspace's immutable snapshots, newest first."""
+        """Read this workspace's readable snapshots, newest first.
+
+        Rows that no longer decode are logged and skipped.
+        """
         with self._database() as database:
             rows = database.execute(
                 "SELECT version_id,snapshot,approved_at FROM plan_versions "
                 "WHERE owner=? ORDER BY rowid DESC",
                 (owner,),
-            )
-            return [_restore_version(owner, *row) for row in rows]
+            ).fetchall()
+        return [plan for row in rows if (plan := _readable(owner, *row)) is not None]
 
     def latest_approved(self, owner: str) -> StoredPlanVersion | None:
-        """Read the owner's latest approval, using draft order for timestamp ties."""
+        """Read the owner's most recent approval in approval order.
+
+        A row that no longer decodes is logged and the previous approval is
+        used instead.
+        """
         with self._database() as database:
-            row = database.execute(
+            rows = database.execute(
                 "SELECT version_id, snapshot, approved_at FROM plan_versions"
                 " WHERE owner = ? AND approved_at IS NOT NULL"
-                " ORDER BY approved_at DESC, rowid DESC LIMIT 1",
+                " ORDER BY approval_seq DESC, rowid DESC",
                 (owner,),
-            ).fetchone()
-        if row is None:
-            return None
-        version_id, snapshot, stamp = row
-        return _restore_version(owner, version_id, snapshot, stamp)
+            ).fetchall()
+        return next(
+            (plan for row in rows if (plan := _readable(owner, *row)) is not None),
+            None,
+        )
 
     def approve(
         self, owner: str, version_id: str, approved_at: datetime
     ) -> StoredPlanVersion:
-        """Record explicit approval once, preserving an existing timestamp."""
+        """Record explicit approval, preserving an existing timestamp.
+
+        Every call moves the version to the end of the approval sequence, so
+        approving an earlier approved version again makes it the latest one
+        (a rollback). Its original approval timestamp is kept.
+        """
         approved_at = as_utc(approved_at)
         with self._database() as database:
             database.execute("BEGIN IMMEDIATE")
@@ -128,14 +161,16 @@ class PlanStore:
                 raise LookupError("The requested plan version is unavailable.")
             if validate_schedule(plan.request, plan.sessions):
                 raise ValueError("The requested plan failed independent validation.")
-            if plan.approved_at is not None:
-                return plan
+            (sequence,) = database.execute(
+                "SELECT COALESCE(MAX(approval_seq), 0) + 1 FROM plan_versions"
+            ).fetchone()
+            stamp = plan.approved_at or approved_at
             database.execute(
-                "UPDATE plan_versions SET approved_at = ?"
+                "UPDATE plan_versions SET approved_at = ?, approval_seq = ?"
                 " WHERE owner = ? AND version_id = ?",
-                (approved_at.isoformat(), owner, version_id),
+                (stamp.isoformat(), sequence, owner, version_id),
             )
-            return replace(plan, approved_at=approved_at)
+            return replace(plan, approved_at=stamp)
 
     def constraints(self, owner: str) -> StudentConstraints | None:
         """Read the owner's declared constraints, or None if never saved."""
@@ -158,6 +193,50 @@ class PlanStore:
                 (owner, constraints.model_dump_json()),
             )
         return constraints
+
+
+def _migrate(database: sqlite3.Connection) -> None:
+    """Upgrade an older database in place, once, under a write lock.
+
+    Version 1 adds ``approval_seq`` and numbers existing approvals in their
+    timestamp order (draft order for ties), matching the old ordering.
+    """
+    if database.execute("PRAGMA user_version").fetchone()[0] >= _SCHEMA_VERSION:
+        return
+    with database:
+        database.execute("BEGIN IMMEDIATE")
+        if database.execute("PRAGMA user_version").fetchone()[0] >= _SCHEMA_VERSION:
+            return
+        columns = {
+            row[1] for row in database.execute("PRAGMA table_info(plan_versions)")
+        }
+        if "approval_seq" not in columns:
+            database.execute(
+                "ALTER TABLE plan_versions ADD COLUMN approval_seq INTEGER"
+            )
+        rows = database.execute(
+            "SELECT rowid FROM plan_versions WHERE approved_at IS NOT NULL"
+            " AND approval_seq IS NULL ORDER BY approved_at, rowid"
+        ).fetchall()
+        (last,) = database.execute(
+            "SELECT COALESCE(MAX(approval_seq), 0) FROM plan_versions"
+        ).fetchone()
+        database.executemany(
+            "UPDATE plan_versions SET approval_seq = ? WHERE rowid = ?",
+            [(last + offset, rowid) for offset, (rowid,) in enumerate(rows, 1)],
+        )
+        database.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+
+
+def _readable(
+    owner: str, version_id: str, snapshot: bytes, stamp: str | None
+) -> StoredPlanVersion | None:
+    """Restore a snapshot for listing, or log and skip a corrupt row."""
+    try:
+        return _restore_version(owner, version_id, snapshot, stamp)
+    except (ValidationError, ValueError) as error:
+        _LOG.warning("Skipping unreadable plan version %s: %s", version_id, error)
+        return None
 
 
 def _read_version(
