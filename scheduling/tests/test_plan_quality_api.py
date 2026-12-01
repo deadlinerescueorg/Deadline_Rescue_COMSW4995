@@ -17,6 +17,8 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from agent.memory import AgentStore
+from agent.tools import ToolContext, VersionArgs, replan
 from intake.api import COOKIE_NAME
 from intake.api import database as intake_database
 from scheduling.api import (
@@ -322,6 +324,26 @@ class PlanQualityApiTests(unittest.TestCase):
             f"/api/scheduling/versions/{baseline.version_id}/replan", json=PREVIEW
         )
         self.assertEqual(response.status_code, 409)
+
+    def test_agent_replan_explains_the_same_request_as_the_api(self) -> None:
+        """The agent's certificate comes from the request the replan solved."""
+        self.confirm(task())
+        version = str(self.preview()["version_id"])
+        self.block_at(NOW, NOW + timedelta(hours=2))
+        ctx = ToolContext(
+            owner=self.owner,
+            turn="t",
+            now=NOW,
+            plans=PlanStore(self.plan_path),
+            memory=AgentStore(Path(self.folder.name) / "agent.sqlite3"),
+            start_date=date(2026, 11, 25),
+            timezone=ZONE,
+        )
+        replan(ctx, VersionArgs(version_id=version))
+        assert ctx.plan is not None
+        self.assertEqual(ctx.plan.result.status, SolveStatus.INFEASIBLE)
+        self.assertIsNotNone(ctx.explanation)
+        self.assertEqual(ctx.explanation, ctx.plan.explanation)
 
     def test_reapproving_an_earlier_version_rolls_back(self) -> None:
         """Approving an earlier, still-current version makes it the latest."""
