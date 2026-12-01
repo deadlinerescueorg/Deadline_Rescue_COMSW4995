@@ -51,7 +51,10 @@ TOO_LONG = (
     "End or remove old repeating events, or import a calendar without them, "
     "and retry."
 )
-TIMED_OUT = "The calendar took too long to read. Export a shorter date range and retry."
+TIMED_OUT = (
+    "The calendar took too long to read. End or remove old repeating events, "
+    "or export only the calendars you need, and retry."
+)
 SUBDAILY_FREQS = frozenset({"SECONDLY", "MINUTELY", "HOURLY"})
 SUBDAILY_PARTS = ("BYSECOND", "BYMINUTE", "BYHOUR")
 
