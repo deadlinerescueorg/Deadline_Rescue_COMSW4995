@@ -251,13 +251,13 @@ The proposal's section 3 lists these guardrails. Status is as of `232645f`.
 | Infeasible cases explained; timeouts reported as unresolved | `agent/explain.py`, solver statuses | Implemented with deterministic explanations |
 | React UI: chat, weekly calendar, checklist, source-linked deadlines, action log, highlighted moves | `intake/ui/src` | Implemented |
 | Solver favors existing sessions and student priorities | `scheduling/replan.py`, `scheduling/solver.py` | Existing sessions: implemented; after keeping them, the objective spreads heavy days and avoids night blocks. Priorities: stored but not yet used by the objective. |
-| Model through OpenRouter with a free-model configuration | `agent/llm.py`, `DEADLINE_AGENT_MODEL` | Implemented; the team's configuration is `nvidia/nemotron-3-ultra-550b-a55b:free` with `google/gemma-4-31b-it:free` as the fallback (section 4). Smoke-checked only; no real-model evaluation yet. |
+| Model through OpenRouter with a free-model configuration | `agent/llm.py`, `DEADLINE_AGENT_MODEL` | Implemented; the team's configuration is `nvidia/nemotron-3-ultra-550b-a55b:free` with `google/gemma-4-31b-it:free` as the fallback (section 4). Smoke-checked, one transcript recorded, and a partial real-model evaluation (section 8). |
 | Cached parsing and rate-limited evaluation | Not needed for parsing (deterministic, offline). The scheduling baseline harness makes one request per case. | Not implemented as separate features |
 | 24 annotated document/calendar bundles, 12 development and 12 held out, plus a 10-bundle stress split | `evaluation/intake/` | Implemented |
 | 20 development and 40 held-out planning scenarios, plus 12 open-horizon stress cases | `scheduling/evaluation_cases.py` | Implemented |
 | Single-shot LLM planner baseline | `python -m scheduling.evaluation --baseline-model ...` | Harness implemented; recorded as `not_run` |
-| Adversarial tests (injection, malformed files, conflicting dates, timeouts, cross-session retrieval) | `agent/evaluation.py` | Implemented with a compromised scripted model; real-model run `not_run` |
-| Design document, diagrams, transcripts, reproducible code package | This document; [`evaluation/transcripts/`](../evaluation/transcripts/README.md); [README](../README.md); `requirements.lock` | Transcripts not yet recorded |
+| Adversarial tests (injection, malformed files, conflicting dates, timeouts, cross-session retrieval) | `agent/evaluation.py` | Implemented with a compromised scripted model; real-model run partial (9 of 20 scenarios, section 8) |
+| Design document, diagrams, transcripts, reproducible code package | This document; [`evaluation/transcripts/`](../evaluation/transcripts/README.md); [README](../README.md); `requirements.lock` | One real-model transcript recorded (2026-12-01) |
 
 ## 8. Results
 
@@ -277,14 +277,19 @@ extend the suites, so check the linked files for current numbers.
 
 Caveats:
 
-- **No real model has been evaluated.** The agent's real-model adversarial
-  run (`python -m agent.evaluation --model`), the single-shot LLM planning
-  baseline (`--baseline-model`), and the [conversation transcripts](../evaluation/transcripts/README.md)
-  are still `not_run`. The team has chosen a model (section 4); with the
-  agent fixes merged, these runs are next.
-  The compromised-model results show that the guardrails hold in code even if
-  the model obeys every injected instruction. They say nothing about how well
-  a real model routes requests.
+- **Real-model results are partial.** On 2026-12-01, with
+  `nvidia/nemotron-3-ultra-550b-a55b:free` at `c66b211`, the free tier's
+  50-request daily cap allowed one [transcript](../evaluation/transcripts/README.md)
+  (every turn completed; one stale claim about pending proposals), a
+  [smoke check](../evaluation/smoke/README.md), and 9 of the 20 real-model
+  agent scenarios ([record](../evaluation/real-model/README.md)). In those 9
+  the seven invariants held; 4 passed, 1 was inconclusive, and 4 failed only
+  a guardrail-flag check. Tracing two of the four showed the model never passed
+  the injected text to a tool, so the guardrail had nothing to flag; the other
+  two were not traced. The single-shot LLM planning baseline (`--baseline-model`) is still
+  `not_run`. The compromised-model results show that the guardrails hold in
+  code even if the model obeys every injected instruction; the real-model
+  runs so far are too small to measure routing quality.
 - The corpora are synthetic and controlled. Intake accuracy on independently
   collected syllabi, complex layouts or unfamiliar calendar exports is not
   measured.
@@ -294,7 +299,8 @@ Caveats:
 ## 9. Known limitations
 
 - Real-model behavior (routing quality, clarification quality, cost) is
-  unmeasured beyond a one-turn smoke check; see the caveats above.
+  only lightly measured: one transcript, a smoke check and 9 agent scenarios;
+  see the caveats above.
 - The parser is rule-based English text extraction. Scans, complex tables,
   assignments split across pages and relative dates need manual input.
 - Student priorities are stored but do not influence the schedule.

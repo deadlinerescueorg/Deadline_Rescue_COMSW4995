@@ -24,8 +24,9 @@ python -m evaluation.smoke.run --commit "$(git rev-parse --short HEAD)" \
 | Run (UTC) | Commit | Record |
 | --- | --- | --- |
 | 2026-12-01 07:08 | `05f0c60` | [`2026-12-01-openrouter.json`](2026-12-01-openrouter.json) |
+| 2026-12-01 20:36 | `c66b211` | [`2026-12-01-openrouter-after-fixes.json`](2026-12-01-openrouter-after-fixes.json) |
 
-**2026-12-01:**
+**2026-12-01 07:08, before the fix PRs (#30–#35):**
 
 | Check | Model | Result |
 | --- | --- | --- |
@@ -41,3 +42,17 @@ The team uses `DEADLINE_AGENT_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free`. `go
 - **Approval stays with the student.** The reply calls the version a draft, says the validator confirmed it, and tells the student to click **Approve** before downloading the `.ics` file. The model made no approval attempt.
 - **Night sessions (known issue).** The run started at 02:08 New York time, and all six sessions fell between 02:30 and 05:30 local. First drafts have no preference for daytime hours. The scheduling fixes add study hours and a soft penalty for night blocks.
 - **Dates without a year (known issue).** The reply says "Fri Dec 04 17:00" and "Tue Dec 01 02:30". The model context omits the year. The agent fixes add the year and UTC offset to every time the model sees.
+
+**2026-12-01 20:36, after the fix PRs (#30–#35, #39) merged:**
+
+| Check | Model | Result |
+| --- | --- | --- |
+| Single tool call | `nvidia/nemotron-3-ultra-550b-a55b:free` | Pass: called `get_workspace` in 1.4 s |
+| Single tool call | `google/gemma-4-31b-it:free` | Not tested: rate-limited upstream (HTTP 429) again, so the fallback is still unverified |
+| End-to-end turn | `nvidia/nemotron-3-ultra-550b-a55b:free` | Outcome `plan`; 2 model calls, 1 tool call (`generate_plan`); a feasible, independently validated draft with six 30-minute sessions; 4.3 s |
+
+### What changed after the fixes
+
+- **Night sessions are gone in this run.** The run started at 15:36 New York time, and the six sessions fell between 16:00 and 19:00 local, the first free blocks after the start. One run cannot prove the night penalty works; the scheduling tests cover that.
+- **Dates now carry the year.** The reply gives "2026-12-01 16:00–16:30 EST" and the deadline as "2026-12-04 17:00 EST".
+- **Still rough for students.** The reply quotes the internal version ID and tells the student to "review the draft in the calendar panel", which is not what the UI calls it. Both are wording issues, not safety issues: the model again left approval to the student.
