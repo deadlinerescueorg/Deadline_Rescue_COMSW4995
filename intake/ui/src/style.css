@@ -1,8 +1,13 @@
 :root {
-  font-family: "Inter", system-ui, sans-serif;
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
   color: #19322c;
   background: #f6f6f0;
-  font-size: 16px;
+  font-size: 100%;
   line-height: 1.5;
 }
 * {
@@ -14,7 +19,7 @@ header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px max(5vw, calc((100vw - 1050px) / 2));
+  padding: 16px max(5vw, calc((100vw - 1350px) / 2));
   gap: 1em;
 }
 header span:last-child {
@@ -27,7 +32,7 @@ header span:last-child {
     serif;
 }
 main {
-  max-width: 1100px;
+  max-width: 1400px;
   margin: auto;
   padding: 2.5rem 24px 5rem;
 }
@@ -100,7 +105,7 @@ select {
   font-weight: 400;
   color: #152f26;
   padding: 0.65rem;
-  border: 1px solid #879c90;
+  border: 1px solid #637a6f;
   border-radius: 6px;
   background: #fff;
 }
@@ -292,7 +297,98 @@ section > p:last-child {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.transcript-end {
-  height: 0;
+.message.pending {
+  opacity: 0.75;
+}
+.message .sending {
+  color: inherit;
+}
+
+/* Planning region: schedule on the left, assistant on the right when there
+   is room; stacked (schedule first) on narrower screens. */
+.planning {
+  display: grid;
+  gap: 0 1rem;
+  align-items: start;
+}
+@media (min-width: 1000px) {
+  .planning {
+    grid-template-columns: minmax(0, 1.65fr) minmax(19rem, 1fr);
+  }
+  .planning .assistant {
+    position: sticky;
+    top: 0.75rem;
+  }
+}
+/* Sections nested inside a section (the weekly calendar) drop the card. */
+section section {
+  border: 0;
+  border-radius: 0;
   padding: 0;
+  margin: 1rem 0 0;
+}
+legend {
+  font-weight: 600;
+  padding: 0;
+}
+.planning-window {
+  border: 1px solid #ced8ce;
+  border-radius: 8px;
+  padding: 0.5rem 0.9rem 0.25rem;
+  margin: 1rem 0;
+}
+.planning-window .fields {
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+}
+.hint,
+.status-line {
+  font-size: 0.88rem;
+}
+.status-line:focus {
+  outline-offset: 4px;
+}
+.schedule-draft .actions {
+  justify-content: flex-start;
+}
+.explanation {
+  white-space: pre-wrap;
+  background: #f1f4ef;
+  border-left: 3px solid #82a68e;
+  padding: 0.6rem 0.9rem;
+}
+.error .explanation {
+  background: transparent;
+  border-left-color: #b4593f;
+  margin: 0.4rem 0 0;
+  color: inherit;
+}
+.notice:empty {
+  margin: 0;
+}
+.blocked {
+  border: 1px solid #dde3db;
+  border-radius: 8px;
+  padding: 0.25rem 0.9rem 0.6rem;
+  margin: 0.75rem 0;
+}
+.busy-source h3 {
+  margin-top: 1rem;
+}
+.danger {
+  background: #8a2b14;
+  color: #fff;
+}
+.confirm {
+  border: 2px solid #8a2b14;
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  background: #fff8f5;
+}
+.crash {
+  border-color: #b4593f;
+}
+h2[tabindex="-1"]:focus,
+h3[tabindex="-1"]:focus {
+  outline: 3px solid #a65b21;
+  outline-offset: 2px;
 }
