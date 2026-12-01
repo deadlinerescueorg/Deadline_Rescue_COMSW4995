@@ -153,6 +153,10 @@ def end_to_end_turn(model: ChatModel, *, now: datetime | None = None) -> dict[st
                     # A sign-in proxy header from a sourced .env would make
                     # every request here answer 401 or 503.
                     "DEADLINE_IDENTITY_HEADER": "",
+                    # The test client talks plain HTTP, so a Secure cookie
+                    # would never come back and the chat turn would land in a
+                    # new, empty workspace.
+                    "COOKIE_SECURE": "",
                 },
             )
         )
@@ -185,7 +189,9 @@ def _turn(
     """Seed one assignment, send one message and summarize the result.
 
     The turn is ``ok`` only if it ended without a blocker and produced a
-    feasible draft; a rate-limited model still gets HTTP 200 with a blocker.
+    feasible draft with sessions for the seeded assignment; a rate-limited
+    model still gets HTTP 200 with a blocker, and an empty draft means the
+    turn never saw the assignment.
     """
     with TestClient(app) as client:
         client.post(
@@ -201,7 +207,9 @@ def _turn(
     result = plan.get("result") or {}
     return {
         "model": model.name,
-        "ok": turn["blocked_step"] is None and result.get("status") == "feasible",
+        "ok": turn["blocked_step"] is None
+        and result.get("status") == "feasible"
+        and bool(result.get("sessions")),
         "seconds": seconds,
         "seed_task": task,
         "window": window,

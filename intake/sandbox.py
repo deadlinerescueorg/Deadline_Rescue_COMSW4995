@@ -11,9 +11,12 @@ separate process and kills it when the budget is spent.
 Children come from a ``forkserver`` (``spawn`` where unavailable), never a
 plain ``fork`` of the multi-threaded web server. The parsing modules are
 preloaded into the fork server, so each call costs a fork rather than a fresh
-interpreter. Each child's address space is capped (where the platform supports
-``RLIMIT_AS``), so a file that inflates to tens of megabytes fails on its own
-instead of adding up across many concurrent uploads.
+interpreter. Each child may grow its address space by a fixed amount past its
+starting size (where the platform supports ``RLIMIT_AS``), so a file that
+inflates to tens of megabytes fails on its own instead of adding up across
+many concurrent uploads. The cap is measured from the starting size because
+that varies: a fork-server child re-imports the parent's ``__main__``, which
+under a heavy entry point (OR-Tools, NumPy) is already hundreds of MiB.
 """
 
 import logging
@@ -22,6 +25,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from multiprocessing.connection import Connection
+from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar, cast
 
 if sys.platform != "win32":  # Windows has no resource module.
@@ -42,16 +46,29 @@ else:  # Windows has no fork server.
 LOG = logging.getLogger(__name__)
 # Seconds to wait for a killed child to exit before giving up on it.
 _REAP_SECONDS = 5
-# Address-space cap per child. A child parsing a typical PDF peaks at about
-# 60 MB of virtual memory, so this leaves ample room for honest files.
+# Address space each child may add past its starting size. Parsing a typical
+# PDF adds well under 60 MB, so this leaves ample room for honest files.
 MEMORY_LIMIT_BYTES = 256 << 20
 # Shown when the operating system refuses to start a child (out of processes
 # or memory); the upload itself may be fine.
 UNAVAILABLE = "The server is busy. Retry in a moment."
 
 
-def limit_memory(limit: int) -> None:
-    """Cap this process's address space at ``limit`` bytes where supported.
+def address_space() -> int:
+    """Return this process's current virtual memory size in bytes.
+
+    Reads ``/proc/self/statm`` (Linux). Elsewhere it returns 0, which is safe:
+    macOS does not enforce ``RLIMIT_AS`` and Windows skips the cap.
+    """
+    try:
+        pages = int(Path("/proc/self/statm").read_text(encoding="ascii").split()[0])
+    except (OSError, ValueError, IndexError):
+        return 0
+    return pages * resource.getpagesize()
+
+
+def limit_memory(headroom: int) -> None:
+    """Let this process grow its address space by ``headroom`` bytes at most.
 
     Allocations past the cap raise :class:`MemoryError`. The cap never exceeds
     an existing hard limit. Windows has no ``resource`` module, so the cap is
@@ -59,6 +76,7 @@ def limit_memory(limit: int) -> None:
     """
     if sys.platform == "win32":
         return
+    limit = address_space() + headroom
     _, hard = resource.getrlimit(resource.RLIMIT_AS)
     if hard != resource.RLIM_INFINITY:
         limit = min(limit, hard)
@@ -105,7 +123,7 @@ class Budget:
         timeout: Message used when the budget is exceeded.
         failure: Message used when the child fails unexpectedly, including
             running out of its memory cap.
-        memory_bytes: Address-space cap for the child.
+        memory_bytes: Address space the child may add past its starting size.
     """
 
     seconds: float

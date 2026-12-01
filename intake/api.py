@@ -744,18 +744,29 @@ def delete_calendar(
             raise HTTPException(404, "Calendar not found.")
 
 
-@router.delete("/workspace", status_code=204)
-def delete_workspace(owner: Owner, response: Response) -> None:
-    """Delete every intake record for this workspace and expire its cookie.
+def delete_owner_data(owner: str) -> None:
+    """Delete every intake record for ``owner`` in one transaction.
 
-    Only intake data (tasks, work, busy intervals, calendars and legacy plan
-    snapshots) is removed; scheduling and agent stores belong to their own
-    packages.
+    That is tasks, logged work, busy intervals, calendars and legacy plan
+    snapshots. Scheduling and agent data live in their own stores; the apps
+    that mount this one delete those first (see ``scheduling.api`` and
+    ``agent.api``).
     """
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         for statement in WORKSPACE_DELETES:
             db.execute(statement, (owner,))
+
+
+@router.delete("/workspace", status_code=204)
+def delete_workspace(owner: Owner, response: Response) -> None:
+    """Delete this workspace's intake records and expire its cookie.
+
+    Served alone, intake holds all of the workspace's data. The scheduling and
+    agent apps register their own route at this path, which also clears their
+    stores before calling ``delete_owner_data``.
+    """
+    delete_owner_data(owner)
     expire_workspace_cookie(response)
 
 
