@@ -6,9 +6,10 @@ transcripts of the chat agent working with a real model.
 **Status: pending.** No real-model transcript has been recorded yet. The team
 has chosen `nvidia/nemotron-3-ultra-550b-a55b:free` (fallback
 `google/gemma-4-31b-it:free`) and plans to record transcripts once the pending
-agent changes are merged. The agent's real-model adversarial run and the
-scheduling single-shot LLM baseline are also still `not_run` (see the
-[design document](../design.md#8-results)).
+agent changes are merged. The [smoke check](../smoke/README.md) confirmed
+that the model works with this app. The agent's real-model adversarial run
+and the scheduling single-shot LLM baseline are also still `not_run` (see the
+[design document](../../docs/design.md#8-results)).
 The upload transcript in [`intake/DESIGN.md`](../../intake/DESIGN.md#upload-transcript)
 is a scripted trace of the intake routes and does not involve a model.
 
@@ -39,7 +40,7 @@ proposal and download link is written as Markdown.
 #   OPENROUTER_API_KEY=...
 #   DEADLINE_AGENT_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free
 set -a; . ./.env; set +a
-python -m scripts.record_transcript   # writes docs/transcripts/<date>-<model>.md
+python -m scripts.record_transcript   # writes evaluation/transcripts/<date>-<model>.md
 ```
 
 One run makes roughly 10 to 20 model calls. OpenRouter's `:free` models have

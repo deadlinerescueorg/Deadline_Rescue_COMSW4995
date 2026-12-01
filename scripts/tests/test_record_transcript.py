@@ -146,7 +146,7 @@ class RealModelTests(unittest.TestCase):
         self.assertIn("OPENROUTER_API_KEY", err.getvalue())
 
     def test_real_run_writes_the_default_dated_file(self) -> None:
-        """A configured model writes docs/transcripts/<date>-<model>.md."""
+        """A configured model writes evaluation/transcripts/<date>-<model>.md."""
         with tempfile.TemporaryDirectory() as folder:
             with (
                 patch.object(record_transcript, "TRANSCRIPTS", Path(folder)),
@@ -166,6 +166,8 @@ class RealModelTests(unittest.TestCase):
         """Model IDs with slashes and colons become safe file names."""
         path = default_output("Vendor/Model-7B:free", datetime(2026, 12, 9, tzinfo=UTC))
         self.assertEqual(path.name, "2026-12-09-vendor-model-7b-free.md")
+        self.assertEqual(path.parent.parts[-2:], ("evaluation", "transcripts"))
+        self.assertTrue((path.parent / "README.md").is_file())
         self.assertEqual(
             default_output(":::", datetime(2026, 12, 9, tzinfo=UTC)).name[11:],
             "model.md",

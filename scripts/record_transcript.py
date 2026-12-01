@@ -11,7 +11,7 @@ Usage (from the repository root, after installing ``requirements-dev.txt``)::
 
     # Real model: needs OPENROUTER_API_KEY and DEADLINE_AGENT_MODEL.
     python -m scripts.record_transcript
-    python -m scripts.record_transcript --output docs/transcripts/my-run.md
+    python -m scripts.record_transcript --output evaluation/transcripts/my-run.md
 
     # Scripted stand-in model, no network or credentials. Prints to stdout
     # unless --output is given. Use it to check the harness, not as evidence
@@ -47,7 +47,7 @@ from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time
 
 REPO = Path(__file__).resolve().parents[1]
-TRANSCRIPTS = REPO / "docs" / "transcripts"
+TRANSCRIPTS = REPO / "evaluation" / "transcripts"
 CALENDAR = REPO / "intake" / "examples" / "classes.ics"
 
 ZONE = "America/New_York"
@@ -396,7 +396,7 @@ def record(model: ChatModel, *, dry_run: bool) -> str:
 
 
 def default_output(model_name: str, now: datetime) -> Path:
-    """Choose ``docs/transcripts/<date>-<model>.md`` for a real-model run."""
+    """Choose ``evaluation/transcripts/<date>-<model>.md`` for a real-model run."""
     slug = re.sub(r"[^a-z0-9]+", "-", model_name.lower()).strip("-") or "model"
     return TRANSCRIPTS / f"{now:%Y-%m-%d}-{slug}.md"
 
@@ -416,8 +416,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--output",
         type=Path,
-        help="Markdown file to write (default: docs/transcripts/<date>-<model>.md "
-        "for real runs, stdout for --dry-run)",
+        help="Markdown file to write (default: "
+        "evaluation/transcripts/<date>-<model>.md for real runs, "
+        "stdout for --dry-run)",
     )
     args = parser.parse_args(argv)
     model: ChatModel | None = ScriptedModel() if args.dry_run else model_from_env()

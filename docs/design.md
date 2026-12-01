@@ -172,12 +172,9 @@ chose:
 | Primary | `nvidia/nemotron-3-ultra-550b-a55b:free` |
 | Fallback | `google/gemma-4-31b-it:free` |
 
-A smoke check on 2026-12-01 confirmed the primary model works with this app.
-A single request returned the correct `get_workspace` tool call in about 3 s.
-One full turn through `agent.api:app` on temporary databases made 2 model
-calls and 1 `generate_plan` call and produced a feasible, validated draft. The
-fallback was rate-limited upstream during the same check. These checks show
-that the configuration works; they are not an evaluation (see section 8).
+The [2026-12-01 smoke check](../evaluation/smoke/README.md) confirmed that the
+primary model works with this app. It shows that the configuration works; it
+is not an evaluation (see section 8).
 OpenRouter's `:free` models have per-minute and daily request limits, so long
 evaluation runs can hit `model:rate_limited` blockers.
 
@@ -258,7 +255,7 @@ The proposal's section 3 lists these guardrails. Status is as of `05f0c60`.
 | 20 development and 40 held-out planning scenarios | `scheduling/evaluation_cases.py` | Implemented |
 | Single-shot LLM planner baseline | `python -m scheduling.evaluation --baseline-model ...` | Harness implemented; recorded as `not_run` |
 | Adversarial tests (injection, malformed files, conflicting dates, timeouts, cross-session retrieval) | `agent/evaluation.py` | Implemented with a compromised scripted model; real-model run `not_run` |
-| Design document, diagrams, transcripts, reproducible code package | This document; [`docs/transcripts/`](transcripts/README.md); [README](../README.md); `requirements.lock` | Transcripts not yet recorded |
+| Design document, diagrams, transcripts, reproducible code package | This document; [`evaluation/transcripts/`](../evaluation/transcripts/README.md); [README](../README.md); `requirements.lock` | Transcripts not yet recorded |
 
 ## 8. Results
 
@@ -280,7 +277,7 @@ Caveats:
 
 - **No real model has been evaluated.** The agent's real-model adversarial
   run (`python -m agent.evaluation --model`), the single-shot LLM planning
-  baseline (`--baseline-model`), and the [conversation transcripts](transcripts/README.md)
+  baseline (`--baseline-model`), and the [conversation transcripts](../evaluation/transcripts/README.md)
   are still `not_run`. The team has chosen a model (section 4) and plans to
   run them once the pending agent changes are merged.
   The compromised-model results show that the guardrails hold in code even if
@@ -316,4 +313,4 @@ Caveats:
 - B. [Scheduling handoff: solver, replanning, API and evaluation](p2-scheduling.md)
 - C. [Agent handoff: decision flow, tools, guardrails, identity and adversarial evaluation](p3-agent.md)
 - D. [Final project proposal](proposal.md) ([PDF](proposal.pdf))
-- E. [Conversation transcripts](transcripts/README.md)
+- E. [Conversation transcripts](../evaluation/transcripts/README.md)

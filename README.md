@@ -132,7 +132,7 @@ caveats.
 | Agent adversarial | Injection, isolation, malformed files, conflicting dates, timeouts and export, against a compromised scripted model | [docs/p3-agent.md](docs/p3-agent.md#adversarial-and-failure-evaluation) | [p3-adversarial-results.json](docs/p3-adversarial-results.json) |
 
 Still `not_run`: the real-model agent evaluation, the single-shot LLM planning
-baseline, and the [conversation transcripts](docs/transcripts/README.md). They
+baseline, and the [conversation transcripts](evaluation/transcripts/README.md). They
 need an OpenRouter key and the model above.
 
 ## Reproduce the evaluations
@@ -164,7 +164,7 @@ set -a; . ./.env; set +a
 python -m agent.evaluation --model --output report.json                # real-model adversarial run
 python -m scheduling.evaluation --baseline-model "$DEADLINE_AGENT_MODEL" \
   --output /tmp/p2-with-baseline.json                                  # single-shot LLM baseline
-python -m scripts.record_transcript                                    # transcript in docs/transcripts/
+python -m scripts.record_transcript                                    # transcript in evaluation/transcripts/
 ```
 
 ## Documentation
@@ -178,7 +178,7 @@ python -m scripts.record_transcript                                    # transcr
 | [evaluation/intake/README.md](evaluation/intake/README.md) | Intake evaluation protocol and results |
 | [docs/p2-scheduling.md](docs/p2-scheduling.md) | Scheduling handoff: solver, API, replanning walkthrough, evaluation |
 | [docs/p3-agent.md](docs/p3-agent.md) | Agent handoff: decision flow, tools, guardrails, identity, adversarial evaluation |
-| [docs/transcripts/README.md](docs/transcripts/README.md) | How conversation transcripts are recorded |
+| [evaluation/transcripts/README.md](evaluation/transcripts/README.md) | How conversation transcripts are recorded |
 
 ## Repository map
 
@@ -194,8 +194,9 @@ intake/              PDF/text and .ics parsing, confirmation, SQLite memory, sea
   examples/          sample assignment PDF/text and class calendar
   ui/                React 19 + Vite front end (chat, review form, weekly calendar)
 evaluation/intake/   24 annotated bundles, runner and committed results
+evaluation/transcripts/  live-model conversation transcripts and how to record them
 scripts/             compare_results.py (evaluation drift check), record_transcript.py
-docs/                design document, proposal, handoffs, results JSON, transcripts
+docs/                design document, proposal, handoffs, results JSON
 requirements.lock    exact Python versions used by CI (generated)
 requirements-dev.txt development tools plus the three runtime requirement files
 ```
