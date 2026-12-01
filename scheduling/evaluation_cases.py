@@ -1,21 +1,33 @@
-"""Fixed two-turn planning scenarios with independently constructed gold labels."""
+"""Fixed two-turn planning scenarios with independently constructed gold labels.
+
+The development and held-out splits are small hand-built variants of the same
+ten families (held-out cases are unseen variants, not unseen structures). The
+stress split adds genuinely different structures: full 14-day open horizons
+with 25-30 tasks, mixed deadlines with daily caps, chained prerequisites, DST
+weeks and infeasibility that comes from deadline or cap structure rather than
+total capacity. Its labels and witnesses come from ``evaluation_oracle``,
+which shares no code with the solver or the validator.
+"""
 
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
+from functools import cache
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+from .evaluation_oracle import label
 from .models import (
     BLOCK,
     BLOCK_MINUTES,
     BusyInterval,
+    LoggedWork,
     ScheduleRequest,
     Session,
     Task,
     TimeInterval,
 )
 
-Split = Literal["development", "held_out"]
+Split = Literal["development", "held_out", "stress"]
 DEVELOPMENT_VARIANTS = 2
 VARIANTS = 6
 ZONES = (
@@ -39,6 +51,7 @@ class Scenario:
     request: ScheduleRequest
     witness: tuple[Session, ...] | None
     evidence: str
+    partition: Split | None = None
 
     @property
     def case_id(self) -> str:
@@ -48,6 +61,8 @@ class Scenario:
     @property
     def split(self) -> Split:
         """The reserved partition determined before any solver run."""
+        if self.partition is not None:
+            return self.partition
         return "development" if self.variant < DEVELOPMENT_VARIANTS else "held_out"
 
 
@@ -335,3 +350,258 @@ def evaluation_cases() -> tuple[Scenario, ...]:
         _competing,
     )
     return tuple(family(variant) for variant in range(VARIANTS) for family in families)
+
+
+def _local(day: date, hour: int, zone: str) -> datetime:
+    """Return a local wall-clock hour on a day as a UTC instant."""
+    return datetime.combine(day, time(hour), ZoneInfo(zone)).astimezone(UTC)
+
+
+def _crunch(
+    day: date,
+    zone: str,
+    load: tuple[int, int],
+    *,
+    chained: bool = False,
+    cap: int | None = None,
+) -> ScheduleRequest:
+    """Build an open-horizon request with staggered evening deadlines.
+
+    The student starts at 13:00 local on the first day. Task ``i`` is due at
+    17:00-22:00 local on one of the next 13 days. ``chained`` links each run
+    of three tasks into a prerequisite chain. ``load`` is (task count, base
+    minutes per task); later tasks add 15-45 minutes.
+    """
+    count, minutes = load
+    tasks = tuple(
+        Task(
+            f"s{index:02}",
+            _local(
+                day + timedelta(days=1 + index * 12 // (count - 1)),
+                17 + index % 6,
+                zone,
+            ),
+            minutes + 15 * (index % 4),
+            (f"s{index - 1:02}",) if chained and index % 3 else (),
+        )
+        for index in range(count)
+    )
+    return ScheduleRequest(
+        day, zone, _local(day, 13, zone), tasks, daily_max_minutes=cap
+    )
+
+
+def _afternoons(request: ScheduleRequest, days: range) -> tuple[BusyInterval, ...]:
+    """Block 14:00-16:00 local on the given day offsets."""
+    return tuple(
+        BusyInterval(
+            _local(request.start_date + timedelta(days=offset), 14, request.timezone),
+            _local(request.start_date + timedelta(days=offset), 16, request.timezone),
+        )
+        for offset in days
+    )
+
+
+def _grow(
+    request: ScheduleRequest, ids: tuple[str, ...], extra: int
+) -> ScheduleRequest:
+    """Add ``extra`` minutes to the named tasks."""
+    return replace(
+        request,
+        tasks=tuple(
+            replace(task, remaining_minutes=task.remaining_minutes + extra)
+            if task.id in ids
+            else task
+            for task in request.tasks
+        ),
+    )
+
+
+def _stress_scenario(
+    family: str, original: ScheduleRequest, revised: ScheduleRequest, change: str
+) -> Scenario:
+    """Label both turns with the independent oracle and build the scenario."""
+    before = label(original)
+    if not before.feasible or before.witness is None:
+        raise ValueError(f"The {family} baseline must be provably feasible.")
+    after = label(revised)
+    if after.feasible is None:
+        raise ValueError(f"The oracle cannot settle the {family} scenario.")
+    verdict = "feasible" if after.feasible else "infeasible"
+    return Scenario(
+        family,
+        0,
+        original,
+        before.witness,
+        revised,
+        after.witness,
+        f"{change} Oracle ({after.method}): {verdict}.",
+        "stress",
+    )
+
+
+@cache
+def stress_cases() -> tuple[Scenario, ...]:
+    """Build the 12 stress scenarios (labels from the independent oracle)."""
+    new_york = _crunch(date(2026, 11, 30), "America/New_York", (30, 390))
+    berlin = _crunch(date(2026, 12, 7), "Europe/Berlin", (28, 400))
+    kolkata = _crunch(date(2027, 1, 11), "Asia/Kolkata", (25, 270), cap=660)
+    capped = _crunch(date(2026, 11, 30), "America/Chicago", (26, 240), cap=600)
+    chained = _crunch(date(2026, 11, 30), "America/New_York", (27, 390), chained=True)
+    late_prerequisite = _crunch(date(2026, 12, 14), "UTC", (25, 300))
+    fall = _crunch(date(2026, 10, 29), "America/New_York", (26, 280), cap=720)
+    spring = _crunch(date(2026, 3, 5), "America/Chicago", (25, 240), cap=540)
+    london = _crunch(date(2026, 10, 22), "Europe/London", (27, 360), chained=True)
+    sydney = _crunch(date(2026, 10, 1), "Australia/Sydney", (25, 380))
+    history = _crunch(date(2026, 11, 30), "America/Los_Angeles", (25, 200), cap=480)
+    progress = _crunch(date(2026, 11, 30), "America/Denver", (28, 360), cap=900)
+    first_day = history.start_date
+    done = tuple(
+        Session(
+            "s00",
+            _local(first_day, 9, history.timezone) + index * BLOCK,
+            _local(first_day, 9, history.timezone) + (index + 1) * BLOCK,
+        )
+        for index in range(4)
+    )
+    early = progress.tasks[0]
+    progress_done = tuple(
+        Session(
+            early.id,
+            _local(first_day, 10, progress.timezone) + index * BLOCK,
+            _local(first_day, 10, progress.timezone) + (index + 1) * BLOCK,
+        )
+        for index in range(3)
+    )
+    tonight = _local(first_day, 22, history.timezone)
+    return (
+        _stress_scenario(
+            "open_afternoons",
+            new_york,
+            replace(new_york, busy=_afternoons(new_york, range(1, 14, 2))),
+            "Thirty tasks over the full horizon lose seven afternoons.",
+        ),
+        _stress_scenario(
+            "open_estimates",
+            berlin,
+            _grow(berlin, ("s03", "s09", "s15", "s21", "s27"), 60),
+            "Five of 28 estimates grow by an hour each.",
+        ),
+        _stress_scenario(
+            "open_cap",
+            kolkata,
+            replace(kolkata, daily_max_minutes=600),
+            "A 25-task load keeps fitting after the daily cap drops to 10 hours.",
+        ),
+        _stress_scenario(
+            "cap_deadline_cluster",
+            capped,
+            _grow(capped, ("s00", "s01", "s02", "s03"), 240),
+            "Four early tasks grow by four hours; total work still fits the "
+            "fortnight, but not the capped days before their deadlines.",
+        ),
+        _stress_scenario(
+            "chained_afternoons",
+            chained,
+            replace(chained, busy=_afternoons(chained, range(2, 14, 3))),
+            "Nine three-task prerequisite chains lose four afternoons.",
+        ),
+        _stress_scenario(
+            "late_prerequisite",
+            late_prerequisite,
+            _grow(
+                replace(
+                    late_prerequisite,
+                    tasks=(
+                        *late_prerequisite.tasks[:-1],
+                        replace(
+                            late_prerequisite.tasks[-1],
+                            due=_local(late_prerequisite.start_date, 22, "UTC"),
+                            remaining_minutes=60,
+                            prerequisite_ids=("s23",),
+                        ),
+                    ),
+                ),
+                ("s23",),
+                300,
+            ),
+            "A one-hour task due tonight now depends on a ten-hour task due "
+            "next week; each fits alone and the fortnight has room for both, "
+            "but the prerequisite cannot finish before tonight.",
+        ),
+        _stress_scenario(
+            "dst_fall_evenings",
+            fall,
+            replace(
+                fall,
+                busy=tuple(
+                    BusyInterval(
+                        _local(
+                            fall.start_date + timedelta(days=day), 19, fall.timezone
+                        ),
+                        _local(
+                            fall.start_date + timedelta(days=day), 22, fall.timezone
+                        ),
+                    )
+                    for day in range(14)
+                ),
+            ),
+            "Every evening is lost in a week whose local clock falls back.",
+        ),
+        _stress_scenario(
+            "dst_spring_cap",
+            spring,
+            _grow(spring, ("s00", "s01", "s02", "s03", "s04"), 120),
+            "Early work grows across the spring-forward day under a 6-hour cap.",
+        ),
+        _stress_scenario(
+            "dst_london_chains",
+            london,
+            _grow(london, ("s04", "s13", "s22"), 90),
+            "Middle tasks of three chains grow in a week whose clock falls back.",
+        ),
+        _stress_scenario(
+            "dst_sydney_deadlines",
+            sydney,
+            replace(
+                sydney,
+                tasks=tuple(
+                    replace(task, due=task.due - timedelta(hours=12))
+                    if index % 5 == 0
+                    else task
+                    for index, task in enumerate(sydney.tasks)
+                ),
+            ),
+            "Every fifth deadline moves 12 hours earlier across spring forward.",
+        ),
+        _stress_scenario(
+            "history_tonight",
+            history,
+            replace(
+                history,
+                tasks=(
+                    Task("tonight", tonight, 330),
+                    *history.tasks,
+                ),
+                completed_sessions=done,
+                logged_work=(LoggedWork(first_day, 60),),
+            ),
+            "Two recorded hours and one logged hour use today's 8-hour cap, "
+            "leaving five hours for the five and a half due tonight; the "
+            "afternoon itself still has nine free hours.",
+        ),
+        _stress_scenario(
+            "history_progress",
+            progress,
+            replace(
+                progress,
+                now=progress.now + timedelta(hours=1),
+                tasks=(
+                    replace(early, remaining_minutes=early.remaining_minutes - 90),
+                    *progress.tasks[1:],
+                ),
+                completed_sessions=progress_done,
+            ),
+            "Recorded progress on the first task shrinks it mid-afternoon.",
+        ),
+    )

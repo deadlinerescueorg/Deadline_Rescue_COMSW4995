@@ -1,12 +1,14 @@
-"""Run the fixed scheduling benchmark and an optional single-shot baseline."""
+"""Run the fixed scheduling benchmark and an optional single-shot baseline.
+
+The solver runs with a deterministic CP-SAT budget (one worker) so results
+near the limit reproduce across machines; the wall-clock cap is only a guard.
+"""
 
 import argparse
 import json
 import os
-from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
-from datetime import datetime
 from functools import partial
 from importlib.metadata import version
 from math import ceil
@@ -19,7 +21,7 @@ from typing import Literal
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from .evaluation_cases import Scenario, evaluation_cases
+from .evaluation_cases import Scenario, evaluation_cases, stress_cases
 from .models import ScheduleRequest, Session, as_utc
 from .replan import plan_changes, replan_schedule
 from .validation import validate_schedule
@@ -27,15 +29,19 @@ from .validation import validate_schedule
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 BASELINE_MAX_TOKENS = 4096
 BASELINE_TIMEOUT_SECONDS = 30
+# Deterministic CP-SAT work units per case, and a generous wall-clock guard.
+EVALUATION_DETERMINISTIC_LIMIT = 10.0
+EVALUATION_WALL_LIMIT_SECONDS = 120.0
 BASELINE_PROMPT = """Create a complete schedule for the revised confirmed inputs.
-Return one JSON object with status (feasible, infeasible, or unresolved), sessions,
-and completed_sessions. Each session has task_id, start, and end as timezone-aware
-ISO timestamps. Preserve all supplied completed_sessions as history. Put remaining
-work only in sessions. For infeasible or unresolved outcomes, return an empty sessions
-array. Use 30-minute blocks, rounding each remaining estimate up, and respect the
-planning window, current time, deadlines, busy times, study windows, prerequisites,
-and local daily limits, including completed time. Keep as many previous future blocks
-as possible after satisfying those requirements."""
+Return one JSON object with status (feasible, infeasible, or unresolved) and
+sessions. Each session has task_id, start, and end as timezone-aware ISO
+timestamps. The supplied completed_sessions are recorded history: never schedule
+over them. Put remaining work only in sessions. For infeasible or unresolved
+outcomes, return an empty sessions array. Use 30-minute blocks, rounding each
+remaining estimate up, and respect the planning window, current time, deadlines,
+busy times, study windows, prerequisites, and local daily limits, including
+completed time and logged_work minutes. Keep as many previous future blocks as
+possible after satisfying those requirements."""
 _REQUEST_JSON = TypeAdapter(ScheduleRequest)
 _SESSION_JSON = TypeAdapter(tuple[Session, ...])
 
@@ -46,7 +52,6 @@ class Attempt:
 
     status: str
     sessions: tuple[Session, ...] = ()
-    completed: tuple[Session, ...] = ()
     model_calls: int = 0
     tool_calls: int = 0
     failure: str | None = None
@@ -76,11 +81,22 @@ class CaseResult:
     usage: dict[str, int | float] | None
 
 
-def _history_key(
-    sessions: Sequence[Session],
-) -> Counter[tuple[str, datetime, datetime]]:
-    return Counter(
-        (block.task_id, as_utc(block.start), as_utc(block.end)) for block in sessions
+def _keeps_history(history: Sequence[Session], sessions: Sequence[Session]) -> bool:
+    """Report whether no proposed block overlaps a recorded completed block.
+
+    History comes from the request, not from the planner's output, so a
+    planner is never penalized for not echoing it. Unreadable timestamps
+    count as overwriting history.
+    """
+    try:
+        done = [(as_utc(block.start), as_utc(block.end)) for block in history]
+        planned = [(as_utc(block.start), as_utc(block.end)) for block in sessions]
+    except (OverflowError, ValueError):
+        return False
+    return not any(
+        start < end_done and start_done < end
+        for start, end in planned
+        for start_done, end_done in done
     )
 
 
@@ -90,10 +106,7 @@ def assess(case: Scenario, attempt: Attempt, latency_ms: float) -> CaseResult:
     claimed = attempt.status in ("feasible", "optimal")
     issues = validate_schedule(case.request, attempt.sessions) if claimed else ()
     history = case.request.completed_sessions
-    try:
-        preserved = _history_key(history) == _history_key(attempt.completed)
-    except (OverflowError, ValueError):
-        preserved = False
+    preserved = _keeps_history(history, attempt.sessions)
     valid = claimed and not issues and preserved
     correct = (
         valid if expected else attempt.status == "infeasible" and not attempt.sessions
@@ -126,12 +139,14 @@ def assess(case: Scenario, attempt: Attempt, latency_ms: float) -> CaseResult:
 
 def solver_attempt(case: Scenario) -> Attempt:
     """Replan from the same confirmed baseline passed to the comparison model."""
-    outcome = replan_schedule(case.request, previous_sessions=case.previous)
+    outcome = replan_schedule(
+        case.request,
+        previous_sessions=case.previous,
+        time_limit_seconds=EVALUATION_WALL_LIMIT_SECONDS,
+        deterministic_time_limit=EVALUATION_DETERMINISTIC_LIMIT,
+    )
     return Attempt(
-        outcome.schedule.status.value,
-        outcome.schedule.sessions,
-        outcome.completed_sessions,
-        tool_calls=1,
+        outcome.schedule.status.value, outcome.schedule.sessions, tool_calls=1
     )
 
 
@@ -181,7 +196,8 @@ class _ModelOutput(BaseModel):
 
     status: Literal["feasible", "infeasible", "unresolved"]
     sessions: tuple[Session, ...]
-    completed_sessions: tuple[Session, ...]
+    # Tolerated for older prompts; scoring reads history from the request.
+    completed_sessions: tuple[Session, ...] = ()
 
 
 class _Message(BaseModel):
@@ -244,7 +260,6 @@ def openrouter_attempt(case: Scenario, *, model: str, api_key: str) -> Attempt:
     return Attempt(
         result.status,
         result.sessions,
-        result.completed_sessions,
         model_calls=1,
         usage=completion.usage.model_dump(exclude_none=True)
         if completion.usage
@@ -282,10 +297,12 @@ def _baseline_report(cases: Sequence[Scenario], model: str | None) -> dict[str, 
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run both reserved partitions by default and emit a JSON report."""
+    """Run every partition by default and emit a JSON report."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--split", choices=("all", "development", "held_out"), default="all"
+        "--split",
+        choices=("all", "development", "held_out", "stress"),
+        default="all",
     )
     parser.add_argument(
         "--baseline-model", help="OpenRouter model ID for the optional baseline"
@@ -295,14 +312,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     cases = tuple(
-        case for case in evaluation_cases() if args.split in ("all", case.split)
+        case
+        for case in (*evaluation_cases(), *stress_cases())
+        if args.split in ("all", case.split)
     )
     report = {
         "runtime": {
             "python_version": python_version(),
             "ortools_version": version("ortools"),
         },
-        "solver": {"name": "OR-Tools CP-SAT", **_report(run_cases(cases))},
+        "solver": {
+            "name": "OR-Tools min-cost flow and CP-SAT",
+            "deterministic_time_limit": EVALUATION_DETERMINISTIC_LIMIT,
+            "wall_time_limit_seconds": EVALUATION_WALL_LIMIT_SECONDS,
+            **_report(run_cases(cases)),
+        },
         "baseline": _baseline_report(cases, args.baseline_model),
     }
     data = json.dumps(report, indent=2, sort_keys=True) + "\n"

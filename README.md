@@ -36,7 +36,7 @@ Log completed minutes on the remaining-work checklist. After updating progress, 
 
 Each successful draft or replan appears in Plan history, including after a page reload. A work update makes the prior approval stale. Replan and approve the new version before downloading.
 
-See the [P2 scheduling handoff](docs/p2-scheduling.md) for the API contract, a replanning walkthrough, and the 60-scenario evaluation.
+See the [P2 scheduling handoff](docs/p2-scheduling.md) for the API contract, a replanning walkthrough, and the 72-scenario evaluation (60 small development and held-out variants plus 12 open-horizon stress cases).
 
 ## Chat agent
 

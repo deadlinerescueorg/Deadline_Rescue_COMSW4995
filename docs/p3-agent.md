@@ -58,7 +58,7 @@ flowchart LR
 | `propose_constraints` | (proposal) | Set or clear the daily limit, and add or clear blocked time ("lost evening"). |
 | `ask_student` | (clarification) | Ends the turn with one question. |
 
-Explanations are deterministic. They come from `agent/explain.py`, not from the model:
+Explanations are deterministic. They come from `scheduling/explain.py` (re-exported by `agent/explain.py`; the scheduling API also returns them as `SchedulePreview.explanation`), not from the model:
 
 - **Infeasible result:** the explanation cites the first deadline where cumulative required work exceeds the free time before it, after busy time and daily limits are applied. This is the capacity certificate. When no capacity gap exists, it says that combined constraints such as ordering are the cause.
 - **Moved session:** each move says whether the block's old time now overlaps busy or blocked time.
