@@ -1,13 +1,13 @@
 /** Unit tests for the intake API client. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  AGENT_HEADERS,
+  CSRF_HEADERS,
   api,
   isMissingRoute,
   json,
   requestCalendar,
+  requestJson,
   requestNoContent,
-  withAgentHeaders,
 } from "./api.js";
 
 /** Stub `fetch` to answer with `body` (a string is sent verbatim). */
@@ -127,6 +127,7 @@ describe("requestNoContent", () => {
     ).resolves.toBeUndefined();
     expect(fetchMock).toHaveBeenCalledWith("/api/intake/tasks/a", {
       method: "DELETE",
+      headers: CSRF_HEADERS,
     });
   });
 
@@ -151,9 +152,11 @@ describe("isMissingRoute", () => {
   });
 });
 
-describe("withAgentHeaders", () => {
-  it("adds the CSRF header without dropping existing headers", () => {
-    expect(withAgentHeaders(json({ a: 1 }))).toEqual({
+describe("CSRF header", () => {
+  it("is added to every write without dropping existing headers", async () => {
+    const fetchMock = respond(200, { ok: true });
+    await api("/confirm", json({ a: 1 }));
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/intake/confirm", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -161,9 +164,40 @@ describe("withAgentHeaders", () => {
       },
       body: '{"a":1}',
     });
-    expect(withAgentHeaders({ method: "DELETE" }).headers).toEqual(
-      AGENT_HEADERS,
-    );
+    await requestJson("/api/scheduling/constraints", json({}, "PUT"));
+    expect(fetchMock.mock.lastCall[1].headers).toMatchObject(CSRF_HEADERS);
+    const body = new FormData();
+    await requestJson("/api/agent/chat", { method: "POST", body });
+    expect(fetchMock.mock.lastCall[1]).toEqual({
+      method: "POST",
+      body,
+      headers: CSRF_HEADERS,
+    });
+  });
+
+  it("is added to deletes and approvals that have no body", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await requestNoContent("/api/intake/workspace", { method: "delete" });
+    expect(fetchMock.mock.lastCall[1].headers).toEqual(CSRF_HEADERS);
+    await requestNoContent("/api/scheduling/versions/v1/approve", {
+      method: "POST",
+      headers: new Headers({ Accept: "application/json" }),
+    });
+    expect(fetchMock.mock.lastCall[1].headers).toEqual({
+      accept: "application/json",
+      ...CSRF_HEADERS,
+    });
+  });
+
+  it("is not added to reads", async () => {
+    const fetchMock = respond(200, { tasks: [] });
+    await api("/workspace");
+    await api("/workspace", { method: "GET" });
+    expect(fetchMock.mock.calls.map((call) => call[1])).toEqual([
+      undefined,
+      { method: "GET" },
+    ]);
   });
 });
 

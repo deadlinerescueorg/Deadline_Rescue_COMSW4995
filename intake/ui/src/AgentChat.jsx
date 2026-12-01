@@ -17,7 +17,6 @@ import {
   requestJson,
   requestNoContent,
   saveCalendar,
-  withAgentHeaders,
 } from "./api.js";
 
 export const AGENT = "/api/agent";
@@ -229,10 +228,7 @@ export default function AgentChat({
       if (file) body.append("file", file);
       let turn;
       try {
-        turn = await requestJson(
-          `${AGENT}/chat`,
-          withAgentHeaders({ method: "POST", body }),
-        );
+        turn = await requestJson(`${AGENT}/chat`, { method: "POST", body });
       } catch (e) {
         setMessages((current) => current.filter((m) => m !== sent));
         setText(message);
@@ -278,15 +274,10 @@ export default function AgentChat({
           decision === "apply"
             ? await requestJson(
                 `${path}/apply`,
-                withAgentHeaders(
-                  json({ start_date: startDate, timezone: timeZone }),
-                ),
+                json({ start_date: startDate, timezone: timeZone }),
               )
             : {
-                proposal: await requestJson(
-                  `${path}/dismiss`,
-                  withAgentHeaders(json({})),
-                ),
+                proposal: await requestJson(`${path}/dismiss`, json({})),
               };
       } catch (e) {
         // Settled elsewhere or no longer applicable: show the server's state.
@@ -319,10 +310,7 @@ export default function AgentChat({
     );
     if (!confirmed) return;
     return guarded(async () => {
-      await requestNoContent(
-        `${AGENT}/history`,
-        withAgentHeaders({ method: "DELETE" }),
-      );
+      await requestNoContent(`${AGENT}/history`, { method: "DELETE" });
       setMessages([]);
       setActions([]);
       setProposals([]);

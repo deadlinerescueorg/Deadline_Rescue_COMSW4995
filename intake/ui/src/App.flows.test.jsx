@@ -24,6 +24,7 @@ const START = "2026-11-25";
 const ZONE = "America/New_York";
 const WORKSPACE = "GET /api/intake/workspace";
 const CONSTRAINTS = "/api/scheduling/constraints";
+const CSRF = { "X-Requested-With": "deadline-rescue" };
 const TASK = {
   id: "lab",
   title: "Lab report",
@@ -201,6 +202,7 @@ describe("intake path", () => {
       "2 assignments confirmed and saved to your checklist.",
     );
     const [[, options]] = calls(fetchMock, "POST /api/intake/confirm");
+    expect(options.headers).toMatchObject(CSRF);
     const body = JSON.parse(options.body);
     expect(body.timezone).toBe(ZONE);
     expect(body.tasks.map((t) => [t.id, t.due, t.minutes])).toEqual([
@@ -483,7 +485,7 @@ describe("planning messages", () => {
   });
 
   it("announces approval and moves focus to the separate download button", async () => {
-    serve({
+    const fetchMock = serve({
       [WORKSPACE]: ok({ tasks: [TASK], busy: [] }),
       "POST /api/scheduling/preview": ok(DRAFT),
       "POST /api/scheduling/versions/draft-a/approve": ok({
@@ -513,6 +515,14 @@ describe("planning messages", () => {
     });
     expect(status().textContent).toBe("Plan approved.");
     await waitFor(() => expect(document.activeElement).toBe(download));
+    // Scheduling writes carry the CSRF header like every other write.
+    for (const key of [
+      "POST /api/scheduling/preview",
+      "POST /api/scheduling/versions/draft-a/approve",
+    ]) {
+      const [[, options]] = calls(fetchMock, key);
+      expect(options.headers).toMatchObject(CSRF);
+    }
   });
 
   it("labels a restored approval whose inputs changed", async () => {
@@ -665,7 +675,9 @@ describe("removing data", () => {
     );
     await screen.findByText("Removed “Lab report”.");
     expect(screen.getByText("No assignments saved yet.")).toBeTruthy();
-    expect(calls(fetchMock, "DELETE /api/intake/tasks/lab")).toHaveLength(1);
+    const removals = calls(fetchMock, "DELETE /api/intake/tasks/lab");
+    expect(removals).toHaveLength(1);
+    expect(removals[0][1].headers).toMatchObject(CSRF);
     await waitFor(() =>
       expect(document.activeElement).toBe(
         screen.getByRole("heading", { name: /Remaining-work checklist/ }),

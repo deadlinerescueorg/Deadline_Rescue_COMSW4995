@@ -9,10 +9,16 @@
 
 export const BASE = "/api/intake";
 
-/** Header the agent routes require on writes, as a CSRF guard. */
-export const AGENT_HEADERS = Object.freeze({
+/**
+ * Header sent on every write, as a CSRF guard. A cross-site form cannot set
+ * custom headers, so the server can refuse writes that lack it.
+ */
+export const CSRF_HEADERS = Object.freeze({
   "X-Requested-With": "deadline-rescue",
 });
+
+// Methods that only read; every other method gets `CSRF_HEADERS`.
+const SAFE_METHODS = new Set(["GET", "HEAD"]);
 
 const SERVER_ERROR =
   "The server could not complete the request. Please try again.";
@@ -101,8 +107,24 @@ export function isMissingRoute(error) {
   return status === 405 || (status === 404 && error.detail === "Not Found");
 }
 
+/**
+ * Add `CSRF_HEADERS` to the options of a write; reads pass through as is.
+ *
+ * @param {RequestInit} [options] Standard `fetch` options.
+ * @returns {RequestInit | undefined}
+ */
+function withCsrf(options) {
+  const method = (options?.method ?? "GET").toUpperCase();
+  if (SAFE_METHODS.has(method)) return options;
+  const headers =
+    options.headers instanceof Headers
+      ? Object.fromEntries(options.headers)
+      : options.headers;
+  return { ...options, headers: { ...headers, ...CSRF_HEADERS } };
+}
+
 async function checkedResponse(path, options) {
-  const res = await fetch(path, options);
+  const res = await fetch(path, withCsrf(options));
   if (!res.ok) {
     const body = await responseJson(res);
     const message = failure(res.status, body, res.headers);
@@ -195,17 +217,6 @@ export const json = (data, method = "POST") => ({
   method,
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(data),
-});
-
-/**
- * Add the agent CSRF header to request options.
- *
- * @param {RequestInit} [options] Options to extend.
- * @returns {RequestInit}
- */
-export const withAgentHeaders = (options = {}) => ({
-  ...options,
-  headers: { ...options.headers, ...AGENT_HEADERS },
 });
 
 /** Save a downloaded calendar file through a temporary link. */

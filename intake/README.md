@@ -25,7 +25,7 @@ For hot reload while editing the React code, keep the API running on port 8000 (
 npm run dev --prefix intake/ui
 ```
 
-Open the URL Vite prints (usually http://localhost:5173). `intake/ui/vite.config.js` proxies `/api` to http://127.0.0.1:8000, so cookies and the assistant's `X-Requested-With` header work without CORS settings.
+Open the URL Vite prints (usually http://localhost:5173). `intake/ui/vite.config.js` proxies `/api` to http://127.0.0.1:8000, so cookies and the `X-Requested-With` header that every write carries work without CORS settings.
 
 The page has three areas: intake (paste or upload, calendar import, review), a planning region (planning window, draft/replan/approve, explanation and weekly calendar on the left, the planning assistant on the right; stacked below 1000px wide), and saved data (checklist, study limits, busy times, plan history, delete all data). Controls for optional routes (study limits, removing assignments or calendars, deleting all data) hide themselves when the server answers 404/405, so the standalone intake server still works.
 
