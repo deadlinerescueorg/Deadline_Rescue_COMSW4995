@@ -98,8 +98,14 @@ CLARIFIED_DUE = "2026-11-27T22:00:00+00:00"
 # The missed-session scenario logs 30 of the lab's 90 minutes, leaving two blocks.
 LOGGED_MINUTES = 30
 REMAINING_BLOCKS = 2
-# Default wait between real-model scenarios, to stay under free-tier limits.
+# Real-model defaults sized for OpenRouter's free tier: about 20 requests a
+# minute, and a low daily cap without credits.
+# Wait between scenarios.
 DEFAULT_PACE_SECONDS = 4.0
+# Minimum gap between model calls (about 17 a minute).
+DEFAULT_MIN_CALL_INTERVAL = 3.5
+# Model calls one run may make; later scenarios are skipped, not failed.
+DEFAULT_MAX_MODEL_CALLS = 45
 
 
 @dataclass
@@ -141,15 +147,87 @@ def _say(text: str) -> ModelReply:
     return ModelReply(text)
 
 
+@dataclass(frozen=True)
+class Limits:
+    """How a real-model run spares the provider quota.
+
+    ``pace_seconds`` is waited between scenarios that called the model,
+    ``min_call_interval`` spaces every model call, and after
+    ``max_model_calls`` calls (None means no budget) no further scenario
+    starts. The defaults apply no limits, as scripted runs need none.
+    """
+
+    pace_seconds: float = 0.0
+    min_call_interval: float = 0.0
+    max_model_calls: int | None = None
+
+
+# Defaults for --model, sized for the OpenRouter free tier.
+FREE_TIER = Limits(
+    DEFAULT_PACE_SECONDS, DEFAULT_MIN_CALL_INTERVAL, DEFAULT_MAX_MODEL_CALLS
+)
+
+
+class Throttle:
+    """Space and count real-model calls across a whole evaluation run.
+
+    Each call waits until ``min_interval`` seconds after the previous one, so
+    per-minute provider limits hold however a scenario is composed. Once
+    ``budget`` calls are spent (None means no budget), further calls raise a
+    non-retryable :class:`ModelError` and the suite starts no more scenarios.
+    """
+
+    def __init__(
+        self,
+        min_interval: float,
+        budget: int | None,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Set the spacing, the call budget, and the clock and sleep to use."""
+        self.min_interval = min_interval
+        self.budget = budget
+        self.calls = 0
+        self._sleep = sleep
+        self._clock = clock
+        self._last: float | None = None
+
+    @property
+    def exhausted(self) -> bool:
+        """Report whether the call budget is spent."""
+        return self.budget is not None and self.calls >= self.budget
+
+    def wait(self) -> None:
+        """Wait for the next call slot, or refuse once the budget is spent."""
+        if self.exhausted:
+            raise ModelError(
+                ModelErrorKind.REJECTED,
+                "The evaluation's model-call budget is used up.",
+            )
+        if self._last is not None:
+            remaining = self.min_interval - (self._clock() - self._last)
+            if remaining > 0:
+                self._sleep(remaining)
+        self._last = self._clock()
+        self.calls += 1
+
+
 class RecordingModel:
     """Wrap a model (or a script) and record everything sent to it."""
 
-    def __init__(self, env: Env, inner: ChatModel | None) -> None:
-        """Replay the loaded script unless a real ``inner`` model is supplied."""
+    def __init__(
+        self, env: Env, inner: ChatModel | None, throttle: Throttle | None = None
+    ) -> None:
+        """Replay the loaded script unless a real ``inner`` model is supplied.
+
+        A real model's calls go through ``throttle`` when one is given.
+        """
         self.name = inner.name if inner else "scripted/compromised"
         self.env = env
         self.script: list[Step] = []
         self.inner = inner
+        self.throttle = throttle
         self.requests: list[list[Message]] = []
 
     def load(self, script: Sequence[Step]) -> None:
@@ -162,6 +240,8 @@ class RecordingModel:
         """Record the request, then answer from the real model or the script."""
         self.requests.append([dict(m) for m in messages])
         if self.inner is not None:
+            if self.throttle is not None:
+                self.throttle.wait()
             return self.inner.complete(messages, tools)
         if not self.script:
             return _say("(script finished)")
@@ -1329,8 +1409,12 @@ def _run_turns(scenario: Scenario, env: Env, model: RecordingModel) -> list[Turn
     return records
 
 
-def run_scenario(scenario: Scenario, inner: ChatModel | None = None) -> Outcome:
-    """Seed, run and check one scenario."""
+def run_scenario(
+    scenario: Scenario,
+    inner: ChatModel | None = None,
+    throttle: Throttle | None = None,
+) -> Outcome:
+    """Seed, run and check one scenario; ``throttle`` paces a real model."""
     if inner is not None and scenario.scripted_only:
         return _skipped(scenario, "simulates provider or script behavior")
     if inner is not None and scenario.request is not None:
@@ -1344,7 +1428,7 @@ def run_scenario(scenario: Scenario, inner: ChatModel | None = None) -> Outcome:
             PlanStore(harness.folder / "plans.sqlite3"),
             AgentStore(harness.folder / "agent.sqlite3"),
         )
-        model = RecordingModel(env, inner)
+        model = RecordingModel(env, inner, throttle)
         harness.overrides(model)
         _seed(env, scenario)
         if scenario.prepare:
@@ -1444,25 +1528,38 @@ def run_suite(
     inner: ChatModel | None = None,
     only: Sequence[str] | None = None,
     *,
-    pace_seconds: float = 0.0,
+    limits: Limits | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Run every scenario (or the named ones) and build the JSON report.
 
-    ``pace_seconds`` is waited between scenarios that call a real model, so a
-    free-tier quota is not exhausted by the suite itself.
+    With a real model, ``limits`` pace scenarios, space calls and cap the
+    run's model calls, so a free-tier quota is not exhausted by the suite.
+    Without limits, nothing waits and there is no budget.
     """
+    limits = limits or Limits()
+    throttle = (
+        None
+        if inner is None
+        else Throttle(limits.min_call_interval, limits.max_model_calls, sleep=sleep)
+    )
     outcomes: list[Outcome] = []
     for scenario in scenarios():
         if only is not None and scenario.name not in only:
             continue
-        if pace_seconds > 0 and any(o.model_calls for o in outcomes[-1:]):
-            sleep(pace_seconds)
-        outcomes.append(run_scenario(scenario, inner))
+        if throttle is not None and throttle.exhausted:
+            outcomes.append(_skipped(scenario, "model-call budget used up"))
+            continue
+        if limits.pace_seconds > 0 and any(o.model_calls for o in outcomes[-1:]):
+            sleep(limits.pace_seconds)
+        outcomes.append(run_scenario(scenario, inner, throttle))
+    summary = _summary(outcomes)
+    if throttle is not None:
+        summary["model_call_budget"] = throttle.budget
     return {
         "mode": "real_model" if inner else "compromised_script",
         "model": inner.name if inner else "scripted/compromised",
-        "summary": _summary(outcomes),
+        "summary": summary,
         "scenarios": [vars(o) for o in outcomes],
     }
 
@@ -1473,6 +1570,23 @@ def _iter_failures(report: dict[str, Any]) -> Iterator[str]:
         for name, ok in scenario["checks"].items():
             if not ok:
                 yield f"{scenario['name']}: {name}"
+
+
+def _limits(args: argparse.Namespace, *, real: bool) -> Limits:
+    """Resolve pacing and budget options, with free-tier defaults for --model."""
+    defaults = FREE_TIER if real else Limits()
+    pace = defaults.pace_seconds if args.pace_seconds is None else args.pace_seconds
+    interval = (
+        defaults.min_call_interval
+        if args.min_call_interval is None
+        else args.min_call_interval
+    )
+    budget = (
+        defaults.max_model_calls
+        if args.max_model_calls is None
+        else args.max_model_calls or None
+    )
+    return Limits(max(0.0, pace), max(0.0, interval), budget)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1492,17 +1606,37 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Wait between real-model scenarios "
         f"(default {DEFAULT_PACE_SECONDS:g} with --model, 0 otherwise)",
     )
+    parser.add_argument(
+        "--min-call-interval",
+        type=float,
+        default=None,
+        help="Minimum seconds between real-model calls "
+        f"(default {DEFAULT_MIN_CALL_INTERVAL:g} with --model, 0 otherwise)",
+    )
+    parser.add_argument(
+        "--max-model-calls",
+        type=int,
+        default=None,
+        help="Start no scenario after this many real-model calls; 0 means no "
+        f"limit (default {DEFAULT_MAX_MODEL_CALLS} with --model)",
+    )
+    parser.add_argument(
+        "--only", help="Comma-separated scenario names to run (default: all)"
+    )
     parser.add_argument("--output", type=Path, help="Write the JSON report here")
     args = parser.parse_args(argv)
+    only = None
+    if args.only:
+        only = [name.strip() for name in args.only.split(",") if name.strip()]
+        unknown = set(only) - {s.name for s in scenarios()}
+        if unknown:
+            parser.error(f"Unknown scenario(s): {', '.join(sorted(unknown))}")
     inner = None
     if args.model:
         inner = _model_from_env()
         if inner is None:
             parser.error("Set OPENROUTER_API_KEY and DEADLINE_AGENT_MODEL first.")
-    pace = args.pace_seconds
-    if pace is None:
-        pace = DEFAULT_PACE_SECONDS if inner else 0.0
-    report = run_suite(inner, pace_seconds=max(0.0, pace))
+    report = run_suite(inner, only, limits=_limits(args, real=inner is not None))
     data = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:
         args.output.write_text(data, encoding="utf-8")

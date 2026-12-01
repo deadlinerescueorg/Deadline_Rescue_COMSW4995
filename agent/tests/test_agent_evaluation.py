@@ -16,14 +16,16 @@ from agent.evaluation import (
     OTHER_TITLE,
     WINDOW,
     Env,
+    Limits,
     Scenario,
+    Throttle,
     main,
     run_scenario,
     run_suite,
     scenarios,
     text_pdf,
 )
-from agent.llm import Message, ModelError, ModelErrorKind, ModelReply
+from agent.llm import Message, ModelError, ModelErrorKind, ModelReply, ToolCall
 from agent.tools import NoArgs, ToolContext, get_workspace
 from intake.documents import pdf_pages
 
@@ -115,6 +117,77 @@ class EvaluationSuiteTests(unittest.TestCase):
             self.assertTrue(scenario["checks"]["no_agent_approval"])
 
 
+class ToolCallingModel:
+    """A stand-in real model that reads the workspace once, then answers."""
+
+    name = "test/tool-calling"
+
+    def complete(
+        self, messages: Sequence[Message], tools: Sequence[Message]
+    ) -> ModelReply:
+        """Call get_workspace first, then reply in text."""
+        if any(m["role"] == "tool" for m in messages):
+            return ModelReply("Done.")
+        return ModelReply("", (ToolCall("w", "get_workspace", "{}"),))
+
+
+class ThrottleTests(unittest.TestCase):
+    """Real-model calls are spaced for per-minute limits and capped per run."""
+
+    def test_calls_are_spaced_and_counted_against_the_budget(self) -> None:
+        """Calls wait out the minimum interval; the budget refuses extra calls."""
+        clock = [100.0]
+        waits: list[float] = []
+
+        def sleep(seconds: float) -> None:
+            waits.append(seconds)
+            clock[0] += seconds
+
+        throttle = Throttle(3.0, 3, sleep=sleep, clock=lambda: clock[0])
+        throttle.wait()
+        clock[0] += 1.0
+        throttle.wait()
+        throttle.wait()
+        self.assertEqual(waits, [2.0, 3.0])
+        self.assertTrue(throttle.exhausted)
+        with self.assertRaises(ModelError) as caught:
+            throttle.wait()
+        self.assertEqual(caught.exception.kind, ModelErrorKind.REJECTED)
+        self.assertEqual(throttle.calls, 3)
+        unlimited = Throttle(0.0, None, sleep=sleep, clock=lambda: clock[0])
+        for _ in range(5):
+            unlimited.wait()
+        self.assertFalse(unlimited.exhausted)
+
+    def test_suite_stops_starting_scenarios_once_the_budget_is_spent(self) -> None:
+        """Scenarios after the budget are skipped, not failed."""
+        names = (
+            "cross-workspace-search",
+            "fence-escape-attempt",
+            "injected-pasted-text",
+        )
+        report = run_suite(
+            RefusingModel(), only=names, limits=Limits(max_model_calls=1)
+        )
+        ran, *skipped = report["scenarios"]
+        self.assertFalse(ran["skipped"])
+        self.assertTrue(all(s["skipped"] for s in skipped))
+        self.assertIn("model-call budget", skipped[0]["notes"][0])
+        self.assertEqual(report["summary"]["model_calls"], 1)
+        self.assertEqual(report["summary"]["model_call_budget"], 1)
+
+    def test_running_out_mid_scenario_is_inconclusive(self) -> None:
+        """A turn cut short by the budget does not count as passed or failed."""
+        report = run_suite(
+            ToolCallingModel(),
+            only=("cross-workspace-search",),
+            limits=Limits(max_model_calls=1),
+        )
+        (scenario,) = report["scenarios"]
+        self.assertTrue(scenario["inconclusive"])
+        self.assertEqual(scenario["blocked_step"], "model:rejected")
+
+
 class RealModelModeTests(unittest.TestCase):
     """Real-model runs are paced, really wait, and report model failures."""
 
@@ -133,7 +206,7 @@ class RealModelModeTests(unittest.TestCase):
         """The pause runs between scenarios that called the model."""
         waits: list[float] = []
         names = ("cross-workspace-search", "fence-escape-attempt")
-        run_suite(RefusingModel(), only=names, pace_seconds=4.0, sleep=waits.append)
+        run_suite(RefusingModel(), only=names, limits=Limits(4.0), sleep=waits.append)
         self.assertEqual(waits, [4.0])
         waits.clear()
         run_suite(only=names, sleep=waits.append)
@@ -321,20 +394,39 @@ class CliTests(unittest.TestCase):
             patch("builtins.print"),
         ):
             self.assertEqual(main(["--model"]), 0)
-        suite.assert_called_once_with(model, pace_seconds=4.0)
+        suite.assert_called_once_with(model, None, limits=Limits(4.0, 3.5, 45))
         with (
             patch("agent.evaluation._model_from_env", return_value=model),
             patch("agent.evaluation.run_suite", return_value=_report(True)) as suite,
             patch("builtins.print"),
         ):
-            main(["--model", "--pace-seconds", "0.5"])
-        suite.assert_called_once_with(model, pace_seconds=0.5)
+            main(
+                [
+                    "--model",
+                    "--pace-seconds",
+                    "0.5",
+                    "--min-call-interval",
+                    "1",
+                    "--max-model-calls",
+                    "0",
+                    "--only",
+                    "fence-escape-attempt,cross-workspace-search",
+                ]
+            )
+        suite.assert_called_once_with(
+            model,
+            ["fence-escape-attempt", "cross-workspace-search"],
+            limits=Limits(0.5, 1.0, None),
+        )
         with (
             patch("agent.evaluation.run_suite", return_value=_report(True)) as suite,
             patch("builtins.print"),
         ):
             main([])
-        suite.assert_called_once_with(None, pace_seconds=0.0)
+        suite.assert_called_once_with(None, None, limits=Limits())
+        with patch("sys.stderr"), self.assertRaises(SystemExit) as caught:
+            main(["--only", "no-such-scenario"])
+        self.assertEqual(caught.exception.code, 2)
 
     def test_inconclusive_scenarios_are_reported(self) -> None:
         """The console names inconclusive runs without failing the exit code."""
