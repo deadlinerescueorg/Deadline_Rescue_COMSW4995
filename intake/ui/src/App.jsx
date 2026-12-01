@@ -278,10 +278,11 @@ export default function App() {
       async () => {
         let rows;
         if (file === undefined) {
-          rows = await api("/parse/text", json({ text }));
+          rows = await api("/parse/text", json({ text, timezone: tz }));
         } else {
           const data = new FormData();
           if (file) data.append("file", file);
+          data.append("timezone", tz);
           rows = await api("/parse/pdf", { method: "POST", body: data });
         }
         if (!rows?.length)
