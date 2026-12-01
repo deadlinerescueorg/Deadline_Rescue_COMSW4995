@@ -17,6 +17,7 @@ latest explicit approval and a matching input fingerprint.
 
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
@@ -26,7 +27,14 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, UploadFile
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+)
 
 from intake.api import import_calendar, planning_inputs, search_tasks
 from intake.documents import Candidate, DocumentError, extract, pdf_pages
@@ -55,6 +63,7 @@ SERVER_ERROR = 500
 MAX_YEARS_AWAY = 2
 MAX_DISTANCE = timedelta(days=730)
 MAX_LISTED_BLOCKS = 3
+DATE_ONLY = re.compile(r"\s*\d{4}-\d{2}-\d{2}\s*")
 # Pending proposals listed in the memory snapshot (the newest ones).
 MAX_LISTED_PROPOSALS = 10
 
@@ -162,15 +171,40 @@ class ProgressArgs(_Args):
     minutes: int = Field(gt=0, le=20_160)
 
 
+def _with_time(value: object) -> object:
+    """Refuse a bare date so it is never silently read as midnight."""
+    if isinstance(value, str) and DATE_ONLY.fullmatch(value):
+        raise ValueError(
+            "Give a time as well as the date, as YYYY-MM-DDTHH:MM "
+            "(ask the student if the time is unknown)."
+        )
+    return value
+
+
+# A date and time; a date alone is an error rather than midnight.
+DateTime = Annotated[datetime, BeforeValidator(_with_time)]
+
+
 class TaskUpdateArgs(_Args):
     """A revised estimate and/or deadline for one confirmed task."""
 
     task_id: UUID
     total_minutes: int | None = Field(default=None, gt=0, le=20_160)
-    due_local: datetime | None = Field(
+    due_local: DateTime | None = Field(
         default=None,
         description="New deadline as local wall-clock time, YYYY-MM-DDTHH:MM.",
     )
+
+
+class BlockArgs(_Args):
+    """One period to block, in local wall-clock time or with a UTC offset."""
+
+    start: DateTime = Field(
+        description="Local time in the planning zone (YYYY-MM-DDTHH:MM), or "
+        "ISO 8601 with a UTC offset."
+    )
+    end: DateTime = Field(description="Same format as start.")
+    label: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
 
 
 class ConstraintArgs(_Args):
@@ -180,7 +214,7 @@ class ConstraintArgs(_Args):
         default=None, ge=0, le=1440, description="New limit; multiple of 30."
     )
     clear_daily_max: bool = False
-    add_blocked: list[BlockedTime] = Field(default_factory=list, max_length=20)
+    add_blocked: list[BlockArgs] = Field(default_factory=list, max_length=20)
     clear_blocked: bool = False
 
 
@@ -766,11 +800,51 @@ def propose_task_update(ctx: ToolContext, args: TaskUpdateArgs) -> str:
     )
 
 
-def propose_constraints(ctx: ToolContext, args: ConstraintArgs) -> str:
-    """Propose a new daily limit and/or blocked study time."""
-    for block in args.add_blocked:
+def _in_zone(ctx: ToolContext, value: datetime) -> datetime:
+    """Read a local wall-clock time in the planning zone; keep explicit offsets.
+
+    A local time that a daylight-saving change skips or repeats is refused,
+    since it does not name one instant.
+    """
+    if value.tzinfo is not None:
+        return value
+    aware = value.replace(tzinfo=ZoneInfo(ctx.timezone))
+    if aware.utcoffset() != aware.replace(fold=1).utcoffset():
+        raise ToolError(
+            f"{value.isoformat(timespec='minutes')} is skipped or repeated by a "
+            f"daylight-saving change in {ctx.timezone}. Ask the student for an "
+            "unambiguous time.",
+            retryable=False,
+            refusal=True,
+        )
+    return aware
+
+
+def _blocked_times(ctx: ToolContext, blocks: Sequence[BlockArgs]) -> list[BlockedTime]:
+    """Convert requested periods to blocked times, checking range and order."""
+    converted: list[BlockedTime] = []
+    for block in blocks:
         _check_year(ctx, block.start)
         _check_year(ctx, block.end)
+        try:
+            converted.append(
+                BlockedTime(
+                    start=_in_zone(ctx, block.start),
+                    end=_in_zone(ctx, block.end),
+                    label=block.label,
+                )
+            )
+        except ValidationError as error:
+            raise ToolError(
+                "; ".join(str(e["msg"]) for e in error.errors()), retryable=True
+            ) from error
+    return converted
+
+
+def propose_constraints(ctx: ToolContext, args: ConstraintArgs) -> str:
+    """Propose a new daily limit and/or blocked study time."""
+    added = _blocked_times(ctx, args.add_blocked)
+    for block in added:
         if block.end <= ctx.now:
             raise ToolError(
                 f"The blocked period ending {when(block.end, ctx.timezone)} is "
@@ -788,7 +862,7 @@ def propose_constraints(ctx: ToolContext, args: ConstraintArgs) -> str:
     blocked = () if args.clear_blocked else current.blocked
     try:
         proposed = StudentConstraints(
-            daily_max_minutes=daily, blocked=(*blocked, *args.add_blocked)
+            daily_max_minutes=daily, blocked=(*blocked, *added)
         )
     except ValidationError as error:
         raise ToolError(
@@ -809,7 +883,7 @@ def propose_constraints(ctx: ToolContext, args: ConstraintArgs) -> str:
         )
     if args.clear_blocked and current.blocked:
         parts.append("clear existing blocked time")
-    parts.extend(_blocked_summary(args.add_blocked, ctx.timezone))
+    parts.extend(_blocked_summary(added, ctx.timezone))
     return _propose(
         ctx,
         "set_constraints",
@@ -817,7 +891,7 @@ def propose_constraints(ctx: ToolContext, args: ConstraintArgs) -> str:
         {
             "daily_max_minutes": args.daily_max_minutes,
             "clear_daily_max": args.clear_daily_max,
-            "add_blocked": [b.model_dump(mode="json") for b in args.add_blocked],
+            "add_blocked": [b.model_dump(mode="json") for b in added],
             "clear_blocked": args.clear_blocked,
         },
     )
@@ -938,7 +1012,8 @@ TOOLS: dict[str, Tool] = {
         Tool(
             "propose_constraints",
             "Propose a daily study limit or blocked time (for example a lost "
-            "evening). Times are ISO 8601 with a UTC offset.",
+            "evening). Times are local wall-clock times in the planning zone "
+            "(YYYY-MM-DDTHH:MM) or ISO 8601 with a UTC offset.",
             ConstraintArgs,
             propose_constraints,
         ),

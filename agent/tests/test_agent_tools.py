@@ -20,6 +20,7 @@ from agent.memory import AgentStore, Proposal
 from agent.proposals import apply_proposal
 from agent.tools import (
     TOOLS,
+    BlockArgs,
     ConstraintArgs,
     NoArgs,
     TaskUpdateArgs,
@@ -40,7 +41,6 @@ from agent.tools import (
     when,
 )
 from intake.api import Confirmation, Task, WorkEntry, confirm, record_work
-from scheduling.constraints import BlockedTime
 from scheduling.models import BusyInterval, ScheduleRequest, Session
 from scheduling.models import Task as PlanTask
 from scheduling.plan_store import PlanStore
@@ -249,7 +249,7 @@ class ToolContextTests(unittest.TestCase):
             propose_constraints(
                 self.ctx,
                 ConstraintArgs(
-                    add_blocked=[BlockedTime(start=past, end=past + timedelta(hours=1))]
+                    add_blocked=[BlockArgs(start=past, end=past + timedelta(hours=1))]
                 ),
             )
         self.assertFalse(caught.exception.retryable)
@@ -257,10 +257,59 @@ class ToolContextTests(unittest.TestCase):
         summary = propose_constraints(
             self.ctx,
             ConstraintArgs(
-                add_blocked=[BlockedTime(start=NOW, end=NOW + timedelta(hours=1))]
+                add_blocked=[BlockArgs(start=NOW, end=NOW + timedelta(hours=1))]
             ),
         )
         self.assertIn("2026-11-25 09:00 EST (UTC-05:00, Wed)", summary)
+
+    def test_blocked_times_accept_local_wall_clock_in_the_planning_zone(
+        self,
+    ) -> None:
+        """Local times are placed in the planning zone; offsets still work."""
+        outcome = run_tool(
+            self.ctx,
+            "propose_constraints",
+            '{"add_blocked": [{"start": "2026-11-26T18:00", "end": "2026-11-26T21:00",'
+            ' "label": "Rehearsal"}, {"start": "2026-11-27T23:00:00Z",'
+            ' "end": "2026-11-28T01:00:00Z"}]}',
+        )
+        self.assertTrue(outcome.ok, outcome.content)
+        (proposal,) = self.ctx.proposals
+        starts = [b["start"] for b in proposal.payload["add_blocked"]]
+        self.assertEqual(starts, ["2026-11-26T18:00:00-05:00", "2026-11-27T23:00:00Z"])
+        self.assertIn("2026-11-26 18:00 EST (UTC-05:00, Thu)", proposal.summary)
+        self.assertIn("2026-11-27 18:00 EST (UTC-05:00, Fri)", proposal.summary)
+
+    def test_local_blocked_times_in_a_dst_gap_are_refused(self) -> None:
+        """A wall-clock time the clocks skip or repeat needs the student."""
+        outcome = run_tool(
+            self.ctx,
+            "propose_constraints",
+            '{"add_blocked": [{"start": "2027-03-14T02:30",'
+            ' "end": "2027-03-14T04:00"}]}',
+        )
+        self.assertFalse(outcome.ok)
+        self.assertIn("skipped or repeated", outcome.content)
+        self.assertTrue(outcome.refusal)
+
+    def test_date_only_times_are_rejected_with_a_clear_error(self) -> None:
+        """A bare date is not silently read as midnight."""
+        self.confirm()
+        for name, arguments in (
+            (
+                "propose_task_update",
+                f'{{"task_id": "{TASK_ID}", "due_local": "2026-12-04"}}',
+            ),
+            (
+                "propose_constraints",
+                '{"add_blocked": [{"start": "2026-12-04", "end": "2026-12-04T10:00"}]}',
+            ),
+        ):
+            with self.subTest(name=name):
+                outcome = run_tool(self.ctx, name, arguments)
+                self.assertFalse(outcome.ok)
+                self.assertIn("Give a time as well as the date", outcome.content)
+        self.assertEqual(self.ctx.proposals, [])
 
     def test_apply_rejects_unknown_and_vanished_targets(self) -> None:
         """Unknown proposal kinds and deleted tasks are not applied."""

@@ -455,9 +455,7 @@ class AgentApiTests(AgentHarness):
         self.confirm()
         self.script(
             call("propose_progress", {"task_id": TASK_ID, "minutes": 90}),
-            call(
-                "propose_task_update", {"task_id": TASK_ID, "total_minutes": 60}, "d"
-            ),
+            call("propose_task_update", {"task_id": TASK_ID, "total_minutes": 60}, "d"),
             say("Two options."),
         )
         first, second = self.chat("progress")["proposals"]
