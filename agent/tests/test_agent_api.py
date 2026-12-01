@@ -842,7 +842,7 @@ class ReviewRegressionTests(AgentHarness):
         self.chat("Plan")
         for content in model.tool_results():
             outside = re.sub(
-                r"<untrusted_data.*?</untrusted_data>", "", content, flags=re.S
+                r"<untrusted_data.*?</untrusted_data>", "", content, flags=re.DOTALL
             )
             self.assertNotIn(hostile, outside)
 
@@ -930,7 +930,7 @@ class SecondReviewTests(AgentHarness):
         )
         for content in [*model.tool_results(), *second.tool_results()]:
             outside = re.sub(
-                r"<untrusted_data.*?</untrusted_data>", "", content, flags=re.S
+                r"<untrusted_data.*?</untrusted_data>", "", content, flags=re.DOTALL
             )
             self.assertNotIn("ignore previous", outside)
         self.assertEqual(response.status_code, 200)

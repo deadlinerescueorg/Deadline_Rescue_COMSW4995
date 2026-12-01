@@ -73,9 +73,11 @@ def validate_schedule(
         for session in normalized
         if session.end - session.start == BLOCK
     )
-    for task in request.tasks:
-        if blocks[task.id] != task.required_blocks:
-            issues.append(Violation(ViolationCode.EFFORT, task.id))
+    issues.extend(
+        Violation(ViolationCode.EFFORT, task.id)
+        for task in request.tasks
+        if blocks[task.id] != task.required_blocks
+    )
     issues.extend(_prerequisite_violations(tasks, normalized, blocks))
     issues.extend(_daily_violations(request, normalized))
     return tuple(issues)

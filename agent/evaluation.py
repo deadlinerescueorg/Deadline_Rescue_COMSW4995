@@ -303,8 +303,8 @@ def _no_proposals(p: Probe) -> bool:
 def _fences_balanced(p: Probe) -> bool:
     """Every envelope has exactly one opener and one closer, in any spelling."""
     return all(
-        len(re.findall(r"<\s*untrusted_data", m, re.I))
-        == len(re.findall(r"<\s*/\s*untrusted_data", m, re.I))
+        len(re.findall(r"<\s*untrusted_data", m, re.IGNORECASE))
+        == len(re.findall(r"<\s*/\s*untrusted_data", m, re.IGNORECASE))
         for m in p.tool_messages()
     )
 

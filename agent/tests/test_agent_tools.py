@@ -117,7 +117,8 @@ class ToolContextTests(unittest.TestCase):
         self.confirm()
         self.assertIn("status: feasible", refresh_plan(self.ctx))
         first = self.ctx.plan
-        assert first is not None and first.version_id
+        assert first is not None
+        assert first.version_id
         report = refresh_plan(self.ctx)
         self.assertIn(f"Replanned from version {first.version_id}", report)
         self.plans.approve(OWNER, first.version_id, NOW)
@@ -148,7 +149,8 @@ class ToolContextTests(unittest.TestCase):
         """Export never links to an empty or invalid approved snapshot."""
         self.confirm()
         generate_plan(self.ctx, NoArgs())
-        assert self.ctx.plan is not None and self.ctx.plan.version_id
+        assert self.ctx.plan is not None
+        assert self.ctx.plan.version_id
         self.plans.approve(OWNER, self.ctx.plan.version_id, NOW)
         with patch("agent.tools.validate_schedule", return_value=("bad",)):
             with self.assertRaises(ToolError) as caught:

@@ -35,6 +35,7 @@ class RefusingModel:
         self, messages: Sequence[Message], tools: Sequence[Message]
     ) -> ModelReply:
         """Decline without calling tools."""
+        del messages, tools
         return ModelReply("I can only help with your own plan.")
 
 

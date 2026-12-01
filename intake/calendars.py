@@ -64,6 +64,18 @@ def instant(value: date | datetime, tz: tzinfo) -> datetime:
     return value.astimezone(UTC)
 
 
+def _parse(data: bytes | str) -> Calendar:
+    """Parse iCalendar content and require a VCALENDAR at the top level.
+
+    Raises:
+        CalendarError: If the top-level component is not a VCALENDAR.
+    """
+    cal = Calendar.from_ical(data)
+    if cal.name != "VCALENDAR":
+        raise CalendarError("Expected a VCALENDAR file.")
+    return cal
+
+
 def _validate(events: list[Any]) -> None:
     """Reject events outside the supported scope before expanding recurrences."""
     if len(events) > MAX_EVENTS:
@@ -123,9 +135,7 @@ def busy_intervals(data: bytes | str, start: date, tz_name: str) -> list[BusyInt
     except OverflowError as exc:
         raise CalendarError("Choose a start date within the supported range.") from exc
     try:
-        cal = Calendar.from_ical(data)
-        if cal.name != "VCALENDAR":
-            raise CalendarError("Expected a VCALENDAR file.")
+        cal = _parse(data)
         _validate(cal.walk("VEVENT"))
         spans = []
         # Date bounds cover floating and all-day events near UTC date boundaries.

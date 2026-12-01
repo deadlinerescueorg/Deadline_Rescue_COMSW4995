@@ -27,12 +27,12 @@ COURSE = re.compile(r"\b[A-Z]{2,6}\s*[A-Z]{0,2}\d{3,4}[A-Z]?\b")
 TASK = re.compile(
     r"\b(?:problem set|assignment|homework|lab|essay|report|project|quiz|exam"
     r"|draft|worksheet|presentation|reflection|paper|pset|hw)\b",
-    re.I,
+    re.IGNORECASE,
 )
 DUE = re.compile(
     r"\b(?:due(?:\s+(?:date|by|on))?|deadline|submit\s+by|hand\s+in\s+by)\b"
     r"\s*[:–-]?\s*",
-    re.I,
+    re.IGNORECASE,
 )
 MONTH = (
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?"
@@ -41,17 +41,21 @@ MONTH = (
 DATE = re.compile(
     rf"\b(?:\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}/\d{{1,2}}/\d{{4}}"
     rf"|{MONTH}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?)(?![\dA-SU-Z])",
-    re.I,
+    re.IGNORECASE,
 )
 CLOCK = re.compile(
-    r"^\s*(?:[,T]|at)?\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})(?!\w)", re.I
+    r"^\s*(?:[,T]|at)?\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})(?!\w)",
+    re.IGNORECASE,
 )
-ZONE_SUFFIX = re.compile(r"(?:UTC|GMT|[ECMP][DS]?T|Z)\b|[+-]\d{2}:?\d{2}", re.I)
-HEADING = re.compile(r"Course:\s*(.+)", re.I)
+ZONE_SUFFIX = re.compile(
+    r"(?:UTC|GMT|[ECMP][DS]?T|Z)\b|[+-]\d{2}:?\d{2}", re.IGNORECASE
+)
+HEADING = re.compile(r"Course:\s*(.+)", re.IGNORECASE)
 # Imperative instructions such as "Submit your report online" belong to the
 # preceding assignment, even when they repeat its name.
 CONTINUATION = re.compile(
-    r"^(?:submit|upload|bring|include|write|read|complete|your|the|this)\b", re.I
+    r"^(?:submit|upload|bring|include|write|read|complete|your|the|this)\b",
+    re.IGNORECASE,
 )
 
 
@@ -104,17 +108,7 @@ def pdf_pages(data: bytes) -> list[str]:
     if not data.startswith(b"%PDF-"):
         raise DocumentError("Choose a selectable-text PDF.")
     try:
-        reader = PdfReader(BytesIO(data))
-        if reader.is_encrypted or len(reader.pages) > MAX_PAGES:
-            raise DocumentError(f"Use an unlocked PDF with at most {MAX_PAGES} pages.")
-        pages = []
-        size = 0
-        for page in reader.pages:
-            content = page.extract_text() or ""
-            size += len(content)
-            if size > MAX_TEXT:
-                raise DocumentError("Use a shorter PDF or paste the relevant section.")
-            pages.append(content)
+        pages = _extract_pages(PdfReader(BytesIO(data)))
     except DocumentError:
         raise
     except Exception as exc:
@@ -124,6 +118,25 @@ def pdf_pages(data: bytes) -> list[str]:
         raise DocumentError(
             "No selectable text was found. Paste the assignment instructions."
         )
+    return pages
+
+
+def _extract_pages(reader: PdfReader) -> list[str]:
+    """Extract page text within the page and text limits.
+
+    Raises:
+        DocumentError: If the PDF is locked, too long, or has too much text.
+    """
+    if reader.is_encrypted or len(reader.pages) > MAX_PAGES:
+        raise DocumentError(f"Use an unlocked PDF with at most {MAX_PAGES} pages.")
+    pages = []
+    size = 0
+    for page in reader.pages:
+        content = page.extract_text() or ""
+        size += len(content)
+        if size > MAX_TEXT:
+            raise DocumentError("Use a shorter PDF or paste the relevant section.")
+        pages.append(content)
     return pages
 
 

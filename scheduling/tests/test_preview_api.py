@@ -211,7 +211,8 @@ class PreviewApiTests(unittest.TestCase):
         store = PlanStore(self.plan_path)
         owner = self.client.cookies[COOKIE_NAME]
         earlier, later = store.get(owner, revision), store.get(owner, new)
-        assert earlier is not None and later is not None
+        assert earlier is not None
+        assert later is not None
         self.assertEqual(earlier.approved_at, NOW)
         self.assertIsNone(later.approved_at)
 
