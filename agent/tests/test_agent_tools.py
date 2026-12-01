@@ -20,20 +20,28 @@ from agent.memory import AgentStore, Proposal
 from agent.proposals import apply_proposal
 from agent.tools import (
     TOOLS,
+    BlockArgs,
+    ConstraintArgs,
     NoArgs,
     TaskUpdateArgs,
     ToolContext,
     ToolError,
     VersionArgs,
+    clock_line,
     export_calendar,
     generate_plan,
+    get_workspace,
+    propose_constraints,
     propose_task_update,
     refresh_plan,
     replan,
     run_tool,
+    tool_schemas,
     validate_plan,
+    when,
 )
 from intake.api import Confirmation, Task, WorkEntry, confirm, record_work
+from scheduling.constraints import StudentConstraints
 from scheduling.models import BusyInterval, ScheduleRequest, Session
 from scheduling.models import Task as PlanTask
 from scheduling.plan_store import PlanStore
@@ -95,6 +103,11 @@ class ToolContextTests(unittest.TestCase):
             self.assertNotIn("$ref", str(schema))
             self.assertNotIn("$defs", str(schema))
             self.assertEqual(schema["function"]["parameters"]["type"], "object")
+        self.assertEqual(len(tool_schemas()), len(TOOLS))
+        offered = {t["function"]["name"] for t in tool_schemas(self.ctx)}
+        self.assertEqual(
+            set(TOOLS) - offered, {"parse_attachment", "import_calendar_attachment"}
+        )
         blocked = TOOLS["propose_constraints"].schema()["function"]["parameters"]
         item = blocked["properties"]["add_blocked"]["items"]
         self.assertEqual(set(item["required"]), {"start", "end"})
@@ -184,8 +197,148 @@ class ToolContextTests(unittest.TestCase):
                 task_id=task_id, due_local=datetime(2026, 11, 28, 22, tzinfo=UTC)
             ),
         )
-        self.assertIn("Sat Nov 28 17:00", summary)
+        self.assertIn("2026-11-28 17:00 EST (UTC-05:00, Sat)", summary)
         self.assertEqual(self.ctx.proposals[0].payload["due_local"], "2026-11-28T17:00")
+
+    def test_times_shown_to_the_model_carry_year_and_offset(self) -> None:
+        """Every time label names the year, zone, UTC offset and weekday."""
+        self.assertEqual(when(NOW, ZONE), "2026-11-25 09:00 EST (UTC-05:00, Wed)")
+        summer = datetime(2026, 7, 1, 16, tzinfo=UTC)
+        self.assertEqual(
+            when(summer, "Asia/Kolkata"), "2026-07-01 21:30 IST (UTC+05:30, Wed)"
+        )
+        self.assertEqual(
+            clock_line(self.ctx),
+            "Today is Wednesday 2026-11-25. The current time is 09:00 in "
+            "America/New_York (EST, UTC-05:00).",
+        )
+        self.confirm()
+        snapshot = get_workspace(self.ctx, NoArgs())
+        self.assertIn('"now": "2026-11-25 09:00 EST (UTC-05:00, Wed)"', snapshot)
+        self.assertIn('"due": "2026-11-26 13:00 EST (UTC-05:00, Thu)"', snapshot)
+
+    def test_past_deadlines_are_refused_across_a_year_boundary(self) -> None:
+        """A date-only-in-spirit "Jan 15" in December must not land in the past."""
+        self.confirm()
+        december = replace(
+            self.ctx,
+            now=datetime(2026, 12, 20, 15, tzinfo=UTC),
+            start_date=date(2026, 12, 20),
+        )
+        with self.assertRaises(ToolError) as caught:
+            propose_task_update(
+                december,
+                TaskUpdateArgs.model_validate(
+                    {"task_id": TASK_ID, "due_local": "2026-01-15T17:00"}
+                ),
+            )
+        self.assertFalse(caught.exception.retryable)
+        self.assertIn("in the past", caught.exception.detail)
+        self.assertIn("2026-12-20", caught.exception.detail)
+        self.assertEqual(december.proposals, [])
+        summary = propose_task_update(
+            december,
+            TaskUpdateArgs.model_validate(
+                {"task_id": TASK_ID, "due_local": "2027-01-15T17:00"}
+            ),
+        )
+        self.assertIn("2027-01-15 17:00 EST (UTC-05:00, Fri)", summary)
+        self.assertIn("2027-01-15", december.proposals[0].summary)
+
+    def test_blocked_time_that_already_ended_is_refused(self) -> None:
+        """Blocking a period that is over cannot change any plan."""
+        past = NOW - timedelta(hours=3)
+        with self.assertRaises(ToolError) as caught:
+            propose_constraints(
+                self.ctx,
+                ConstraintArgs(
+                    add_blocked=[BlockArgs(start=past, end=past + timedelta(hours=1))]
+                ),
+            )
+        self.assertFalse(caught.exception.retryable)
+        self.assertIn("already over", caught.exception.detail)
+        summary = propose_constraints(
+            self.ctx,
+            ConstraintArgs(
+                add_blocked=[BlockArgs(start=NOW, end=NOW + timedelta(hours=1))]
+            ),
+        )
+        self.assertIn("2026-11-25 09:00 EST (UTC-05:00, Wed)", summary)
+
+    def test_blocked_times_accept_local_wall_clock_in_the_planning_zone(
+        self,
+    ) -> None:
+        """Local times are placed in the planning zone; offsets still work."""
+        outcome = run_tool(
+            self.ctx,
+            "propose_constraints",
+            '{"add_blocked": [{"start": "2026-11-26T18:00", "end": "2026-11-26T21:00",'
+            ' "label": "Rehearsal"}, {"start": "2026-11-27T23:00:00Z",'
+            ' "end": "2026-11-28T01:00:00Z"}]}',
+        )
+        self.assertTrue(outcome.ok, outcome.content)
+        (proposal,) = self.ctx.proposals
+        starts = [b["start"] for b in proposal.payload["add_blocked"]]
+        self.assertEqual(starts, ["2026-11-26T18:00:00-05:00", "2026-11-27T23:00:00Z"])
+        self.assertIn("2026-11-26 18:00 EST (UTC-05:00, Thu)", proposal.summary)
+        self.assertIn("2026-11-27 18:00 EST (UTC-05:00, Fri)", proposal.summary)
+
+    def test_local_blocked_times_in_a_dst_gap_are_refused(self) -> None:
+        """A wall-clock time the clocks skip or repeat needs the student."""
+        outcome = run_tool(
+            self.ctx,
+            "propose_constraints",
+            '{"add_blocked": [{"start": "2027-03-14T02:30",'
+            ' "end": "2027-03-14T04:00"}]}',
+        )
+        self.assertFalse(outcome.ok)
+        self.assertIn("skipped or repeated", outcome.content)
+        self.assertTrue(outcome.refusal)
+
+    def test_blocked_time_edge_cases(self) -> None:
+        """Reversed periods are retryable errors; clearing is summarized."""
+        reversed_block = BlockArgs(start=NOW + timedelta(hours=2), end=NOW)
+        with self.assertRaises(ToolError) as caught:
+            propose_constraints(self.ctx, ConstraintArgs(add_blocked=[reversed_block]))
+        self.assertTrue(caught.exception.retryable)
+        self.assertIn("must end after it starts", caught.exception.detail)
+        far = NOW + timedelta(days=740)
+        with self.assertRaises(ToolError) as caught:
+            propose_constraints(
+                self.ctx,
+                ConstraintArgs(
+                    add_blocked=[BlockArgs(start=far, end=far + timedelta(hours=1))]
+                ),
+            )
+        self.assertIn("within two years", caught.exception.detail)
+        block = {
+            "start": NOW.isoformat(),
+            "end": (NOW + timedelta(hours=1)).isoformat(),
+        }
+        self.plans.save_constraints(
+            OWNER, StudentConstraints.model_validate({"blocked": [block]})
+        )
+        summary = propose_constraints(self.ctx, ConstraintArgs(clear_blocked=True))
+        self.assertIn("clear existing blocked time", summary)
+
+    def test_date_only_times_are_rejected_with_a_clear_error(self) -> None:
+        """A bare date is not silently read as midnight."""
+        self.confirm()
+        for name, arguments in (
+            (
+                "propose_task_update",
+                f'{{"task_id": "{TASK_ID}", "due_local": "2026-12-04"}}',
+            ),
+            (
+                "propose_constraints",
+                '{"add_blocked": [{"start": "2026-12-04", "end": "2026-12-04T10:00"}]}',
+            ),
+        ):
+            with self.subTest(name=name):
+                outcome = run_tool(self.ctx, name, arguments)
+                self.assertFalse(outcome.ok)
+                self.assertIn("Give a time as well as the date", outcome.content)
+        self.assertEqual(self.ctx.proposals, [])
 
     def test_apply_rejects_unknown_and_vanished_targets(self) -> None:
         """Unknown proposal kinds and deleted tasks are not applied."""

@@ -2,21 +2,27 @@
 
 ## How the planner works
 
-`ScheduleRequest` defines 14 local calendar days starting at `start_date` in an IANA time zone. The solver places 30-minute study blocks using UTC instants. Local day boundaries determine the daily budgets, including on daylight-saving transitions. Work already recorded as complete uses part of the corresponding local day's budget. Each task's remaining estimate rounds up to whole blocks and already reflects any recorded progress.
+`ScheduleRequest` defines 14 local calendar days starting at `start_date` in an IANA time zone. The solver places 30-minute study blocks using UTC instants. Local day boundaries determine the daily budgets, including on daylight-saving transitions. Completed sessions and `logged_work` (minutes logged on a local day without exact times) use part of that day's budget. Each task's remaining estimate rounds up to whole blocks and already reflects any recorded progress.
 
-CP-SAT creates a Boolean variable for each eligible task and block. It assigns exactly the required number of blocks to each task and at most one task to each block. Every block must start at or after the server clock, fit in any supplied study windows, avoid busy times, and end by the confirmed due time. Every unfinished prerequisite must finish before dependent work starts. An independent validator checks the resulting schedule against these rules and checks task references, duplicate blocks, and block alignment before the app saves or displays it. Calendar export validates the stored schedule again.
+The model has a Boolean for each eligible task and block. It assigns exactly the required number of blocks to each task and at most one task to each block. Every block must start at or after the server clock, fit in any study windows, avoid busy times, and end by the confirmed due time. Every unfinished prerequisite must finish before dependent work starts. An independent validator checks the resulting schedule against these rules and checks task references, duplicate blocks, and block alignment before the app saves or displays it. Calendar export validates the stored schedule again.
 
-Replanning maximizes the number of prior future blocks that retain the same task and UTC start. It preserves confirmed completion records and reports moved, added, and removed future blocks. The solver first satisfies the hard constraints. The retention objective determines which valid schedule it prefers.
+The objective is lexicographic. Replanning first maximizes the number of prior future blocks that keep the same task and UTC start. Below that, every solve (including a first draft) minimizes a soft quality cost: blocks in local night hours (23:00 to 07:00) cost the most; then the daily load is levelled; then earlier days are preferred. The load cost is convex: past four, six and eight hours on one local day, each further block costs more than waiting the whole fortnight, and each tier adds that cost again. So a light workload stays within four hours a day when its deadlines allow (28 hours over a fortnight becomes seven four-hour days, not one sixteen-hour day), and a crunch fills six-hour days before eight-hour ones. Any daytime block, even on the heaviest day, still costs less than one night block. The quality cost never makes a valid schedule invalid or vice versa; it only chooses among valid schedules. Replans preserve confirmed completion records and report moved, added, and removed future blocks.
+
+Three techniques keep realistic workloads (30 tasks over all 672 open blocks) fast:
+
+- **Min-cost flow.** Without prerequisites the whole model is a min-cost flow (source → task → block → local day → sink, with one day → sink arc per load tier at rising cost, which makes the convex load cost exact). OR-Tools' flow solver proves infeasibility when the maximum flow cannot carry every block, and otherwise returns an optimal schedule directly. With prerequisites the flow on tightened deadlines (each prerequisite must leave room for its dependents) is a relaxation: it still proves infeasibility and gives a lower bound.
+- **Prefix chains.** Prerequisites are encoded as monotone Boolean chains (`active[i]` = "the prerequisite still has a block at slot *i* or later"); a dependent block at slot *i* forbids `active[i]`.
+- **Hints.** CP-SAT starts from a complete hint: the flow schedule relabelled so prerequisites come first, the previous plan repaired around new conflicts, or an earliest-deadline-first assignment. When the hint already meets the flow bound no search runs. Otherwise CP-SAT (presolve off, eight workers under a wall-clock limit, one worker under a deterministic limit) runs. A replan stops as soon as a solution's retention is certified against the flow bound or its own bound. A first draft (nothing to retain) first finds any plan if its hint is incomplete, then gets an improvement phase of at most one second (one deterministic unit under a deterministic limit) that stops early only at a proven quality optimum. If CP-SAT runs out of time while a complete hint that passes validation is in hand, that hint is returned as `feasible` (with solver status `UNKNOWN`) rather than reporting `unresolved`.
 
 | Result | Meaning |
 | --- | --- |
-| `feasible` | A complete schedule passed independent validation. This includes a first plan with no retention objective. |
-| `optimal` | A complete schedule passed validation and CP-SAT proved the best attainable retention score. |
-| `infeasible` | CP-SAT proved that the constraints admit no complete schedule. |
+| `feasible` | A complete schedule passed independent validation. This includes every first draft (there is no retention score to certify). |
+| `optimal` | A complete schedule passed validation and the flow or CP-SAT proved the best attainable retention score. Quality is the best found, not necessarily proven optimal. |
+| `infeasible` | The flow bound or CP-SAT proved that the constraints admit no complete schedule. |
 | `unresolved` | Search ended without proving infeasibility or returning a usable schedule. |
 | `solver_error` / `invalid_plan` | CP-SAT reported an unexpected status or the result failed independent validation. |
 
-The Python API rejects malformed requests with `ValueError`. On the combined server, malformed preview settings return HTTP 422. Replanning can return HTTP 409 when revised inputs conflict with the stored request's constraints.
+The Python API rejects malformed requests with `ValueError`. On the combined server, malformed preview settings return HTTP 422, including names `zoneinfo` loads that are not IANA zones (`localtime`, `Factory`, `posixrules`). Replanning can return HTTP 409 when revised inputs conflict with the stored request's constraints.
 
 ```mermaid
 flowchart LR
@@ -32,7 +38,7 @@ flowchart LR
 
 ## Integration contract
 
-The callable planner takes confirmed inputs and leaves storage to the application. The default five-second limit applies to the CP-SAT search. See the [typed request and session models](../scheduling/models.py).
+The callable planner takes confirmed inputs and leaves storage to the application. The default five-second limit is a wall-clock cap that starts when the solve does, so building the flow, the hints and the CP-SAT model counts against it; requests the flow settles finish without CP-SAT and are not cut short by it. `deterministic_time_limit` additionally caps CP-SAT's deterministic work units (with one worker) so results near the limit reproduce across machines; the evaluation uses it. See the [typed request and session models](../scheduling/models.py).
 
 ```python
 def solve_schedule(
@@ -40,6 +46,7 @@ def solve_schedule(
     *,
     time_limit_seconds: float = 5.0,
     preferred_sessions: Sequence[Session] = (),
+    deterministic_time_limit: float | None = None,
 ) -> SolveResult: ...
 
 
@@ -53,7 +60,15 @@ def replan_schedule(
     *,
     previous_sessions: Sequence[Session] = (),
     time_limit_seconds: float = 5.0,
+    deterministic_time_limit: float | None = None,
 ) -> ReplanResult: ...
+
+
+# scheduling.api: the exact request a replan of version_id solves (used by
+# the replan route and by the agent's infeasibility explanation).
+def replan_request(
+    owner: str, version_id: str, body: PreviewRequest, now: datetime, store: PlanStore
+) -> ReplanInputs: ...  # .previous, .adapted (IntakeScheduleRequest), .solved
 
 
 def export_plan_ics(
@@ -65,15 +80,25 @@ The combined app at `scheduling.api:app` mounts the existing intake application 
 
 | HTTP route under `/api/scheduling` | Response or action |
 | --- | --- |
-| `POST /preview` | Returns `start_date`, `timezone`, `result`, `excluded_task_ids`, `version_id`, and `changes`. Creates a draft ID when a validated schedule has study blocks. |
+| `POST /preview` | Returns `start_date`, `timezone`, `result`, `excluded_task_ids`, `version_id`, `changes`, `history_entry`, and `explanation`. Creates a draft ID when a validated schedule has study blocks. |
 | `POST /versions/{version_id}/replan` | Loads the owned baseline and current confirmed inputs. A successful replan returns a new draft version and `changes.moved`, `changes.added`, and `changes.removed`, including when zero study sessions remain. |
-| `POST /versions/{version_id}/approve` | Records approval of the exact stored draft. Returns `version_id` and the server's `approved_at` timestamp. |
-| `GET /versions/latest-approved` | Returns `{ "plan": null }` or the workspace's latest independently validated approval with `version_id`, `approved_at`, `start_date`, `timezone`, `sessions`, `titles`, and `inputs_changed`. The browser uses it to restore the calendar and planning settings on refresh. |
+| `POST /versions/{version_id}/approve` | Records approval of the exact stored draft. Returns `version_id` and the server's `approved_at` timestamp. Approving an earlier approved version whose inputs are still current makes it the latest approval again (rollback) and keeps its original timestamp. Approving the latest approval again changes nothing. |
+| `GET /versions/latest-approved` | Returns `{ "plan": null }` or the workspace's latest (in approval order, not timestamp order) independently validated approval with `version_id`, `approved_at`, `start_date`, `timezone`, `sessions`, `titles`, and `inputs_changed`. The browser uses it to restore the calendar and planning settings on refresh. |
 | `GET /versions/{version_id}/calendar.ics` | Returns `text/calendar` for the latest approved, independently validated version with study sessions in the current workspace while its input fingerprint matches. |
-| `GET /constraints` | Returns the workspace's declared `daily_max_minutes` (null when unrestricted) and `blocked` periods. |
-| `PUT /constraints` | Replaces them. `daily_max_minutes` is a multiple of 30 from 0 to 1440. `blocked` holds up to 50 timezone-aware `{start, end, label}` periods of at most 14 days. Malformed bodies return HTTP 422. |
+| `GET /constraints` | Returns the workspace's declared `daily_max_minutes` (null when unrestricted), `blocked` periods, and `study_start`/`study_end` (null when every hour is available). |
+| `PUT /constraints` | Replaces them. `daily_max_minutes` is a multiple of 30 from 0 to 1440. `blocked` holds up to 50 timezone-aware `{start, end, label}` periods of at most 14 days. `study_start` and `study_end` are local `"HH:MM"` times without an offset, both or neither, on the hour or half hour, and different; an end at or before the start wraps past midnight. Malformed bodies return HTTP 422. |
 
-Declared constraints apply to every new draft and replan in the workspace. Blocked periods become busy intervals, so the solver and the independent validator both enforce them. Once a workspace has saved constraints, its current declared limit (or none, after clearing) replaces any limit carried from a replan baseline. Each PUT replaces the whole set, so two tabs editing at once keep the last write. Each draft records the fingerprint of the inputs and limits it was solved with, so editing either while the solver runs leaves that draft stale. Non-empty constraints are part of the input fingerprint, so editing them makes earlier drafts and approvals ineligible until the student replans and approves again. The server derives `owner` from the intake workspace cookie. The scheduling sidecar selected by `DEADLINE_PLAN_DB` stores plan snapshots and approval timestamps. Replanning writes a new draft while preserving the old snapshot. Each draft requires its own approval. A changed input fingerprint makes old versions ineligible for approval or download. After a refresh, an approval with changed inputs is available as a replan baseline and marked accordingly. An approved empty version has no downloadable calendar events. Calendar events use UTC timestamps and stable IDs derived from workspace, task, and block start. Event summaries use confirmed titles. Source document content stays in intake.
+`explanation` (on preview and replan responses) is deterministic text from [`scheduling/explain.py`](../scheduling/explain.py), or null:
+
+| Outcome | `explanation` |
+| --- | --- |
+| `infeasible` | The first deadline whose work exceeds the free study time before it, with minutes needed and available, or a note that only the combination of ordering, limits and busy time fails. |
+| `feasible` / `optimal` replan with changes | One line per moved, added or removed future block, joined with `\n` (moves say whether the old time now overlaps busy or blocked time or falls outside the study hours). |
+| `feasible` / `optimal` first draft or unchanged replan | null |
+| `unresolved` | "The solver ran out of time before finding a schedule. This does not prove that the work cannot fit; nothing was changed." |
+| `solver_error` / `invalid_plan` | The matching status text; nothing was changed. |
+
+Declared constraints apply to every new draft and replan in the workspace. Blocked periods become busy intervals and study hours become study windows on every local day, so the solver and the independent validator both enforce them. Once a workspace has saved constraints, its current declared limit and study hours (or none, after clearing) replace any carried from a replan baseline. Work logged in intake counts against the daily limit of the local day (in the plan's time zone) on which it was logged, because intake records when progress was logged, not when the work happened. Each PUT replaces the whole set, so two tabs editing at once keep the last write. Each draft records the fingerprint of the inputs and limits it was solved with, so editing either while the solver runs leaves that draft stale. Non-empty constraints are part of the input fingerprint (study hours only when set, so earlier fingerprints stay valid), so editing them makes earlier drafts and approvals ineligible until the student replans and approves again. The server derives `owner` from the intake workspace cookie. The scheduling sidecar selected by `DEADLINE_PLAN_DB` stores plan snapshots, approval timestamps and an approval sequence (added in place to older databases, tracked with `PRAGMA user_version`). It keeps the 50 newest unapproved drafts per workspace and never deletes approved versions. A snapshot that no longer decodes (for example, one saved with a time zone that is no longer supported) is logged and skipped in history and approval recovery; requests that name it answer HTTP 410 instead of failing. Unknown versions, including pruned drafts, answer HTTP 404 with a message saying only the newest drafts are kept. Replanning writes a new draft while preserving the old snapshot. Blocks that have already started at replan time, including one in progress, are history: they are neither kept nor reported as removed, and their work still counts as remaining until the student logs progress. Each draft requires its own approval. A changed input fingerprint makes old versions ineligible for approval or download. After a refresh, an approval with changed inputs is available as a replan baseline and marked accordingly. An approved empty version has no downloadable calendar events. Calendar events use UTC timestamps and stable IDs derived from workspace, task, and block start. Event summaries use confirmed titles. Source document content stays in intake.
 
 ## Replanning walkthrough
 
@@ -89,32 +114,36 @@ This walkthrough was verified in Chrome against the combined app and in its HTTP
 
 ## Evaluation
 
-The [scenario definitions](../scheduling/evaluation_cases.py) reserve 20 cases for development and 40 for held-out evaluation. Each case has two turns, an earlier validated plan and one change to confirmed inputs or time. A separately constructed complete schedule establishes feasibility, or a capacity bound proves infeasibility. Both planners receive the same revised request, including recorded completion, and the same earlier schedule. Each gets one attempt at the second turn. The held-out split stayed out of solver tuning.
+The [scenario definitions](../scheduling/evaluation_cases.py) hold three splits. Every case has two turns: an earlier valid plan and one change to confirmed inputs or time. Both planners receive the same revised request, including recorded completion, and the same earlier schedule, and get one attempt at the second turn.
 
-The independent validator and completed-history comparison determine whether a feasible plan is complete and valid. Unresolved outcomes count against feasibility accuracy. Move counts match unchanged future blocks by task ID and UTC interval, then pair each task's remaining old and new blocks chronologically. An unpaired block is added or removed. Elapsed blocks fall outside the movement metric. Latency measures the planning call, including CP-SAT and its in-process validation, before the benchmark scores the returned result. The p95 uses the nearest rank.
+- **Development (20) and held-out variants of the development families (40).** Ten small hand-built families (busy time, missed blocks, progress, estimates, clock changes, load, deadlines, daily limits, dependencies, competing work), six variants each. The held-out cases are unseen *variants* of the same families, not unseen structures, and they stayed out of solver tuning. Feasibility comes from a separately constructed complete schedule; infeasibility from simple capacity counts. These splits are unchanged for comparability with earlier runs.
+- **Stress (12).** Genuinely different structures: full 14-day open horizons with 25-30 tasks, mixed evening deadlines with daily caps, chained prerequisites, four DST weeks (New York, Chicago, London, Sydney), history that uses today's cap, and four infeasible cases whose total work fits the fortnight but not the deadline, cap or prerequisite structure. Labels and witnesses come from an [independent oracle](../scheduling/evaluation_oracle.py) that shares no code with the solver or validator: an exact maximum flow without prerequisites, a list-schedule witness accepted by the oracle's own checker, or a tightened-flow relaxation proving infeasibility. Tests cross-check it against brute force on tiny requests and against all 60 hand labels.
 
-| CP-SAT measure | Development | Held out | Overall |
-| --- | ---: | ---: | ---: |
-| Complete valid plans among feasible cases | 12/12 | 24/24 | 36/36 |
-| Correct feasibility status | 20/20 | 40/40 | 60/60 |
-| Invalid schedules claimed valid | 0 | 0 | 0 |
-| Cases preserving recorded completed work | 2/2 | 4/4 | 6/6 |
-| Moved future blocks across valid replans | 7 | 14 | 21 |
-| Median / p95 latency | 0.78 / 4.04 ms | 0.77 / 12.34 ms | 0.77 / 9.26 ms |
-| Planner calls / model calls | 20 / 0 | 40 / 0 | 60 / 0 |
+The validator determines whether a feasible plan is complete and valid. "Completed work preserved" is scored from the request's recorded history (no proposed block may overlap it), so a planner is not penalized for not echoing history; for the solver it is close to a structural guarantee. Unresolved outcomes count against feasibility accuracy. Move counts match unchanged future blocks by task ID and UTC interval, then pair each task's remaining old and new blocks chronologically. Latency measures the planning call, including the flow, CP-SAT and in-process validation. The solver ran with a deterministic CP-SAT budget of 10 units on one worker (reproducible, but slower than the API's eight workers). The p95 uses the nearest rank.
 
-The held-out run met both 90% targets, with zero false-valid plans. The [case-level results](p2-evaluation-results.json) were recorded with Python 3.13.12 and OR-Tools 9.15.6755. The cases are controlled and cover several time zones, DST changes, and workloads of up to 30 tasks. The latency is a local measurement on these fixtures. Browser, storage, and network time are outside that measurement.
+| Measure | Development | Held-out variants | Stress | Overall |
+| --- | ---: | ---: | ---: | ---: |
+| Complete valid plans among feasible cases | 12/12 | 24/24 | 8/8 | 44/44 |
+| Correct feasibility status | 20/20 | 40/40 | 12/12 | 72/72 |
+| Invalid schedules claimed valid | 0 | 0 | 0 | 0 |
+| Cases preserving recorded completed work | 2/2 | 4/4 | 2/2 | 8/8 |
+| Moved future blocks across valid replans | 7 | 14 | 214 | 235 |
+| Median / p95 latency | 1.95 / 3.91 ms | 1.86 / 9.74 ms | 73.07 / 22672.94 ms | 2.12 / 91.02 ms |
+| Planner calls / model calls | 20 / 0 | 40 / 0 | 12 / 0 | 72 / 0 |
+
+The stress p95 comes from the two chained-prerequisite replans, which CP-SAT solves (and certifies retention for) within its deterministic budget; the prerequisite-free stress cases are settled by the flow in well under a second. The [case-level results](p2-evaluation-results.json) were recorded with Python 3.14.8 and OR-Tools 9.15.6755 on a shared, heavily loaded development machine, so absolute latencies are indicative only. Browser, storage, and network time are outside that measurement. These are still constructed benchmarks: the stress split widens structure and scale but is not a sample of real student workloads.
 
 Run the evaluation from the repository root after installing development dependencies.
 
 ```sh
-python -m scheduling.evaluation --output /tmp/p2-evaluation.json
+python -m scheduling.evaluation --output docs/p2-evaluation-results.json
+python -m scheduling.evaluation --split stress   # one split, printed
 ```
 
-The OpenRouter comparison is recorded as `not_run`. This run had no OpenRouter credentials or allocated model budget. The harness accepts `--baseline-model PROVIDER/MODEL` with `OPENROUTER_API_KEY` set. It makes one JSON-mode request per case at temperature 0, records usage and cost when the provider supplies them, and scores the output using the same rules. Automated tests exercise the integration with mocked responses. [OpenRouter chat completions API](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion)
+The OpenRouter comparison is recorded as `not_run`. This run had no OpenRouter credentials or allocated model budget. The harness accepts `--baseline-model PROVIDER/MODEL` with `OPENROUTER_API_KEY` set. It makes one JSON-mode request per case at temperature 0, records usage and cost when the provider supplies them, and scores the output using the same rules. The model only returns `status` and `sessions`; recorded history is read from the request. Automated tests exercise the integration with mocked responses. [OpenRouter chat completions API](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion)
 
 ## Verification and team integration
 
-- Python 3.11, 3.12, and 3.13 each passed 124 tests with 98.84% combined branch-enabled coverage for `intake` and `scheduling`. Coverage within `scheduling` was 99.19% on Python 3.13. Ruff, pre-commit, and strict mypy passed. Node 24 passed ESLint, Prettier, all 31 UI tests, and the Vite production build. A Chrome run against standalone `intake.api:app` also verified that the recovery endpoint's HTTP 404 leaves assignment entry usable without a recovery alert.
-- **Integrated intake and scheduling:** The combined server uses intake's remaining minutes after logged work, rounds once to 30-minute blocks, and enforces saved calendar coverage. Drafts and replans automatically populate the intake history view. Intake work entries measure effort; they carry no exact session start/end, so the adapter does not invent elapsed blocks. The scheduler retains explicit completed sessions, prerequisites and study windows already present on a baseline, and its daily cap unless the workspace has saved constraints. Its standalone form uses the solver defaults for new drafts.
+- Test, coverage, lint and type-check results are reported by CI on every push (see the repository's Actions tab); the coverage floor is 96%. The scale tests in `scheduling/tests/test_solver_scale.py` check that 30-task, 672-block workloads, with and without prerequisite chains and daily caps, solve well within the limit.
+- **Integrated intake and scheduling:** The combined server uses intake's remaining minutes after logged work, rounds once to 30-minute blocks, and enforces saved calendar coverage. Drafts and replans automatically populate the intake history view. Intake work entries measure effort; they carry no exact session start/end, so the adapter does not invent elapsed blocks. Their logging time does count against that local day's daily limit (`ScheduleRequest.logged_work`). The scheduler retains explicit completed sessions and prerequisites already present on a baseline, and its daily cap and study windows unless the workspace has saved constraints. Its standalone form uses the solver defaults for new drafts.
 - **P3** owns the chat and tool wiring. It needs to map authenticated identity to the same owner for intake, approval recovery, replanning, and export. It also needs to obtain explicit user approval for the exact version and route export through the server checks. The combined app currently exercises those paths with the existing intake workspace cookie. `agent.api:app` now maps a trusted identity header to that owner for all of these routes; see the [P3 agent handoff](p3-agent.md#identity-and-workspaces).

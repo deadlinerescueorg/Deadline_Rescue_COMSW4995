@@ -1,54 +1,226 @@
-# Deadline_Rescue_COMSW4995
+# Deadline Rescue
 
 [![CI](https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/badge)](https://scorecard.dev/viewer/?uri=github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995)
-![Python 3.11 | 3.12 | 3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
+![Python 3.11 | 3.12 | 3.13 | 3.14](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)
 
-See the [final project proposal](docs/proposal.md) ([PDF](docs/proposal.pdf)) for the scope, agent design, guardrails, and evaluation targets.
+Deadline Rescue is an LLM agent that helps students recover from disrupted
+academic schedules. Students import assignments from course PDFs or pasted
+instructions and fixed commitments from `.ics` calendars. They confirm each
+deadline and effort estimate, then get a validated two-week study plan from a
+constraint solver. When something changes ("I lost Thursday evening", "I
+finished an hour of the lab"), they tell the chat assistant. It proposes the
+change, the student applies it, and the plan is revised with each moved
+session explained. The model chooses tools; code enforces scheduling
+correctness, approval and export. This is the final project for COMS 4995-15,
+Introduction to Designing LLM Agents (Fall 2026).
 
-## Assignment intake
+- [Design document](docs/design.md): architecture, decision flow, guardrails,
+  proposal mapping, results and limitations
+- [Final project proposal](docs/proposal.md) ([PDF](docs/proposal.pdf))
 
-The intake module imports assignments and calendar commitments, lets students review deadlines, and saves confirmed records for scheduling. See the [setup instructions, sample walkthrough, tests, and team API](intake/README.md).
+## Team
 
-See the [Person 1 design and upload transcript](intake/DESIGN.md) and [24-bundle evaluation](evaluation/intake/README.md).
+| Member | Role | Owns | Handoff |
+| --- | --- | --- | --- |
+| Trisha Raji Srikanth ([@TrishaSrikanth-459](https://github.com/TrishaSrikanth-459)) | Person 1: intake and memory | Document and calendar parsing, review and confirmation, SQLite memory, search, intake evaluation | [intake/DESIGN.md](intake/DESIGN.md) |
+| Yicheng Liu ([@TIMETSS](https://github.com/TIMETSS)) | Person 2: scheduling | CP-SAT solver, independent validator, replanning, plan versions, approval and `.ics` export, planning evaluation | [docs/p2-scheduling.md](docs/p2-scheduling.md) |
+| Kaitlyn Bassford ([@dpologdvinity](https://github.com/dpologdvinity)) | Person 3: agent and UI | Chat agent, tools, guardrails, identity, integrated React UI, adversarial evaluation | [docs/p3-agent.md](docs/p3-agent.md) |
+
+## Quickstart
+
+Requirements: Python 3.11 or newer (CI tests 3.11 to 3.14) and Node 24
+(`intake/ui/.nvmrc`). An OpenRouter key is only needed for the chat assistant.
+
+```sh
+git clone https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995.git
+cd Deadline_Rescue_COMSW4995
+uv venv && source .venv/bin/activate      # or: python -m venv .venv && source .venv/bin/activate
+uv pip install -r requirements.lock       # exact, hash-checked versions used by CI
+                                          # (or: python -m pip install -r requirements.lock)
+npm ci --prefix intake/ui
+npm run build --prefix intake/ui
+```
+
+`requirements.lock` pins every Python package that CI uses. The ranged files
+(`intake/`, `scheduling/` and `agent/requirements.txt`, plus
+`requirements-dev.txt`) stay the source of truth, and Dependabot updates them.
+To install only the runtime packages within their ranges, run
+`python -m pip install -r intake/requirements.txt -r scheduling/requirements.txt -r agent/requirements.txt`.
 
 ## Run the app
 
-From the repository root, start the full app (chat agent, intake and scheduling) with Python 3.11+ and Node 24.
+<a id="scheduling-preview"></a>
+
+From the repository root, after the quickstart:
 
 ```sh
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -r intake/requirements.txt -r scheduling/requirements.txt -r agent/requirements.txt
-npm ci --prefix intake/ui
-npm run build --prefix intake/ui
-export OPENROUTER_API_KEY=...            # optional: enables the chat assistant
-export DEADLINE_AGENT_MODEL=vendor/model # a tool-capable OpenRouter model ID
+cp .env.example .env                      # then add your key; .env is git-ignored
+set -a; . ./.env; set +a                  # nothing loads .env automatically
 python -m uvicorn agent.api:app --reload
 ```
 
-Open [the local workspace](http://127.0.0.1:8000). Confirm assignments, import your busy times if applicable, and use **Generate draft** to see the weekly schedule. Review the draft, select **Approve plan**, then select **Download .ics**. Calendar imports cover the date range selected at import. Reimport your calendars when the planning window or time zone changes. `scheduling.api:app` still runs everything except the chat agent.
+Open [the local workspace](http://127.0.0.1:8000). Then:
 
-The server stores schedule versions in `deadline-plans.sqlite3` and agent memory in `deadline-agent.sqlite3`. Set `DEADLINE_PLAN_DB` or `DEADLINE_AGENT_DB` to choose different paths.
+1. Upload a course PDF or paste instructions. Check each draft against its
+   source excerpt, fix the deadline, add an effort estimate, and confirm.
+2. Import your busy times from an `.ics` file for the planning window.
+3. Select **Generate draft** to see the weekly schedule.
+4. Review the draft and select **Approve plan**, then **Download .ics**.
 
-Log completed minutes on the remaining-work checklist. After updating progress, assignments or busy times, select **Replan schedule** to keep usable blocks from the previous plan and review the highlighted moves.
+Without `OPENROUTER_API_KEY` and `DEADLINE_AGENT_MODEL`, everything except the
+chat works, and chat turns report that the assistant is not configured.
+`scheduling.api:app` serves the same app without the chat agent, and
+`intake.api:app` serves intake alone.
 
-Each successful draft or replan appears in Plan history, including after a page reload. A work update makes the prior approval stale. Replan and approve the new version before downloading.
+Calendar imports cover the date range selected at import. Reimport your
+calendars when the planning window or time zone changes.
 
-See the [P2 scheduling handoff](docs/p2-scheduling.md) for the API contract, a replanning walkthrough, and the 60-scenario evaluation.
+### Progress and replanning
 
-## Chat agent
+Log completed minutes on the remaining-work checklist, or tell the assistant.
+After updating progress, assignments or busy times, select **Replan schedule**.
+The new draft keeps usable blocks from the previous plan and highlights the
+moves. Each successful draft or replan appears in Plan history, including after
+a page reload. A work update makes the prior approval stale, so replan and
+approve the new version before downloading.
 
-The assistant turns plain-language updates ("I lost Thursday evening", "I finished an hour of the lab") into tool calls against the same workspace. Changes to confirmed records are proposals that you apply; the assistant cannot approve a plan or export without your approval. Without `OPENROUTER_API_KEY` and `DEADLINE_AGENT_MODEL`, chat turns report that the assistant is not configured. See the [P3 agent handoff](docs/p3-agent.md) for the decision flow, tools, guardrails, routes and the 22-scenario adversarial evaluation (`python -m agent.evaluation`).
+### Chat assistant
+
+The assistant turns plain-language updates into tool calls against the same
+workspace. Changes to confirmed records are proposals that you apply, and the
+assistant cannot approve a plan or export without your approval. See the
+[agent handoff](docs/p3-agent.md) for the decision flow, tools, guardrails and
+routes.
+
+### Environment variables
+
+| Variable | Used by | Default | Meaning |
+| --- | --- | --- | --- |
+| `DEADLINE_DB` | intake | `deadline.sqlite3` | SQLite file for confirmed tasks, busy times and logged work |
+| `DEADLINE_PLAN_DB` | scheduling | `deadline-plans.sqlite3` | SQLite file for plan versions, approvals and declared constraints |
+| `DEADLINE_AGENT_DB` | agent | `deadline-agent.sqlite3` | SQLite file for chat, action log, decisions and proposals |
+| `COOKIE_SECURE` | intake | unset | Set to `1` to mark the workspace cookie `Secure` (required behind HTTPS) |
+| `OPENROUTER_API_KEY` | agent, evaluations | unset | OpenRouter credential. Keep it in `.env` only. Without it, chat reports a `model:not_configured` blocker. |
+| `DEADLINE_AGENT_MODEL` | agent, evaluations | unset | Tool-capable OpenRouter model ID. The team uses `nvidia/nemotron-3-ultra-550b-a55b:free`; the fallback is `google/gemma-4-31b-it:free`. |
+| `DEADLINE_AGENT_DAILY_TURNS` | agent | unset | Server-wide cap on chat turns per day across all workspaces, on top of the per-workspace limits (6 a minute, 100 a day). Set it when many students share one provider key. Unset, malformed or non-positive values mean no shared cap. |
+| `DEADLINE_AGENT_TIMEOUT` | agent | `30` | Seconds per model call. Values outside 0 to 120, or not numbers, fall back to 30. |
+| `DEADLINE_IDENTITY_HEADER` | agent | unset | Trusted header set by an authenticating reverse proxy, for example `X-Forwarded-User`. When set, cookies are ignored, and standalone `intake.api:app` and `scheduling.api:app` answer 503. |
+| `DEADLINE_IDENTITY_SECRET` | agent | unset | HMAC key of at least 32 characters, used with the identity header. It is a permanent pseudonymization key: back it up and do not rotate it without migrating data. |
+
+Database paths are relative to the working directory. Put `OPENROUTER_API_KEY`
+and `DEADLINE_AGENT_MODEL` in a `.env` file, which is git-ignored, and load it
+into your shell with `set -a; . ./.env; set +a`. The app does not read `.env`
+on its own. [`.env.example`](.env.example) lists the variables with no values.
+Read the [identity section](docs/p3-agent.md#identity-and-workspaces) before
+enabling the identity proxy.
+
+OpenRouter's `:free` models have per-minute and daily request limits. When a
+limit is hit, the turn ends with a `model:rate_limited` blocker. Approvals
+never change, but work the turn already did stays (a draft, a pending proposal
+or an imported calendar attachment), and the reply lists it. Review it before
+retrying, wait, or switch to the fallback model.
+
+## Results
+
+Every evaluation runs offline with no model credentials. The committed JSON is
+authoritative. CI reruns each evaluation on every pull request and fails if
+the committed results no longer match (latency fields ignored). The
+[design document](docs/design.md#8-results) summarizes the results, with
+caveats.
+
+| Evaluation | What it covers | Write-up | Committed results |
+| --- | --- | --- | --- |
+| Intake extraction | 34 annotated document and calendar bundles (12 development, 12 held out, 10 stress): deadline precision and recall, clarification flags, exact saved records | [evaluation/intake/README.md](evaluation/intake/README.md) | [results.json](evaluation/intake/results.json) |
+| Scheduling | 72 two-turn planning scenarios (20 development, 40 held-out variants, 12 open-horizon stress): valid plans, feasibility status, preserved work, moved blocks, latency | [docs/p2-scheduling.md](docs/p2-scheduling.md#evaluation) | [p2-evaluation-results.json](docs/p2-evaluation-results.json) |
+| Agent adversarial | 29 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/p3-agent.md](docs/p3-agent.md#adversarial-failure-and-task-evaluation) | [p3-adversarial-results.json](docs/p3-adversarial-results.json) |
+
+Still `not_run`: the real-model agent evaluation, the single-shot LLM planning
+baseline, and the [conversation transcripts](evaluation/transcripts/README.md). They
+need an OpenRouter key and the model above.
+
+## Reproduce the evaluations
+
+From the repository root, with the quickstart environment active:
+
+```sh
+# Intake: 34 bundles through the real HTTP routes (prints JSON)
+python -m evaluation.intake.run > /tmp/intake-results.json
+python -m scripts.compare_results evaluation/intake/results.json /tmp/intake-results.json
+
+# Scheduling: 72 scenarios with the CP-SAT planner
+python -m scheduling.evaluation --output /tmp/p2-evaluation.json
+python -m scripts.compare_results docs/p2-evaluation-results.json /tmp/p2-evaluation.json
+
+# Agent: adversarial scenarios against a compromised scripted model
+python -m agent.evaluation --output /tmp/p3-adversarial.json
+python -m scripts.compare_results docs/p3-adversarial-results.json /tmp/p3-adversarial.json
+```
+
+`scripts/compare_results.py` ignores latency fields and the Python/OR-Tools
+version block. Any other difference is real drift.
+
+The model-backed runs need `OPENROUTER_API_KEY` and use OpenRouter credits or
+free-tier quota:
+
+```sh
+set -a; . ./.env; set +a
+python -m agent.evaluation --model --output report.json                # real-model adversarial run
+python -m scheduling.evaluation --baseline-model "$DEADLINE_AGENT_MODEL" \
+  --output /tmp/p2-with-baseline.json                                  # single-shot LLM baseline
+python -m scripts.record_transcript                                    # transcript in evaluation/transcripts/
+```
+
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [docs/design.md](docs/design.md) | System design document (start here) |
+| [docs/proposal.md](docs/proposal.md) | Final project proposal ([PDF](docs/proposal.pdf)) |
+| [intake/README.md](intake/README.md) | Intake setup, sample walkthrough and API |
+| [intake/DESIGN.md](intake/DESIGN.md) | Intake and memory design, upload transcript |
+| [evaluation/intake/README.md](evaluation/intake/README.md) | Intake evaluation protocol and results |
+| [docs/p2-scheduling.md](docs/p2-scheduling.md) | Scheduling handoff: solver, API, replanning walkthrough, evaluation |
+| [docs/p3-agent.md](docs/p3-agent.md) | Agent handoff: decision flow, tools, guardrails, identity, adversarial evaluation |
+| [evaluation/transcripts/README.md](evaluation/transcripts/README.md) | How conversation transcripts are recorded |
+
+## Repository map
+
+```text
+agent/               chat agent: turn loop, tools, guardrails, memory, identity, OpenRouter client
+  api.py             agent.api:app, the full application
+  evaluation.py      adversarial and failure evaluation
+scheduling/          CP-SAT solver, validator, replanning, plan store, .ics export
+  api.py             scheduling.api:app (mounts intake)
+  evaluation*.py     72-scenario planning evaluation and its cases
+intake/              PDF/text and .ics parsing, confirmation, SQLite memory, search
+  api.py             intake.api:app (serves the built UI)
+  examples/          sample assignment PDF/text and class calendar
+  ui/                React 19 + Vite front end (chat, review form, weekly calendar)
+evaluation/intake/   34 annotated bundles, runner and committed results
+evaluation/transcripts/  live-model conversation transcripts and how to record them
+scripts/             compare_results.py (evaluation drift check), record_transcript.py
+docs/                design document, proposal, handoffs, results JSON
+requirements.lock    exact Python versions used by CI (generated)
+requirements-dev.txt development tools plus the three runtime requirement files
+```
 
 ## Development
 
-CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request. Run the same checks locally before pushing:
+CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull
+request. It runs these jobs:
+
+- lint and strict type checking;
+- tests on Python 3.11 to 3.14;
+- the three evaluations, compared against the committed results;
+- the UI's lint, tests and build.
+
+Run the same checks locally before pushing:
 
 ```sh
 uv venv && source .venv/bin/activate      # or: python -m venv .venv
-uv pip install -r requirements-dev.txt    # or: python -m pip install -r requirements-dev.txt
+uv pip install -r requirements.lock       # or: python -m pip install -r requirements.lock
 npm ci --prefix intake/ui                 # UI packages (also used by the UI pre-commit hooks)
 pre-commit install                        # every linter below runs on each commit
 pre-commit run --all-files                # run them all now (CI does this)
@@ -60,6 +232,7 @@ pytest --cov                              # tests, fails below 96% coverage
 cd intake/ui
 npm run lint && npm run format:check      # ESLint (incl. JSX accessibility) and Prettier
 npm test && npm run build                 # Vitest and the production build
+cd ../..                                  # back to the repository root
 ```
 
 The pre-commit hooks (`.pre-commit-config.yaml`) are the linters. CI runs them in the "Lint & type-check (Python)" job; the UI job runs ESLint and Prettier itself.
@@ -82,7 +255,21 @@ The pre-commit hooks (`.pre-commit-config.yaml`) are the linters. CI runs them i
 
 Fix findings at their cause; the repository does not use `# noqa`, `type: ignore` or `eslint-disable`.
 
-`.github/workflows/audit.yml` audits Python and npm dependencies weekly. Dependabot opens grouped update PRs every Monday, and CodeRabbit reviews pull requests once its GitHub App is installed (settings in `.coderabbit.yaml`).
+After changing any `requirements*.txt` range, regenerate the lock. CI
+re-resolves the ranges and fails when the pinned versions differ: a range that
+excludes a locked version, or a package added or removed.
+
+```sh
+uv pip compile requirements-dev.txt -o requirements.lock --python-version 3.11 --universal --generate-hashes
+```
+
+`.github/workflows/audit.yml` audits the pinned lock, the Python runtime
+requirements and all npm packages weekly. Dependabot opens grouped update PRs
+every Monday. It updates only the ranged `requirements*.txt` files, so **a
+Dependabot Python PR fails CI until the lock is regenerated**: check out its
+branch, run the command above, and push the updated `requirements.lock` to it.
+CodeRabbit reviews pull requests once its GitHub App is installed (settings in
+`.coderabbit.yaml`).
 
 ### Merging and security checks
 

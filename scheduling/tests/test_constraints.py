@@ -171,7 +171,15 @@ class ConstraintApiTests(unittest.TestCase):
         """A new workspace reports no limit and no blocked time."""
         response = self.client.get(CONSTRAINTS)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"daily_max_minutes": None, "blocked": []})
+        self.assertEqual(
+            response.json(),
+            {
+                "daily_max_minutes": None,
+                "blocked": [],
+                "study_start": None,
+                "study_end": None,
+            },
+        )
 
     def test_invalid_constraints_are_rejected(self) -> None:
         """Malformed bodies return 422 and leave stored constraints unchanged."""

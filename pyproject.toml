@@ -83,7 +83,7 @@ python_version = "3.11"
 strict = true
 warn_unreachable = true
 pretty = true
-files = ["intake", "scheduling", "agent", "scripts"]
+files = ["intake", "scheduling", "agent", "evaluation", "scripts"]
 exclude = ["intake/ui/"]
 
 # recurring-ical-events ships no type information (no py.typed or stubs).
@@ -91,10 +91,17 @@ exclude = ["intake/ui/"]
 module = ["recurring_ical_events"]
 ignore_missing_imports = true
 
+# OR-Tools ships stubs for CP-SAT but not for its graph (flow) wrappers.
+[[tool.mypy.overrides]]
+module = ["ortools.graph.python.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["intake/tests", "scheduling/tests", "agent/tests", "scripts/tests"]
 pythonpath = ["."]
-addopts = "-ra --strict-markers --strict-config"
+# importlib mode imports test files without putting their folders on sys.path,
+# so same-named test modules in different packages cannot shadow each other.
+addopts = "-ra --strict-markers --strict-config --import-mode=importlib"
 
 [tool.coverage.run]
 source = ["intake", "scheduling", "agent", "scripts"]

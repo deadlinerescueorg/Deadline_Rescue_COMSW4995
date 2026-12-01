@@ -1,9 +1,16 @@
 # Continuous integration: lint, type-check, test and build on every push and PR.
 #
 # Jobs run in parallel:
-#   lint    - pre-commit hooks (ruff, formatting, YAML/actionlint) + mypy --strict
-#   test    - pytest with coverage on every supported Python version
-#   ui      - ESLint, Prettier, Vitest and the production Vite build
+#   lint        - pre-commit hooks (ruff, formatting, YAML/actionlint), mypy --strict
+#                 and a check that requirements.lock still matches the ranges
+#   test        - pytest with coverage on every supported Python version
+#   evaluations - reruns the intake, scheduling and agent evaluations and fails if
+#                 the committed results JSON no longer matches (timings ignored)
+#   ui          - ESLint, Prettier, Vitest and the production Vite build
+#
+# Python jobs install the exact versions pinned in requirements.lock. The ranged
+# requirements files stay the source of truth for Dependabot; regenerate the
+# lock after changing them (see README "Development").
 name: CI
 
 on:
@@ -35,11 +42,12 @@ jobs:
           activate-environment: true
           enable-cache: true
           cache-dependency-glob: |
+            requirements.lock
             requirements-dev.txt
             intake/requirements.txt
             scheduling/requirements.txt
             agent/requirements.txt
-      - run: uv pip install -r requirements-dev.txt
+      - run: uv pip install -r requirements.lock
       - name: Cache pre-commit environments
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -52,6 +60,20 @@ jobs:
         run: pre-commit run --all-files --show-diff-on-failure --color=always
       - name: mypy --strict
         run: mypy
+      - name: requirements.lock satisfies the ranged requirements
+        # Re-resolve the ranges with the current lock as the preferred versions
+        # and compare the pinned lines (comments and hashes aside). A Dependabot
+        # bump outside a locked version, a new dependency or a removed one all
+        # change the pins, for every Python version the universal lock covers.
+        run: |
+          fresh="$RUNNER_TEMP/requirements.lock"
+          cp requirements.lock "$fresh"
+          uv pip compile requirements-dev.txt -o "$fresh" --python-version 3.11 --universal --generate-hashes --quiet
+          pins() { grep -E '^[A-Za-z0-9]' "$1"; }
+          if ! diff -u <(pins requirements.lock) <(pins "$fresh"); then
+            echo "::error file=requirements.lock::requirements.lock is stale. Regenerate it with: uv pip compile requirements-dev.txt -o requirements.lock --python-version 3.11 --universal --generate-hashes"
+            exit 1
+          fi
 
   test:
     # Required by .github/rulesets/main.json; see scripts/check_required_checks.py.
@@ -61,7 +83,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.12", "3.13"]
+        python: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,11 +94,12 @@ jobs:
           activate-environment: true
           enable-cache: true
           cache-dependency-glob: |
+            requirements.lock
             requirements-dev.txt
             intake/requirements.txt
             scheduling/requirements.txt
             agent/requirements.txt
-      - run: uv pip install -r requirements-dev.txt
+      - run: uv pip install -r requirements.lock
       - name: pytest with coverage
         run: pytest --cov --cov-report=term --cov-report=xml --cov-report=markdown-append:"$GITHUB_STEP_SUMMARY"
       - name: Upload coverage report
@@ -86,6 +109,42 @@ jobs:
           name: coverage-xml
           path: coverage.xml
           retention-days: 14
+
+  evaluations:
+    name: Evaluations match committed results
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+          activate-environment: true
+          enable-cache: true
+          cache-dependency-glob: |
+            requirements.lock
+            requirements-dev.txt
+            intake/requirements.txt
+            scheduling/requirements.txt
+            agent/requirements.txt
+      - run: uv pip install -r requirements.lock
+      # Each step reruns one evaluation offline (no model credentials) and diffs
+      # it against the JSON committed in this tree, ignoring latency and the
+      # runtime block. If a change is intended, rerun the command and commit it.
+      - name: Intake evaluation
+        run: |
+          python -m evaluation.intake.run > "$RUNNER_TEMP/intake.json"
+          python -m scripts.compare_results evaluation/intake/results.json "$RUNNER_TEMP/intake.json"
+      - name: Scheduling evaluation
+        run: |
+          python -m scheduling.evaluation --output "$RUNNER_TEMP/scheduling.json"
+          python -m scripts.compare_results docs/p2-evaluation-results.json "$RUNNER_TEMP/scheduling.json"
+      - name: Agent adversarial evaluation (compromised scripted model)
+        run: |
+          python -m agent.evaluation --output "$RUNNER_TEMP/agent.json"
+          python -m scripts.compare_results docs/p3-adversarial-results.json "$RUNNER_TEMP/agent.json"
 
   ui:
     # Required by .github/rulesets/main.json; see scripts/check_required_checks.py.

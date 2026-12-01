@@ -11,6 +11,7 @@ from ortools.sat.python import cp_model
 from scheduling.models import BusyInterval, ScheduleRequest, Session, Task, TimeInterval
 from scheduling.replan import MovedSession, PlanDiff, replan_schedule
 from scheduling.solver import SolveStatus
+from scheduling.tests.test_solver import conflicting_replan
 from scheduling.validation import Violation, ViolationCode, validate_schedule
 
 
@@ -94,9 +95,17 @@ class ReplanTests(unittest.TestCase):
 
     def test_preserves_history_if_the_search_is_unresolved(self) -> None:
         """A zero solver budget still returns the completed records."""
-        result = replan_schedule(
-            self.request, previous_sessions=(self.future,), time_limit_seconds=0
-        )
+        request, previous = conflicting_replan()
+        request = replace(request, completed_sessions=(self.completed,))
+        # Without a complete hint to fall back on, a zero budget is unresolved.
+        with (
+            patch("scheduling.solver._relabel", return_value=None),
+            patch("scheduling.solver._repair", return_value=None),
+            patch("scheduling.solver._greedy_assignment", return_value={}),
+        ):
+            result = replan_schedule(
+                request, previous_sessions=previous, time_limit_seconds=0
+            )
         self.assertEqual(result.schedule.status, SolveStatus.UNRESOLVED)
         self.assertEqual(result.schedule.sessions, ())
         self.assertEqual(result.completed_sessions, (self.completed,))
@@ -201,17 +210,21 @@ class ReplanTests(unittest.TestCase):
         solve = cp_model.CpSolver.solve
 
         def solve_without_certificate(
-            solver: cp_model.CpSolver, model: cp_model.CpModel
+            solver: cp_model.CpSolver,
+            model: cp_model.CpModel,
+            callback: cp_model.CpSolverSolutionCallback | None = None,
         ) -> cp_model.CpSolverStatus:
+            del callback  # Without the callback nothing certifies retention.
             solve(solver, model)
             return cp_model.FEASIBLE
 
+        request, previous = conflicting_replan()
         with patch.object(cp_model.CpSolver, "solve", solve_without_certificate):
-            result = replan_schedule(self.request, previous_sessions=(self.future,))
+            result = replan_schedule(request, previous_sessions=previous)
         self.assertEqual(result.schedule.status, SolveStatus.FEASIBLE)
         self.assertEqual(result.schedule.solver_status, "FEASIBLE")
-        self.assertEqual(result.changes, PlanDiff())
-        self.assertEqual(validate_schedule(self.request, result.schedule.sessions), ())
+        self.assertIsNotNone(result.changes)
+        self.assertEqual(validate_schedule(request, result.schedule.sessions), ())
 
     def test_rejects_a_previous_session_with_invalid_duration(self) -> None:
         """Validate the input timestamps before using them as preferences."""

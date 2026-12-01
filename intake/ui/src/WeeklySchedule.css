@@ -8,11 +8,12 @@
   padding-bottom: 0.35rem;
 }
 
+/* Seven columns when there is room for them, scrolling sideways in between;
+   on narrow screens the days stack vertically instead (see below). */
 .weekly-schedule__days {
   display: grid;
-  grid-template-columns: repeat(7, minmax(8rem, 1fr));
+  grid-template-columns: repeat(7, minmax(6.25rem, 1fr));
   gap: 0.5rem;
-  min-width: 59rem;
 }
 
 .weekly-schedule__days,
@@ -32,7 +33,7 @@
   background: #f7f8f4;
 }
 
-.weekly-schedule__day > h3 {
+.weekly-schedule__day > h4 {
   margin-bottom: 0.6rem;
   font-size: 0.88rem;
 }
@@ -66,4 +67,34 @@
 .weekly-schedule__change {
   color: #713d16;
   margin: 0.3rem 0 0;
+}
+
+.weekly-schedule__block--added {
+  border-inline-start-color: #1f5f8a;
+  background: #e6f0f8;
+}
+
+.weekly-schedule__block--added .weekly-schedule__change {
+  color: #1b4a6b;
+  margin: 0 0 0.2rem;
+  font-weight: 600;
+}
+
+.weekly-schedule__changes {
+  margin-top: 1rem;
+  font-size: 0.9rem;
+}
+
+.weekly-schedule__changes ul {
+  padding-left: 1.2rem;
+}
+
+/* Narrow screens: one day per row instead of a sideways-scrolling grid. */
+@media (max-width: 700px) {
+  .weekly-schedule__days {
+    grid-template-columns: 1fr;
+  }
+  .weekly-schedule__day {
+    min-height: 0;
+  }
 }
