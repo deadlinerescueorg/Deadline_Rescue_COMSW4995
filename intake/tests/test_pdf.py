@@ -75,6 +75,32 @@ class HostilePdfTests(unittest.TestCase):
             pdf_pages(render("Lab 1 due Friday"))
 
 
+class InProcessReadTests(unittest.TestCase):
+    """``read_pdf`` in-process matches the bounded ``pdf_pages`` call.
+
+    Child processes are not traced by coverage, so these cases also exercise
+    the reader's success and rejection paths in this process.
+    """
+
+    def test_same_results_in_and_out_of_the_sandbox(self) -> None:
+        """Text, blank and over-long PDFs behave identically in both paths."""
+        text = render("Lab 1 due Friday\fLab 2 due Monday")
+        self.assertEqual(read_pdf(text), pdf_pages(text))
+        writer = PdfWriter()
+        for _ in range(documents.MAX_PAGES + 1):
+            writer.add_blank_page(width=612, height=792)
+        out = BytesIO()
+        writer.write(out)
+        for data, message in (
+            (render(""), "No selectable text"),
+            (out.getvalue(), "at most 50 pages"),
+        ):
+            with self.subTest(message=message):
+                for read in (read_pdf, pdf_pages):
+                    with self.assertRaisesRegex(DocumentError, message):
+                        read(data)
+
+
 class PageAttributionTests(unittest.TestCase):
     """Candidates keep the page they were found on."""
 
