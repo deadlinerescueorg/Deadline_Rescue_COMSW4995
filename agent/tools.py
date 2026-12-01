@@ -904,8 +904,11 @@ def propose_constraints(ctx: ToolContext, args: ConstraintArgs) -> str:
         daily = args.daily_max_minutes
     blocked = () if args.clear_blocked else current.blocked
     try:
-        proposed = StudentConstraints(
-            daily_max_minutes=daily, blocked=(*blocked, *added)
+        # Start from the saved limits so fields this tool does not set (such
+        # as study hours) carry over and an unchanged request compares equal.
+        proposed = StudentConstraints.model_validate(
+            current.model_dump()
+            | {"daily_max_minutes": daily, "blocked": (*blocked, *added)}
         )
     except ValidationError as error:
         raise ToolError(
