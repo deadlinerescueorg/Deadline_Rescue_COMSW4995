@@ -4,6 +4,13 @@ Proposals were validated when the agent created them, but the workspace may
 have changed since. Each payload is validated again here and applied through
 the same intake and scheduling handlers the UI uses, so their checks
 (remaining minutes, DST-ambiguous deadlines, constraint schema) still hold.
+
+Known limitation: limit changes and task edits read the current record and
+write the merged result back in separate transactions, because the constraint
+store belongs to ``scheduling.plan_store`` and confirmation to ``intake``.
+Claiming a proposal stops it from racing itself, but an edit made in another
+tab between the read and the write can be overwritten. Closing that gap needs
+a read-modify-write API in those packages.
 """
 
 from datetime import datetime

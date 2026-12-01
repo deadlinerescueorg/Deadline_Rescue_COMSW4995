@@ -330,6 +330,8 @@ def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
     """Summarize confirmed tasks, busy time, limits, and plan versions."""
     inputs = planning_inputs(ctx.owner)
     constraints = ctx.plans.constraints(ctx.owner) or StudentConstraints()
+    # PlanStore has no "latest draft" query, so this decodes every version to
+    # read the newest; fine at course scale, worth a cheap query if it grows.
     history = ctx.plans.history(ctx.owner)
     approved = ctx.plans.latest_approved(ctx.owner)
     revision = workspace_revision(ctx.owner, ctx.plans)
