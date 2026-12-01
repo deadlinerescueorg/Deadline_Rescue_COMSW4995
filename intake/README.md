@@ -4,7 +4,7 @@ Students can paste instructions or upload a selectable-text PDF, compare draft a
 
 ## Run locally
 
-From the directory containing the `intake/` package, use Python 3.11+ and Node 22.13+ (`intake/ui/.nvmrc` pins Node 24).
+From the directory containing the `intake/` package, use Python 3.11+ and Node 24+ (`intake/ui/package.json` `engines`; `intake/ui/.nvmrc` pins it).
 
 ```sh
 python -m venv .venv

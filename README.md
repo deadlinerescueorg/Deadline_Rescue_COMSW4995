@@ -228,14 +228,18 @@ npm run lint && npm run format:check      # ESLint and Prettier
 npm test && npm run build                 # Vitest and the production build
 ```
 
-After changing any `requirements*.txt` range, regenerate the lock. CI fails
-when the lock no longer satisfies the ranges.
+After changing any `requirements*.txt` range, regenerate the lock. CI
+re-resolves the ranges and fails when the pinned versions differ: a range that
+excludes a locked version, or a package added or removed.
 
 ```sh
 uv pip compile requirements-dev.txt -o requirements.lock --python-version 3.11 --universal --generate-hashes
 ```
 
-`.github/workflows/audit.yml` audits the Python runtime requirements and all
-npm packages weekly. Dependabot opens grouped update PRs every Monday.
+`.github/workflows/audit.yml` audits the pinned lock, the Python runtime
+requirements and all npm packages weekly. Dependabot opens grouped update PRs
+every Monday. It updates only the ranged `requirements*.txt` files, so **a
+Dependabot Python PR fails CI until the lock is regenerated**: check out its
+branch, run the command above, and push the updated `requirements.lock` to it.
 CodeRabbit reviews pull requests once its GitHub App is installed (settings in
 `.coderabbit.yaml`).
