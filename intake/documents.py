@@ -12,12 +12,21 @@ after an ISO ``YYYY-MM-DD`` date are accepted; a bare ``5:00`` could be morning
 or evening and ``midnight`` (or ``12 AM``) could start or end the day, so both
 are left for review. A time may follow the date (``Nov 29, 2026 at 5 PM``) or directly
 precede it (``11:59 PM on Nov 29, 2026``).
+
+A deadline in a named zone (``5 PM ET``, ``11 PM PST``, ``17:00 UTC``) is
+converted to the workspace zone when the caller passes one (see
+:func:`source_zone` for which names convert); without it, or when the name is
+ambiguous for that date, the student converts it. An effort estimate stated in
+the source (``Expect about 4 hours``, ``should take 2-3 hours``) pre-fills
+``minutes``; see :func:`effort`.
 """
 
 import re
 from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from io import BytesIO
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from dateutil.parser import parse
 from pypdf import PdfReader
@@ -26,6 +35,7 @@ from pypdf import PdfReader
 # response schemas from TypedDict return annotations.
 from typing_extensions import TypedDict
 
+from .calendars import CalendarError, zone
 from .sandbox import Budget, bounded
 
 MAX_TEXT = 80_000
@@ -106,7 +116,37 @@ CONTINUATION = re.compile(
 )
 
 
+# An effort estimate: a cue ("expect", "should take", "estimated time:",
+# "plan for", a leading "~"), an optional hedge and a duration or range.
+# Durations without a cue ("within 48 hours", "30 minutes before your
+# section", "lectures run 75 minutes") are not estimates.
+QUANTITY = (
+    r"(?P<low>\d+(?:\.\d+)?)(?:\s*(?:-|–|to)\s*(?P<high>\d+(?:\.\d+)?))?"
+    r"\s*(?P<unit>hours?|hrs?|h|minutes?|mins?)\b"
+)
+EFFORT = re.compile(
+    r"(?:\b(?:expect(?:ed)?(?:\s+to\s+(?:spend|take))?"
+    r"|estimated?(?:\s+(?:time|effort|workload))?\s*:?"
+    r"|time\s+estimate\s*:?|should\s+take|will\s+take|plan\s+(?:on|for)"
+    r"|takes?(?=\s+(?:about|around|roughly|approximately)))\s+"
+    r"(?:(?:about|around|roughly|approximately|approx\.?|up\s+to)\s+)?|~\s*)"
+    rf"{QUANTITY}",
+    re.IGNORECASE,
+)
+# General names follow daylight saving on the deadline's date; "Standard" and
+# "Daylight" names must match it (see source_zone).
+REGIONS = {
+    "E": "America/New_York",
+    "C": "America/Chicago",
+    "M": "America/Denver",
+    "P": "America/Los_Angeles",
+}
+OFFSET = re.compile(r"([+-])(\d{2}):?(\d{2})")
+
 MONTHS_PER_YEAR = 12
+MINUTES_PER_HOUR = 60
+# The confirm endpoint accepts at most two weeks of effort per task.
+MAX_EFFORT_MINUTES = 20_160
 HOURS_PER_HALF_DAY = 12
 HOURS_PER_DAY = 24
 NOON = 12
@@ -128,6 +168,7 @@ NOTE_MIDNIGHT = (
     "Check the source before choosing a deadline."
 )
 NOTE_VERIFY = "Verify the deadline in the selected time zone."
+NOTE_EFFORT = "Effort estimate taken from the source. Check it before confirming."
 
 
 class DocumentError(ValueError):
@@ -138,8 +179,8 @@ class Candidate(TypedDict):
     """Draft assignment awaiting student review.
 
     ``due`` is a naive local ISO datetime (``YYYY-MM-DDTHH:MM``) or ``""`` when
-    the student must supply it. ``minutes`` is always ``None`` until the
-    student estimates the remaining effort.
+    the student must supply it. ``minutes`` is ``None`` unless the source states
+    an effort estimate (see :func:`effort`); the student can always change it.
     """
 
     id: str
@@ -284,8 +325,65 @@ def twenty_four_hour(
     return NOTE_MERIDIEM
 
 
-def deadline(tail: str) -> tuple[str, str]:
+def source_zone(text: str, wall: datetime) -> tzinfo | None:
+    """Resolve a zone named in the source for a deadline at local ``wall`` time.
+
+    ``UTC``, ``GMT``, ``Z`` and numeric offsets are exact. ``ET``, ``Eastern``
+    and ``Eastern Time`` (likewise Central, Mountain and Pacific) mean the
+    region's civil time, so daylight saving follows the date. ``EST`` or
+    ``Eastern Standard Time`` only resolves when standard time is in effect on
+    that date, and ``EDT`` or ``Eastern Daylight`` only during daylight saving:
+    sources often write "EST" all year, so a mismatch is left for review.
+
+    Returns:
+        The zone, or ``None`` when the name is ambiguous for that date.
+    """
+    name = text.strip(" ,()").upper()
+    if name in {"UTC", "GMT", "Z"}:
+        return UTC
+    offset = OFFSET.fullmatch(name)
+    if offset:
+        sign = -1 if offset[1] == "-" else 1
+        minutes = int(offset[2]) * MINUTES_PER_HOUR + int(offset[3])
+        return timezone(sign * timedelta(minutes=minutes))
+    words = name.split()
+    region = ZoneInfo(REGIONS[name[0]])
+    if len(words) == 1 and len(name) == len("EST") and name[1] in "SD":
+        kind = name[1]
+    elif len(words) > 1 and words[1] in {"STANDARD", "DAYLIGHT"}:
+        kind = words[1][0]
+    else:
+        return region
+    daylight = bool(wall.replace(tzinfo=region).dst())
+    return region if daylight == (kind == "D") else None
+
+
+def convert(wall: datetime, text: str, workspace: ZoneInfo) -> datetime | None:
+    """Convert a source-zone wall time to a naive wall time in ``workspace``.
+
+    Returns:
+        The converted time, or ``None`` when the source zone is ambiguous or
+        either wall time is skipped or repeated by a daylight-saving change.
+    """
+    source = source_zone(text, wall)
+    if source is None:
+        return None
+    aware = wall.replace(tzinfo=source)
+    if aware.utcoffset() != aware.replace(fold=1).utcoffset():
+        return None
+    local = aware.astimezone(workspace)
+    if local.utcoffset() != local.replace(fold=1).utcoffset():
+        return None
+    return local.replace(tzinfo=None)
+
+
+def deadline(tail: str, workspace: ZoneInfo | None = None) -> tuple[str, str]:
     """Infer a local deadline from the text that follows a due cue.
+
+    Args:
+        tail: Text after the due cue (or the whole excerpt).
+        workspace: The student's zone. A deadline in a named source zone is
+            converted to it; without it, such deadlines are left for review.
 
     Returns:
         ``(due, note)`` where ``due`` is ``""`` unless exactly one dated,
@@ -300,10 +398,10 @@ def deadline(tail: str) -> tuple[str, str]:
     before = None if time else CLOCK_BEFORE.search(tail[: found.start()])
     match = time or before
     numeric = found[0].split("/")[:2] if "/" in found[0] else []
+    suffix = ZONE_SUFFIX.match(after[time.end() :] if time else after)
+    named = before["zone"] if before and before["zone"] else suffix and suffix[0]
     when: tuple[int, int] | str = NOTE_MISSING
-    if (before and before["zone"]) or ZONE_SUFFIX.match(
-        after[time.end() :] if time else after
-    ):
+    if named and workspace is None:
         when = NOTE_ZONED
     elif numeric and all(int(n) <= MONTHS_PER_YEAR for n in numeric):
         # 01/02/2027 could be January 2 or February 1.
@@ -317,14 +415,50 @@ def deadline(tail: str) -> tuple[str, str]:
     except ValueError:
         return "", NOTE_MISSING
     due = day.replace(hour=when[0], minute=when[1], second=0, microsecond=0)
+    if named and workspace is not None:
+        converted = convert(due, named, workspace)
+        if converted is None:
+            return "", NOTE_ZONED
+        note = (
+            f"Converted from {named.strip(' ,()')} to {workspace.key}. "
+            "Verify the deadline."
+        )
+        return converted.isoformat(timespec="minutes"), note
     return due.isoformat(timespec="minutes"), NOTE_VERIFY
 
 
-def candidate(lines: list[str], course: str, source: str, page: int) -> Candidate:
+def effort(text: str) -> int | None:
+    """Return the effort estimate stated in ``text``, in minutes.
+
+    A range ("2-3 hours") uses its upper bound, so the plan budgets enough
+    time. Two different estimates, zero, or more than two weeks of work are
+    left for the student.
+    """
+    found = set()
+    for match in EFFORT.finditer(text):
+        amount = float(match["high"] or match["low"])
+        hours = match["unit"].lower().startswith("h")
+        found.add(round(amount * (MINUTES_PER_HOUR if hours else 1)))
+    if len(found) != 1:
+        return None
+    minutes = found.pop()
+    return minutes if 0 < minutes <= MAX_EFFORT_MINUTES else None
+
+
+def candidate(
+    lines: list[str],
+    course: str,
+    source: str,
+    page: int,
+    workspace: ZoneInfo | None = None,
+) -> Candidate:
     """Build a reviewable candidate from the lines describing one assignment."""
     excerpt = "\n".join(lines)
     due = DUE.search(excerpt)
-    when, note = deadline(excerpt[due.end() :] if due else excerpt)
+    when, note = deadline(excerpt[due.end() :] if due else excerpt, workspace)
+    minutes = effort(excerpt)
+    if minutes is not None:
+        note = f"{note} {NOTE_EFFORT}"
     title = DUE.split(lines[0], maxsplit=1)[0]
     title = COURSE_LINE.sub("", title).strip(" #•|:–—-\t")
     return {
@@ -332,7 +466,7 @@ def candidate(lines: list[str], course: str, source: str, page: int) -> Candidat
         "title": title[:MAX_TITLE],
         "course": course,
         "due": when,
-        "minutes": None,
+        "minutes": minutes,
         "priority": "normal",
         "source": source,
         "page": page,
@@ -342,18 +476,38 @@ def candidate(lines: list[str], course: str, source: str, page: int) -> Candidat
     }
 
 
-def extract(pages: Sequence[str], source: str) -> list[Candidate]:
+def workspace_zone(name: str | None) -> ZoneInfo | None:
+    """Resolve the workspace zone passed to :func:`extract`.
+
+    Raises:
+        DocumentError: If ``name`` is not a known IANA zone.
+    """
+    if name is None:
+        return None
+    try:
+        return zone(name)
+    except CalendarError as exc:
+        raise DocumentError(str(exc)) from exc
+
+
+def extract(
+    pages: Sequence[str], source: str, timezone: str | None = None
+) -> list[Candidate]:
     """Extract assignment candidates from page texts.
 
     Args:
         pages: Plain text per page (a single entry for pasted text).
         source: Label shown to the student, such as the uploaded file name.
+        timezone: The workspace's IANA zone. Deadlines the source states in
+            another zone are converted to it; without it they need review.
 
     Raises:
-        DocumentError: If the input is too long or yields too many candidates.
+        DocumentError: If the input is too long, yields too many candidates or
+            ``timezone`` is not a known IANA zone.
     """
     if sum(map(len, pages)) > MAX_TEXT:
         raise DocumentError("Inputs are limited to 80,000 characters.")
+    workspace = workspace_zone(timezone)
     result = []
     course = ""
     for number, page in enumerate(pages, 1):
@@ -378,7 +532,7 @@ def extract(pages: Sequence[str], source: str) -> list[Candidate]:
             starts = not continuation and (TASK.search(line) or dated_cue)
             # A new assignment or course heading closes the pending candidate.
             if pending and (starts or match or heading):
-                result.append(candidate(pending, course, source, number))
+                result.append(candidate(pending, course, source, number, workspace))
                 pending = []
             if match:
                 course = match[0]
@@ -397,7 +551,7 @@ def extract(pages: Sequence[str], source: str) -> list[Candidate]:
                 pending.append(line)
             previous = line
         if pending:
-            result.append(candidate(pending, course, source, number))
+            result.append(candidate(pending, course, source, number, workspace))
     if len(result) > MAX_CANDIDATES:
         raise DocumentError(
             f"More than {MAX_CANDIDATES} candidates. Upload one section at a time."

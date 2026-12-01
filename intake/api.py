@@ -252,9 +252,14 @@ Owner = Annotated[str, Depends(workspace)]
 
 
 class Instructions(BaseModel):
-    """Pasted assignment text."""
+    """Pasted assignment text.
+
+    ``timezone`` is the workspace's IANA zone. When given, deadlines stated in
+    another zone ("5 PM ET") are converted to it instead of left for review.
+    """
 
     text: str = Field(min_length=1, max_length=80_000)
+    timezone: Short | None = None
 
 
 class Task(BaseModel):
@@ -377,7 +382,7 @@ class Imported(TypedDict):
 def parse_text(body: Instructions) -> list[Candidate]:
     """Extract editable candidates from pasted instructions."""
     try:
-        return extract([body.text], "Pasted instructions")
+        return extract([body.text], "Pasted instructions", body.timezone)
     except DocumentError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -402,11 +407,22 @@ def filename(file: UploadFile) -> str:
 
 
 @router.post("/parse/pdf")
-def parse_pdf(file: Annotated[UploadFile, File()]) -> list[Candidate]:
-    """Extract candidates, with page numbers, from a selectable-text PDF."""
+def parse_pdf(
+    file: Annotated[UploadFile, File()],
+    tz_name: Annotated[str | None, Form(alias="timezone", max_length=100)] = None,
+) -> list[Candidate]:
+    """Extract candidates, with page numbers, from a selectable-text PDF.
+
+    The optional ``timezone`` form field works like :class:`Instructions`'s.
+    """
+    if tz_name is not None:
+        try:
+            zone(tz_name)
+        except CalendarError as exc:
+            raise HTTPException(422, str(exc)) from exc
     data = upload_bytes(file, ".pdf", MAX_PDF_BYTES)
     try:
-        return extract(pdf_pages(data), filename(file))
+        return extract(pdf_pages(data), filename(file), tz_name)
     except DocumentError as exc:
         raise HTTPException(422, str(exc)) from exc
 
