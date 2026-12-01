@@ -14,6 +14,7 @@ import AgentChat from "./AgentChat.jsx";
 const START = "2026-11-25";
 const ZONE = "America/New_York";
 const HISTORY = "/api/agent/history";
+const CSRF = { "X-Requested-With": "deadline-rescue" };
 const EMPTY_HISTORY = {
   messages: [],
   actions: [],
@@ -241,6 +242,8 @@ describe("AgentChat", () => {
     expect(options.body.get("start_date")).toBe(START);
     expect(options.body.get("timezone")).toBe(ZONE);
     expect(options.body.get("file")).toBeNull();
+    expect(options.method).toBe("POST");
+    expect(options.headers).toEqual(CSRF);
     expect(handlers.onPlan).toHaveBeenCalledWith(PLAN);
     expect(handlers.onWorkspaceChange).not.toHaveBeenCalled();
     expect(handlers.onBusy.mock.calls).toEqual([[true], [false]]);
@@ -371,6 +374,10 @@ describe("AgentChat", () => {
       start_date: START,
       timezone: ZONE,
     });
+    expect(options.headers).toEqual({
+      "Content-Type": "application/json",
+      ...CSRF,
+    });
     expect(handlers.onWorkspaceChange).toHaveBeenCalledTimes(1);
     expect(handlers.onPlan).toHaveBeenCalledWith(
       expect.objectContaining({ version_id: "draft-b" }),
@@ -452,8 +459,100 @@ describe("AgentChat", () => {
       expect(screen.queryByRole("button", { name: "Apply" })).toBeNull(),
     );
     expect(writes(fetchMock)[0][0]).toBe("/api/agent/proposals/p1/dismiss");
+    expect(writes(fetchMock)[0][1].headers).toMatchObject(CSRF);
     expect(handlers.onWorkspaceChange).not.toHaveBeenCalled();
     expect(screen.getByText("Action log (1)")).toBeTruthy();
+  });
+
+  it("shows the student's message at once and confirms it after the reply", async () => {
+    let finish;
+    stub(EMPTY_HISTORY, new Promise((r) => (finish = r)));
+    renderChat();
+    await sendMessage("Plan my week");
+
+    const sending = await within(transcript()).findByText("Plan my week");
+    expect(sending.closest("li").className).toContain("pending");
+    expect(within(transcript()).getByText(/Sending/)).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Message" }).value).toBe("");
+
+    finish(reply(200, turn({ reply: "Done." })));
+    expect(await within(transcript()).findByText("Done.")).toBeTruthy();
+    const sent = within(transcript()).getByText("Plan my week").closest("li");
+    expect(sent.className).not.toContain("pending");
+    expect(within(transcript()).queryByText(/Sending/)).toBeNull();
+  });
+
+  it("takes a failed message back out of the transcript", async () => {
+    stub(
+      EMPTY_HISTORY,
+      reply(429, { detail: "Too many messages. Wait a minute." }),
+    );
+    renderChat();
+    await sendMessage("Plan");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Too many messages. Wait a minute.",
+    );
+    expect(within(transcript()).queryByText("Plan")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Message" }).value).toBe("Plan");
+  });
+
+  it("only offers downloads for same-origin API paths", async () => {
+    stub(
+      EMPTY_HISTORY,
+      reply(
+        200,
+        turn({
+          reply: "Here you go.",
+          download_url: "https://evil.example/calendar.ics",
+        }),
+      ),
+    );
+    renderChat();
+    await sendMessage("Export");
+    expect(await within(transcript()).findByText("Here you go.")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Download approved calendar" }),
+    ).toBeNull();
+  });
+
+  it("explains the send shortcut", async () => {
+    stub(EMPTY_HISTORY);
+    renderChat();
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    expect(box.getAttribute("aria-describedby")).toBeTruthy();
+    expect(
+      document.getElementById(box.getAttribute("aria-describedby")).textContent,
+    ).toMatch(/Ctrl\+Enter/);
+  });
+
+  it("scrolls the transcript, not the page, and only for new messages", async () => {
+    const scrollTop = vi.fn();
+    vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(
+      scrollTop,
+    );
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(640);
+    const scrollTo = vi.fn();
+    vi.stubGlobal("scrollTo", scrollTo);
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      stub(EMPTY_HISTORY, reply(200, turn({ reply: "Done." })));
+      renderChat();
+      await screen.findByRole("textbox", { name: "Message" });
+      // Nothing scrolls on mount with an empty conversation.
+      expect(scrollTop).not.toHaveBeenCalled();
+
+      await sendMessage("Plan");
+      await within(transcript()).findByText("Done.");
+      expect(scrollTop).toHaveBeenCalledWith(640);
+      expect(scrollTop.mock.contexts.every((el) => el === transcript())).toBe(
+        true,
+      );
+      expect(scrollTo).not.toHaveBeenCalled();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      delete Element.prototype.scrollIntoView;
+    }
   });
 
   it("shows request failures and keeps the draft message", async () => {
@@ -488,7 +587,10 @@ describe("AgentChat", () => {
     confirm.mockReturnValueOnce(true);
     await userEvent.click(clear);
     await waitFor(() => expect(screen.queryByText("hello")).toBeNull());
-    expect(writes(fetchMock)[0]).toEqual([HISTORY, { method: "DELETE" }]);
+    expect(writes(fetchMock)[0]).toEqual([
+      HISTORY,
+      { method: "DELETE", headers: { "X-Requested-With": "deadline-rescue" } },
+    ]);
   });
 
   it("reports a failed clear with the server's reason", async () => {

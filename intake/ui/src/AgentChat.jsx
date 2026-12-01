@@ -11,7 +11,14 @@
  * panel reloads both after settling a proposal or when a settle is rejected.
  */
 import { useEffect, useId, useRef, useState } from "react";
-import { json, requestCalendar, requestJson, saveCalendar } from "./api.js";
+import {
+  json,
+  requestCalendar,
+  requestJson,
+  requestNoContent,
+  saveCalendar,
+  withAgentHeaders,
+} from "./api.js";
 
 export const AGENT = "/api/agent";
 const OUTCOME_LABELS = {
@@ -70,6 +77,17 @@ function proposalList(items) {
   );
 }
 
+/**
+ * Accept only same-origin API paths as calendar downloads, so a reply cannot
+ * point the download button at another site or a `javascript:` URL.
+ *
+ * @param {unknown} url Value of the turn's `download_url`.
+ * @returns {string|null}
+ */
+function safeDownload(url) {
+  return typeof url === "string" && url.startsWith("/api/") ? url : null;
+}
+
 function sentence(text) {
   const trimmed = text.trim();
   return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
@@ -79,7 +97,8 @@ function sentence(text) {
  * @param {object} props
  * @param {string} props.startDate First day of the planning window.
  * @param {string} props.timeZone IANA zone for the planning window.
- * @param {boolean} props.disabled Disable sending while the page is busy.
+ * @param {boolean} props.disabled Disable sending while another part of the
+ *   page (intake, schedule) has a request in flight.
  * @param {(preview: object) => void} props.onPlan Show a new validated draft.
  * @param {(candidates: object[]) => void} props.onCandidates Stage parsed drafts.
  * @param {() => Promise<void>} props.onWorkspaceChange Reload saved inputs.
@@ -107,7 +126,10 @@ export default function AgentChat({
   const [error, setError] = useState("");
   const fileInput = useRef(null);
   const messageBox = useRef(null);
-  const transcriptEnd = useRef(null);
+  const transcript = useRef(null);
+  // Message count at the last scroll, so only new messages move the view.
+  const shownCount = useRef(0);
+  const hintId = useId();
 
   useEffect(() => {
     let active = true;
@@ -133,9 +155,15 @@ export default function AgentChat({
     };
   }, []);
 
-  // Keep the newest message in view inside the scrolling transcript.
+  // Keep the newest message in view by scrolling the transcript list itself.
+  // scrollIntoView would also scroll the window and yank the page down to the
+  // chat on load and after every reply. Nothing happens on mount or when the
+  // count shrinks (cleared conversation).
   useEffect(() => {
-    transcriptEnd.current?.scrollIntoView?.({ block: "nearest" });
+    const list = transcript.current;
+    if (list && messages.length > shownCount.current)
+      list.scrollTop = list.scrollHeight;
+    shownCount.current = messages.length;
   }, [messages.length]);
 
   if (available === false) return null;
@@ -181,32 +209,47 @@ export default function AgentChat({
     setAnnouncement(message.content);
   }
 
+  /**
+   * Send the typed message. It appears in the transcript at once, marked as
+   * sending; if the request fails it is taken back out and the text returns
+   * to the message box so nothing the student wrote is lost.
+   */
   function send(event) {
     event.preventDefault();
     const message = text.trim();
     if (!message || pending) return;
+    const sent = { role: "user", content: message, pending: true };
+    setMessages((current) => [...current, sent]);
+    setText("");
     return guarded(async () => {
       const body = new FormData();
       body.append("message", message);
       body.append("start_date", startDate);
       body.append("timezone", timeZone);
       if (file) body.append("file", file);
-      const turn = await requestJson(`${AGENT}/chat`, {
-        method: "POST",
-        body,
-      });
-      setText("");
+      let turn;
+      try {
+        turn = await requestJson(
+          `${AGENT}/chat`,
+          withAgentHeaders({ method: "POST", body }),
+        );
+      } catch (e) {
+        setMessages((current) => current.filter((m) => m !== sent));
+        setText(message);
+        throw e;
+      }
       setFile(null);
       if (fileInput.current) fileInput.current.value = "";
-      setMessages((current) => [
-        ...current,
-        { role: "user", content: message },
-      ]);
+      setMessages((current) =>
+        current.map((m) =>
+          m === sent ? { role: "user", content: message } : m,
+        ),
+      );
       addAssistant({
         content: String(turn.reply ?? ""),
         outcome: turn.outcome,
         explanation: turn.explanation,
-        download: turn.download_url,
+        download: safeDownload(turn.download_url),
       });
       const turnActions = actionList(turn.actions);
       setActions((current) => [...current, ...turnActions]);
@@ -229,9 +272,16 @@ export default function AgentChat({
           decision === "apply"
             ? await requestJson(
                 `${path}/apply`,
-                json({ start_date: startDate, timezone: timeZone }),
+                withAgentHeaders(
+                  json({ start_date: startDate, timezone: timeZone }),
+                ),
               )
-            : { proposal: await requestJson(`${path}/dismiss`, json({})) };
+            : {
+                proposal: await requestJson(
+                  `${path}/dismiss`,
+                  withAgentHeaders(json({})),
+                ),
+              };
       } catch (e) {
         // Settled elsewhere or no longer applicable: show the server's state.
         if (e.status === 404 || e.status === 409) await reloadHistory();
@@ -263,11 +313,10 @@ export default function AgentChat({
     );
     if (!confirmed) return;
     return guarded(async () => {
-      const response = await fetch(`${AGENT}/history`, { method: "DELETE" });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw Error(body?.detail || "Could not clear the conversation.");
-      }
+      await requestNoContent(
+        `${AGENT}/history`,
+        withAgentHeaders({ method: "DELETE" }),
+      );
       setMessages([]);
       setActions([]);
       setProposals([]);
@@ -306,10 +355,14 @@ export default function AgentChat({
           page still works.
         </p>
       )}
-      <ol className="transcript" aria-label="Conversation">
+      <ol className="transcript" aria-label="Conversation" ref={transcript}>
         {messages.map((m, i) => (
-          <li key={i} className={`message ${m.role}`}>
+          <li
+            key={i}
+            className={`message ${m.role}${m.pending ? " pending" : ""}`}
+          >
             <strong>{m.role === "user" ? "You" : "Assistant"}</strong>
+            {m.pending && <small className="sending"> · Sending…</small>}
             {OUTCOME_LABELS[m.outcome] && (
               <span className={`badge ${m.outcome}`}>
                 {OUTCOME_LABELS[m.outcome]}
@@ -329,7 +382,6 @@ export default function AgentChat({
             )}
           </li>
         ))}
-        <li ref={transcriptEnd} aria-hidden="true" className="transcript-end" />
       </ol>
       {/* Only new replies are announced, not the restored history. */}
       <p className="visually-hidden" aria-live="polite">
@@ -378,6 +430,7 @@ export default function AgentChat({
             // Read-only rather than disabled keeps keyboard focus in place.
             readOnly={pending}
             aria-busy={pending}
+            aria-describedby={hintId}
             disabled={unavailable}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
@@ -386,6 +439,9 @@ export default function AgentChat({
             placeholder="I lost Thursday evening to a club event. Replan my week."
           />
         </label>
+        <p id={hintId} className="hint">
+          Press Ctrl+Enter (⌘+Enter on a Mac) to send.
+        </p>
         <label>
           Attach a syllabus PDF or calendar (.ics) · optional
           <input
