@@ -1,86 +1,73 @@
 /**
- * "Add assignments": paste instructions or upload a PDF for extraction.
+ * "Add work": paste assignment instructions or drop a syllabus PDF.
  *
- * The pasted text and chosen file live in this component, so typing a long
- * syllabus re-renders only this form rather than the whole app.
+ * Both ways sit side by side, so there is nothing to switch between. A
+ * chosen PDF wins over pasted text; after it is read the file is cleared so
+ * the next extraction starts fresh. The pasted text and file live in this
+ * component, so typing a long syllabus re-renders only this form.
  */
-import { useId, useState } from "react";
+import { useState } from "react";
+import DropZone from "./DropZone.jsx";
 import SectionStatus from "./SectionStatus.jsx";
-
-const MODES = ["Paste text", "Upload PDF"];
 
 /**
  * @param {object} props
  * @param {(source: {text?: string, file?: File}) => void} props.onExtract
- *   Extract candidates from pasted text or a PDF file.
+ *   Find candidates in pasted text or a PDF file.
  * @param {object} props.feedback Latest action feedback (see SectionStatus).
- * @param {import("react").Ref<HTMLHeadingElement>} props.headingRef
- *   Focus target after an action in this section.
- * @param {import("react").Ref<HTMLElement>} props.fieldRef The text or file
- *   input, focused when extraction fails.
+ * @param {import("react").Ref<HTMLElement>} props.fieldRef The text box,
+ *   focused when extraction fails or the student asks to add work.
  */
-export default function AddAssignments({
-  onExtract,
-  feedback,
-  headingRef,
-  fieldRef,
-}) {
-  const titleId = useId();
-  const [mode, setMode] = useState(MODES[0]);
+export default function AddAssignments({ onExtract, feedback, fieldRef }) {
   const [text, setText] = useState("");
   const [pdf, setPdf] = useState(null);
+  const ready = Boolean(pdf || text.trim());
   return (
-    <section aria-labelledby={titleId}>
-      <h2 id={titleId} ref={headingRef} tabIndex={-1}>
-        Add assignments
-      </h2>
-      <div className="tabs">
-        {MODES.map((m) => (
-          <button
-            type="button"
-            key={m}
-            aria-pressed={mode === m}
-            onClick={() => setMode(m)}
-          >
-            {m}
-          </button>
-        ))}
-      </div>
+    <div className="add-work">
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          onExtract(mode === MODES[0] ? { text } : { file: pdf });
+          if (pdf) {
+            onExtract({ file: pdf });
+            setPdf(null);
+          } else {
+            onExtract({ text });
+          }
         }}
       >
-        {mode === MODES[0] ? (
+        <div className="add-work__ways">
           <label>
-            Assignment instructions
+            Paste assignment instructions
             <textarea
               ref={fieldRef}
-              required
               maxLength={80000}
               value={text}
               onChange={(e) => setText(e.target.value)}
               placeholder={
-                "COMS W4111\nProblem Set 3 due November 29, 2026 at 5:00 PM"
+                "COMS W4111\nProblem Set 3 due November 29, 2026 at 5:00 PM ET.\nExpect about 4 hours."
               }
             />
           </label>
-        ) : (
-          <label>
-            Selectable-text PDF · up to 5 MiB
-            <input
-              ref={fieldRef}
-              type="file"
+          <div className="add-work__or" aria-hidden="true">
+            or
+          </div>
+          <div className="add-work__file">
+            <span className="label-text" aria-hidden="true">
+              Upload a syllabus
+            </span>
+            <DropZone
+              label="Syllabus or assignment PDF"
+              prompt="Drop a PDF here"
+              hint="or click to choose one. Text PDFs up to 5 MB."
               accept=".pdf"
-              required
-              onChange={(e) => setPdf(e.target.files[0] ?? null)}
+              file={pdf}
+              onFile={setPdf}
             />
-          </label>
-        )}
-        <button>Extract assignments</button>
+          </div>
+        </div>
+        <button disabled={!ready}>Find assignments</button>
       </form>
       <SectionStatus section="extract" feedback={feedback} />
-    </section>
+    </div>
   );
 }

@@ -1,22 +1,39 @@
 /**
- * "Review assignments": edit, discard or add drafts, then confirm the batch.
+ * "Check details": edit, discard or add found assignments, then save them.
  *
- * Each draft shows the source excerpt it came from so the student can check
- * the extracted title, deadline and effort against the original text. Input
- * ids follow `draftFieldId(draft, field)` so a server validation error for
- * "task 2, due" can move focus straight to that field.
+ * Only the fields that need the student are highlighted: a deadline the
+ * text did not state clearly, or a missing time estimate (with one-tap
+ * suggestions). Where each assignment came from stays one click away, and
+ * opens on its own when something needs checking. Input ids follow
+ * `draftFieldId(draft, field)` so a server validation error for "task 2,
+ * due" can move focus straight to that field.
+ *
+ * Time needed is entered in hours (the way people estimate work) and
+ * stored in minutes, which is what the server expects.
  */
-import { useId } from "react";
 import { draftFieldId, MAX_REVIEW } from "./drafts.js";
-import SectionStatus from "./SectionStatus.jsx";
 
-const FIELDS = [
-  ["title", "Assignment", "text"],
-  ["course", "Course", "text"],
-  ["due", "Deadline (local)", "datetime-local"],
-  ["minutes", "Remaining effort (minutes)", "number"],
+const PRIORITIES = [
+  ["low", "Low"],
+  ["normal", "Normal"],
+  ["high", "High"],
 ];
-const PRIORITIES = ["low", "normal", "high"];
+const QUICK_HOURS = [1, 2, 3, 5];
+
+/** Minutes string to an hours value for the input ("" stays empty). */
+function toHours(minutes) {
+  const n = Number(minutes);
+  return minutes === "" || minutes == null || !Number.isFinite(n)
+    ? ""
+    : String(Math.round((n / 60) * 100) / 100);
+}
+
+/** Hours typed by the student to whole minutes ("" stays empty). */
+function toMinutes(hours) {
+  if (hours === "") return "";
+  const n = Number(hours);
+  return Number.isFinite(n) ? String(Math.round(n * 60)) : "";
+}
 
 /**
  * @param {object} props
@@ -24,9 +41,7 @@ const PRIORITIES = ["low", "normal", "high"];
  * @param {(id: string, field: string, value: string) => void} props.onEdit
  * @param {(id: string) => void} props.onDiscard
  * @param {() => void} props.onAdd Add a blank manual draft.
- * @param {() => void} props.onConfirm Confirm and save every draft.
- * @param {object} props.feedback Latest action feedback (see SectionStatus).
- * @param {import("react").Ref<HTMLHeadingElement>} props.headingRef
+ * @param {() => void} props.onConfirm Save every draft.
  */
 export default function ReviewDrafts({
   drafts,
@@ -34,35 +49,15 @@ export default function ReviewDrafts({
   onDiscard,
   onAdd,
   onConfirm,
-  feedback,
-  headingRef,
 }) {
-  const titleId = useId();
   const full = drafts.length >= MAX_REVIEW;
   return (
-    <section aria-labelledby={titleId}>
-      <div className="row">
-        <h2 id={titleId} ref={headingRef} tabIndex={-1}>
-          Review assignments
-        </h2>
-        <button
-          type="button"
-          className="secondary"
-          disabled={full}
-          onClick={onAdd}
-        >
-          Add manually
-        </button>
-      </div>
+    <div className="review">
       {full && (
         <p className="hint">
-          Review holds at most {MAX_REVIEW} assignments at a time. Confirm these
+          Review holds at most {MAX_REVIEW} assignments at a time. Save these
           before adding more.
         </p>
-      )}
-      <SectionStatus section="review" feedback={feedback} />
-      {!drafts.length && (
-        <p>Extract assignments or add one manually to start your review.</p>
       )}
       <form
         onSubmit={(e) => {
@@ -70,76 +65,184 @@ export default function ReviewDrafts({
           onConfirm();
         }}
       >
-        {drafts.map((d, i) => (
-          <article key={d.id} aria-labelledby={draftFieldId(d, "heading")}>
-            <div className="row">
-              <h3 id={draftFieldId(d, "heading")}>Candidate {i + 1}</h3>
-              <button
-                type="button"
-                className="link"
-                aria-label={`Discard candidate ${i + 1}`}
-                onClick={() => onDiscard(d.id)}
+        <div className="candidates">
+          {drafts.map((d, i) => {
+            const needsDate = !d.due;
+            const needsTime = d.minutes === "" || d.minutes == null;
+            const attention = needsDate || needsTime;
+            const from = String(d.source ?? "");
+            return (
+              <article
+                key={d.id}
+                aria-labelledby={draftFieldId(d, "heading")}
+                className={`candidate${attention ? " needs-attention" : ""}`}
               >
-                Discard
-              </button>
-            </div>
-            <div className="fields">
-              {FIELDS.map(([key, name, type]) => (
-                <label key={key}>
-                  {name}
+                <div className="row">
+                  <h3 id={draftFieldId(d, "heading")}>Assignment {i + 1}</h3>
+                  {/\.(pdf|ics)$/i.test(from) && (
+                    <span className="from hint">
+                      From {from}
+                      {from.toLowerCase().endsWith(".pdf")
+                        ? `, page ${d.page}`
+                        : ""}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="link"
+                    aria-label={`Discard assignment ${i + 1}`}
+                    onClick={() => onDiscard(d.id)}
+                  >
+                    Discard
+                  </button>
+                </div>
+                <label>
+                  <span className="visually-hidden">Assignment title</span>
                   <input
-                    id={draftFieldId(d, key)}
-                    type={type}
+                    id={draftFieldId(d, "title")}
+                    className="title-input"
                     required
-                    min={key === "minutes" ? 1 : undefined}
-                    max={key === "minutes" ? 20160 : undefined}
                     maxLength={200}
-                    value={d[key] ?? ""}
-                    onChange={(e) => onEdit(d.id, key, e.target.value)}
+                    placeholder="Assignment title"
+                    value={d.title ?? ""}
+                    onChange={(e) => onEdit(d.id, "title", e.target.value)}
                   />
                 </label>
-              ))}
-              <label>
-                Priority
-                <select
-                  id={draftFieldId(d, "priority")}
-                  value={d.priority ?? "normal"}
-                  onChange={(e) => onEdit(d.id, "priority", e.target.value)}
-                >
-                  {PRIORITIES.map((p) => (
-                    <option key={p}>{p}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            {d.note && (
-              <p>
-                {d.needs_date_review && !d.due && (
-                  <strong>Deadline needs clarification. </strong>
+                <div className="fields">
+                  <label>
+                    Course
+                    <input
+                      id={draftFieldId(d, "course")}
+                      required
+                      maxLength={200}
+                      value={d.course ?? ""}
+                      onChange={(e) => onEdit(d.id, "course", e.target.value)}
+                    />
+                  </label>
+                  <div
+                    className={`field${needsDate ? " field-attention" : ""}`}
+                  >
+                    <label htmlFor={draftFieldId(d, "due")}>Due</label>
+                    <input
+                      id={draftFieldId(d, "due")}
+                      type="datetime-local"
+                      required
+                      aria-describedby={
+                        needsDate ? draftFieldId(d, "due-note") : undefined
+                      }
+                      value={d.due ?? ""}
+                      onChange={(e) => onEdit(d.id, "due", e.target.value)}
+                    />
+                    {needsDate && (
+                      <span
+                        className="field-note"
+                        id={draftFieldId(d, "due-note")}
+                      >
+                        The text didn’t say clearly. When is it due?
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    className={`field${needsTime ? " field-attention" : ""}`}
+                  >
+                    <label htmlFor={draftFieldId(d, "minutes")}>
+                      Time needed (hours)
+                    </label>
+                    <input
+                      id={draftFieldId(d, "minutes")}
+                      type="number"
+                      required
+                      min={0.5}
+                      max={336}
+                      step={0.5}
+                      inputMode="decimal"
+                      aria-describedby={
+                        needsTime ? draftFieldId(d, "minutes-note") : undefined
+                      }
+                      value={toHours(d.minutes)}
+                      onChange={(e) =>
+                        onEdit(d.id, "minutes", toMinutes(e.target.value))
+                      }
+                    />
+                    {needsTime && (
+                      <span
+                        className="field-note"
+                        id={draftFieldId(d, "minutes-note")}
+                      >
+                        A rough guess is fine.
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {needsTime && (
+                  <div
+                    className="chips quick-guess"
+                    role="group"
+                    aria-label={`Quick estimates for assignment ${i + 1}`}
+                  >
+                    <span className="hint" aria-hidden="true">
+                      Quick guess:
+                    </span>
+                    {QUICK_HOURS.map((h) => (
+                      <button
+                        type="button"
+                        key={h}
+                        onClick={() => onEdit(d.id, "minutes", String(h * 60))}
+                      >
+                        {h} {h === 1 ? "hour" : "hours"}
+                      </button>
+                    ))}
+                  </div>
                 )}
-                {d.note}
-              </p>
-            )}
-            {d.excerpt && (
-              <details open>
-                <summary>
-                  {d.source}
-                  {String(d.source ?? "").endsWith(".pdf")
-                    ? " · page " + d.page
-                    : ""}
-                </summary>
-                <blockquote>{d.excerpt}</blockquote>
-              </details>
-            )}
-          </article>
-        ))}
-        {drafts.length > 0 && (
-          <button>
-            Confirm and save {drafts.length} assignment
-            {drafts.length === 1 ? "" : "s"}
+                <fieldset className="priority">
+                  <legend>Priority</legend>
+                  <div className="segmented">
+                    {PRIORITIES.map(([value, label]) => (
+                      <label key={value}>
+                        <input
+                          type="radio"
+                          name={`priority-${d.id}`}
+                          id={
+                            value === "normal"
+                              ? draftFieldId(d, "priority")
+                              : undefined
+                          }
+                          value={value}
+                          checked={(d.priority ?? "normal") === value}
+                          onChange={() => onEdit(d.id, "priority", value)}
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+                {d.note && <p className="hint">{d.note}</p>}
+                {d.excerpt && (
+                  <details open={needsDate || undefined}>
+                    <summary>See where this came from</summary>
+                    <blockquote>{d.excerpt}</blockquote>
+                  </details>
+                )}
+              </article>
+            );
+          })}
+        </div>
+        <div className="actions review-actions">
+          {drafts.length > 0 && (
+            <button>
+              Save {drafts.length} assignment{drafts.length === 1 ? "" : "s"}
+            </button>
+          )}
+          <button
+            type="button"
+            className="secondary"
+            disabled={full}
+            onClick={onAdd}
+          >
+            Add one by hand
           </button>
-        )}
+        </div>
       </form>
-    </section>
+    </div>
   );
 }

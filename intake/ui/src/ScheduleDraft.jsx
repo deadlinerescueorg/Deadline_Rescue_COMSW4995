@@ -1,39 +1,57 @@
 /**
- * Generate, replan, approve, and export workspace schedule versions.
+ * Make, replan, approve, and export workspace schedule versions.
  *
  * Renders the planning actions, a persistent status line, the server's
- * explanation of what moved (or why the work cannot fit), and the weekly
- * calendar. The parent owns the "Plan study time" section and the planning
- * window inputs, and remounts this component (via its key) whenever the
- * window or the saved inputs change.
+ * explanation of what moved (or why the work cannot fit, with one-click ways
+ * to make it fit), and the week calendar. The parent remounts this component
+ * (via its key) whenever the window or the saved inputs change, and learns
+ * what is on screen through `onState` so the page summary can describe it.
  */
 import { useEffect, useRef, useState } from "react";
 import { json, requestCalendar, requestJson, saveCalendar } from "./api.js";
-import { formatClock } from "./time.js";
+import InfeasibleHelp from "./InfeasibleHelp.jsx";
+import { durationWords, plannedMinutes, studyDays } from "./plan.js";
 import WeeklySchedule from "./WeeklySchedule.jsx";
 
-const FAILED_DRAFT = "Could not generate a schedule draft. Try again.";
+const FAILED_DRAFT = "Could not make a plan. Try again.";
 const PROGRESS = {
-  generate: "Generating draft…",
-  replan: "Replanning schedule…",
-  approve: "Approving plan…",
-  download: "Downloading calendar…",
+  generate: "Making your plan…",
+  replan: "Updating your plan…",
+  approve: "Approving your plan…",
+  download: "Preparing the calendar file…",
 };
 const OUTCOMES = new Map([
-  ["infeasible", "The confirmed work cannot fit within this planning window."],
+  ["infeasible", "The work doesn’t fit in these two weeks as things stand."],
   [
     "unresolved",
-    "The solver timed out before it could determine whether the work fits.",
+    "Planning took too long to finish. Try again, or loosen a limit in Settings.",
   ],
-  ["invalid_plan", "The generated draft did not pass validation."],
+  ["invalid_plan", "The plan didn’t pass its final check. Try again."],
 ]);
 
 /** A failed draft carries the server's explanation of why it cannot fit. */
 class DraftFailure extends Error {
-  constructor(message, explanation) {
+  constructor(message, explanation, status) {
     super(message);
     this.explanation = explanation;
+    this.status = status;
   }
+}
+
+/**
+ * "Plan approved: 20 hours over 5 days." for the confirmation line.
+ *
+ * @param {object[]} sessions
+ * @param {string} timeZone
+ * @param {number} excluded Assignments outside the window.
+ */
+function approvalSummary(sessions, timeZone, excluded) {
+  const minutes = plannedMinutes(sessions);
+  if (!minutes) return "Plan approved.";
+  const days = studyDays(sessions, timeZone);
+  const covered =
+    excluded > 0 ? "" : " Every deadline in these two weeks is covered.";
+  return `Plan approved: ${durationWords(minutes)} over ${days} day${days === 1 ? "" : "s"}.${covered}`;
 }
 
 /**
@@ -41,30 +59,41 @@ class DraftFailure extends Error {
  * @param {string} props.startDate First day of the planning window.
  * @param {string} props.timeZone IANA zone of the planning window.
  * @param {object[]} props.tasks Saved tasks, for calendar titles.
+ * @param {object[]} [props.busy] Saved busy intervals, shown on the calendar.
  * @param {boolean} props.disabled Lock actions while another request runs.
- * @param {string|null} props.previousVersion Baseline for "Replan schedule".
+ * @param {string|null} props.previousVersion Baseline for "Replan".
  * @param {object|null} props.restoredPlan Approved plan restored on load.
- * @param {object|null} [props.initialDraft] Draft produced by the assistant.
+ * @param {object|null} [props.initialDraft] Draft from the assistant or a
+ *   reload (`restored: true`).
  * @param {(version: string, entry?: object) => void} props.onDraftVersion
  *   Report a new validated draft version.
  * @param {(busy: boolean) => void} [props.onBusy] Report a request in flight.
+ * @param {(state: object) => void} [props.onState] Report what is on screen:
+ *   `{phase, sessions, excluded, explanation}` where phase is one of
+ *   none, working, draft, approved, stale, infeasible, failed.
+ * @param {import("react").MutableRefObject} [props.controlsRef] Receives
+ *   `{generate}` so the page summary can start a plan.
+ * @param {(text: string) => void} [props.onAsk] Put a question in the
+ *   assistant's message box.
  */
 export default function ScheduleDraft({
   startDate,
   timeZone,
   tasks,
+  busy = [],
   disabled,
   previousVersion,
   restoredPlan,
   initialDraft = null,
   onDraftVersion,
   onBusy = () => {},
+  onState = () => {},
+  controlsRef,
+  onAsk,
 }) {
   // The parent remounts this component (via its key) when the assistant
   // produces a new draft, so the initial value is the only one needed.
   const [draft, setDraft] = useState(initialDraft);
-  // When this browser received the draft, to name it on the Approve button.
-  const [draftTime, setDraftTime] = useState(() => new Date());
   const [approvedVersion, setApprovedVersion] = useState(null);
   const [pending, setPending] = useState(null);
   const [error, setError] = useState(null);
@@ -91,6 +120,7 @@ export default function ScheduleDraft({
         title,
       }))
     : tasks;
+  const excluded = draft?.excluded_task_ids?.length ?? 0;
 
   useEffect(() => () => activeRequest.current?.abort(), []);
 
@@ -107,6 +137,26 @@ export default function ScheduleDraft({
     (downloadButton.current ?? statusLine.current)?.focus();
   }, [approvedVersion, pending]);
 
+  // Tell the page what is showing, for the summary at the top.
+  let phase = "none";
+  if (pending === "generate" || pending === "replan") phase = "working";
+  else if (error?.status === "infeasible") phase = "infeasible";
+  else if (error && !plan) phase = "failed";
+  else if (stale) phase = "stale";
+  else if (approved) phase = "approved";
+  else if (plan) phase = "draft";
+  const explanationText =
+    error?.explanation ??
+    (draft && typeof draft.explanation === "string" ? draft.explanation : null);
+  useEffect(() => {
+    onState({
+      phase,
+      sessions: sessions ?? [],
+      excluded,
+      explanation: explanationText,
+    });
+  }, [phase, sessions, excluded, explanationText, onState]);
+
   async function run(action, request, onSuccess) {
     if (activeRequest.current) return;
     const controller = new AbortController();
@@ -122,6 +172,7 @@ export default function ScheduleDraft({
           action,
           message: error.message || "The request failed. Try again.",
           explanation: error.explanation ?? null,
+          status: error.status ?? null,
         });
       }
     } finally {
@@ -152,16 +203,28 @@ export default function ScheduleDraft({
             typeof preview?.explanation === "string"
               ? preview.explanation
               : null,
+            status ?? null,
           );
         }
         setDraft(preview);
-        setDraftTime(new Date());
         setApprovedVersion(null);
         if (preview.version_id)
           onDraftVersion(preview.version_id, preview.history_entry);
       },
     );
   }
+
+  // Let the summary at the top start a plan with the same request.
+  const planningDisabled =
+    disabled || pending !== null || !startDate || !timeZone.trim();
+  const generate = () => schedule(previousVersion ? "replan" : "generate");
+  useEffect(() => {
+    if (!controlsRef) return;
+    controlsRef.current = planningDisabled ? null : { generate };
+    return () => {
+      controlsRef.current = null;
+    };
+  });
 
   function approve() {
     return run(
@@ -187,9 +250,12 @@ export default function ScheduleDraft({
   }
 
   const locked = disabled || pending !== null;
-  const planningDisabled = locked || !startDate || !timeZone.trim();
-  let draftStatus = approved ? "Plan approved." : "Draft ready for review.";
-  if (stale) draftStatus = "Approved, now out of date.";
+  let draftStatus = approved
+    ? approvalSummary(sessions ?? [], plan?.timezone ?? timeZone, excluded)
+    : draft?.restored
+      ? "Your last draft, waiting for approval."
+      : "Draft ready. Look it over, then approve it.";
+  if (stale) draftStatus = "Approved earlier, but your details changed since.";
   if (
     [pending, error?.action].some(
       (action) => action === "generate" || action === "replan",
@@ -199,78 +265,92 @@ export default function ScheduleDraft({
       ? "Showing the previous approved plan."
       : "Showing the previous draft.";
   }
-  const excluded = draft?.excluded_task_ids?.length ?? 0;
   const explanation =
     draft && typeof draft.explanation === "string" ? draft.explanation : null;
   const canDownload = versionPath && approved && hasSessions && !stale;
   return (
     <div className="schedule-draft">
-      <div className="row actions">
-        <button
-          type="button"
-          disabled={planningDisabled}
-          onClick={() => schedule("generate")}
-        >
-          Generate draft
-        </button>
-        {previousVersion && (
-          <button
-            type="button"
-            className="secondary"
-            disabled={planningDisabled}
-            onClick={() => schedule("replan")}
-          >
-            Replan schedule
-          </button>
-        )}
-        {versionPath && !approved && (
-          <button
-            type="button"
-            className="secondary"
-            disabled={locked}
-            onClick={approve}
-          >
-            Approve draft from {formatClock(draftTime)}
+      {/* One clear next action first; alternatives stay quieter. */}
+      <div className="actions">
+        {versionPath && !approved && !stale && (
+          <button type="button" disabled={locked} onClick={approve}>
+            Approve this plan
           </button>
         )}
         {canDownload && (
           <button
             type="button"
-            className="secondary"
             ref={downloadButton}
             disabled={locked}
             onClick={download}
           >
-            Download .ics
+            Download calendar (.ics)
           </button>
         )}
+        {previousVersion && (!plan || stale || approved) && (
+          <button
+            type="button"
+            className={!plan || stale ? undefined : "secondary"}
+            disabled={planningDisabled}
+            onClick={() => schedule("replan")}
+          >
+            Replan, keeping what I can
+          </button>
+        )}
+        <button
+          type="button"
+          className={plan || previousVersion ? "secondary" : undefined}
+          disabled={planningDisabled}
+          onClick={() => schedule("generate")}
+        >
+          {plan
+            ? "Make a new draft"
+            : previousVersion
+              ? "Start fresh"
+              : "Make my plan"}
+        </button>
       </div>
       {/* Always mounted so screen readers announce every change. */}
       <p role="status" ref={statusLine} tabIndex={-1} className="status-line">
         {pending ? PROGRESS[pending] : plan ? draftStatus : ""}
       </p>
       {error && (
-        <div className="error" role="alert">
+        <div
+          className={error.status === "infeasible" ? "attention" : "error"}
+          role="alert"
+        >
           {error.message}
           {error.explanation && (
             <p className="explanation">{error.explanation}</p>
           )}
         </div>
       )}
-      {explanation && <p className="explanation">{explanation}</p>}
+      {error?.status === "infeasible" && (
+        <InfeasibleHelp
+          disabled={locked}
+          onFixed={() => schedule(previousVersion ? "replan" : "generate")}
+          onAsk={onAsk}
+        />
+      )}
+      {explanation && (
+        <details className="what-moved">
+          <summary>Why sessions moved</summary>
+          <p className="explanation">{explanation}</p>
+        </details>
+      )}
       {stale && (
-        <p>
-          Workspace inputs changed since approval. Replan using the current
-          inputs.
+        <p className="attention">
+          Your details changed since you approved this plan. Replan to fit them.
         </p>
       )}
       {plan && !hasSessions && (
-        <p>No remaining study sessions in this window.</p>
+        <p>No study sessions left in these two weeks.</p>
       )}
       {excluded > 0 && (
-        <p>
-          {excluded === 1 ? "1 assignment is" : `${excluded} assignments are`}{" "}
-          outside this planning window.
+        <p className="hint">
+          {excluded === 1
+            ? "1 assignment falls outside these two weeks, so it isn’t in this plan."
+            : `${excluded} assignments fall outside these two weeks, so they aren’t in this plan.`}
         </p>
       )}
       {plan && (
@@ -278,6 +358,7 @@ export default function ScheduleDraft({
           startDate={plan.start_date}
           timeZone={plan.timezone}
           tasks={calendarTasks}
+          busy={busy}
           sessions={sessions ?? []}
           changes={draft?.changes}
         />

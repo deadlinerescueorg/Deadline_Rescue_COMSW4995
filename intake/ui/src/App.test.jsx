@@ -21,7 +21,10 @@ const REVISION_PATH = `/api/scheduling/versions/${REVISION_ID}`;
 const LATEST_APPROVAL = "/api/scheduling/versions/latest-approved";
 const AGENT_HISTORY = "/api/agent/history";
 const CONSTRAINTS = "/api/scheduling/constraints";
-const APPROVE = /^Approve draft from /;
+const APPROVE = "Approve this plan";
+const DOWNLOAD = "Download calendar (.ics)";
+const REPLAN = "Replan, keeping what I can";
+const DRAFT_READY = "Draft ready. Look it over, then approve it.";
 /** Waits for the first workspace load (see "enables the form…"). */
 const LOAD_WAIT = { timeout: 3000 };
 const APPROVED = {
@@ -133,7 +136,30 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  localStorage.clear();
 });
+
+/** Open the settings drawer and return queries scoped to it. */
+async function openSettings() {
+  await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+  return within(screen.getByRole("dialog", { name: "Settings" }));
+}
+
+async function closeSettings() {
+  await userEvent.click(screen.getByRole("button", { name: "Close" }));
+}
+
+/** Change the first day of the planning window in Settings. */
+async function changeStartDay(value) {
+  const settings = await openSettings();
+  fireEvent.change(settings.getByLabelText("Plans start on"), {
+    target: { value },
+  });
+  await closeSettings();
+}
+
+/** Queries scoped to the "Your plan" panel. */
+const plan = () => within(screen.getByRole("region", { name: "Your plan" }));
 
 describe("App workspace loading", () => {
   it("enables the form once the workspace loads", async () => {
@@ -143,7 +169,12 @@ describe("App workspace loading", () => {
     // The first render in a worker also pays for module warm-up, which can
     // take most of the default 1 s under a parallel run; allow more.
     await waitFor(() => expect(form().disabled).toBe(false), LOAD_WAIT);
-    expect(screen.getByText("No assignments saved yet.")).toBeTruthy();
+    // An empty workspace opens on one calm first step.
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Let’s get you a plan." }),
+    ).toBeTruthy();
+    expect(screen.getByLabelText("Paste assignment instructions")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Your plan" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -167,10 +198,13 @@ describe("App workspace loading", () => {
       render(<App />);
 
       expect(await screen.findByText("Lab report")).toBeTruthy();
+      await userEvent.click(screen.getByRole("button", { name: "Add more" }));
       await userEvent.click(
-        screen.getByRole("button", { name: "Add manually" }),
+        screen.getByRole("button", { name: "Type one in by hand" }),
       );
-      expect(screen.getByRole("heading", { name: "Candidate 1" })).toBeTruthy();
+      expect(
+        screen.getByRole("heading", { name: "Assignment 1" }),
+      ).toBeTruthy();
       expect(fetchMock).toHaveBeenCalledWith(LATEST_APPROVAL, undefined);
       expect(screen.queryByRole("alert")?.textContent ?? null).toBe(alert);
     },
@@ -228,29 +262,40 @@ it("logs partial progress and shows the refreshed checklist and historical sessi
   );
   render(<App />);
   await screen.findByText("Field report");
+  expect(screen.getByText("45 min to go")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Log time" }));
   await userEvent.click(
     screen.getByRole("button", { name: "Log completed work" }),
   );
-  await screen.findByText("30 of 45 minutes completed");
+  await screen.findByText("30 min done, 15 min to go");
+  expect(
+    screen
+      .getByRole("progressbar", { name: "Progress on Field report" })
+      .getAttribute("aria-valuenow"),
+  ).toBe("67");
   expect(JSON.parse(mock.mock.calls[1][1].body).minutes).toBe(30);
-  expect(screen.getByText(/Prepare notes/)).toBeTruthy();
+  const settings = await openSettings();
+  expect(settings.getByText(/Prepare notes/)).toBeTruthy();
 });
 
 describe("App scheduling drafts", () => {
+  /** Make a plan: the first one, or a new draft once one is showing. */
   async function generate() {
-    const button = await screen.findByRole("button", {
-      name: "Generate draft",
+    const button = await plan().findByRole("button", {
+      name: /^(Make my plan|Make a new draft)$/,
     });
     await userEvent.click(button);
   }
 
-  function selectPlanningWindow() {
-    fireEvent.change(screen.getByLabelText("Workspace time zone"), {
+  async function selectPlanningWindow() {
+    const settings = await openSettings();
+    fireEvent.change(settings.getByLabelText("Time zone"), {
       target: { value: ZONE },
     });
-    fireEvent.change(screen.getByLabelText("First day of the 14-day window"), {
+    fireEvent.change(settings.getByLabelText("Plans start on"), {
       target: { value: START },
     });
+    await closeSettings();
   }
 
   it("restores the approved version and planning settings when the page opens", async () => {
@@ -261,13 +306,12 @@ describe("App scheduling drafts", () => {
       name: "Weekly schedule",
     });
     expect(within(calendar).getByText("Lab report")).toBeTruthy();
-    expect(screen.getByLabelText("Workspace time zone").value).toBe(ZONE);
-    expect(screen.getByLabelText("First day of the 14-day window").value).toBe(
-      START,
-    );
     expect(screen.getByText("Plan approved.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Download .ics" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: DOWNLOAD })).toBeTruthy();
     expect(screen.queryByRole("button", { name: APPROVE })).toBeNull();
+    const settings = await openSettings();
+    expect(settings.getByLabelText("Time zone").value).toBe(ZONE);
+    expect(settings.getByLabelText("Plans start on").value).toBe(START);
   });
 
   it("shows each new draft in plan history before a reload", async () => {
@@ -281,11 +325,13 @@ describe("App scheduling drafts", () => {
       reply(200, { ...DRAFT, history_entry: entry }),
     );
     render(<App />);
-    await screen.findByRole("button", { name: "Generate draft" });
-    selectPlanningWindow();
+    await screen.findByRole("region", { name: "Your plan" });
+    await selectPlanningWindow();
     await generate();
-    expect(await screen.findByText(/Version draft-a/)).toBeTruthy();
-    expect(screen.queryByText("No validated schedules saved yet.")).toBeNull();
+    await plan().findByRole("button", { name: APPROVE });
+    const settings = await openSettings();
+    expect(settings.getByText(/^Latest plan, made /)).toBeTruthy();
+    expect(settings.queryByText("No plans yet.")).toBeNull();
   });
 
   it("uses a stale snapshot as a replan baseline with download unavailable", async () => {
@@ -301,16 +347,14 @@ describe("App scheduling drafts", () => {
     });
     expect(within(calendar).getByText("Lab report")).toBeTruthy();
     expect(
-      screen.getByText(/Workspace inputs changed since approval/),
+      screen.getByText(/Your details changed since you approved this plan/),
     ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Replan schedule" }),
-    );
+    expect(screen.queryByRole("button", { name: DOWNLOAD })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: REPLAN }));
     await screen.findByRole("button", { name: APPROVE });
     expect(fetchMock.mock.calls[1][0]).toBe(`${REVISION_PATH}/replan`);
     expect(
-      screen.queryByText(/Workspace inputs changed since approval/),
+      screen.queryByText(/Your details changed since you approved this plan/),
     ).toBeNull();
   });
 
@@ -320,27 +364,27 @@ describe("App scheduling drafts", () => {
 
     await screen.findByText("Plan approved.");
     expect(
-      screen.getByText("No remaining study sessions in this window."),
+      screen.getByText("No study sessions left in these two weeks."),
     ).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "Replan schedule" }),
-    ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+    expect(screen.getByRole("button", { name: REPLAN })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: DOWNLOAD })).toBeNull();
   });
 
   it("sends calendar settings and displays the validated draft", async () => {
     const fetchMock = stubFetch(reply(200, WORKSPACE), reply(200, DRAFT));
     render(<App />);
-    selectPlanningWindow();
+    await selectPlanningWindow();
     await generate();
 
     const calendar = await screen.findByRole("region", {
       name: "Weekly schedule",
     });
     expect(within(calendar).getByText("Lab report")).toBeTruthy();
-    expect(screen.getByText("Draft ready for review.")).toBeTruthy();
+    expect(screen.getByText(DRAFT_READY)).toBeTruthy();
     expect(
-      screen.getByText("1 assignment is outside this planning window."),
+      screen.getByText(
+        "1 assignment falls outside these two weeks, so it isn’t in this plan.",
+      ),
     ).toBeTruthy();
     const [path, options] = fetchMock.mock.calls[1];
     expect(path).toBe("/api/scheduling/preview");
@@ -363,13 +407,13 @@ describe("App scheduling drafts", () => {
     };
     stubFetch(reply(200, WORKSPACE), reply(200, DRAFT), reply(200, unresolved));
     render(<App />);
-    selectPlanningWindow();
+    await selectPlanningWindow();
     await generate();
     await screen.findByRole("region", { name: "Weekly schedule" });
     await generate();
 
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toMatch(/timed out/);
+    expect(alert.textContent).toMatch(/took too long/);
     expect(screen.getByText("Showing the previous draft.")).toBeTruthy();
     expect(
       screen.getByRole("region", { name: "Weekly schedule" }),
@@ -379,19 +423,17 @@ describe("App scheduling drafts", () => {
   it("clears the draft when the selected planning window changes", async () => {
     stubFetch(reply(200, WORKSPACE), reply(200, DRAFT));
     render(<App />);
-    selectPlanningWindow();
+    await selectPlanningWindow();
     await generate();
     await screen.findByRole("region", { name: "Weekly schedule" });
-    fireEvent.change(screen.getByLabelText("First day of the 14-day window"), {
-      target: { value: "2026-11-26" },
-    });
+    await changeStartDay("2026-11-26");
 
     expect(
       screen.queryByRole("region", { name: "Weekly schedule" }),
     ).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Generate draft" }).disabled,
-    ).toBe(false);
+    expect(plan().getByRole("button", { name: "Start fresh" }).disabled).toBe(
+      false,
+    );
   });
 
   it("replans from the previous version after importing a new calendar", async () => {
@@ -412,9 +454,10 @@ describe("App scheduling drafts", () => {
       reply(200, REPLANNED),
     );
     render(<App />);
-    selectPlanningWindow();
+    await selectPlanningWindow();
     await generate();
     await screen.findByRole("region", { name: "Weekly schedule" });
+    await userEvent.click(screen.getByRole("button", { name: "Add more" }));
     const fileInput = screen.getByLabelText("Calendar file (.ics)");
     await userEvent.upload(
       fileInput,
@@ -426,18 +469,18 @@ describe("App scheduling drafts", () => {
       "/api/intake/calendar",
     );
 
-    await screen.findByText("1 busy interval(s) imported from classes.ics.");
+    await screen.findByText(
+      "Added classes.ics: 1 busy time. Plans will work around them.",
+    );
     expect(
       screen.queryByRole("region", { name: "Weekly schedule" }),
     ).toBeNull();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Replan schedule" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: REPLAN }));
     const calendar = await screen.findByRole("region", {
       name: "Weekly schedule",
     });
-    expect(within(calendar).getByText(/Moved from/).textContent).toContain(
-      "10:30 EST",
+    expect(within(calendar).getByText(/Moved from/).textContent).toBe(
+      "Moved from Wed, Nov 25, 10:30 AM",
     );
     expect(screen.getByRole("button", { name: APPROVE })).toBeTruthy();
     expect(fetchMock.mock.calls[4][0]).toBe(`${REVISION_PATH}/replan`);
@@ -466,19 +509,19 @@ describe("App scheduling drafts", () => {
       reply(200, unresolved),
     );
     render(<App />);
-    selectPlanningWindow();
+    await selectPlanningWindow();
     await generate();
     await userEvent.click(await screen.findByRole("button", { name: APPROVE }));
-    await screen.findByRole("button", { name: "Download .ics" });
-    await userEvent.click(
-      screen.getByRole("button", { name: "Replan schedule" }),
-    );
+    await screen.findByRole("button", { name: DOWNLOAD });
+    await userEvent.click(screen.getByRole("button", { name: REPLAN }));
 
-    expect((await screen.findByRole("alert")).textContent).toMatch(/timed out/);
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /took too long/,
+    );
     expect(
       screen.getByText("Showing the previous approved plan."),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Download .ics" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: DOWNLOAD })).toBeTruthy();
   });
 
   it("approves an empty replan and offers no calendar download", async () => {
@@ -490,24 +533,24 @@ describe("App scheduling drafts", () => {
     const fetchMock = stubFetch(
       reply(200, WORKSPACE),
       reply(200, DRAFT),
+      reply(200, APPROVED),
       reply(200, empty),
       reply(200, { ...APPROVED, version_id: empty.version_id }),
     );
     render(<App />);
-    selectPlanningWindow();
+    await selectPlanningWindow();
     await generate();
-    await screen.findByRole("button", { name: APPROVE });
-    await userEvent.click(
-      screen.getByRole("button", { name: "Replan schedule" }),
-    );
-    await screen.findByText("No remaining study sessions in this window.");
+    await userEvent.click(await screen.findByRole("button", { name: APPROVE }));
+    // Once a plan is approved, replanning keeps what still fits.
+    await userEvent.click(await screen.findByRole("button", { name: REPLAN }));
+    await screen.findByText("No study sessions left in these two weeks.");
     await userEvent.click(screen.getByRole("button", { name: APPROVE }));
 
     await screen.findByText("Plan approved.");
-    expect(fetchMock.mock.calls[3][0]).toBe(
+    expect(fetchMock.mock.calls[4][0]).toBe(
       `/api/scheduling/versions/${empty.version_id}/approve`,
     );
-    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+    expect(screen.queryByRole("button", { name: DOWNLOAD })).toBeNull();
   });
 
   it("discards a late draft reply after the planning inputs change", async () => {
@@ -517,13 +560,16 @@ describe("App scheduling drafts", () => {
     });
     const fetchMock = stubFetch(reply(200, WORKSPACE), response);
     render(<App />);
-    selectPlanningWindow();
+    await selectPlanningWindow();
     await generate();
 
-    fireEvent.change(screen.getByLabelText("First day of the 14-day window"), {
+    // Settings opens over the running request; changing the day cancels it.
+    const settings = await openSettings();
+    fireEvent.change(settings.getByLabelText("Plans start on"), {
       target: { value: "2026-11-26" },
     });
     expect(fetchMock.mock.calls[1][1].signal.aborted).toBe(true);
+    await closeSettings();
     await act(async () => {
       finish(reply(200, DRAFT));
     });
@@ -531,9 +577,7 @@ describe("App scheduling drafts", () => {
     expect(
       screen.queryByRole("region", { name: "Weekly schedule" }),
     ).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "Replan schedule" }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: REPLAN })).toBeNull();
   });
 
   it("downloads a calendar for the exact version the user approved", async () => {
@@ -556,14 +600,14 @@ describe("App scheduling drafts", () => {
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => {});
     render(<App />);
-    selectPlanningWindow();
+    await selectPlanningWindow();
     await generate();
 
     const approve = await screen.findByRole("button", { name: APPROVE });
-    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+    expect(screen.queryByRole("button", { name: DOWNLOAD })).toBeNull();
     await userEvent.click(approve);
     const download = await screen.findByRole("button", {
-      name: "Download .ics",
+      name: DOWNLOAD,
     });
     expect(screen.getByText("Plan approved.")).toBeTruthy();
     expect(fetchMock.mock.calls[2][0]).toBe(`${REVISION_PATH}/approve`);
@@ -587,27 +631,27 @@ describe("App scheduling drafts", () => {
       reply(200, { ...DRAFT, version_id: "draft-b" }),
     );
     render(<App />);
-    selectPlanningWindow();
+    await selectPlanningWindow();
     await generate();
     await userEvent.click(await screen.findByRole("button", { name: APPROVE }));
-    await screen.findByRole("button", { name: "Download .ics" });
+    await screen.findByRole("button", { name: DOWNLOAD });
     await generate();
 
     await screen.findByRole("button", { name: APPROVE });
-    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+    expect(screen.queryByRole("button", { name: DOWNLOAD })).toBeNull();
   });
 
   it("keeps a denied approval as a draft", async () => {
     const detail = "Workspace inputs changed. Generate a new draft.";
     stubFetch(reply(200, WORKSPACE), reply(200, DRAFT), reply(409, { detail }));
     render(<App />);
-    selectPlanningWindow();
+    await selectPlanningWindow();
     await generate();
     await userEvent.click(await screen.findByRole("button", { name: APPROVE }));
 
     expect((await screen.findByRole("alert")).textContent).toBe(detail);
-    expect(screen.getByText("Draft ready for review.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+    expect(screen.getByText(DRAFT_READY)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: DOWNLOAD })).toBeNull();
   });
 
   it("keeps export locked if the approval receipt names another version", async () => {
@@ -617,14 +661,14 @@ describe("App scheduling drafts", () => {
       reply(200, { ...APPROVED, version_id: "draft-b" }),
     );
     render(<App />);
-    selectPlanningWindow();
+    await selectPlanningWindow();
     await generate();
     await userEvent.click(await screen.findByRole("button", { name: APPROVE }));
 
     expect((await screen.findByRole("alert")).textContent).toBe(
       "The server did not confirm approval for this version.",
     );
-    expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
+    expect(screen.queryByRole("button", { name: DOWNLOAD })).toBeNull();
   });
 
   it("shows a blocked download response alongside the approved plan", async () => {
@@ -639,11 +683,11 @@ describe("App scheduling drafts", () => {
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => {});
     render(<App />);
-    selectPlanningWindow();
+    await selectPlanningWindow();
     await generate();
     await userEvent.click(await screen.findByRole("button", { name: APPROVE }));
     await userEvent.click(
-      await screen.findByRole("button", { name: "Download .ics" }),
+      await screen.findByRole("button", { name: DOWNLOAD }),
     );
 
     expect((await screen.findByRole("alert")).textContent).toBe(detail);
@@ -708,9 +752,9 @@ describe("App planning assistant", () => {
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: APPROVE })).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: "Replan schedule" }),
+      plan().getByRole("button", { name: "Make a new draft" }),
     ).toBeTruthy();
-    expect(screen.getByText("Draft ready for review.")).toBeTruthy();
+    expect(screen.getByText(DRAFT_READY)).toBeTruthy();
   });
 
   it("adds parsed assignments to the review list", async () => {
@@ -751,11 +795,11 @@ describe("App planning assistant", () => {
       render(<App />);
       await ask("Essay 2 due Dec 4, 2026 at 5:00 pm");
       expect(
-        await screen.findByRole("heading", { name: "Candidate 1" }),
+        await screen.findByRole("heading", { name: "Assignment 1" }),
       ).toBeTruthy();
       expect(screen.getByDisplayValue("Essay 2")).toBeTruthy();
       expect(
-        screen.getByText("1 candidate(s) from the assistant to review."),
+        screen.getByText("1 assignment from the assistant to check."),
       ).toBeTruthy();
       // The student keeps typing in the chat: no page jump, no focus theft.
       await waitFor(() =>

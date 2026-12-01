@@ -61,7 +61,10 @@ export default function DeleteAllData({
   // Focus stays on the dialog's two buttons, so they carry the Escape key
   // handler (the alertdialog container itself is not interactive).
   function closeOnEscape(event) {
-    if (event.key === "Escape") close();
+    if (event.key !== "Escape") return;
+    // Close only this confirmation, not the settings drawer around it.
+    event.stopPropagation();
+    close();
   }
 
   async function confirmDelete() {
@@ -73,12 +76,12 @@ export default function DeleteAllData({
   }
 
   return (
-    <section aria-labelledby={titleId}>
+    <section aria-labelledby={titleId} className="panel">
       <h2 id={titleId} ref={headingRef} tabIndex={-1}>
         Your data
       </h2>
-      <p>
-        Everything on this page is stored on the server for this browser only.
+      <p className="hint">
+        Your work is saved on the server for this browser only.
       </p>
       <SectionStatus section="data" feedback={feedback} />
       {!available ? null : open ? (

@@ -43,7 +43,7 @@ describe("api", () => {
     respond(422, { detail: [problem] });
     const error = await api("/confirm").catch((e) => e);
     expect(error.message).toBe(
-      "Deadline (task 2): Input should be a valid datetime.",
+      "Due date (task 2): Input should be a valid datetime.",
     );
     expect(error.status).toBe(422);
     expect(error.fields).toEqual([problem]);

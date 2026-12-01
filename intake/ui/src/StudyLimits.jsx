@@ -16,25 +16,18 @@
 import { useEffect, useId, useState } from "react";
 import { isMissingRoute, json, requestJson } from "./api.js";
 import SectionStatus from "./SectionStatus.jsx";
+import { durationShort, zoneName } from "./plan.js";
 import { isoToZonedLocal, newId, zonedToIso } from "./time.js";
 
 export const CONSTRAINTS = "/api/scheduling/constraints";
 const MAX_BLOCKED = 50;
 const STEP = 30;
-const DAY = 24 * 60;
 
-/** "90" -> "1 h 30 min". */
-function minutesLabel(minutes) {
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  if (!hours) return `${rest} min`;
-  return rest ? `${hours} h ${rest} min` : `${hours} h`;
-}
-
-const DAILY_OPTIONS = Array.from(
-  { length: DAY / STEP },
-  (_, i) => (i + 1) * STEP,
-);
+/** Slider range for the daily limit, in minutes (1 to 12 hours). */
+const SLIDER_MIN = 60;
+const SLIDER_MAX = 12 * 60;
+/** Where the slider starts when the student turns a limit on. */
+const DEFAULT_DAILY = 4 * 60;
 
 /** Convert the server's constraints into editable form state. */
 function toForm(data) {
@@ -131,10 +124,7 @@ export default function StudyLimits({
         const saved = await requestJson(CONSTRAINTS, json(body, "PUT"));
         setForm(toForm(saved ?? body));
         await onSaved();
-        return (
-          "Study limits saved. Replan the schedule and approve it again so " +
-          "the plan follows the new limits."
-        );
+        return "Limits saved. Your next plan will follow them.";
       },
       (error) => {
         const problem = error?.fields?.[0]?.loc ?? [];
@@ -151,17 +141,17 @@ export default function StudyLimits({
     );
   }
 
-  const dailyOptions =
-    form.daily !== "" && !DAILY_OPTIONS.includes(Number(form.daily))
-      ? [Number(form.daily), ...DAILY_OPTIONS]
-      : DAILY_OPTIONS;
+  const daily = form.daily === "" ? null : Number(form.daily);
+  // Keep an unusual saved value (say 30 minutes) reachable on the slider.
+  const sliderMin = Math.min(SLIDER_MIN, daily ?? SLIDER_MIN);
+  const sliderMax = Math.max(SLIDER_MAX, daily ?? SLIDER_MAX);
   return (
-    <section aria-labelledby={titleId}>
+    <section aria-labelledby={titleId} className="panel">
       <h2 id={titleId} tabIndex={-1}>
         Study limits
       </h2>
-      <p>
-        Limits apply to every new draft and replan. Times are in {timeZone}.
+      <p className="hint">
+        Every new plan follows these. Times are in {zoneName(timeZone)}.
       </p>
       {state === "loading" && <p>Loading your limits…</p>}
       {state === "failed" && (
@@ -188,19 +178,36 @@ export default function StudyLimits({
         >
           <fieldset disabled={disabled}>
             <legend className="visually-hidden">Study limits</legend>
-            <label htmlFor={dailyId}>Most study time per day</label>
-            <select
-              id={dailyId}
-              value={form.daily}
-              onChange={(e) => update({ daily: e.target.value })}
-            >
-              <option value="">No limit</option>
-              {dailyOptions.map((m) => (
-                <option key={m} value={String(m)}>
-                  {minutesLabel(m)}
-                </option>
-              ))}
-            </select>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={daily !== null}
+                onChange={(e) =>
+                  update({
+                    daily: e.target.checked ? String(DEFAULT_DAILY) : "",
+                  })
+                }
+              />
+              Limit how much I study each day
+            </label>
+            {daily !== null && (
+              <div className="slider-row">
+                <label htmlFor={dailyId} className="visually-hidden">
+                  Most study time per day
+                </label>
+                <input
+                  id={dailyId}
+                  type="range"
+                  min={sliderMin}
+                  max={sliderMax}
+                  step={STEP}
+                  value={daily}
+                  aria-valuetext={`${durationShort(daily)} a day`}
+                  onChange={(e) => update({ daily: e.target.value })}
+                />
+                <output htmlFor={dailyId}>{durationShort(daily)} a day</output>
+              </div>
+            )}
             {form.studyHours && (
               <div className="fields">
                 <label>
@@ -223,8 +230,12 @@ export default function StudyLimits({
                 </label>
               </div>
             )}
-            <h3>Blocked periods</h3>
-            {form.blocked.length === 0 && <p>No blocked periods.</p>}
+            <h3>Times you can’t study</h3>
+            {form.blocked.length === 0 && (
+              <p className="hint">
+                None yet. Add a trip, a shift or anything else to keep free.
+              </p>
+            )}
             {form.blocked.map((b, i) => (
               <fieldset key={b.key} className="blocked">
                 <legend>Blocked period {i + 1}</legend>
@@ -296,7 +307,7 @@ export default function StudyLimits({
                   })
                 }
               >
-                Add blocked period
+                Add a time I can’t study
               </button>
               <button>Save limits</button>
             </div>
