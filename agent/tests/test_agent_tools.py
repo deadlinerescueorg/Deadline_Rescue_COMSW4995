@@ -101,7 +101,7 @@ class ToolContextTests(unittest.TestCase):
         confirm(Confirmation(tasks=list(tasks or [saved_task()]), timezone=ZONE), OWNER)
 
     def test_pasted_zoned_deadline_is_filled_in_workspace_zone(self) -> None:
-        """ "5:00 PM ET" converts to the workspace zone instead of going blank."""
+        """A pasted deadline stated in ET converts to the workspace zone."""
         text = "Lab 4 due Dec 4, 2026 at 5:00 PM ET"
         parse_instructions(self.ctx, ParseArgs(text=text))
         self.assertEqual(len(self.ctx.candidates), 1)
