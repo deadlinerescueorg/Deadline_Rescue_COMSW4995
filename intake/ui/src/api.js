@@ -2,12 +2,46 @@
  * Thin client for the workspace APIs.
  *
  * Calls return data or reject with an `Error` that the interface can display.
+ * Rejections carry the HTTP `status`, the raw server `detail`, and, for
+ * FastAPI validation errors (422), `fields`: one `{loc, msg}` entry per
+ * problem so a form can focus the field that needs attention.
  */
 
 export const BASE = "/api/intake";
 
+/** Header the agent routes require on writes, as a CSRF guard. */
+export const AGENT_HEADERS = Object.freeze({
+  "X-Requested-With": "deadline-rescue",
+});
+
 const SERVER_ERROR =
   "The server could not complete the request. Please try again.";
+
+// Student-facing names for request fields that FastAPI reports in `loc`.
+const FIELD_NAMES = {
+  title: "Assignment",
+  course: "Course",
+  due: "Deadline",
+  minutes: "Remaining effort",
+  priority: "Priority",
+  source: "Source",
+  page: "Page",
+  excerpt: "Excerpt",
+  timezone: "Time zone",
+  text: "Assignment instructions",
+  file: "File",
+  start: "Start",
+  end: "End",
+  label: "Label",
+  entry_id: "Work entry",
+  daily_max_minutes: "Daily study limit",
+  study_start: "Study hours start",
+  study_end: "Study hours end",
+  start_date: "First day",
+  message: "Message",
+};
+// Collections whose items are numbered for the student ("task 2").
+const ITEM_NAMES = { tasks: "task", blocked: "blocked period" };
 
 /** Fetch an endpoint under the intake API. */
 export function api(path, options) {
@@ -29,6 +63,18 @@ export async function requestJson(path, options) {
   return body;
 }
 
+/**
+ * Send a request whose success has no body (204 No Content), e.g. DELETE.
+ *
+ * @param {string} path Full API path.
+ * @param {RequestInit} [options] Standard `fetch` options.
+ * @returns {Promise<void>}
+ * @throws {Error} Like `requestJson` for HTTP failures.
+ */
+export async function requestNoContent(path, options) {
+  await checkedResponse(path, options);
+}
+
 /** Fetch a calendar attachment using the same workspace session. */
 export async function requestCalendar(path, options) {
   const res = await checkedResponse(path, options);
@@ -39,11 +85,32 @@ export async function requestCalendar(path, options) {
   return res.blob();
 }
 
+/**
+ * Whether a failure means this server does not offer the route at all.
+ *
+ * FastAPI answers an unknown path with 404 `{"detail": "Not Found"}` and a
+ * known path with the wrong method (or the static-file mount) with 405. A 404
+ * with any other detail ("Assignment not found.") is a real answer from an
+ * existing route, so it does not count.
+ *
+ * @param {unknown} error Rejection from one of the request helpers.
+ * @returns {boolean}
+ */
+export function isMissingRoute(error) {
+  const status = error?.status;
+  return status === 405 || (status === 404 && error.detail === "Not Found");
+}
+
 async function checkedResponse(path, options) {
   const res = await fetch(path, options);
   if (!res.ok) {
-    const message = failure(res.status, await responseJson(res));
-    throw Object.assign(Error(message), { status: res.status });
+    const body = await responseJson(res);
+    const message = failure(res.status, body, res.headers);
+    throw Object.assign(Error(message), {
+      status: res.status,
+      detail: body?.detail,
+      fields: validationErrors(body),
+    });
   }
   return res;
 }
@@ -54,24 +121,90 @@ function responseJson(res) {
   return res.json().catch(() => null);
 }
 
+/** Return FastAPI's structured validation problems, or an empty list. */
+function validationErrors(body) {
+  if (!Array.isArray(body?.detail)) return [];
+  return body.detail
+    .filter((item) => item && Array.isArray(item.loc))
+    .map((item) => ({ loc: item.loc, msg: String(item.msg ?? "") }));
+}
+
+/**
+ * Describe where a validation problem is, e.g. "Deadline (task 2)".
+ *
+ * @param {Array<string|number>} loc FastAPI location, starting with "body".
+ * @returns {string} Empty when the problem concerns the request as a whole.
+ */
+function fieldLabel(loc) {
+  const path = loc[0] === "body" || loc[0] === "query" ? loc.slice(1) : loc;
+  let field = "";
+  const items = [];
+  path.forEach((part, index) => {
+    if (typeof part === "number") {
+      const item = ITEM_NAMES[path[index - 1]] ?? "item";
+      items.push(`${item} ${part + 1}`);
+    } else if (!ITEM_NAMES[part]) {
+      field = FIELD_NAMES[part] ?? part.replaceAll("_", " ");
+    }
+  });
+  if (!field && items.length) {
+    const [first, ...rest] = items;
+    return [first[0].toUpperCase() + first.slice(1), ...rest].join(", ");
+  }
+  return items.length ? `${field} (${items.join(", ")})` : field;
+}
+
+/** Turn one validation problem into "Field (task 2): message". */
+function describeProblem({ loc, msg }) {
+  // Pydantic prefixes custom validator messages with "Value error, ".
+  const text = msg.replace(/^Value error, /, "") || "Invalid value";
+  const where = fieldLabel(loc);
+  return where ? `${where}: ${text}` : text;
+}
+
 /** Choose a student-facing message for a failed response. */
-function failure(status, body) {
+function failure(status, body, headers) {
   if (typeof body?.detail === "string") return body.detail;
+  const problems = validationErrors(body);
+  if (status === 422 && problems.length) {
+    const shown = problems.slice(0, 3).map(describeProblem);
+    if (problems.length > shown.length)
+      shown.push(`and ${problems.length - shown.length} more`);
+    return shown.join("; ") + ".";
+  }
   if (status === 413) return "The file is too large to upload.";
+  if (status === 429) {
+    const wait = Number(headers?.get("Retry-After"));
+    return wait > 0
+      ? `Too many requests. Try again in ${wait} seconds.`
+      : "Too many requests. Try again shortly.";
+  }
   if (status >= 500) return SERVER_ERROR;
   return "Check the required fields and try again.";
 }
 
 /**
- * Build `fetch` options for a JSON POST.
+ * Build `fetch` options for a JSON request (POST unless `method` is given).
  *
  * @param {unknown} data Value to serialize as the request body.
+ * @param {string} [method] HTTP method, e.g. "PUT".
  * @returns {RequestInit}
  */
-export const json = (data) => ({
-  method: "POST",
+export const json = (data, method = "POST") => ({
+  method,
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(data),
+});
+
+/**
+ * Add the agent CSRF header to request options.
+ *
+ * @param {RequestInit} [options] Options to extend.
+ * @returns {RequestInit}
+ */
+export const withAgentHeaders = (options = {}) => ({
+  ...options,
+  headers: { ...options.headers, ...AGENT_HEADERS },
 });
 
 /** Save a downloaded calendar file through a temporary link. */

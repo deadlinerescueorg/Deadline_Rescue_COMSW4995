@@ -1,6 +1,14 @@
 /** Unit tests for the intake API client. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, json, requestCalendar } from "./api.js";
+import {
+  AGENT_HEADERS,
+  api,
+  isMissingRoute,
+  json,
+  requestCalendar,
+  requestNoContent,
+  withAgentHeaders,
+} from "./api.js";
 
 /** Stub `fetch` to answer with `body` (a string is sent verbatim). */
 function respond(status, body, contentType = "application/json") {
@@ -27,12 +35,57 @@ describe("api", () => {
     await expect(api("/parse/pdf")).rejects.toThrow("Choose a .pdf file.");
   });
 
-  it("uses a generic message for structured validation errors", async () => {
+  it("names the field and item for structured validation errors", async () => {
+    const problem = {
+      loc: ["body", "tasks", 1, "due"],
+      msg: "Input should be a valid datetime",
+    };
+    respond(422, { detail: [problem] });
+    const error = await api("/confirm").catch((e) => e);
+    expect(error.message).toBe(
+      "Deadline (task 2): Input should be a valid datetime.",
+    );
+    expect(error.status).toBe(422);
+    expect(error.fields).toEqual([problem]);
+  });
+
+  it("summarizes several validation problems and model-level errors", async () => {
     respond(422, {
-      detail: [{ loc: ["body", "text"], msg: "Field required" }],
+      detail: [
+        { loc: ["body", "text"], msg: "Field required" },
+        {
+          loc: ["body", "blocked", 0],
+          msg: "Value error, A blocked period must end after it starts.",
+        },
+        { loc: ["body"], msg: "Value error, Use 30-minute steps" },
+        { loc: ["body", "timezone"], msg: "Field required" },
+      ],
     });
-    await expect(api("/parse/text")).rejects.toThrow(
+    await expect(api("/x")).rejects.toThrow(
+      "Assignment instructions: Field required; Blocked period 1: A blocked " +
+        "period must end after it starts.; Use 30-minute steps; and 1 more.",
+    );
+  });
+
+  it("keeps a generic message when validation details are malformed", async () => {
+    respond(422, { detail: [{ msg: "no location" }] });
+    await expect(api("/x")).rejects.toThrow(
       "Check the required fields and try again.",
+    );
+  });
+
+  it("shows the rate-limit detail, or the Retry-After wait without one", async () => {
+    respond(429, { detail: "Slow down: 5 messages a minute." });
+    await expect(api("/x")).rejects.toThrow("Slow down: 5 messages a minute.");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response("", { status: 429, headers: { "Retry-After": "12" } }),
+      ),
+    );
+    await expect(api("/x")).rejects.toThrow(
+      "Too many requests. Try again in 12 seconds.",
     );
   });
 
@@ -58,6 +111,59 @@ describe("json", () => {
       headers: { "Content-Type": "application/json" },
       body: '{"text":"hi"}',
     });
+  });
+
+  it("builds a JSON request with another method", () => {
+    expect(json({ a: 1 }, "PUT").method).toBe("PUT");
+  });
+});
+
+describe("requestNoContent", () => {
+  it("accepts an empty 204 reply", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      requestNoContent("/api/intake/tasks/a", { method: "DELETE" }),
+    ).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledWith("/api/intake/tasks/a", {
+      method: "DELETE",
+    });
+  });
+
+  it("rejects failures with the server detail", async () => {
+    respond(404, { detail: "Assignment not found." });
+    const error = await requestNoContent("/x").catch((e) => e);
+    expect(error.message).toBe("Assignment not found.");
+    expect(error.detail).toBe("Assignment not found.");
+    expect(isMissingRoute(error)).toBe(false);
+  });
+});
+
+describe("isMissingRoute", () => {
+  it("recognizes unknown routes and unsupported methods only", () => {
+    expect(isMissingRoute({ status: 404, detail: "Not Found" })).toBe(true);
+    expect(isMissingRoute({ status: 405, detail: "Method Not Allowed" })).toBe(
+      true,
+    );
+    expect(isMissingRoute({ status: 404, detail: "Gone." })).toBe(false);
+    expect(isMissingRoute({ status: 500 })).toBe(false);
+    expect(isMissingRoute(Error("network"))).toBe(false);
+  });
+});
+
+describe("withAgentHeaders", () => {
+  it("adds the CSRF header without dropping existing headers", () => {
+    expect(withAgentHeaders(json({ a: 1 }))).toEqual({
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "deadline-rescue",
+      },
+      body: '{"a":1}',
+    });
+    expect(withAgentHeaders({ method: "DELETE" }).headers).toEqual(
+      AGENT_HEADERS,
+    );
   });
 });
 
