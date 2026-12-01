@@ -48,15 +48,32 @@ class HostileRecurrenceTests(unittest.TestCase):
     def test_daily_rule_from_year_one_is_rejected(self) -> None:
         """A daily rule starting in year 1 would walk ~740,000 days."""
         data = ics("UID:a\nDTSTART:00010101T150000Z\nDURATION:PT1H\nRRULE:FREQ=DAILY")
-        self.assert_fast_rejection(data, "shorter date range")
+        self.assert_fast_rejection(data, "started many years ago")
 
     def test_many_old_weekly_rules_are_rejected(self) -> None:
         """The expansion budget is shared by every event in the file."""
         events = [
             f"UID:{n}\nDTSTART:17000101T150000Z\nDURATION:PT1H\nRRULE:FREQ=WEEKLY"
-            for n in range(10)
+            for n in range(20)
         ]
-        self.assert_fast_rejection(ics(*events), "shorter date range")
+        self.assert_fast_rejection(ics(*events), "started many years ago")
+
+    def test_many_open_ended_daily_rules_since_2016_import(self) -> None:
+        """Thirty daily stand-ups that began in 2016 are an ordinary calendar."""
+        events = [
+            f"UID:{n}\nDTSTART:20160104T150000Z\nDURATION:PT15M\nRRULE:FREQ=DAILY"
+            for n in range(30)
+        ]
+        self.assertEqual(len(spans(ics(*events))), 14)
+
+    def test_count_limited_rules_cost_only_their_count(self) -> None:
+        """Ten-occurrence rules from 1990 end long before the window."""
+        events = [
+            f"UID:{n}\nDTSTART:19900101T150000Z\nDURATION:PT1H\n"
+            "RRULE:FREQ=DAILY;COUNT=10"
+            for n in range(20)
+        ]
+        self.assertEqual(spans(ics(*events)), [])
 
     def test_never_matching_rule_hits_the_time_limit(self) -> None:
         """February 30 never occurs, so the library would search to year 9999."""
@@ -92,6 +109,19 @@ class HostileRecurrenceTests(unittest.TestCase):
         self.assertEqual(
             calendars.recurrence_steps("YEARLY", 1, date(2027, 1, 1), date(2026, 1, 1)),
             0,
+        )
+        # COUNT stops the walk early, whatever the window.
+        self.assertEqual(
+            calendars.recurrence_steps(
+                "DAILY", 1, date(1990, 1, 1), date(2026, 1, 1), count=10
+            ),
+            10,
+        )
+        self.assertEqual(
+            calendars.recurrence_steps(
+                "DAILY", 1, date(2026, 1, 1), date(2026, 1, 11), count=50
+            ),
+            11,
         )
 
 

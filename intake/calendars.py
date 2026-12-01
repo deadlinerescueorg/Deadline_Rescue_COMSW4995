@@ -7,12 +7,12 @@ a message that is safe to show to the student.
 
 Expansion work is bounded twice. :func:`recurrence_steps` estimates, before
 expanding, how many rule periods the recurrence library will walk from each
-DTSTART to the window, and the file is rejected when the total exceeds
-:data:`MAX_RECURRENCE_STEPS` (a daily rule from year 1 would walk ~740,000
-days). Rules that never match (``BYMONTH=2;BYMONTHDAY=30``) make the library
-search to the year 9999 regardless of DTSTART, so the expansion also runs in a
-child process killed after :data:`TIME_LIMIT_SECONDS` (see
-:mod:`intake.sandbox`).
+DTSTART to the window (or until ``COUNT`` occurrences), and the file is
+rejected when the total exceeds :data:`MAX_RECURRENCE_STEPS` (a daily rule from
+year 1 would walk ~740,000 days). Rules that never match
+(``BYMONTH=2;BYMONTHDAY=30``) make the library search to the year 9999
+regardless of DTSTART, so the expansion also runs in a child process killed
+after :data:`TIME_LIMIT_SECONDS` (see :mod:`intake.sandbox`).
 """
 
 from collections.abc import Iterable
@@ -36,15 +36,20 @@ WINDOW_DAYS = 14
 PAD_DAYS = 2
 MAX_EVENTS = 1500
 # Total recurrence periods (days for DAILY, weeks for WEEKLY, ...) the library
-# may walk across all rules; ~1-2 s of expansion in the worst case.
-MAX_RECURRENCE_STEPS = 100_000
+# may walk across all rules. 100,000 daily periods expand in about 0.8 s, so
+# this allows about 1.6 s: enough for some fifty daily events that began ten
+# years ago.
+MAX_RECURRENCE_STEPS = 200_000
 TIME_LIMIT_SECONDS = 10.0
 # Days per FREQ period; MONTHLY uses the shortest month to over-estimate.
 PERIOD_DAYS = {"DAILY": 1, "WEEKLY": 7, "MONTHLY": 28, "YEARLY": 365}
 INVALID = "Invalid or unsupported calendar. Check the file and retry."
+# Calendar apps export repeating events with their original start date, so a
+# shorter export range does not help; ending or removing old series does.
 TOO_LONG = (
-    "Repeating events in this calendar span too many years to expand. "
-    "Export a shorter date range and retry."
+    "This calendar has too many repeating events that started many years ago. "
+    "End or remove old repeating events, or import a calendar without them, "
+    "and retry."
 )
 TIMED_OUT = "The calendar took too long to read. Export a shorter date range and retry."
 SUBDAILY_FREQS = frozenset({"SECONDLY", "MINUTELY", "HOURLY"})
@@ -96,7 +101,9 @@ def _day(value: date | datetime) -> date:
     return value.date() if isinstance(value, datetime) else value
 
 
-def recurrence_steps(freq: str, interval: int, first: date, last: date) -> int:
+def recurrence_steps(
+    freq: str, interval: int, first: date, last: date, count: int | None = None
+) -> int:
     """Estimate the rule periods walked from ``first`` through ``last``.
 
     Args:
@@ -104,10 +111,15 @@ def recurrence_steps(freq: str, interval: int, first: date, last: date) -> int:
         interval: RRULE ``INTERVAL`` (at least 1).
         first: The event's DTSTART date.
         last: The earlier of the rule's UNTIL and the padded window end.
+        count: RRULE ``COUNT``, if any. The walk stops after that many
+            occurrences, so a ten-occurrence rule from 1990 costs ten steps.
+            (A rule whose BY* parts reject most periods can walk further; the
+            child-process time limit covers that case.)
     """
     if last < first:
         return 0
-    return (last - first).days // (PERIOD_DAYS[freq] * max(interval, 1)) + 1
+    periods = (last - first).days // (PERIOD_DAYS[freq] * max(interval, 1)) + 1
+    return periods if count is None else min(periods, max(count, 0))
 
 
 def _validate(events: list[Any], last: date) -> None:
@@ -146,7 +158,14 @@ def _validate(events: list[Any], last: date) -> None:
                 )
             until = min([last, *(_day(u) for u in rule.get("UNTIL", []))])
             interval = int(rule.get("INTERVAL", [1])[0])
-            steps += recurrence_steps(freq, interval, _day(event["DTSTART"].dt), until)
+            counts = rule.get("COUNT")
+            steps += recurrence_steps(
+                freq,
+                interval,
+                _day(event["DTSTART"].dt),
+                until,
+                int(counts[0]) if counts else None,
+            )
     if steps > MAX_RECURRENCE_STEPS:
         raise CalendarError(TOO_LONG)
 
