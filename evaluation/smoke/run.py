@@ -30,11 +30,13 @@ import tempfile
 import time
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from datetime import time as dt_time
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import httpx2
 from fastapi.testclient import TestClient
@@ -49,11 +51,12 @@ CANDIDATES = (
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "google/gemma-4-31b-it:free",
 )
+ZONE = "America/New_York"
+DAYS_TO_DEADLINE = 3
 TASK = {
     "id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01",
     "title": "Lab report",
     "course": "CHEM 101",
-    "due": "2026-12-04T17:00:00",
     "minutes": 180,
     "priority": "normal",
     "source": "lab.pdf",
@@ -61,7 +64,20 @@ TASK = {
     "excerpt": "Submit the lab report.",
 }
 MESSAGE = "Please make me a study plan for this week."
-WINDOW = {"start_date": "2026-12-01", "timezone": "America/New_York"}
+
+
+def seed(now: datetime) -> tuple[dict[str, Any], dict[str, str]]:
+    """Return the seeded task and planning window for a run at ``now``.
+
+    The deadline follows the planning date (17:00 local, three days on), so a
+    rerun on any day still has a future deadline to plan for.
+    """
+    today = now.astimezone(ZoneInfo(ZONE)).date()
+    due = datetime.combine(today + timedelta(days=DAYS_TO_DEADLINE), dt_time(17))
+    task = TASK | {"due": due.isoformat(timespec="seconds")}
+    return task, {"start_date": today.isoformat(), "timezone": ZONE}
+
+
 PROBE = (
     {
         "role": "system",
@@ -136,8 +152,9 @@ def end_to_end_turn(model: ChatModel, *, now: datetime | None = None) -> dict[st
         )
         for target in (app, scheduling_app):
             stack.enter_context(patch.dict(target.dependency_overrides, overrides))
+        task, window = seed(now or datetime.now(UTC))
         try:
-            return _turn(model)
+            return _turn(model, task, window)
         except httpx2.HTTPStatusError as error:
             return {
                 "model": model.name,
@@ -154,15 +171,21 @@ def end_to_end_turn(model: ChatModel, *, now: datetime | None = None) -> dict[st
             }
 
 
-def _turn(model: ChatModel) -> dict[str, Any]:
-    """Seed one assignment, send one message and summarize the result."""
+def _turn(
+    model: ChatModel, task: dict[str, Any], window: dict[str, str]
+) -> dict[str, Any]:
+    """Seed one assignment, send one message and summarize the result.
+
+    The turn is ``ok`` only if it ended without a blocker and produced a
+    feasible draft; a rate-limited model still gets HTTP 200 with a blocker.
+    """
     with TestClient(app) as client:
         client.post(
             "/api/intake/confirm",
-            json={"timezone": WINDOW["timezone"], "tasks": [TASK]},
+            json={"timezone": window["timezone"], "tasks": [task]},
         ).raise_for_status()
         start = time.monotonic()
-        response = client.post("/api/agent/chat", data={"message": MESSAGE, **WINDOW})
+        response = client.post("/api/agent/chat", data={"message": MESSAGE, **window})
         seconds = round(time.monotonic() - start, 1)
         response.raise_for_status()
         turn: dict[str, Any] = response.json()
@@ -170,10 +193,10 @@ def _turn(model: ChatModel) -> dict[str, Any]:
     result = plan.get("result") or {}
     return {
         "model": model.name,
-        "ok": True,
+        "ok": turn["blocked_step"] is None and result.get("status") == "feasible",
         "seconds": seconds,
-        "seed_task": TASK,
-        "window": WINDOW,
+        "seed_task": task,
+        "window": window,
         "message": MESSAGE,
         "outcome": turn["outcome"],
         "blocked_step": turn["blocked_step"],

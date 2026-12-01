@@ -99,12 +99,29 @@ class SmokeTests(unittest.TestCase):
         self.assertEqual(frozen["plan_status"], "feasible")
         # The first session starts at the frozen clock, not when the test ran.
         self.assertEqual(frozen["sessions"][0]["start"], "2026-12-01T12:00:00Z")
-        # Past the deadline the same seed is infeasible, which is what the
-        # unfrozen test hit on the real clock after Dec 4.
+        # The seed follows the planning date, so a later run still has a
+        # future deadline (a fixed Dec 4 seed went infeasible after Dec 4).
         late = end_to_end_turn(
-            _plan_turn(), now=datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
+            _plan_turn(), now=datetime(2027, 3, 10, 12, 0, tzinfo=UTC)
         )
-        self.assertEqual((late["plan_status"], late["sessions"]), ("infeasible", []))
+        self.assertTrue(late["ok"])
+        self.assertEqual(late["plan_status"], "feasible")
+        self.assertEqual(late["window"]["start_date"], "2027-03-10")
+        self.assertEqual(late["seed_task"]["due"], "2027-03-13T17:00:00")
+
+    def test_blocked_or_infeasible_turns_are_not_ok(self) -> None:
+        """A turn that ends in a blocker or without a feasible draft fails."""
+        # Every attempt (the first plus two retries) is rate-limited.
+        limited = ScriptedModel(
+            "busy",
+            *[ModelError(ModelErrorKind.RATE_LIMITED, "Slow down.")] * 3,
+        )
+        blocked = end_to_end_turn(limited, now=NOW)
+        self.assertEqual(blocked["outcome"], "blocker")
+        self.assertFalse(blocked["ok"])
+        talker = end_to_end_turn(ScriptedModel("talker", ModelReply("Hi.")), now=NOW)
+        self.assertIsNone(talker["plan_status"])
+        self.assertFalse(talker["ok"])
 
     def test_end_to_end_turn_ignores_a_sign_in_header(self) -> None:
         """A sourced .env that enables sign-in does not break the throwaway run."""

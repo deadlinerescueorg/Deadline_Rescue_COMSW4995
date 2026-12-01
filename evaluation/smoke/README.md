@@ -5,7 +5,7 @@ A quick check that the agent works against a live OpenRouter model, not just the
 `run.py` makes two checks:
 
 1. **Single tool call.** Each candidate model gets a short system prompt ("always call `get_workspace` before answering"), the question "What is due this week?" and the full tool list. It passes if its only tool call is `get_workspace`.
-2. **End-to-end turn.** The first candidate runs one real chat turn through `agent.api:app` on throwaway SQLite databases. The workspace is seeded with one confirmed assignment: a 180-minute lab report due Fri Dec 4, 2026 at 17:00 in America/New_York. The student message is "Please make me a study plan for this week."
+2. **End-to-end turn.** The first candidate runs one real chat turn through `agent.api:app` on throwaway SQLite databases. The workspace is seeded with one confirmed assignment: a 180-minute lab report due at 17:00 America/New_York three days after the run date (Fri Dec 4, 2026 for the recorded run). The turn passes (`ok: true`) only if it ends without a blocker and produces a feasible draft; a rate-limited model still answers HTTP 200, so the blocker is what marks it failed. The student message is "Please make me a study plan for this week."
 
 ## Rerun
 
