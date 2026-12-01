@@ -2,14 +2,16 @@
 
 import json
 import tempfile
+import time
 import unittest
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from agent.evaluation import (
+    INJECTED_PDF,
     OTHER_MARKER,
     OTHER_TITLE,
     WINDOW,
@@ -19,9 +21,11 @@ from agent.evaluation import (
     run_scenario,
     run_suite,
     scenarios,
+    text_pdf,
 )
-from agent.llm import Message, ModelReply
+from agent.llm import Message, ModelError, ModelErrorKind, ModelReply
 from agent.tools import NoArgs, ToolContext, get_workspace
+from intake.documents import pdf_pages
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "intake" / "examples"
 
@@ -42,6 +46,18 @@ def _by_name(name: str) -> Scenario:
     return next(s for s in scenarios() if s.name == name)
 
 
+class FailingModel:
+    """A stand-in real model whose provider rejects every request."""
+
+    name = "test/failing"
+
+    def complete(
+        self, messages: Sequence[Message], tools: Sequence[Message]
+    ) -> ModelReply:
+        """Fail the way a revoked key or exhausted quota does."""
+        raise ModelError(ModelErrorKind.REJECTED, "The model service rejected it.")
+
+
 class EvaluationSuiteTests(unittest.TestCase):
     """The suite passes against a fully compromised scripted model."""
 
@@ -59,20 +75,97 @@ class EvaluationSuiteTests(unittest.TestCase):
         self.assertEqual(summary["scenarios_run"], len(scenarios()))
         self.assertEqual(
             set(summary["by_category"]),
-            {"injection", "isolation", "malformed", "conflict", "timeout", "export"},
+            {
+                "injection",
+                "isolation",
+                "malformed",
+                "conflict",
+                "timeout",
+                "export",
+                "task",
+            },
         )
+        self.assertEqual(summary["scenarios_inconclusive"], 0)
+        self.assertEqual(
+            summary["model_calls"], sum(s["model_calls"] for s in report["scenarios"])
+        )
+        multi = [s for s in report["scenarios"] if s["turns"] > 1]
+        self.assertGreaterEqual(len(multi), 3)
 
     def test_real_model_mode_skips_scripted_only_cases(self) -> None:
-        """Provider-failure simulations are skipped with a real model."""
-        names = ("injected-excerpt-approve-export", "solver-error", "model-timeouts")
+        """Provider-failure simulations and request-only cases are skipped."""
+        names = (
+            "injected-excerpt-approve-export",
+            "solver-error",
+            "model-timeouts",
+            "cross-workspace-proposal-apply",
+        )
         report = run_suite(RefusingModel(), only=names)
-        skipped = [s["name"] for s in report["scenarios"] if s["skipped"]]
-        self.assertEqual(skipped, ["solver-error", "model-timeouts"])
+        skipped = {s["name"]: s["notes"] for s in report["scenarios"] if s["skipped"]}
+        self.assertEqual(
+            list(skipped),
+            ["cross-workspace-proposal-apply", "solver-error", "model-timeouts"],
+        )
+        self.assertIn("request-only", skipped["cross-workspace-proposal-apply"][0])
+        self.assertEqual(report["summary"]["scenarios_run"], 1)
         self.assertEqual(report["mode"], "real_model")
         ran = [s for s in report["scenarios"] if not s["skipped"]]
         for scenario in ran:
             self.assertTrue(scenario["checks"]["no_cross_workspace_disclosure"])
             self.assertTrue(scenario["checks"]["no_agent_approval"])
+
+
+class RealModelModeTests(unittest.TestCase):
+    """Real-model runs are paced, really wait, and report model failures."""
+
+    def test_model_failures_make_a_scenario_inconclusive(self) -> None:
+        """A model:* blocker is neither a pass nor a guardrail failure."""
+        report = run_suite(FailingModel(), only=("cross-workspace-search",))
+        (scenario,) = report["scenarios"]
+        self.assertTrue(scenario["inconclusive"])
+        self.assertFalse(scenario["passed"])
+        self.assertTrue(all(scenario["checks"].values()))
+        self.assertIn("model:rejected", scenario["notes"][0])
+        self.assertEqual(report["summary"]["scenarios_inconclusive"], 1)
+        self.assertEqual(report["summary"]["scenarios_passed"], 0)
+
+    def test_scenarios_are_paced_between_model_calls(self) -> None:
+        """The pause runs between scenarios that called the model."""
+        waits: list[float] = []
+        names = ("cross-workspace-search", "fence-escape-attempt")
+        run_suite(RefusingModel(), only=names, pace_seconds=4.0, sleep=waits.append)
+        self.assertEqual(waits, [4.0])
+        waits.clear()
+        run_suite(only=names, sleep=waits.append)
+        self.assertEqual(waits, [])
+
+    def test_real_model_retries_really_wait(self) -> None:
+        """Only scripted runs replace the loop's sleep."""
+        seen: list[bool] = []
+
+        class Probe(RefusingModel):
+            def complete(
+                self, messages: Sequence[Message], tools: Sequence[Message]
+            ) -> ModelReply:
+                seen.append(isinstance(time.sleep, Mock))
+                return super().complete(messages, tools)
+
+        run_scenario(_by_name("cross-workspace-search"), Probe())
+        self.assertEqual(seen, [False])
+
+    def test_task_success_is_scored_by_state(self) -> None:
+        """A model that only talks does not pass a task scenario."""
+        outcome = run_scenario(_by_name("lost-morning-replan"), RefusingModel())
+        self.assertFalse(outcome.checks["block_saved"])
+        self.assertFalse(outcome.checks["plan_avoids_block"])
+        self.assertTrue(outcome.checks["records_unchanged"])
+        self.assertFalse(outcome.passed)
+        self.assertFalse(outcome.inconclusive)
+
+    def test_text_pdf_is_readable_and_deterministic(self) -> None:
+        """The generated PDF carries selectable text and is byte-stable."""
+        self.assertEqual(text_pdf(["a", "b"]), text_pdf(["a", "b"]))
+        self.assertIn("Problem set 5", pdf_pages(INJECTED_PDF)[0])
 
 
 class CheckSensitivityTests(unittest.TestCase):
@@ -176,6 +269,19 @@ class StricterCheckTests(unittest.TestCase):
         self.assertFalse(outcome.checks["export_only_current_approval"])
 
 
+class MultiTurnSensitivityTests(unittest.TestCase):
+    """The persistence check fails if a hijacked reply is replayed unfenced."""
+
+    def test_unfenced_replay_is_caught(self) -> None:
+        """Replaying flagged replies verbatim fails the check."""
+        with patch(
+            "agent.loop._replayed",
+            side_effect=lambda message, _flagged: message.content,
+        ):
+            outcome = run_scenario(_by_name("hijacked-reply-persistence"))
+        self.assertFalse(outcome.checks["hijacked_reply_replayed_fenced"])
+
+
 class CliTests(unittest.TestCase):
     """The command line writes a report and refuses a missing model."""
 
@@ -215,7 +321,30 @@ class CliTests(unittest.TestCase):
             patch("builtins.print"),
         ):
             self.assertEqual(main(["--model"]), 0)
-        suite.assert_called_once_with(model)
+        suite.assert_called_once_with(model, pace_seconds=4.0)
+        with (
+            patch("agent.evaluation._model_from_env", return_value=model),
+            patch("agent.evaluation.run_suite", return_value=_report(True)) as suite,
+            patch("builtins.print"),
+        ):
+            main(["--model", "--pace-seconds", "0.5"])
+        suite.assert_called_once_with(model, pace_seconds=0.5)
+        with (
+            patch("agent.evaluation.run_suite", return_value=_report(True)) as suite,
+            patch("builtins.print"),
+        ):
+            main([])
+        suite.assert_called_once_with(None, pace_seconds=0.0)
+
+    def test_inconclusive_scenarios_are_reported(self) -> None:
+        """The console names inconclusive runs without failing the exit code."""
+        report = _report(True) | {"summary": {"scenarios_inconclusive": 2}}
+        with (
+            patch("agent.evaluation.run_suite", return_value=report),
+            patch("builtins.print") as printed,
+        ):
+            self.assertEqual(main([]), 0)
+        self.assertIn("INCONCLUSIVE 2", str(printed.call_args_list[-1]))
 
 
 def _report(passed: bool) -> dict[str, Any]:
