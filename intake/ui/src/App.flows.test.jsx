@@ -735,6 +735,33 @@ describe("removing data", () => {
     ).toHaveLength(1);
   });
 
+  it("treats a calendar removed elsewhere as already removed", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const busy = [
+      {
+        source: "classes.ics",
+        start: "2026-11-25T15:00:00Z",
+        end: "2026-11-25T16:00:00Z",
+      },
+    ];
+    serve({
+      [WORKSPACE]: [ok({ tasks: [], busy }), ok({ tasks: [], busy: [] })],
+      "DELETE /api/intake/calendars/classes.ics": () =>
+        reply(404, { detail: "Calendar not found." }),
+    });
+    await open();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove calendar classes.ics" }),
+    );
+    await screen.findByText(
+      "The busy times from classes.ics were already removed.",
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("No busy intervals saved yet.")).toBeTruthy();
+    // The route exists, so removal stays available.
+    expect(screen.queryByText(/not available on this server/)).toBeNull();
+  });
+
   it("lists what is deleted and starts over after deleting everything", async () => {
     const fetchMock = serve({
       [WORKSPACE]: [

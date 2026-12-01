@@ -352,6 +352,10 @@ export default function App() {
             { method: "DELETE" },
           );
         } catch (e) {
+          if (e.status === 404 && !isMissingRoute(e)) {
+            await refresh();
+            return `The busy times from ${source} were already removed.`;
+          }
           deleteFailure(e, "calendar", "Removing calendars");
         }
         await refresh();
