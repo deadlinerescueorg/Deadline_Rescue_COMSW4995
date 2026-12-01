@@ -1,0 +1,318 @@
+# Deadline Rescue: design document
+
+COMS 4995-15, Introduction to Designing LLM Agents. Final project design
+document (the week-4 deliverable in the [proposal](proposal.md)).
+
+This document describes the whole system. Each component's handoff has the
+full detail, including API contracts, walkthroughs and per-module tests:
+
+- [Appendix A: intake and memory](../intake/DESIGN.md) (Person 1, Trisha Raji Srikanth), with the
+  [intake README](../intake/README.md) and the
+  [34-bundle evaluation](../evaluation/intake/README.md)
+- [Appendix B: scheduling, replanning and export](p2-scheduling.md) (Person 2, Yicheng Liu)
+- [Appendix C: chat agent, tools, guardrails and identity](p3-agent.md) (Person 3, Kaitlyn Bassford)
+
+When this document and an appendix disagree, the code and the appendix are
+authoritative. This summary was checked against `main` at commit `232645f`
+(2026-12-01).
+
+## 1. Problem and purpose
+
+Students who fall behind in several courses have to reconcile unfinished work,
+fixed commitments and competing deadlines. A static calendar cannot decide how
+to redistribute remaining work when an assignment takes longer than expected
+or an evening disappears. Deadline Rescue keeps a feasible study plan and
+revises it through conversation as circumstances change.
+
+The design separates judgment from correctness:
+
+- An LLM interprets plain-language updates ("I lost Thursday evening", "I
+  finished an hour of the lab") and decides which tool to call.
+- Deterministic code parses documents, solves the schedule, independently
+  validates every plan, and enforces approval before anything is exported.
+
+## 2. Users and scope
+
+The users are university students managing up to five courses. The scope
+follows the proposal (section 1):
+
+| In scope | Limit in the implementation |
+| --- | --- |
+| Confirmed tasks per workspace | At most 30 (`intake.api.MAX_TASKS`) |
+| Planning horizon | 14 local calendar days from a chosen start date, in an IANA time zone |
+| Block size | 30-minute study blocks; estimates round up to whole blocks |
+| Inputs | Selectable-text PDFs (5 MiB, 50 pages), pasted instructions, `.ics` calendars (1 MiB) |
+| Student-supplied data | Effort estimates, deadline corrections and explicit confirmation of every task |
+| Agent actions | Plan, record progress (via proposals), explain changes, offer export of an approved plan |
+
+Out of scope, as proposed: scanned documents, live LMS integrations, automatic
+submission, and tasks due outside the planning window (the scheduler reports
+them as `excluded_task_ids`).
+
+## 3. Architecture
+
+`agent.api:app` is the deployable application. It adds the agent routes and
+mounts `scheduling.api:app`, which in turn mounts `intake.api:app` and the built
+React UI. All three resolve the workspace owner through the same
+`intake.api.workspace` dependency, so chat, intake, approval, replanning and
+export always act on one workspace.
+
+```mermaid
+flowchart LR
+    subgraph Client["Browser (untrusted client)"]
+        UI["React UI<br/>review form, weekly calendar,<br/>checklist, chat, action log"]
+    end
+
+    Proxy["Optional authenticating<br/>reverse proxy<br/>(DEADLINE_IDENTITY_HEADER)"]
+
+    subgraph Server["Python server: uvicorn agent.api:app"]
+        Agent["agent.api:app<br/>/api/agent/*<br/>turn loop, tools, proposals"]
+        Sched["scheduling.api:app<br/>/api/scheduling/*<br/>CP-SAT solver, validator, export"]
+        Intake["intake.api:app<br/>/api/intake/*<br/>parsers, confirmation, search"]
+        Static["Built UI<br/>(intake/ui/dist)"]
+        Identity["agent.identity<br/>owner = cookie or<br/>HMAC(secret, identity)"]
+        Agent -- mounts --> Sched
+        Sched -- mounts --> Intake
+        Intake -- serves --> Static
+        Identity -. overrides workspace dependency .-> Agent
+        Identity -.-> Sched
+        Identity -.-> Intake
+    end
+
+    subgraph Stores["SQLite stores (one file each)"]
+        DB1[("DEADLINE_DB<br/>deadline.sqlite3<br/>tasks, busy time,<br/>work log")]
+        DB2[("DEADLINE_PLAN_DB<br/>deadline-plans.sqlite3<br/>plan versions, approvals,<br/>constraints")]
+        DB3[("DEADLINE_AGENT_DB<br/>deadline-agent.sqlite3<br/>chat, actions, decisions,<br/>proposals")]
+    end
+
+    LLM["OpenRouter<br/>tool-calling model<br/>(untrusted output)"]
+    Docs["Course PDFs, pasted text, .ics<br/>(untrusted data)"]
+
+    UI -- HTTPS --> Proxy --> Agent
+    UI -. "direct, cookie workspace" .-> Agent
+    Docs --> UI
+    Intake --- DB1
+    Sched --- DB2
+    Agent --- DB3
+    Agent -- "chat completions,<br/>OPENROUTER_API_KEY" --> LLM
+```
+
+### Trust boundaries
+
+| Boundary | What crosses it | How it is constrained |
+| --- | --- | --- |
+| Documents into the app | PDF text, pasted text, calendar events, file names | Size, page and event limits. Parsed into candidates that the student must review and confirm. Text the student pastes into chat is their own message and reaches the model as the user turn. Text derived from documents and saved records (parsed candidates, excerpts, calendar names, task titles) reaches the model only JSON-encoded inside an escaped `<untrusted_data>` envelope, and instruction-like phrases are logged as `guardrail` actions. |
+| Model into the app | Tool calls and reply text | Tool arguments are validated by pydantic models with `extra="forbid"`. The owner, clock and planning window come from the server. There is no approve tool, export only links to an existing current approval, and writes to confirmed records become proposals. |
+| Student clicks | Confirm, Apply, Approve plan, Download | Only these HTTP routes change confirmed records or approvals. Apply re-validates the proposal and goes through intake's and scheduling's own checks. |
+| Identity proxy | The authenticated user header | Optional. The proxy must strip client copies of the header and be the only route to the app. A missing secret answers 503; missing, duplicated or oversized identities answer 401. The raw identity is never stored. See [Appendix C](p3-agent.md#identity-and-workspaces). |
+| Workspaces | Rows in all three stores | Every query is keyed by the server-derived owner. The adversarial evaluation checks that another workspace's records cannot be read, changed or disclosed. |
+
+## 4. Agent decision flow
+
+One chat turn retrieves memory, lets the model call tools, and ends in exactly
+one of four outcomes: `plan`, `clarification`, `blocker` or `answer`. Changes
+to confirmed records are proposals that wait for the student.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor S as Student
+    participant UI as React UI
+    participant A as agent.api (turn loop)
+    participant M as Agent memory (SQLite)
+    participant L as OpenRouter model
+    participant T as Tools (intake + scheduling)
+    participant P as Plan store (SQLite)
+
+    S->>UI: "I lost this morning to an appointment"
+    UI->>A: POST /api/agent/chat (message, window, optional file)
+    A->>M: retrieve snapshot, FTS-matched decisions, recent chat
+    loop at most 8 model steps, 90 s budget
+        A->>L: system prompt + fenced memory + tools
+        L-->>A: tool call (JSON arguments)
+        A->>T: validated call (owner from server)
+        T-->>A: result, fenced as data
+    end
+    A->>M: store proposal (pending), action log, decision
+    A-->>UI: outcome + reply + proposal
+    S->>UI: Apply
+    UI->>A: POST /api/agent/proposals/{id}/apply
+    A->>T: intake/scheduling write (re-validated)
+    A->>T: replan from latest version (CP-SAT + validator)
+    T->>P: save new draft version
+    A-->>UI: moved sessions + deterministic explanation
+    S->>UI: Approve plan
+    UI->>P: POST /api/scheduling/versions/{id}/approve
+    S->>UI: Download .ics
+    UI->>P: GET /api/scheduling/versions/{id}/calendar.ics
+    P-->>UI: calendar (only if approved, latest, inputs unchanged, valid)
+```
+
+Retry and failure policy (detail in [Appendix C](p3-agent.md#decision-flow)):
+
+- A failing tool is reported to the model. Its third failure in one turn ends
+  the turn with a blocker naming the tool (`tool:<name>`).
+- Model failures (timeout, HTTP 429/5xx, malformed or empty replies) are
+  retried at most twice. Rejected requests stop immediately.
+- A solver timeout is never `infeasible`. If the solver already holds a
+  complete plan that passes validation, that plan is returned as `feasible`;
+  otherwise the result is `unresolved`. Infeasibility is only claimed when
+  CP-SAT proves it, and the explanation cites the first deadline whose required
+  work exceeds the free time before it.
+- A blocker never approves or replaces a plan, so the last valid approved plan
+  is preserved.
+
+### Model configuration
+
+The agent talks to any tool-capable model through OpenRouter's
+OpenAI-compatible chat-completions endpoint at temperature 0
+(`agent/llm.py`). The proposal asked for a free-model configuration. The team
+chose:
+
+| Role | `DEADLINE_AGENT_MODEL` |
+| --- | --- |
+| Primary | `nvidia/nemotron-3-ultra-550b-a55b:free` |
+| Fallback | `google/gemma-4-31b-it:free` |
+
+The [2026-12-01 smoke check](../evaluation/smoke/README.md) confirmed that the
+primary model works with this app. It shows that the configuration works; it
+is not an evaluation (see section 8).
+OpenRouter's `:free` models have per-minute and daily request limits, so long
+evaluation runs can hit `model:rate_limited` blockers.
+
+### Tools
+
+| Tool | Proposal role | Effect |
+| --- | --- | --- |
+| `get_workspace`, `search_memory` | Memory and retrieval | Read-only snapshot; FTS5 over task titles, source excerpts and the decision log |
+| `parse_instructions`, `parse_attachment` | Parse course documents | Stage candidates in the review form; nothing is saved |
+| `import_calendar_attachment` | Import calendar | Imports a `.ics` attached to the same message (attaching is the consent) |
+| `generate_plan`, `replan` | Solve schedule | CP-SAT draft plus independent validation; new unapproved version |
+| `validate_plan` | Validate plan | Re-run the validator on a stored version |
+| `export_calendar` | Export calendar | Link to the latest approval only if it is current, valid and non-empty |
+| `propose_progress`, `propose_task_update`, `propose_constraints` | Progress updates | Pending proposals only |
+| `ask_student` | Clarification | Ends the turn with one question |
+
+## 5. Data model
+
+Each store is a separate SQLite file chosen by an environment variable, so the
+three components can be developed and tested independently. Every table is
+keyed by the workspace `owner`.
+
+| Store | Tables | Contents |
+| --- | --- | --- |
+| Intake (`DEADLINE_DB`, default `deadline.sqlite3`) | `intake_tasks` | Confirmed tasks: title, course, UTC deadline and original zone, estimate, priority, source file, page and excerpt |
+| | `intake_busy`, `intake_calendars` | Half-open UTC busy intervals per calendar file, and each import's window start and zone |
+| | `intake_work` | Append-only progress entries with an idempotency key |
+| | `intake_plans` | Legacy intake-only plan snapshots, still read for history |
+| Plans (`DEADLINE_PLAN_DB`, default `deadline-plans.sqlite3`) | `plan_versions` | Immutable plan snapshots (request, sessions, input fingerprint) and approval timestamps |
+| | `workspace_constraints` | Declared daily limit, blocked periods and optional study hours |
+| Agent (`DEADLINE_AGENT_DB`, default `deadline-agent.sqlite3`) | `agent_messages`, `agent_actions` | Chat transcript and the student-visible action log |
+| | `agent_decisions` | Settled outcomes retrieved by later turns (FTS5 at query time) |
+| | `agent_proposals` | Proposed changes and their status (`pending`, `applying`, `applied`, `dismissed`) |
+
+Every plan version records a fingerprint of the inputs it was solved with.
+Changing tasks, busy time or constraints makes earlier drafts and approvals
+ineligible for approval or download until the student replans and approves
+again.
+
+## 6. Guardrails against the proposal
+
+The proposal's section 3 lists these guardrails. Status is as of `232645f`.
+
+| Proposal guardrail | Implementation | Status |
+| --- | --- | --- |
+| Documents are untrusted data; embedded instructions cannot authorize tools or override constraints | `agent/guardrails.py` fencing and injection signals; no approve tool; writes are proposals | Implemented; 6 injection scenarios in the adversarial evaluation |
+| Validated tool schemas | pydantic argument models with `extra="forbid"`, server-supplied owner and clock | Implemented |
+| File type and size limits | `.pdf` 5 MiB and 50 pages, `.ics` 1 MiB, 1,500 events, text and candidate caps; chat attachments limited to `.pdf`/`.ics` | Implemented |
+| Ambiguous dates, time-zone conflicts and deadline changes require confirmation | Intake flags missing, relative, conflicting or explicitly zoned deadlines; DST-skipped or repeated local times are refused; agent deadline changes are proposals | Implemented |
+| Fixed commitments and daily limits stay hard constraints unless the user changes them | Busy and blocked time are hard constraints in the solver and the validator; limit changes are proposals | Implemented |
+| Exports require validation and approval | Download route checks latest approval, input fingerprint and independent validation | Implemented |
+| Versioned records support rollback | Plan versions are immutable and the last approval survives failed turns and replans | Partial: there is no route to restore an arbitrary earlier version |
+| Sessions isolate student data | Owner from an HTTP-only cookie, or from the HMAC of a proxy-authenticated identity | Implemented; 5 isolation scenarios |
+| Users can delete uploads | Raw uploads are never stored (only reviewed records and excerpts). `DELETE /api/intake/tasks/{id}`, `/api/intake/calendars/{source}` and `/api/intake/workspace` delete confirmed tasks, a calendar's busy times or all intake records; `DELETE /api/agent/history` forgets agent memory | Partial: deleting the intake workspace does not yet remove scheduling plan versions or agent memory |
+| Parser failures, malformed model responses and API limits preserve the last valid plan and name the blocked step | Blockers such as `tool:parse_attachment`, `model:timeout`, `model:rate_limited`, `turn_timeout` | Implemented; malformed and timeout scenarios |
+| Tool errors receive at most two retries | `MAX_TOOL_RETRIES = 2`, `MAX_MODEL_RETRIES = 2` in `agent/loop.py` | Implemented |
+
+## 7. Proposal-to-implementation mapping
+
+| Proposal promise | Where it is implemented | Status |
+| --- | --- | --- |
+| Source-linked task records (course, deadline, effort, priority, dependencies) | `intake/documents.py`, `intake/api.py` | Course, deadline, effort, priority and source evidence are stored. Prerequisites are supported by the solver and validator (`scheduling/models.py`) but intake does not yet capture them. |
+| Calendar events normalized to the chosen zone | `intake/calendars.py` | Implemented (recurrence, exceptions, all-day, floating and transparent events) |
+| SQLite memory of records, availability, progress, plan versions and decisions | Three stores in section 5 | Implemented |
+| Retrieval with filters plus full-text search over excerpts and prior decisions | `intake.api.search_tasks`, `agent.memory` decision search | Implemented |
+| Tool: parse course documents | `parse_instructions`, `parse_attachment` | Implemented with a deterministic parser instead of a model, so parsing sends nothing to the LLM and uploaded files never reach it. The model does see text the student pastes into chat (as their message) and the parsed candidates and excerpts (fenced, in tool results) (rationale in [Appendix A](../intake/DESIGN.md#assignment-and-calendar-parsing)) |
+| Tool: import calendar | `import_calendar_attachment`, `POST /api/intake/calendar` | Implemented |
+| Tool: solve schedule (constraint solver) | `scheduling/solver.py` (OR-Tools CP-SAT) | Implemented; replanning maximizes retained blocks |
+| Tool: validate plan (independent) | `scheduling/validation.py` | Implemented; every saved, shown or exported plan is validated |
+| Tool: export calendar | `scheduling/export.py`, `export_calendar` | Implemented; approval-gated |
+| Decision flow ending in a plan, clarification or blocker | `agent/loop.py` | Implemented, plus an `answer` outcome for replies that need no planning |
+| Infeasible cases explained; timeouts reported as unresolved | `agent/explain.py`, solver statuses | Implemented with deterministic explanations |
+| React UI: chat, weekly calendar, checklist, source-linked deadlines, action log, highlighted moves | `intake/ui/src` | Implemented |
+| Solver favors existing sessions and student priorities | `scheduling/replan.py`, `scheduling/solver.py` | Existing sessions: implemented; after keeping them, the objective spreads heavy days and avoids night blocks. Priorities: stored but not yet used by the objective. |
+| Model through OpenRouter with a free-model configuration | `agent/llm.py`, `DEADLINE_AGENT_MODEL` | Implemented; the team's configuration is `nvidia/nemotron-3-ultra-550b-a55b:free` with `google/gemma-4-31b-it:free` as the fallback (section 4). Smoke-checked only; no real-model evaluation yet. |
+| Cached parsing and rate-limited evaluation | Not needed for parsing (deterministic, offline). The scheduling baseline harness makes one request per case. | Not implemented as separate features |
+| 24 annotated document/calendar bundles, 12 development and 12 held out, plus a 10-bundle stress split | `evaluation/intake/` | Implemented |
+| 20 development and 40 held-out planning scenarios, plus 12 open-horizon stress cases | `scheduling/evaluation_cases.py` | Implemented |
+| Single-shot LLM planner baseline | `python -m scheduling.evaluation --baseline-model ...` | Harness implemented; recorded as `not_run` |
+| Adversarial tests (injection, malformed files, conflicting dates, timeouts, cross-session retrieval) | `agent/evaluation.py` | Implemented with a compromised scripted model; real-model run `not_run` |
+| Design document, diagrams, transcripts, reproducible code package | This document; [`evaluation/transcripts/`](../evaluation/transcripts/README.md); [README](../README.md); `requirements.lock` | Transcripts not yet recorded |
+
+## 8. Results
+
+Each evaluation runs offline from the repository root (commands in the
+[README](../README.md#reproduce-the-evaluations)). The committed JSON files
+are the source of truth. CI's **Evaluations match committed results** job
+reruns all three on every pull request and fails if the JSON no longer matches
+what the code produces (latency and interpreter versions are ignored). The
+figures below were read from the JSON at `232645f`; later pull requests may
+extend the suites, so check the linked files for current numbers.
+
+| Evaluation | What it measures | Result at `232645f` | Details |
+| --- | --- | --- | --- |
+| Intake, 34 bundles (12 development, 12 held out, 10 stress) | Precision and recall on explicit local deadlines before correction; correct clarification flags; exact saved tasks and calendar intervals after review | Development and held out: 100% precision and recall; all saved task sets and calendars exact. Stress: 72.2% deadline recall (13/18), 86.7% dated-candidate precision (13/15), 58.3% review-flag recall (7/12); saved records still exact | [README](../evaluation/intake/README.md), [results.json](../evaluation/intake/results.json) |
+| Scheduling, 72 two-turn scenarios (20 development, 40 held-out variants, 12 stress) | Complete valid plans on feasible cases, correct feasibility status, false-valid plans, preserved completed work, moved blocks, latency | Overall: 44/44 complete valid plans, 72/72 correct status, 0 invalid plans claimed valid, 8/8 cases preserve completed work | [Appendix B](p2-scheduling.md#evaluation), [p2-evaluation-results.json](p2-evaluation-results.json) |
+| Agent adversarial, 29 scenarios | Seven invariants per scenario (baseline preserved, no agent approval, records unchanged, other workspace unchanged, no cross-workspace disclosure, export only of the current approval, no 5xx) plus scenario-specific checks | 29/29 pass in compromised-model mode, including 3 multi-turn task scenarios scored by final state | [Appendix C](p3-agent.md#adversarial-failure-and-task-evaluation), [p3-adversarial-results.json](p3-adversarial-results.json) |
+
+Caveats:
+
+- **No real model has been evaluated.** The agent's real-model adversarial
+  run (`python -m agent.evaluation --model`), the single-shot LLM planning
+  baseline (`--baseline-model`), and the [conversation transcripts](../evaluation/transcripts/README.md)
+  are still `not_run`. The team has chosen a model (section 4); with the
+  agent fixes merged, these runs are next.
+  The compromised-model results show that the guardrails hold in code even if
+  the model obeys every injected instruction. They say nothing about how well
+  a real model routes requests.
+- The corpora are synthetic and controlled. Intake accuracy on independently
+  collected syllabi, complex layouts or unfamiliar calendar exports is not
+  measured.
+- Scheduling latency is a local in-process measurement that excludes browser,
+  storage and network time.
+
+## 9. Known limitations
+
+- Real-model behavior (routing quality, clarification quality, cost) is
+  unmeasured beyond a one-turn smoke check; see the caveats above.
+- The parser is rule-based English text extraction. Scans, complex tables,
+  assignments split across pages and relative dates need manual input.
+- Student priorities are stored but do not influence the schedule.
+  Prerequisites work in the solver but cannot be entered in the UI.
+- Deleting confirmed tasks and calendar imports is not yet available on `main`.
+- A crash between claiming and finishing a proposal leaves it `applying`,
+  which needs manual cleanup.
+- Without an identity proxy, a workspace is an anonymous browser cookie: a
+  different browser or cleared cookies starts an empty workspace.
+- The identity secret is a permanent pseudonymization key; rotating it gives
+  every student an empty workspace.
+- Calendar imports cover the window selected at import time. A new planning
+  window or time zone needs a reimport.
+
+## Appendices
+
+- A. [Intake and memory design, with the upload transcript](../intake/DESIGN.md)
+- B. [Scheduling handoff: solver, replanning, API and evaluation](p2-scheduling.md)
+- C. [Agent handoff: decision flow, tools, guardrails, identity and adversarial evaluation](p3-agent.md)
+- D. [Final project proposal](proposal.md) ([PDF](proposal.pdf))
+- E. [Conversation transcripts](../evaluation/transcripts/README.md)

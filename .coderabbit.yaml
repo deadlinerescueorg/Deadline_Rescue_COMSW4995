@@ -19,6 +19,7 @@ reviews:
     ignore_title_keywords: ["WIP", "[skip review]"]
   path_filters:
     - "!intake/ui/package-lock.json"
+    - "!requirements.lock"
     - "!intake/ui/dist/**"
     - "!intake/examples/*.pdf"
   path_instructions:
@@ -29,15 +30,37 @@ reviews:
         message, that SQL stays parameterized, that deadlines are stored as
         UTC and DST edge cases are handled, and that public functions keep
         type annotations and Google-style docstrings (mypy --strict, ruff).
-    - path: "intake/tests/**"
+    - path: "scheduling/**/*.py"
+      instructions: >-
+        OR-Tools CP-SAT planner, independent validator, plan versions and
+        .ics export. Check that every schedule shown or saved passes
+        validate_schedule, that infeasible/unresolved are never conflated,
+        that time math stays in aware UTC with local-day budgets correct
+        across DST, that approval and export stay bound to the exact version
+        and input fingerprint, and that SQL stays parameterized.
+    - path: "agent/**/*.py"
+      instructions: >-
+        Tool-calling chat agent over OpenRouter. Treat documents and model
+        output as untrusted: document-derived text must stay fenced in
+        untrusted_data envelopes, tool arguments must be validated with
+        extra="forbid", the owner/clock must come from the server, writes to
+        confirmed records must go through student-applied proposals, and the
+        model must never gain approve or unchecked export power. Flag any
+        change that could leak data across workspaces.
+    - path: "**/tests/**"
       instructions: >-
         Tests use unittest.TestCase run by pytest. Each bug fix should come
         with a regression test; flag assertions that cannot fail.
-    - path: "intake/ui/src/**"
+    - path: "intake/ui/**"
       instructions: >-
         React 19 + Vite. Watch for hook-rule violations, state updates after
         unmount, accessibility of form controls, and errors shown to students
-        that leak internals.
+        that leak internals. The agent chat must only apply proposals or
+        approve plans on an explicit student click.
+    - path: "evaluation/**"
+      instructions: >-
+        Evaluation fixtures and results. CI reruns each evaluation and diffs
+        the committed JSON, so results must be regenerated, not hand-edited.
     - path: ".github/workflows/**"
       instructions: >-
         Keep least-privilege permissions, avoid interpolating untrusted event

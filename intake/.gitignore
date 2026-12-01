@@ -1,5 +1,0 @@
-__pycache__/
-*.py[cod]
-*.sqlite3*
-ui/node_modules/
-ui/dist/

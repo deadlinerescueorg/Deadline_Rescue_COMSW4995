@@ -1,4 +1,11 @@
-# Dependency vulnerability audit for the runtime Python and npm packages.
+# Dependency vulnerability audit.
+#
+#   pip-audit - the exact versions pinned in requirements.lock (what CI and the
+#               README quickstart install, dev tools included), plus the ranged
+#               runtime requirements (intake, scheduling, agent) at their newest
+#               allowed versions.
+#   npm audit - every UI package, including dev dependencies (ESLint, Vite,
+#               Vitest), because they run on developer machines and in CI.
 #
 # Runs when dependency manifests change and weekly, so newly published
 # advisories are caught even when the code is idle. Dependabot opens the
@@ -13,6 +20,7 @@ on:
       - "scheduling/requirements.txt"
       - "agent/requirements.txt"
       - "requirements-dev.txt"
+      - "requirements.lock"
       - "intake/ui/package.json"
       - "intake/ui/package-lock.json"
       - ".github/workflows/audit.yml"
@@ -22,6 +30,7 @@ on:
       - "scheduling/requirements.txt"
       - "agent/requirements.txt"
       - "requirements-dev.txt"
+      - "requirements.lock"
       - "intake/ui/package.json"
       - "intake/ui/package-lock.json"
       - ".github/workflows/audit.yml"
@@ -44,6 +53,24 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.12"
+      - name: Audit the pinned lock
+        # --disable-pip audits the hashed pins as written, without resolving.
+        # Markers are evaluated for the running interpreter, so this covers
+        # the Python 3.12+ pins.
+        run: >-
+          uvx --from 'pip-audit>=2.7,<3' pip-audit
+          --requirement requirements.lock
+          --require-hashes
+          --disable-pip
+          --progress-spinner off
+      - name: Audit the pinned lock (Python 3.11 pins)
+        # The lock is universal; some pins (numpy) apply only below 3.12.
+        run: >-
+          uvx --python 3.11 --from 'pip-audit>=2.7,<3' pip-audit
+          --requirement requirements.lock
+          --require-hashes
+          --disable-pip
+          --progress-spinner off
       - name: Audit runtime requirements
         run: >-
           uvx --from 'pip-audit>=2.7,<3' pip-audit
