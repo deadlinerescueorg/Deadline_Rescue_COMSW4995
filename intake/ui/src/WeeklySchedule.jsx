@@ -1,5 +1,5 @@
 /** A two-week view of the work blocks in a validated schedule. */
-import React, { useId, useState } from "react";
+import { useId, useState } from "react";
 import "./WeeklySchedule.css";
 
 const DAYS_PER_WEEK = 7;

@@ -10,7 +10,7 @@
  * The server is the source of truth for proposals and the action log, so the
  * panel reloads both after settling a proposal or when a settle is rejected.
  */
-import React, { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { json, requestCalendar, requestJson, saveCalendar } from "./api.js";
 
 export const AGENT = "/api/agent";

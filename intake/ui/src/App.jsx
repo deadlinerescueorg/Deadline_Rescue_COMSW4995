@@ -8,7 +8,7 @@
  * The planning assistant sits beside the calendar: drafts it creates appear
  * there for review, and assignments it parses join the review list.
  */
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, json, requestJson } from "./api.js";
 import AgentChat from "./AgentChat.jsx";
 import ScheduleDraft from "./ScheduleDraft.jsx";

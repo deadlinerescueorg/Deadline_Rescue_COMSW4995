@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 /** Component tests for workspace loading and scheduling drafts. */
-import React from "react";
 import {
   act,
   cleanup,

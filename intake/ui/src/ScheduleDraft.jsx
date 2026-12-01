@@ -1,5 +1,5 @@
 /** Generate, replan, approve, and export workspace schedule versions. */
-import React, { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { json, requestCalendar, requestJson, saveCalendar } from "./api.js";
 import WeeklySchedule from "./WeeklySchedule.jsx";
 

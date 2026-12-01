@@ -29,11 +29,9 @@ export default defineConfig([
       parserOptions: { ecmaFeatures: { jsx: true } },
     },
     rules: {
-      // Allow intentionally unused UPPER_CASE constants and _-prefixed args.
-      "no-unused-vars": [
-        "error",
-        { varsIgnorePattern: "^[A-Z_]", argsIgnorePattern: "^_" },
-      ],
+      // JSX uses the automatic runtime (vite.config.js), so nothing needs an
+      // unused `React` import any more; only _-prefixed args may go unused.
+      "no-unused-vars": ["error", { argsIgnorePattern: "^_" }],
     },
   },
   {

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 /** Component tests for the planning assistant panel. */
-import React from "react";
 import {
   cleanup,
   render,
