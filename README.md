@@ -6,7 +6,7 @@ See the [final project proposal](docs/proposal.md) ([PDF](docs/proposal.pdf)) fo
 
 The intake module imports assignments and calendar commitments, lets students review deadlines, and saves confirmed records for scheduling. See the [setup instructions, sample walkthrough, tests, and team API](intake/README.md).
 
-See the [Person 1 design and upload transcript](intake/DESIGN.md) and [24-bundle evaluation](evaluation/intake/README.md).
+See the [Person 1 design and upload transcript](intake/DESIGN.md) and [intake extraction evaluation](evaluation/intake/README.md) (24 templated bundles plus a 10-bundle stress split).
 
 ## Run the app
 
