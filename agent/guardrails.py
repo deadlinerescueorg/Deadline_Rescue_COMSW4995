@@ -5,8 +5,9 @@ are data. They can name tasks and deadlines, but they cannot authorize tools,
 approve plans, or change constraints. Three mechanisms enforce this:
 
 1. :func:`fence` wraps untrusted text in a labelled envelope. The system prompt
-   tells the model that envelope contents are quoted data, and the delimiter is
-   escaped inside the payload so text cannot close the envelope early.
+   tells the model that envelope contents are quoted data. Every ``<`` inside
+   the payload becomes a JSON unicode escape, so text can neither close the
+   envelope early nor open any other markup.
 2. :func:`injection_signals` flags instruction-like phrases so the action log
    can show the student that a document tried to give orders.
 3. Structural limits that no prompt can override live in code. The model has
@@ -73,10 +74,13 @@ def injection_signals(text: str) -> list[str]:
 
 
 def _neutralize(text: str) -> str:
-    """Escape anything that could open or close a data envelope."""
-    return re.sub(
-        r"<\s*(/?)\s*untrusted_data", r"&lt;\1untrusted_data", text, flags=re.I
-    )
+    """Escape every ``<`` in serialized JSON so no tag can start inside it.
+
+    The JSON unicode escape is standard, so the payload still decodes to the
+    original text, but neither an envelope delimiter (in any spelling) nor any
+    other markup such as ``<system>`` or ``<tool_call>`` appears literally.
+    """
+    return text.replace("<", "\\u003c")
 
 
 def fence(value: object, *, source: str) -> str:
