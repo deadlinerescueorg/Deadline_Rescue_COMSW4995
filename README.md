@@ -8,28 +8,34 @@ The intake module imports assignments and calendar commitments, lets students re
 
 See the [Person 1 design and upload transcript](intake/DESIGN.md) and [24-bundle evaluation](evaluation/intake/README.md).
 
-## Scheduling preview
+## Run the app
 
-From the repository root, start the combined intake and scheduling app with Python 3.11+ and Node 24.
+From the repository root, start the full app (chat agent, intake and scheduling) with Python 3.11+ and Node 24.
 
 ```sh
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install -r intake/requirements.txt -r scheduling/requirements.txt
+python -m pip install -r intake/requirements.txt -r scheduling/requirements.txt -r agent/requirements.txt
 npm ci --prefix intake/ui
 npm run build --prefix intake/ui
-python -m uvicorn scheduling.api:app --reload
+export OPENROUTER_API_KEY=...            # optional: enables the chat assistant
+export DEADLINE_AGENT_MODEL=vendor/model # a tool-capable OpenRouter model ID
+python -m uvicorn agent.api:app --reload
 ```
 
-Open [the local workspace](http://127.0.0.1:8000). Confirm assignments, import your busy times if applicable, and use **Generate draft** to see the weekly schedule. Review the draft, select **Approve plan**, then select **Download .ics**. Calendar imports cover the date range selected at import. Reimport your calendars when the planning window or time zone changes.
+Open [the local workspace](http://127.0.0.1:8000). Confirm assignments, import your busy times if applicable, and use **Generate draft** to see the weekly schedule. Review the draft, select **Approve plan**, then select **Download .ics**. Calendar imports cover the date range selected at import. Reimport your calendars when the planning window or time zone changes. `scheduling.api:app` still runs everything except the chat agent.
 
-The combined server stores schedule versions in `deadline-plans.sqlite3`. Set `DEADLINE_PLAN_DB` to choose a different path.
+The server stores schedule versions in `deadline-plans.sqlite3` and agent memory in `deadline-agent.sqlite3`. Set `DEADLINE_PLAN_DB` or `DEADLINE_AGENT_DB` to choose different paths.
 
 Log completed minutes on the remaining-work checklist. After updating progress, assignments or busy times, select **Replan schedule** to keep usable blocks from the previous plan and review the highlighted moves.
 
 Each successful draft or replan appears in Plan history, including after a page reload. A work update makes the prior approval stale. Replan and approve the new version before downloading.
 
 See the [P2 scheduling handoff](docs/p2-scheduling.md) for the API contract, a replanning walkthrough, and the 60-scenario evaluation.
+
+## Chat agent
+
+The assistant turns plain-language updates ("I lost Thursday evening", "I finished an hour of the lab") into tool calls against the same workspace. Changes to confirmed records are proposals that you apply; the assistant cannot approve a plan or export without your approval. Without `OPENROUTER_API_KEY` and `DEADLINE_AGENT_MODEL`, chat turns report that the assistant is not configured. See the [P3 agent handoff](docs/p3-agent.md) for the decision flow, tools, guardrails, routes and the 22-scenario adversarial evaluation (`python -m agent.evaluation`).
 
 ## Development
 

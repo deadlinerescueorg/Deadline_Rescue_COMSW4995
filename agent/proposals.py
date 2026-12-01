@@ -1,0 +1,124 @@
+"""Apply agent proposals after the student explicitly selects Apply.
+
+Proposals were validated when the agent created them, but the workspace may
+have changed since. Each payload is validated again here and applied through
+the same intake and scheduling handlers the UI uses, so their checks
+(remaining minutes, DST-ambiguous deadlines, constraint schema) still hold.
+"""
+
+from datetime import datetime
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+from intake.api import (
+    Confirmation,
+    Task,
+    WorkEntry,
+    confirm,
+    planning_inputs,
+    record_work,
+)
+from scheduling.constraints import BlockedTime, StudentConstraints
+from scheduling.plan_store import PlanStore
+
+from .memory import Proposal
+
+
+class _Payload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ProgressPayload(_Payload):
+    """Minutes to log on one task."""
+
+    task_id: UUID
+    minutes: int = Field(gt=0, le=20_160)
+
+
+class TaskUpdatePayload(_Payload):
+    """A new total estimate and/or local deadline for one task."""
+
+    task_id: UUID
+    total_minutes: int | None = Field(default=None, gt=0, le=20_160)
+    due_local: datetime | None = None
+
+
+class ConstraintPayload(_Payload):
+    """Changes relative to the constraints current at apply time."""
+
+    daily_max_minutes: int | None = None
+    clear_daily_max: bool = False
+    add_blocked: list[BlockedTime] = Field(default_factory=list, max_length=20)
+    clear_blocked: bool = False
+
+
+def _log_progress(owner: str, proposal: Proposal) -> None:
+    """Record work with the proposal ID as the idempotent entry ID."""
+    payload = ProgressPayload.model_validate(proposal.payload)
+    record_work(
+        payload.task_id,
+        WorkEntry(entry_id=UUID(proposal.id), minutes=payload.minutes),
+        owner,
+    )
+
+
+def _update_task(owner: str, proposal: Proposal) -> None:
+    """Re-confirm one task with the revised fields, keeping everything else."""
+    payload = TaskUpdatePayload.model_validate(proposal.payload)
+    saved = next(
+        (t for t in planning_inputs(owner)["tasks"] if t["id"] == str(payload.task_id)),
+        None,
+    )
+    if saved is None:
+        raise HTTPException(404, "Assignment not found.")
+    zone = ZoneInfo(saved["timezone"])
+    due = payload.due_local or datetime.fromisoformat(saved["due"]).astimezone(
+        zone
+    ).replace(tzinfo=None)
+    task = Task.model_validate(
+        {
+            "id": payload.task_id,
+            "title": saved["title"],
+            "course": saved["course"],
+            "due": due,
+            "minutes": payload.total_minutes or saved["estimated_minutes"],
+            "priority": saved["priority"],
+            "source": saved["source"],
+            "page": saved["page"],
+            "excerpt": saved["excerpt"],
+        }
+    )
+    confirm(Confirmation(tasks=[task], timezone=saved["timezone"]), owner)
+
+
+def _set_constraints(owner: str, proposal: Proposal, plans: PlanStore) -> None:
+    """Apply limit changes on top of whatever is current now."""
+    payload = ConstraintPayload.model_validate(proposal.payload)
+    current = plans.constraints(owner) or StudentConstraints()
+    daily = current.daily_max_minutes
+    if payload.clear_daily_max:
+        daily = None
+    elif payload.daily_max_minutes is not None:
+        daily = payload.daily_max_minutes
+    blocked = () if payload.clear_blocked else current.blocked
+    plans.save_constraints(
+        owner,
+        StudentConstraints(
+            daily_max_minutes=daily, blocked=(*blocked, *payload.add_blocked)
+        ),
+    )
+
+
+def apply_proposal(owner: str, proposal: Proposal, plans: PlanStore) -> None:
+    """Execute a proposal's change; raises HTTPException or ValueError on failure."""
+    if proposal.kind == "log_progress":
+        _log_progress(owner, proposal)
+    elif proposal.kind == "update_task":
+        _update_task(owner, proposal)
+    elif proposal.kind == "set_constraints":
+        _set_constraints(owner, proposal, plans)
+    else:
+        raise HTTPException(422, "Unknown proposal type.")

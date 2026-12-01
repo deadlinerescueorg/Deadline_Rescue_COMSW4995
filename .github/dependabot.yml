@@ -6,7 +6,7 @@
 version: 2
 updates:
   - package-ecosystem: pip
-    # Dependabot follows the intake and scheduling requirements included in
+    # Dependabot follows the intake, scheduling and agent requirements included in
     # requirements-dev.txt, so a single entry covers the Python packages.
     directory: /
     schedule:

@@ -1,0 +1,914 @@
+"""Agent-callable tools with validated schemas, bound to a trusted workspace.
+
+Every tool takes a pydantic argument model with ``extra="forbid"``; the owner,
+clock and planning window come from :class:`ToolContext`, which the server
+builds from the session. Tools reuse the intake and scheduling route handlers
+directly, so the agent goes through exactly the checks a browser request does.
+
+Read and draft tools act immediately because they cannot change confirmed
+records: drafting a plan only adds an unapproved version. Importing a calendar
+the student attached to the same message is the one direct write, since the
+attachment is the student's request. Tools that would change other confirmed
+records create a :class:`~agent.memory.Proposal` instead, and nothing changes
+until the student applies it. No tool can approve a version.
+``export_calendar`` only links to the download route, which itself requires the
+latest explicit approval and a matching input fingerprint.
+"""
+
+import json
+import logging
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, timedelta
+from io import BytesIO
+from typing import Annotated, Any, Literal, cast
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from fastapi import HTTPException, UploadFile
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+
+from intake.api import import_calendar, planning_inputs, search_tasks
+from intake.documents import Candidate, DocumentError, extract, pdf_pages
+from scheduling.api import (
+    PreviewRequest,
+    SchedulePreview,
+    preview_schedule,
+    replan_version,
+    workspace_request,
+    workspace_revision,
+)
+from scheduling.constraints import BlockedTime, StudentConstraints
+from scheduling.models import ScheduleRequest
+from scheduling.plan_store import PlanStore
+from scheduling.solver import SolveStatus
+from scheduling.validation import validate_schedule
+
+from .explain import STATUS_TEXT, explain_changes, explain_infeasible, local_label
+from .guardrails import clip, fence, injection_signals
+from .memory import AgentStore, Proposal
+
+logger = logging.getLogger(__name__)
+
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+SERVER_ERROR = 500
+MAX_YEARS_AWAY = 2
+MAX_DISTANCE = timedelta(days=730)
+MAX_LISTED_BLOCKS = 3
+
+
+@dataclass(frozen=True)
+class Attachment:
+    """A file the student attached to this chat turn."""
+
+    filename: str
+    data: bytes
+
+    @property
+    def kind(self) -> Literal["pdf", "ics"]:
+        """Classify by extension; the upload route already enforced it."""
+        return "pdf" if self.filename.lower().endswith(".pdf") else "ics"
+
+
+@dataclass
+class ToolContext:
+    """Trusted per-turn state plus the outputs tools accumulate for the reply."""
+
+    owner: str
+    turn: str
+    now: datetime
+    plans: PlanStore
+    memory: AgentStore
+    start_date: date
+    timezone: str
+    attachment: Attachment | None = None
+    plan: SchedulePreview | None = None
+    drafted: list[str] = field(default_factory=list)
+    explanation: str | None = None
+    proposals: list[Proposal] = field(default_factory=list)
+    candidates: list[Candidate] = field(default_factory=list)
+    clarification: str | None = None
+    download_url: str | None = None
+    flags: list[str] = field(default_factory=list)
+
+    @property
+    def window(self) -> PreviewRequest:
+        """The planning window the student selected in the UI."""
+        return PreviewRequest(start_date=self.start_date, timezone=self.timezone)
+
+
+class ToolError(Exception):
+    """A tool could not complete; ``detail`` is safe to show the model."""
+
+    def __init__(
+        self, detail: str, *, retryable: bool = True, summary: str | None = None
+    ) -> None:
+        """Keep the model-facing message, a log summary, and retryability."""
+        super().__init__(detail)
+        self.detail = detail
+        self.retryable = retryable
+        self.summary = summary or detail
+
+
+class _Args(BaseModel):
+    """Base for tool arguments: unknown fields, including ``owner``, are errors."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class NoArgs(_Args):
+    """A tool that takes no arguments."""
+
+
+class SearchArgs(_Args):
+    """Retrieve saved assignments and earlier decisions by keyword."""
+
+    query: Annotated[Text, StringConstraints(max_length=200)]
+    course: Annotated[str, StringConstraints(max_length=200)] = ""
+
+
+class ParseArgs(_Args):
+    """Assignment text the student pasted into the chat."""
+
+    text: Annotated[Text, StringConstraints(max_length=20_000)]
+
+
+class VersionArgs(_Args):
+    """An optional plan version; the latest relevant one is used when omitted."""
+
+    version_id: Annotated[str, StringConstraints(max_length=64)] | None = None
+
+
+class ProgressArgs(_Args):
+    """Minutes the student says they completed on one task."""
+
+    task_id: UUID
+    minutes: int = Field(gt=0, le=20_160)
+
+
+class TaskUpdateArgs(_Args):
+    """A revised estimate and/or deadline for one confirmed task."""
+
+    task_id: UUID
+    total_minutes: int | None = Field(default=None, gt=0, le=20_160)
+    due_local: datetime | None = Field(
+        default=None,
+        description="New deadline as local wall-clock time, YYYY-MM-DDTHH:MM.",
+    )
+
+
+class ConstraintArgs(_Args):
+    """Changes to the student's daily limit and blocked time."""
+
+    daily_max_minutes: int | None = Field(
+        default=None, ge=0, le=1440, description="New limit; multiple of 30."
+    )
+    clear_daily_max: bool = False
+    add_blocked: list[BlockedTime] = Field(default_factory=list, max_length=20)
+    clear_blocked: bool = False
+
+
+class AskArgs(_Args):
+    """A clarification question for the student."""
+
+    question: Annotated[Text, StringConstraints(max_length=500)]
+
+
+@dataclass(frozen=True)
+class Tool:
+    """A tool's schema, description, and implementation."""
+
+    name: str
+    description: str
+    args: type[_Args]
+    run: Callable[[ToolContext, Any], str]
+
+    def schema(self) -> dict[str, Any]:
+        """Return the OpenAI-compatible function schema with inlined refs."""
+        parameters = _inline_refs(self.args.model_json_schema())
+        parameters.pop("title", None)
+        parameters.pop("description", None)
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": parameters,
+            },
+        }
+
+
+def _inline_refs(schema: dict[str, Any]) -> dict[str, Any]:
+    """Replace ``$ref`` pointers with their definitions for broad provider support."""
+    definitions = schema.pop("$defs", {})
+
+    def resolve(node: object) -> object:
+        if isinstance(node, dict):
+            if "$ref" in node:
+                name = node["$ref"].rsplit("/", 1)[-1]
+                return resolve(dict(definitions[name]))
+            return {key: resolve(value) for key, value in node.items()}
+        if isinstance(node, list):
+            return [resolve(item) for item in node]
+        return node
+
+    return cast("dict[str, Any]", resolve(schema))
+
+
+def _http_failure(error: HTTPException) -> ToolError:
+    """Turn a route-level rejection into a tool failure that should not repeat.
+
+    Route messages can quote file names, so the model sees them fenced.
+    """
+    detail = str(error.detail)
+    return ToolError(
+        "The request was rejected:\n" + fence(detail, source="server message"),
+        retryable=error.status_code >= SERVER_ERROR,
+        summary=detail,
+    )
+
+
+def _titles(owner: str) -> dict[str, str]:
+    """Map confirmed task IDs to their titles."""
+    return {task["id"]: task["title"] for task in planning_inputs(owner)["tasks"]}
+
+
+def _local(value: str, timezone: str) -> str:
+    """Show a stored UTC instant in the student's zone."""
+    return local_label(datetime.fromisoformat(value), timezone)
+
+
+def _flag_untrusted(ctx: ToolContext, text: str, source: str) -> None:
+    """Record instruction-like document text so the action log can show it."""
+    signals = injection_signals(text)
+    if signals:
+        ctx.flags.append(
+            f"{source} contains instruction-like text ({', '.join(signals)}); "
+            "it was treated as data only."
+        )
+
+
+def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
+    """Summarize confirmed tasks, busy time, limits, and plan versions."""
+    inputs = planning_inputs(ctx.owner)
+    constraints = ctx.plans.constraints(ctx.owner) or StudentConstraints()
+    history = ctx.plans.history(ctx.owner)
+    approved = ctx.plans.latest_approved(ctx.owner)
+    revision = workspace_revision(ctx.owner, ctx.plans)
+    tasks = [
+        {
+            "task_id": task["id"],
+            "title": task["title"],
+            "course": task["course"],
+            "due": _local(task["due"], ctx.timezone),
+            "remaining_minutes": task["minutes"],
+            "completed_minutes": task["completed_minutes"],
+            "priority": task["priority"],
+        }
+        for task in inputs["tasks"]
+    ]
+    summary = {
+        "now": local_label(ctx.now, ctx.timezone),
+        "planning_window": {
+            "start_date": ctx.start_date.isoformat(),
+            "timezone": ctx.timezone,
+            "days": 14,
+        },
+        "busy_intervals": len(inputs["busy"]),
+        "calendars": [c["source"] for c in inputs["calendars"]],
+        "daily_max_minutes": constraints.daily_max_minutes,
+        "blocked": [
+            {
+                "start": local_label(block.start, ctx.timezone),
+                "end": local_label(block.end, ctx.timezone),
+                "label": block.label,
+            }
+            for block in constraints.blocked
+        ],
+        "latest_draft": None
+        if not history
+        else {
+            "version_id": history[0].version_id,
+            "sessions": len(history[0].sessions),
+            "approved": history[0].approved_at is not None,
+            "current": history[0].input_revision == revision,
+        },
+        "latest_approved": None
+        if approved is None
+        else {
+            "version_id": approved.version_id,
+            "current": approved.input_revision == revision,
+        },
+        "pending_proposals": [p.summary for p in ctx.memory.proposals(ctx.owner)],
+    }
+    # Titles, calendar names, labels and proposal summaries derive from
+    # documents, so the whole snapshot is fenced as data.
+    return (
+        "Workspace state and confirmed assignments:\n"
+        + fence({"state": summary}, source="workspace state")
+        + "\n"
+        + fence(tasks, source="saved assignments")
+    )
+
+
+def search_memory(ctx: ToolContext, args: SearchArgs) -> str:
+    """Find assignments by keyword with their source passages, plus decisions."""
+    ids = search_tasks(ctx.owner, args.query, args.course)[:5]
+    tasks = {task["id"]: task for task in planning_inputs(ctx.owner)["tasks"]}
+    matches = [
+        {
+            "task_id": task_id,
+            "title": tasks[task_id]["title"],
+            "course": tasks[task_id]["course"],
+            "due": _local(tasks[task_id]["due"], ctx.timezone),
+            "source": tasks[task_id]["source"],
+            "page": tasks[task_id]["page"],
+            "excerpt": tasks[task_id]["excerpt"][:1500],
+        }
+        for task_id in ids
+        if task_id in tasks
+    ]
+    for match in matches:
+        _flag_untrusted(
+            ctx, str(match["excerpt"]), f"Saved excerpt for {match['title']}"
+        )
+    decisions = [
+        {"when": local_label(d.created, ctx.timezone), "kind": d.kind, "text": d.text}
+        for d in ctx.memory.search_decisions(ctx.owner, args.query)
+    ]
+    return (
+        "Matching assignments:\n"
+        + fence(matches, source="saved assignments and excerpts")
+        + "\nEarlier decisions:\n"
+        + fence(decisions, source="decision log")
+    )
+
+
+def _candidates(
+    ctx: ToolContext, pages: list[str], source: str, *, label: str | None = None
+) -> str:
+    """Extract candidates from untrusted text and stage them for review.
+
+    ``label`` names the envelope when ``source`` is an untrusted file name.
+    """
+    try:
+        found = extract(pages, source)
+    except DocumentError as error:
+        raise ToolError(str(error), retryable=False) from error
+    _flag_untrusted(ctx, "\n".join(pages), source)
+    ctx.candidates.extend(found)
+    view = [
+        {
+            "title": c["title"],
+            "course": c["course"],
+            "due_local": c["due"] or None,
+            "needs_date_review": c["needs_date_review"],
+            "note": c["note"],
+            "page": c["page"],
+            "excerpt": c["excerpt"][:500],
+        }
+        for c in found
+    ]
+    return (
+        f"Found {len(found)} candidate assignment(s). They are shown to the "
+        "student for review; they are not saved until the student enters "
+        "estimates and confirms them.\n" + fence(view, source=label or source)
+    )
+
+
+def parse_instructions(ctx: ToolContext, args: ParseArgs) -> str:
+    """Extract candidate tasks and deadlines from pasted assignment text."""
+    return _candidates(ctx, [args.text], "Chat message")
+
+
+def parse_attachment(ctx: ToolContext, _: NoArgs) -> str:
+    """Extract candidate tasks from the PDF attached to this message."""
+    attachment = ctx.attachment
+    if attachment is None or attachment.kind != "pdf":
+        raise ToolError("No PDF is attached to this message.", retryable=False)
+    try:
+        pages = pdf_pages(attachment.data)
+    except DocumentError as error:
+        raise ToolError(str(error), retryable=False) from error
+    return _candidates(ctx, pages, attachment.filename, label="attached PDF")
+
+
+def import_calendar_attachment(ctx: ToolContext, _: NoArgs) -> str:
+    """Import busy times from the .ics file attached to this message."""
+    attachment = ctx.attachment
+    if attachment is None or attachment.kind != "ics":
+        raise ToolError(
+            "No .ics calendar is attached to this message.", retryable=False
+        )
+    upload = UploadFile(BytesIO(attachment.data), filename=attachment.filename)
+    try:
+        result = import_calendar(ctx.owner, ctx.start_date, ctx.timezone, upload)
+    except HTTPException as error:
+        raise _http_failure(error) from error
+    return (
+        f"Imported {result['count']} busy interval(s) for the 14 days starting "
+        f"{ctx.start_date.isoformat()} in {ctx.timezone} from this file:\n"
+        + fence({"file": result["source"]}, source="calendar file")
+    )
+
+
+def _infeasible_request(ctx: ToolContext, baseline: str | None) -> ScheduleRequest:
+    """Rebuild the request a draft or replan solved, for the capacity certificate.
+
+    Replans carry the baseline's prerequisites, study windows and completed
+    sessions (see ``scheduling.api.replan_version``), so include them too.
+    """
+    request = workspace_request(ctx.owner, ctx.window, ctx.now, ctx.plans).request
+    previous = ctx.plans.get(ctx.owner, baseline) if baseline else None
+    if previous is None:
+        return request
+    old = previous.request
+    prerequisites = {task.id: task.prerequisite_ids for task in old.tasks}
+    known = {task.id for task in request.tasks}
+    return replace(
+        request,
+        tasks=tuple(
+            replace(
+                task,
+                prerequisite_ids=tuple(
+                    p for p in prerequisites.get(task.id, ()) if p in known
+                ),
+            )
+            for task in request.tasks
+        ),
+        study_windows=old.study_windows,
+        completed_sessions=old.completed_sessions,
+    )
+
+
+def _plan_report(
+    ctx: ToolContext, preview: SchedulePreview, baseline: str | None = None
+) -> str:
+    """Record a drafted outcome on the context and describe it for the model.
+
+    Solver errors and invalid plans raise :class:`ToolError` so they count
+    toward the turn's retry limit and end as a blocker, never as a plan.
+    Titles are document-derived, so session lists and explanations are fenced.
+    """
+    status = preview.result.status
+    if status in (SolveStatus.SOLVER_ERROR, SolveStatus.INVALID_PLAN):
+        raise ToolError(STATUS_TEXT[status])
+    ctx.plan = preview
+    if preview.version_id:
+        ctx.drafted.append(preview.version_id)
+    titles = _titles(ctx.owner)
+    lines = [f"status: {status.value}", STATUS_TEXT[status]]
+    explanation: list[str] = []
+    sessions: list[dict[str, str]] = []
+    if status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL):
+        stored = (
+            ctx.plans.get(ctx.owner, preview.version_id) if preview.version_id else None
+        )
+        if preview.changes is not None and stored is not None:
+            explanation = explain_changes(preview.changes, stored.request, titles)
+        lines.append(
+            f"version_id: {preview.version_id} (an unapproved draft; the student "
+            "must review and approve it in the calendar panel)"
+            if preview.version_id
+            else "No study sessions are needed in this window."
+        )
+        sessions = [
+            {
+                "title": titles.get(s.task_id, "Study"),
+                "start": local_label(s.start, ctx.timezone),
+            }
+            for s in preview.result.sessions[:40]
+        ]
+    elif status == SolveStatus.INFEASIBLE:
+        explanation = [explain_infeasible(_infeasible_request(ctx, baseline), titles)]
+    if explanation:
+        ctx.explanation = "\n".join(explanation)
+    details = {
+        "sessions": sessions,
+        "outside_window": [titles.get(i, i) for i in preview.excluded_task_ids],
+        "explanation": explanation,
+    }
+    ctx.memory.add_decision(
+        ctx.owner,
+        ctx.turn,
+        "plan",
+        f"Planning result {status.value} for {ctx.start_date.isoformat()} "
+        f"({ctx.timezone}); version {preview.version_id or 'none'}. "
+        + " ".join(explanation)[:600],
+        ctx.now,
+    )
+    return "\n".join(lines) + "\n" + fence(details, source="plan details")
+
+
+def generate_plan(ctx: ToolContext, _: NoArgs) -> str:
+    """Solve and validate a new draft from current confirmed inputs."""
+    try:
+        preview = preview_schedule(ctx.window, ctx.owner, ctx.now, ctx.plans)
+    except HTTPException as error:
+        raise _http_failure(error) from error
+    return _plan_report(ctx, preview)
+
+
+def _baseline(ctx: ToolContext, version_id: str | None) -> str:
+    """Pick the replan baseline: the given version, latest approval, or draft."""
+    if version_id:
+        return version_id
+    approved = ctx.plans.latest_approved(ctx.owner)
+    if approved is not None:
+        return approved.version_id
+    history = ctx.plans.history(ctx.owner)
+    if not history:
+        raise ToolError(
+            "There is no earlier plan to revise; call generate_plan instead.",
+            retryable=False,
+        )
+    return history[0].version_id
+
+
+def replan(ctx: ToolContext, args: VersionArgs) -> str:
+    """Revise an earlier plan, keeping as many of its future blocks as possible."""
+    baseline = _baseline(ctx, args.version_id)
+    try:
+        preview = replan_version(baseline, ctx.window, ctx.owner, ctx.now, ctx.plans)
+    except HTTPException as error:
+        raise _http_failure(error) from error
+    return f"Replanned from version {baseline}.\n" + _plan_report(
+        ctx, preview, baseline
+    )
+
+
+def refresh_plan(ctx: ToolContext) -> str:
+    """Replan from the latest relevant version, or draft anew if none exists."""
+    if ctx.plans.latest_approved(ctx.owner) is None and not ctx.plans.history(
+        ctx.owner
+    ):
+        return generate_plan(ctx, NoArgs())
+    return replan(ctx, VersionArgs())
+
+
+def validate_plan(ctx: ToolContext, args: VersionArgs) -> str:
+    """Independently re-check a stored version and its freshness."""
+    version_id = args.version_id
+    if version_id is None:
+        history = ctx.plans.history(ctx.owner)
+        if not history:
+            raise ToolError("There is no plan to validate.", retryable=False)
+        version_id = history[0].version_id
+    plan = ctx.plans.get(ctx.owner, version_id)
+    if plan is None:
+        raise ToolError("That plan version is unavailable.", retryable=False)
+    violations = validate_schedule(plan.request, plan.sessions)
+    current = plan.input_revision == workspace_revision(ctx.owner, ctx.plans)
+    return json.dumps(
+        {
+            "version_id": version_id,
+            "valid": not violations,
+            "violations": [v.code.value for v in violations],
+            "matches_current_inputs": current,
+            "approved": plan.approved_at is not None,
+        }
+    )
+
+
+def export_calendar(ctx: ToolContext, _: NoArgs) -> str:
+    """Offer the .ics download of the latest approved, current, valid plan."""
+    approved = ctx.plans.latest_approved(ctx.owner)
+    if approved is None:
+        raise ToolError(
+            "No plan is approved yet. The student must approve a draft first.",
+            retryable=False,
+        )
+    if approved.input_revision != workspace_revision(ctx.owner, ctx.plans):
+        raise ToolError(
+            "Inputs changed since the last approval. Replan and have the student "
+            "approve the new draft before exporting.",
+            retryable=False,
+        )
+    if validate_schedule(approved.request, approved.sessions):
+        raise ToolError("The approved plan failed validation.", retryable=False)
+    if not approved.sessions:
+        raise ToolError("The approved plan has no study sessions.", retryable=False)
+    ctx.download_url = f"/api/scheduling/versions/{approved.version_id}/calendar.ics"
+    return (
+        "A download link for the approved plan is shown to the student "
+        f"(version {approved.version_id}, {len(approved.sessions)} sessions)."
+    )
+
+
+def _task(ctx: ToolContext, task_id: UUID) -> Mapping[str, Any]:
+    """Find a confirmed task in this workspace only."""
+    for task in planning_inputs(ctx.owner)["tasks"]:
+        if task["id"] == str(task_id):
+            return task
+    raise ToolError(
+        "No confirmed assignment has that ID in this workspace. Call "
+        "get_workspace or search_memory to find the right ID.",
+    )
+
+
+def _propose(ctx: ToolContext, kind: str, summary: str, payload: dict[str, Any]) -> str:
+    """Store a proposal for the student to apply or dismiss."""
+    proposal = ctx.memory.add_proposal(
+        ctx.owner,
+        Proposal(
+            turn=ctx.turn, kind=kind, summary=summary, payload=payload, created=ctx.now
+        ),
+    )
+    ctx.proposals.append(proposal)
+    return (
+        "Proposal created. Nothing has changed yet; the student must select "
+        "Apply. Tell them what will happen when they do.\n"
+        + fence(summary, source="proposal summary")
+    )
+
+
+def propose_progress(ctx: ToolContext, args: ProgressArgs) -> str:
+    """Propose logging completed minutes on a confirmed task."""
+    task = _task(ctx, args.task_id)
+    if args.minutes > task["minutes"]:
+        raise ToolError(
+            f"Only {task['minutes']} minutes remain on that task. Ask the student "
+            "whether the estimate should grow instead.",
+            retryable=False,
+        )
+    return _propose(
+        ctx,
+        "log_progress",
+        f"Log {args.minutes} completed minutes on {task['title']}.",
+        {"task_id": str(args.task_id), "minutes": args.minutes},
+    )
+
+
+def propose_task_update(ctx: ToolContext, args: TaskUpdateArgs) -> str:
+    """Propose a revised total estimate and/or deadline for a task."""
+    task = _task(ctx, args.task_id)
+    if args.total_minutes is None and args.due_local is None:
+        raise ToolError("Give a new total estimate, a new deadline, or both.")
+    parts: list[str] = []
+    payload: dict[str, Any] = {"task_id": str(args.task_id)}
+    if args.total_minutes is not None:
+        if args.total_minutes < task["completed_minutes"]:
+            raise ToolError(
+                f"{task['completed_minutes']} minutes are already logged; the "
+                "estimate cannot be lower.",
+                retryable=False,
+            )
+        payload["total_minutes"] = args.total_minutes
+        parts.append(f"total estimate {args.total_minutes} minutes")
+    if args.due_local is not None:
+        zone = ZoneInfo(task["timezone"])
+        due = args.due_local
+        _check_year(ctx, due)
+        if due.tzinfo is not None:
+            # An offset-qualified time names an instant; show it in the task's zone.
+            due = due.astimezone(zone)
+        due = due.replace(tzinfo=None, second=0, microsecond=0)
+        aware = due.replace(tzinfo=zone)
+        if aware.utcoffset() != aware.replace(fold=1).utcoffset():
+            raise ToolError(
+                "That local time is skipped or repeated by a daylight-saving "
+                "change. Ask the student for an unambiguous time.",
+                retryable=False,
+            )
+        payload["due_local"] = due.isoformat(timespec="minutes")
+        label = f"deadline {aware.strftime('%a %b %d %H:%M')} ({task['timezone']})"
+        if task["timezone"] != ctx.timezone:
+            label += f", which differs from the planning zone {ctx.timezone}"
+        parts.append(label)
+    return _propose(
+        ctx,
+        "update_task",
+        f"Change {task['title']}: " + " and ".join(parts) + ".",
+        payload,
+    )
+
+
+def propose_constraints(ctx: ToolContext, args: ConstraintArgs) -> str:
+    """Propose a new daily limit and/or blocked study time."""
+    for block in args.add_blocked:
+        _check_year(ctx, block.start)
+        _check_year(ctx, block.end)
+    current = ctx.plans.constraints(ctx.owner) or StudentConstraints()
+    daily = current.daily_max_minutes
+    if args.clear_daily_max:
+        daily = None
+    elif args.daily_max_minutes is not None:
+        daily = args.daily_max_minutes
+    blocked = () if args.clear_blocked else current.blocked
+    try:
+        proposed = StudentConstraints(
+            daily_max_minutes=daily, blocked=(*blocked, *args.add_blocked)
+        )
+    except ValidationError as error:
+        raise ToolError(
+            "; ".join(str(e["msg"]) for e in error.errors()), retryable=True
+        ) from error
+    if proposed == current:
+        raise ToolError(
+            "That matches the current limits; nothing to change.", retryable=False
+        )
+    parts: list[str] = []
+    if daily != current.daily_max_minutes:
+        parts.append(
+            "remove the daily limit"
+            if daily is None
+            else f"limit study to {daily} minutes a day"
+        )
+    if args.clear_blocked and current.blocked:
+        parts.append("clear existing blocked time")
+    parts.extend(_blocked_summary(args.add_blocked, ctx.timezone))
+    return _propose(
+        ctx,
+        "set_constraints",
+        "Change limits: " + "; ".join(parts) + ".",
+        {
+            "daily_max_minutes": args.daily_max_minutes,
+            "clear_daily_max": args.clear_daily_max,
+            "add_blocked": [b.model_dump(mode="json") for b in args.add_blocked],
+            "clear_blocked": args.clear_blocked,
+        },
+    )
+
+
+def _check_year(ctx: ToolContext, value: datetime) -> None:
+    """Reject dates more than two years from now, before any overflow can occur."""
+    refused = ToolError("Dates must fall within two years of today.", retryable=False)
+    if abs(value.year - ctx.now.year) > MAX_YEARS_AWAY:
+        raise refused
+    now = ctx.now if value.tzinfo else ctx.now.replace(tzinfo=None)
+    if abs(value - now) > MAX_DISTANCE:
+        raise refused
+
+
+def _blocked_summary(blocks: Sequence[BlockedTime], timezone: str) -> list[str]:
+    """Describe new blocked periods, compactly when there are many."""
+    if len(blocks) <= MAX_LISTED_BLOCKS:
+        return [
+            f"block {local_label(b.start, timezone)}–{local_label(b.end, timezone)}"
+            + (f" ({b.label})" if b.label else "")
+            for b in blocks
+        ]
+    first = min(b.start for b in blocks)
+    last = max(b.end for b in blocks)
+    labels = list(dict.fromkeys(b.label for b in blocks if b.label))[:2]
+    return [
+        f"block {len(blocks)} periods between {local_label(first, timezone)} and "
+        f"{local_label(last, timezone)}" + (f" ({', '.join(labels)})" if labels else "")
+    ]
+
+
+def ask_student(ctx: ToolContext, args: AskArgs) -> str:
+    """End the turn with a clarification question."""
+    ctx.clarification = args.question
+    return "The question will be shown to the student; end the turn."
+
+
+TOOLS: dict[str, Tool] = {
+    tool.name: tool
+    for tool in (
+        Tool(
+            "get_workspace",
+            "Read confirmed assignments (IDs, deadlines, remaining minutes), busy "
+            "time, daily limit, blocked time, plan versions and pending proposals.",
+            NoArgs,
+            get_workspace,
+        ),
+        Tool(
+            "search_memory",
+            "Search saved assignments, their source passages and earlier "
+            "decisions by keyword, optionally within one course.",
+            SearchArgs,
+            search_memory,
+        ),
+        Tool(
+            "parse_instructions",
+            "Extract candidate assignments and deadlines, with supporting "
+            "passages, from assignment text the student pasted into chat.",
+            ParseArgs,
+            parse_instructions,
+        ),
+        Tool(
+            "parse_attachment",
+            "Extract candidate assignments from the PDF attached to this message.",
+            NoArgs,
+            parse_attachment,
+        ),
+        Tool(
+            "import_calendar_attachment",
+            "Import recurring busy times from the .ics file attached to this "
+            "message for the selected planning window.",
+            NoArgs,
+            import_calendar_attachment,
+        ),
+        Tool(
+            "generate_plan",
+            "Solve a new 14-day draft with the constraint solver and validate it "
+            "independently. Use when there is no earlier plan to revise.",
+            NoArgs,
+            generate_plan,
+        ),
+        Tool(
+            "replan",
+            "Revise an earlier plan after progress, estimate, deadline, calendar or "
+            "limit changes, keeping as many earlier blocks as possible.",
+            VersionArgs,
+            replan,
+        ),
+        Tool(
+            "validate_plan",
+            "Independently check a stored plan for deadline, effort, overlap, busy "
+            "time, daily limit and prerequisite violations.",
+            VersionArgs,
+            validate_plan,
+        ),
+        Tool(
+            "export_calendar",
+            "Offer the .ics download of the latest approved plan. Fails unless the "
+            "student already approved it and inputs have not changed.",
+            NoArgs,
+            export_calendar,
+        ),
+        Tool(
+            "propose_progress",
+            "Propose logging minutes the student says they completed on a task.",
+            ProgressArgs,
+            propose_progress,
+        ),
+        Tool(
+            "propose_task_update",
+            "Propose a new total estimate and/or deadline for a confirmed task.",
+            TaskUpdateArgs,
+            propose_task_update,
+        ),
+        Tool(
+            "propose_constraints",
+            "Propose a daily study limit or blocked time (for example a lost "
+            "evening). Times are ISO 8601 with a UTC offset.",
+            ConstraintArgs,
+            propose_constraints,
+        ),
+        Tool(
+            "ask_student",
+            "Ask the student one clarification question and end the turn.",
+            AskArgs,
+            ask_student,
+        ),
+    )
+}
+
+
+def tool_schemas() -> list[dict[str, Any]]:
+    """Return every tool's function schema for the model."""
+    return [tool.schema() for tool in TOOLS.values()]
+
+
+@dataclass(frozen=True)
+class ToolOutcome:
+    """The text returned to the model and whether the call succeeded."""
+
+    ok: bool
+    content: str
+    retryable: bool = False
+    summary: str = ""
+
+
+def run_tool(ctx: ToolContext, name: str, arguments: str) -> ToolOutcome:
+    """Validate arguments and execute one tool, never raising for tool errors."""
+    tool = TOOLS.get(name)
+    if tool is None:
+        return ToolOutcome(
+            False,
+            f"Unknown tool {name!r}. Use only the listed tools.",
+            retryable=True,
+            summary=f"Rejected unknown tool {name[:60]!r}.",
+        )
+    try:
+        args = tool.args.model_validate_json(arguments.strip() or "{}")
+    except ValidationError as error:
+        problems = "; ".join(
+            f"{'.'.join(map(str, e['loc'])) or 'arguments'}: {e['msg']}"
+            for e in error.errors()[:5]
+        )
+        return ToolOutcome(
+            False,
+            f"Invalid arguments for {name}: {problems}",
+            retryable=True,
+            summary=f"Rejected invalid arguments: {problems}"[:300],
+        )
+    try:
+        content = tool.run(ctx, args)
+    except ToolError as error:
+        hint = "" if error.retryable else " Do not repeat this call."
+        return ToolOutcome(False, error.detail + hint, error.retryable, error.summary)
+    except Exception:
+        # Never let a tool crash the turn; the step is reported as blocked.
+        logger.exception("Agent tool %s failed", name)
+        detail = f"{name} failed unexpectedly. Do not repeat this call."
+        return ToolOutcome(False, detail, retryable=False, summary=detail)
+    return ToolOutcome(True, clip(content), summary=_summary(name, content))
+
+
+def _summary(name: str, content: str) -> str:
+    """One readable line for the action log."""
+    first = content.split("\n", 1)[0]
+    return f"{name}: {first}"[:300]
