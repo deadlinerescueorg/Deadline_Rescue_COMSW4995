@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 /** Component tests for workspace loading and scheduling drafts. */
-import React from "react";
 import {
   act,
   cleanup,
@@ -21,6 +20,10 @@ const REVISION_ID = "draft-a";
 const REVISION_PATH = `/api/scheduling/versions/${REVISION_ID}`;
 const LATEST_APPROVAL = "/api/scheduling/versions/latest-approved";
 const AGENT_HISTORY = "/api/agent/history";
+const CONSTRAINTS = "/api/scheduling/constraints";
+const APPROVE = /^Approve draft from /;
+/** Waits for the first workspace load (see "enables the form…"). */
+const LOAD_WAIT = { timeout: 3000 };
 const APPROVED = {
   version_id: REVISION_ID,
   approved_at: "2026-11-25T15:00:00Z",
@@ -95,22 +98,36 @@ function stubFetch(...responses) {
   return stubWorkspace(null, ...responses);
 }
 
+/**
+ * Answer the background reads every page load makes (approval recovery,
+ * assistant history, study limits), or return null for test requests.
+ * Without overrides the server behaves like one with no agent and no
+ * constraints routes.
+ */
+function background(path, options, plan, extra = {}) {
+  if (path === LATEST_APPROVAL) return reply(200, { plan });
+  if (!options?.method || options.method === "GET") {
+    if (path in extra) return extra[path]();
+    if (path === AGENT_HISTORY || path === CONSTRAINTS)
+      return reply(404, { detail: "Not Found" });
+  }
+  return null;
+}
+
 /** Serve approval recovery separately from the requests made by each test. */
 function stubWorkspace(plan, ...responses) {
   const fetchMock = vi.fn();
   for (const r of responses) fetchMock.mockResolvedValueOnce(r);
   vi.stubGlobal("fetch", (path, options) => {
-    if (path === LATEST_APPROVAL) return Promise.resolve(reply(200, { plan }));
-    // Like a server without the agent, unless a test provides history.
-    if (path === AGENT_HISTORY && !options?.method)
-      return Promise.resolve(reply(404, { detail: "Not Found" }));
+    const answer = background(path, options, plan);
+    if (answer) return Promise.resolve(answer);
     return fetchMock(path, options);
   });
   return fetchMock;
 }
 
 /** The fieldset wrapping every input that needs a loaded workspace. */
-const form = () => screen.getByRole("group");
+const form = () => screen.getByRole("group", { name: "Assignment intake" });
 
 afterEach(() => {
   cleanup();
@@ -123,7 +140,9 @@ describe("App workspace loading", () => {
     stubFetch(reply(200, EMPTY));
     render(<App />);
     expect(form().disabled).toBe(true);
-    await waitFor(() => expect(form().disabled).toBe(false));
+    // The first render in a worker also pays for module warm-up, which can
+    // take most of the default 1 s under a parallel run; allow more.
+    await waitFor(() => expect(form().disabled).toBe(false), LOAD_WAIT);
     expect(screen.getByText("No assignments saved yet.")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -170,7 +189,7 @@ describe("App workspace loading", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
 
-    await waitFor(() => expect(form().disabled).toBe(false));
+    await waitFor(() => expect(form().disabled).toBe(false), LOAD_WAIT);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -248,7 +267,7 @@ describe("App scheduling drafts", () => {
     );
     expect(screen.getByText("Plan approved.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Download .ics" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Approve plan" })).toBeNull();
+    expect(screen.queryByRole("button", { name: APPROVE })).toBeNull();
   });
 
   it("shows each new draft in plan history before a reload", async () => {
@@ -288,7 +307,7 @@ describe("App scheduling drafts", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Replan schedule" }),
     );
-    await screen.findByRole("button", { name: "Approve plan" });
+    await screen.findByRole("button", { name: APPROVE });
     expect(fetchMock.mock.calls[1][0]).toBe(`${REVISION_PATH}/replan`);
     expect(
       screen.queryByText(/Workspace inputs changed since approval/),
@@ -420,7 +439,7 @@ describe("App scheduling drafts", () => {
     expect(within(calendar).getByText(/Moved from/).textContent).toContain(
       "10:30 EST",
     );
-    expect(screen.getByRole("button", { name: "Approve plan" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: APPROVE })).toBeTruthy();
     expect(fetchMock.mock.calls[4][0]).toBe(`${REVISION_PATH}/replan`);
     expect(JSON.parse(fetchMock.mock.calls[4][1].body)).toEqual({
       start_date: START,
@@ -449,9 +468,7 @@ describe("App scheduling drafts", () => {
     render(<App />);
     selectPlanningWindow();
     await generate();
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Approve plan" }),
-    );
+    await userEvent.click(await screen.findByRole("button", { name: APPROVE }));
     await screen.findByRole("button", { name: "Download .ics" });
     await userEvent.click(
       screen.getByRole("button", { name: "Replan schedule" }),
@@ -479,12 +496,12 @@ describe("App scheduling drafts", () => {
     render(<App />);
     selectPlanningWindow();
     await generate();
-    await screen.findByRole("button", { name: "Approve plan" });
+    await screen.findByRole("button", { name: APPROVE });
     await userEvent.click(
       screen.getByRole("button", { name: "Replan schedule" }),
     );
     await screen.findByText("No remaining study sessions in this window.");
-    await userEvent.click(screen.getByRole("button", { name: "Approve plan" }));
+    await userEvent.click(screen.getByRole("button", { name: APPROVE }));
 
     await screen.findByText("Plan approved.");
     expect(fetchMock.mock.calls[3][0]).toBe(
@@ -542,7 +559,7 @@ describe("App scheduling drafts", () => {
     selectPlanningWindow();
     await generate();
 
-    const approve = await screen.findByRole("button", { name: "Approve plan" });
+    const approve = await screen.findByRole("button", { name: APPROVE });
     expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
     await userEvent.click(approve);
     const download = await screen.findByRole("button", {
@@ -572,13 +589,11 @@ describe("App scheduling drafts", () => {
     render(<App />);
     selectPlanningWindow();
     await generate();
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Approve plan" }),
-    );
+    await userEvent.click(await screen.findByRole("button", { name: APPROVE }));
     await screen.findByRole("button", { name: "Download .ics" });
     await generate();
 
-    await screen.findByRole("button", { name: "Approve plan" });
+    await screen.findByRole("button", { name: APPROVE });
     expect(screen.queryByRole("button", { name: "Download .ics" })).toBeNull();
   });
 
@@ -588,9 +603,7 @@ describe("App scheduling drafts", () => {
     render(<App />);
     selectPlanningWindow();
     await generate();
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Approve plan" }),
-    );
+    await userEvent.click(await screen.findByRole("button", { name: APPROVE }));
 
     expect((await screen.findByRole("alert")).textContent).toBe(detail);
     expect(screen.getByText("Draft ready for review.")).toBeTruthy();
@@ -606,9 +619,7 @@ describe("App scheduling drafts", () => {
     render(<App />);
     selectPlanningWindow();
     await generate();
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Approve plan" }),
-    );
+    await userEvent.click(await screen.findByRole("button", { name: APPROVE }));
 
     expect((await screen.findByRole("alert")).textContent).toBe(
       "The server did not confirm approval for this version.",
@@ -630,9 +641,7 @@ describe("App scheduling drafts", () => {
     render(<App />);
     selectPlanningWindow();
     await generate();
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Approve plan" }),
-    );
+    await userEvent.click(await screen.findByRole("button", { name: APPROVE }));
     await userEvent.click(
       await screen.findByRole("button", { name: "Download .ics" }),
     );
@@ -649,17 +658,16 @@ describe("App planning assistant", () => {
   /** Serve agent history and route remaining requests to the mock. */
   function stubAgent(fetchMock) {
     vi.stubGlobal("fetch", (path, options) => {
-      if (path === LATEST_APPROVAL)
-        return Promise.resolve(reply(200, { plan: null }));
-      if (path === AGENT_HISTORY && !options?.method)
-        return Promise.resolve(
+      const answer = background(path, options, null, {
+        [AGENT_HISTORY]: () =>
           reply(200, {
             messages: [],
             actions: [],
             proposals: [],
             configured: true,
           }),
-        );
+      });
+      if (answer) return Promise.resolve(answer);
       return fetchMock(path, options);
     });
   }
@@ -698,7 +706,7 @@ describe("App planning assistant", () => {
     expect(
       await screen.findByRole("region", { name: "Weekly schedule" }),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Approve plan" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: APPROVE })).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Replan schedule" }),
     ).toBeTruthy();
@@ -734,13 +742,14 @@ describe("App planning assistant", () => {
         }),
       );
     stubAgent(fetchMock);
-    // jsdom does not implement scrolling.
+    // jsdom does not implement scrolling; record any attempt to scroll.
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
+    const scrollTo = vi.fn();
+    vi.stubGlobal("scrollTo", scrollTo);
     try {
       render(<App />);
       await ask("Essay 2 due Dec 4, 2026 at 5:00 pm");
-      await waitFor(() => expect(scroll).toHaveBeenCalled());
       expect(
         await screen.findByRole("heading", { name: "Candidate 1" }),
       ).toBeTruthy();
@@ -748,6 +757,14 @@ describe("App planning assistant", () => {
       expect(
         screen.getByText("1 candidate(s) from the assistant to review."),
       ).toBeTruthy();
+      // The student keeps typing in the chat: no page jump, no focus theft.
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByRole("textbox", { name: "Message" }),
+        ),
+      );
+      expect(scroll).not.toHaveBeenCalled();
+      expect(scrollTo).not.toHaveBeenCalled();
     } finally {
       delete Element.prototype.scrollIntoView;
     }
@@ -762,9 +779,7 @@ describe("App planning assistant", () => {
     stubAgent(fetchMock);
     render(<App />);
     await ask("Plan my week");
-    await waitFor(() =>
-      expect(document.querySelector("fieldset").disabled).toBe(true),
-    );
+    await waitFor(() => expect(form().disabled).toBe(true));
     finish(
       reply(200, {
         turn: "t",
@@ -776,8 +791,6 @@ describe("App planning assistant", () => {
         actions: [],
       }),
     );
-    await waitFor(() =>
-      expect(document.querySelector("fieldset").disabled).toBe(false),
-    );
+    await waitFor(() => expect(form().disabled).toBe(false));
   });
 });

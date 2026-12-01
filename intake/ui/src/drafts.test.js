@@ -1,0 +1,88 @@
+/** Unit tests for review-list merging, de-duplication and the 30-task cap. */
+import { describe, expect, it } from "vitest";
+import {
+  blankDraft,
+  draftKey,
+  MAX_REVIEW,
+  mergeDrafts,
+  mergeSummary,
+} from "./drafts.js";
+
+const essay = {
+  id: "a",
+  title: "Essay",
+  course: "HIST 1",
+  due: "2026-12-01T17:00",
+  source: "syllabus.pdf",
+  excerpt: "Essay due Dec 1",
+};
+
+describe("mergeDrafts", () => {
+  it("skips candidates identical to a draft under review", () => {
+    const result = mergeDrafts([essay], [{ ...essay, id: "b", minutes: 60 }]);
+    expect(result.drafts).toEqual([essay]);
+    expect(result).toMatchObject({ added: 0, duplicates: 1, overflow: 0 });
+  });
+
+  it("keeps candidates that differ in any identifying field", () => {
+    const result = mergeDrafts([essay], [{ ...essay, id: "b", due: "" }]);
+    expect(result.drafts.map((d) => d.id)).toEqual(["a", "b"]);
+  });
+
+  it("skips a re-extracted candidate after the student edited its draft", () => {
+    const [draft] = mergeDrafts([], [essay]).drafts;
+    const edited = {
+      ...draft,
+      title: "History essay",
+      due: "2026-12-02T09:00",
+    };
+    const result = mergeDrafts([edited], [{ ...essay, id: "b" }]);
+    expect(result.drafts).toEqual([edited]);
+    expect(result).toMatchObject({ added: 0, duplicates: 1 });
+  });
+
+  it("stops at the confirm batch limit and counts the rest", () => {
+    const many = Array.from({ length: MAX_REVIEW + 2 }, (_, i) => ({
+      ...essay,
+      id: String(i),
+      title: `Task ${i}`,
+    }));
+    const result = mergeDrafts([], many);
+    expect(result.drafts).toHaveLength(MAX_REVIEW);
+    expect(result.overflow).toBe(2);
+  });
+
+  it("ignores malformed candidates and fills in missing ids", () => {
+    const result = mergeDrafts([], [null, "x", { ...essay, id: undefined }]);
+    expect(result.drafts).toHaveLength(1);
+    expect(result.drafts[0].id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(mergeDrafts([], undefined).added).toBe(0);
+  });
+});
+
+describe("mergeSummary", () => {
+  it("explains added, skipped and overflowing candidates", () => {
+    expect(
+      mergeSummary(
+        { added: 2, duplicates: 1, overflow: 3 },
+        "ready for review",
+      ),
+    ).toBe(
+      "2 candidate(s) ready for review. 1 already in your review list was " +
+        "skipped. Review holds at most 30 assignments at a time, so 3 were " +
+        "not added. Confirm these first, then add the rest.",
+    );
+    expect(mergeSummary({ added: 0, duplicates: 0, overflow: 0 }, "x")).toBe(
+      "",
+    );
+  });
+});
+
+describe("blankDraft", () => {
+  it("creates distinct manual drafts", () => {
+    const [a, b] = [blankDraft(), blankDraft()];
+    expect(a.id).not.toBe(b.id);
+    expect(draftKey(a)).toBe(draftKey(b));
+    expect(a).toMatchObject({ priority: "normal", source: "Manual entry" });
+  });
+});
