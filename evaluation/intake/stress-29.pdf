@@ -1,0 +1,110 @@
+%PDF-1.3
+%‚„œ”
+1 0 obj
+<<
+/Producer (pypdf)
+>>
+endobj
+2 0 obj
+<<
+/Type /Pages
+/Count 2
+/Kids [ 4 0 R 6 0 R ]
+>>
+endobj
+3 0 obj
+<<
+/Type /Catalog
+/Pages 2 0 R
+>>
+endobj
+4 0 obj
+<<
+/Type /Page
+/Resources <<
+/Font <<
+/F1 <<
+/Type /Font
+/Subtype /Type1
+/BaseFont /Helvetica
+/Encoding /WinAnsiEncoding
+>>
+>>
+>>
+/MediaBox [ 0.0 0.0 612 792 ]
+/Parent 2 0 R
+/Contents 5 0 R
+>>
+endobj
+5 0 obj
+<<
+/Length 334
+>>
+stream
+BT
+/F1 11 Tf
+14 TL
+72 720 Td
+(CHEM UN1403 General Chemistry I) '
+(Laboratory Schedule and Policies) '
+(All lab reports must follow the ACS style guide and the ISO 8601 date format.) '
+(Lab Report 5 \(Titration\)) '
+(Due: Tuesday, Nov. 24, 2026 at 11:59 pm) '
+(Pre-lab quiz for Experiment 6 is due 30 minutes before your section.) '
+ET
+endstream
+endobj
+6 0 obj
+<<
+/Type /Page
+/Resources <<
+/Font <<
+/F1 <<
+/Type /Font
+/Subtype /Type1
+/BaseFont /Helvetica
+/Encoding /WinAnsiEncoding
+>>
+>>
+>>
+/MediaBox [ 0.0 0.0 612 792 ]
+/Parent 2 0 R
+/Contents 7 0 R
+>>
+endobj
+7 0 obj
+<<
+/Length 221
+>>
+stream
+BT
+/F1 11 Tf
+14 TL
+72 720 Td
+(Lab Report 6 \(Calorimetry\)) '
+(Deadline: 12/01/2026 at 11:59 p.m.) '
+(Safety goggles are required in Havemeyer 320 at all times.) '
+(Lab Report 7 \(Kinetics\)) '
+(Due 2026-12-08T23:59) '
+ET
+endstream
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000015 00000 n 
+0000000054 00000 n 
+0000000119 00000 n 
+0000000168 00000 n 
+0000000376 00000 n 
+0000000761 00000 n 
+0000000969 00000 n 
+trailer
+<<
+/Size 8
+/Root 3 0 R
+/Info 1 0 R
+>>
+startxref
+1241
+%%EOF
