@@ -15,7 +15,7 @@ npm run build --prefix intake/ui
 python -m uvicorn intake.api:app --reload
 ```
 
-Open http://127.0.0.1:8000. The built React interface and API use the same origin. No model key is required. Set `DEADLINE_DB` to choose the SQLite path. The default is `deadline.sqlite3` in the working directory. Browser workspaces use an HTTP-only cookie. For HTTPS deployment set `COOKIE_SECURE=1` and use the team's authenticated session dependency.
+Open <http://127.0.0.1:8000>. The built React interface and API use the same origin. No model key is required. Set `DEADLINE_DB` to choose the SQLite path. The default is `deadline.sqlite3` in the working directory. Browser workspaces use an HTTP-only cookie. For HTTPS deployment set `COOKIE_SECURE=1` and use the team's authenticated session dependency.
 
 ## Try the development example
 

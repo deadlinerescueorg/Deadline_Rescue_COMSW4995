@@ -19,6 +19,12 @@ repos:
         args: [--fix=lf]
         exclude: ^intake/examples/
 
+  # Markdown style; rules live in .markdownlint-cli2.yaml.
+  - repo: https://github.com/DavidAnson/markdownlint-cli2
+    rev: v0.24.2
+    hooks:
+      - id: markdownlint-cli2
+
   # Relative links and #anchors in every Markdown file resolve (offline).
   - repo: local
     hooks:
