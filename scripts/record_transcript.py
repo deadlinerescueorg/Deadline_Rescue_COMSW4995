@@ -207,9 +207,40 @@ def _error_detail(response: httpx2.Response) -> str:
     return response.text
 
 
+# A Markdown list item: "-", "*" or "+" bullets, or "1." / "1)" numbers.
+LIST_ITEM = re.compile(r"(?:[-*+]|\d+[.)])\s")
+
+
 def _quote(text: str) -> str:
-    """Render text as a Markdown block quote."""
-    return "\n".join(f"> {line}" if line else ">" for line in text.splitlines())
+    """Render text as a Markdown block quote.
+
+    Model replies often start a list straight after a paragraph line. Markdown
+    renders that, but markdownlint (MD032) wants a blank line around lists, so
+    a blank quote line is inserted wherever a list starts or ends next to text.
+    Indented lines count as part of the list (continuations and nested items).
+    Lines inside a fenced code block are quoted exactly as written.
+    """
+    lines: list[str] = []
+    in_list = False
+    in_fence = False
+    for line in text.splitlines():
+        fence = line.lstrip().startswith(("```", "~~~"))
+        if fence:
+            in_fence = not in_fence
+            in_list = False
+        if fence or in_fence:
+            lines.append(f"> {line}")
+            continue
+        item = bool(LIST_ITEM.match(line))
+        continued = in_list and line.startswith((" ", "\t"))
+        starts_list = item and not in_list
+        ends_list = in_list and not item and not continued
+        if line and lines and lines[-1] != ">" and (starts_list or ends_list):
+            lines.append(">")
+        lines.append(f"> {line}" if line else ">")
+        # A blank line ends the list; Markdown would need a new marker anyway.
+        in_list = bool(line) and (item or continued)
+    return "\n".join(lines)
 
 
 def _plan_lines(plan: dict[str, Any] | None, explanation: str | None) -> list[str]:

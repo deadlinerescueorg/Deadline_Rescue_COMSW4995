@@ -136,9 +136,13 @@ caveats.
 | Scheduling | 72 two-turn planning scenarios (20 development, 40 held-out variants, 12 open-horizon stress): valid plans, feasibility status, preserved work, moved blocks, latency | [docs/p2-scheduling.md](docs/p2-scheduling.md#evaluation) | [p2-evaluation-results.json](docs/p2-evaluation-results.json) |
 | Agent adversarial | 29 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/p3-agent.md](docs/p3-agent.md#adversarial-failure-and-task-evaluation) | [p3-adversarial-results.json](docs/p3-adversarial-results.json) |
 
-Still `not_run`: the real-model agent evaluation, the single-shot LLM planning
-baseline, and the [conversation transcripts](evaluation/transcripts/README.md). They
-need an OpenRouter key and the model above.
+Real-model runs (OpenRouter free tier, `nvidia/nemotron-3-ultra-550b-a55b:free`,
+2026-12-01) are recorded separately because they are not deterministic: a
+[conversation transcript](evaluation/transcripts/README.md), a
+[smoke check](evaluation/smoke/README.md) and a
+[partial real-model agent run](evaluation/real-model/README.md) (9 of 20
+scenarios before the daily request cap; the seven safety invariants held in all
+9). The single-shot LLM planning baseline is still `not_run`.
 
 ## Reproduce the evaluations
 
