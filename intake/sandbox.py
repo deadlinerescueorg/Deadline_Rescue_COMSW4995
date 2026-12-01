@@ -131,7 +131,8 @@ def bounded(func: Callable[[Arg], Result], arg: Arg, budget: Budget) -> Result:
     )
     try:
         process.start()
-    except OSError as exc:
+    # Out of processes raises OSError; a dead fork server raises EOFError.
+    except (OSError, EOFError) as exc:
         receiver.close()
         raise budget.error(UNAVAILABLE) from exc
     finally:

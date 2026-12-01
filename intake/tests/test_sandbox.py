@@ -60,13 +60,14 @@ class BoundedTests(unittest.TestCase):
 
     def test_child_start_failure_is_a_safe_error(self) -> None:
         """Running out of processes shows a retry message, not a server error."""
-        with (
-            patch.object(
-                sandbox._CONTEXT.Process, "start", side_effect=OSError("EAGAIN")
-            ),
-            self.assertRaisesRegex(BoomError, "busy"),
-        ):
-            bounded(math.sqrt, 9.0, BUDGET)
+        # A dead fork server surfaces as EOFError rather than OSError.
+        for failure in (OSError("EAGAIN"), EOFError()):
+            with (
+                self.subTest(type(failure).__name__),
+                patch.object(sandbox._CONTEXT.Process, "start", side_effect=failure),
+                self.assertRaisesRegex(BoomError, "busy"),
+            ):
+                bounded(math.sqrt, 9.0, BUDGET)
 
 
 def explode(message: str) -> None:
