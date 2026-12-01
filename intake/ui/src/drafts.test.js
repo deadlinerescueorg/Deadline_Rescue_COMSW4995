@@ -29,6 +29,18 @@ describe("mergeDrafts", () => {
     expect(result.drafts.map((d) => d.id)).toEqual(["a", "b"]);
   });
 
+  it("skips a re-extracted candidate after the student edited its draft", () => {
+    const [draft] = mergeDrafts([], [essay]).drafts;
+    const edited = {
+      ...draft,
+      title: "History essay",
+      due: "2026-12-02T09:00",
+    };
+    const result = mergeDrafts([edited], [{ ...essay, id: "b" }]);
+    expect(result.drafts).toEqual([edited]);
+    expect(result).toMatchObject({ added: 0, duplicates: 1 });
+  });
+
   it("stops at the confirm batch limit and counts the rest", () => {
     const many = Array.from({ length: MAX_REVIEW + 2 }, (_, i) => ({
       ...essay,

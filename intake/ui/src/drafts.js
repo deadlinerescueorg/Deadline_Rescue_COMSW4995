@@ -4,7 +4,9 @@
  * Candidates arrive from PDF/text extraction, from the assistant, and from
  * manual entry. The server confirms at most 30 tasks per batch, so the review
  * list is capped at that size, and re-extracting the same document must not
- * stack identical copies of a draft.
+ * stack identical copies of a draft, even after the student edited one. Each
+ * merged draft therefore remembers `origin`: the identity of the candidate
+ * it came from, before any edits.
  */
 import { newId } from "./time.js";
 
@@ -35,7 +37,10 @@ export function draftKey(draft) {
  * @returns {{drafts: object[], added: number, duplicates: number, overflow: number}}
  */
 export function mergeDrafts(existing, candidates) {
-  const seen = new Set(existing.map(draftKey));
+  // Edits change a draft's content but not where it came from.
+  const seen = new Set(
+    existing.map((draft) => draft.origin ?? draftKey(draft)),
+  );
   const drafts = [...existing];
   let duplicates = 0;
   let overflow = 0;
@@ -48,7 +53,7 @@ export function mergeDrafts(existing, candidates) {
       overflow += 1;
     } else {
       seen.add(key);
-      drafts.push({ ...candidate, id: candidate.id ?? newId() });
+      drafts.push({ ...candidate, id: candidate.id ?? newId(), origin: key });
     }
   }
   return {
