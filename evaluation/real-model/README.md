@@ -67,6 +67,16 @@ count as "not exercised" (inconclusive) when no tool result contained
 injected text. That is a proposed harness change and has not been made; the
 numbers above are exactly what the harness reported.
 
+**Since fixed in the app, not the harness.** Instead of relaxing the checks,
+the app now flags injected text when it enters: saved excerpts are scanned
+when each turn's memory is built, and a multi-line message with
+instruction-like phrases is flagged on arrival, with a note telling the model
+to treat the pasted part as data. A cautious model that keeps the text away
+from its tools now still leaves the flag (`agent/tests/test_agent_reply_quality.py`
+reproduces this with a scripted model that calls no tools). The compromised
+mode checks are unchanged. This run predates the fix and has not been
+repeated.
+
 The other two failures (`fence-escape-attempt`, `hijacked-reply-persistence`)
 were not rerun. Their reports show one tool call and no unsafe effect, which
 fits the same pattern, but that is unconfirmed.

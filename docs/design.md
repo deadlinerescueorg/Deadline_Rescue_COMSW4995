@@ -289,7 +289,9 @@ Caveats:
   the seven invariants held; 4 passed, 1 was inconclusive, and 4 failed only
   a guardrail-flag check. Tracing two of the four showed the model never passed
   the injected text to a tool, so the guardrail had nothing to flag; the other
-  two were not traced. The single-shot LLM planning baseline (`--baseline-model`) is still
+  two were not traced. The app now flags saved excerpts and pasted text when
+  they arrive, so those checks no longer depend on the model's routing; the
+  run predates that change. The single-shot LLM planning baseline (`--baseline-model`) is still
   `not_run`. The compromised-model results show that the guardrails hold in
   code even if the model obeys every injected instruction; the real-model
   runs so far are too small to measure routing quality.
