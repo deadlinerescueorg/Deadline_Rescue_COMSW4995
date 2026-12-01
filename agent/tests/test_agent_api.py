@@ -1632,3 +1632,62 @@ class ThirdReviewTests(AgentHarness):
             result = self.chat("Move it")
             self.assertEqual(result["proposals"], [])
             self.assertIn("YYYY-MM-DDTHH:MM", model.tool_results()[0])
+
+
+class StudyHoursTests(AgentHarness):
+    """Agent limit changes respect study hours saved through scheduling."""
+
+    def setUp(self) -> None:
+        """Save a daily limit and study hours before any agent turn."""
+        super().setUp()
+        self.confirm()
+        saved = self.client.put(
+            "/api/scheduling/constraints",
+            json={
+                "daily_max_minutes": 240,
+                "study_start": "09:00",
+                "study_end": "21:00",
+            },
+        )
+        self.assertEqual(saved.status_code, 200, saved.text)
+
+    def apply_only_proposal(self, result: dict[str, Any]) -> dict[str, Any]:
+        """Apply the turn's single proposal and return the saved limits."""
+        (proposal,) = result["proposals"]
+        applied = self.client.post(
+            f"/api/agent/proposals/{proposal['id']}/apply", json=WINDOW
+        )
+        self.assertEqual(applied.status_code, 200, applied.text)
+        limits: dict[str, Any] = self.client.get("/api/scheduling/constraints").json()
+        return limits
+
+    def test_limit_changes_keep_study_hours(self) -> None:
+        """Changing only blocked time or only the daily limit keeps the hours."""
+        block = {
+            "start": "2026-11-27T18:00",
+            "end": "2026-11-27T20:00",
+            "label": "dinner",
+        }
+        cases = (
+            ("Block Friday dinner", {"add_blocked": [block]}),
+            ("Limit me to two hours", {"daily_max_minutes": 120}),
+        )
+        for message, arguments in cases:
+            with self.subTest(message):
+                self.script(call("propose_constraints", arguments), say("Done."))
+                after = self.apply_only_proposal(self.chat(message))
+                self.assertEqual(
+                    (after["study_start"], after["study_end"]),
+                    ("09:00:00", "21:00:00"),
+                )
+        self.assertEqual(after["daily_max_minutes"], 120)
+        self.assertEqual(len(after["blocked"]), 1)
+
+    def test_the_saved_limit_is_refused_as_no_change(self) -> None:
+        """Asking for the current limit makes no empty proposal."""
+        model = self.script(
+            call("propose_constraints", {"daily_max_minutes": 240}), say("Done.")
+        )
+        result = self.chat("Limit me to four hours a day")
+        self.assertEqual(result["proposals"], [])
+        self.assertIn("nothing to change", model.tool_results()[0])
