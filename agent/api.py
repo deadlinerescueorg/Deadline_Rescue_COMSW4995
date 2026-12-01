@@ -12,7 +12,7 @@ otherwise the browser cookie.
 import logging
 import os
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
@@ -24,6 +24,7 @@ from fastapi import (
     File,
     Form,
     HTTPException,
+    Request,
     Response,
     UploadFile,
 )
@@ -51,8 +52,78 @@ from .memory import ActionEntry, ActionStatus, AgentStore, ChatMessage, Proposal
 from .proposals import apply_proposal
 from .tools import Attachment, ToolContext, ToolError, refresh_plan
 
-router = APIRouter(prefix="/api/agent")
 logger = logging.getLogger(__name__)
+
+# Agent writes must come from the app's own pages. The UI sends this header on
+# every agent request; a cross-site form or fetch cannot add it without a CORS
+# preflight, which this app never grants.
+CSRF_HEADER = "X-Requested-With"
+CSRF_VALUE = "deadline-rescue"
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+SAME_ORIGIN_FETCHES = frozenset({"same-origin", "none"})
+
+
+def same_origin(request: Request) -> None:
+    """Refuse agent writes that a browser marks as cross-site.
+
+    * A request carrying ``X-Requested-With: deadline-rescue`` is accepted.
+    * Otherwise a ``Sec-Fetch-Site`` other than ``same-origin`` or ``none``
+      (a user-initiated request) is refused with 403 in every mode.
+    * In identity mode, where a proxy login session would ride along on a
+      forged request, a write must carry the header or
+      ``Sec-Fetch-Site: same-origin``.
+
+    Reads (GET, HEAD, OPTIONS) are not checked.
+    """
+    if request.method in SAFE_METHODS:
+        return
+    if request.headers.get(CSRF_HEADER) == CSRF_VALUE:
+        return
+    site = request.headers.get("Sec-Fetch-Site")
+    if site is not None and site not in SAME_ORIGIN_FETCHES:
+        raise _cross_site()
+    if os.getenv(identity.IDENTITY_HEADER, "").strip() and site != "same-origin":
+        raise _cross_site()
+
+
+def _cross_site() -> HTTPException:
+    """The 403 for a write that may come from another site."""
+    return HTTPException(
+        403,
+        "This request did not come from the Deadline Rescue page on the same site. "
+        "Reload the page and try again.",
+    )
+
+
+router = APIRouter(prefix="/api/agent", dependencies=[Depends(same_origin)])
+
+# Chat turns each workspace may start, per sliding window. A turn takes up to
+# MAX_STEPS (8) model steps and each step up to MAX_MODEL_RETRIES (2) retries,
+# so at most 24 model calls; most turns make one or two. These bound cost per
+# student, but a client that drops its cookie gets a fresh allowance, so a
+# deployment on a shared key should also set DEADLINE_AGENT_DAILY_TURNS.
+TURNS_PER_MINUTE = 6
+TURNS_PER_DAY = 100
+TURN_LIMITS = (
+    (timedelta(minutes=1), TURNS_PER_MINUTE),
+    (timedelta(days=1), TURNS_PER_DAY),
+)
+TOO_MANY_REQUESTS = 429
+
+
+def shared_turn_limits() -> tuple[tuple[timedelta, int], ...]:
+    """Return the server-wide daily turn cap from ``DEADLINE_AGENT_DAILY_TURNS``.
+
+    The cap counts every workspace's turns together, so it bounds the shared
+    provider quota however many workspaces exist. Unset, malformed or
+    non-positive values mean no server-wide cap.
+    """
+    raw = os.getenv("DEADLINE_AGENT_DAILY_TURNS", "").strip()
+    try:
+        cap = int(raw)
+    except ValueError:
+        return ()
+    return ((timedelta(days=1), cap),) if cap > 0 else ()
 
 
 def agent_store() -> AgentStore:
@@ -65,8 +136,18 @@ def chat_model() -> ChatModel | None:
     return model_from_env()
 
 
+def turn_clock() -> datetime:
+    """Return the wall-clock time used for rate limiting chat turns.
+
+    It is separate from the planning clock so a frozen or shifted planning
+    time cannot reset or exhaust a workspace's turn allowance.
+    """
+    return datetime.now(UTC)
+
+
 AgentMemory = Annotated[AgentStore, Depends(agent_store)]
 Model = Annotated[ChatModel | None, Depends(chat_model)]
+TurnClock = Annotated[datetime, Depends(turn_clock)]
 
 
 @dataclass(frozen=True)
@@ -77,13 +158,21 @@ class Services:
     now: datetime
     plans: PlanStore
     memory: AgentStore
+    clock: datetime
 
 
 def services(
-    owner: Owner, now: PlanningTime, plans: PlanStorage, memory: AgentMemory
+    owner: Owner,
+    now: PlanningTime,
+    plans: PlanStorage,
+    memory: AgentMemory,
+    clock: TurnClock,
 ) -> Services:
-    """Bundle the workspace, clock and stores resolved for this request."""
-    return Services(owner, now, plans, memory)
+    """Bundle the workspace, clocks and stores resolved for this request.
+
+    ``now`` is the planning clock; ``clock`` is wall-clock time for rate limits.
+    """
+    return Services(owner, now, plans, memory, clock)
 
 
 Workspace = Annotated[Services, Depends(services)]
@@ -127,7 +216,12 @@ def chat(
     window: Annotated[PreviewRequest, Depends(planning_window)],
     file: Annotated[UploadFile | None, File()] = None,
 ) -> TurnResult:
-    """Run one chat turn in the caller's workspace."""
+    """Run one chat turn in the caller's workspace.
+
+    Turns are rate limited per workspace (``TURN_LIMITS``) and optionally
+    server-wide (``shared_turn_limits``); a refused turn is a 429 with
+    ``Retry-After`` and changes nothing.
+    """
     if not message.strip():
         raise HTTPException(422, "Write a message for the assistant.")
     ctx = ToolContext(
@@ -148,6 +242,20 @@ def chat(
             "The assistant is not configured on this server, so I can't answer "
             "yet. Everything else on the page still works.",
         )
+    refused = ws.memory.admit_turn(
+        ws.owner, ws.clock, TURN_LIMITS, global_limits=shared_turn_limits()
+    )
+    if refused is not None:
+        reason = (
+            "The assistant is busy and has reached its daily message limit."
+            if refused.shared
+            else "You are sending messages faster than the assistant allows."
+        )
+        raise HTTPException(
+            TOO_MANY_REQUESTS,
+            f"{reason} Please wait {refused.wait} seconds and try again.",
+            headers={"Retry-After": str(refused.wait)},
+        )
     return run_turn(model, ctx, message)
 
 
@@ -162,10 +270,19 @@ class History(BaseModel):
 
 @router.get("/history")
 def history(
-    owner: Owner, memory: AgentMemory, model: Model, response: Response
+    owner: Owner,
+    memory: AgentMemory,
+    model: Model,
+    clock: TurnClock,
+    response: Response,
 ) -> History:
-    """Return this workspace's recent agent memory."""
+    """Return this workspace's recent agent memory.
+
+    Proposals left ``applying`` by an apply that never finished (for example a
+    crash) for longer than ``STALE_CLAIM`` are returned to pending first.
+    """
     response.headers["Cache-Control"] = "private, no-store"
+    memory.recover_stale_claims(owner, clock)
     return History(
         messages=memory.messages(owner),
         actions=memory.actions(owner),
@@ -238,7 +355,7 @@ def apply(proposal_id: str, body: ApplyRequest, ws: Workspace) -> ApplyResult:
     window = PreviewRequest(
         start_date=body.start_date, timezone=_timezone(body.timezone)
     )
-    if not memory.claim_proposal(owner, proposal.id):
+    if not memory.claim_proposal(owner, proposal.id, now=ws.clock):
         current = _owned(owner, proposal_id, memory)
         raise HTTPException(409, f"That proposal is already {current.status}.")
     try:
@@ -287,6 +404,9 @@ def dismiss(proposal_id: str, ws: Workspace) -> Proposal:
         current = _owned(ws.owner, proposal_id, ws.memory)
         raise HTTPException(409, f"That proposal is already {current.status}.")
     _log_proposal(ws, proposal, "dismissed", f"Student dismissed: {proposal.summary}")
+    ws.memory.add_decision(
+        ws.owner, proposal.turn, "dismissed", proposal.summary, ws.now
+    )
     return proposal.model_copy(update={"status": "dismissed"})
 
 
