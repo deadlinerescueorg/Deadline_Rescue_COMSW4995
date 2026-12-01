@@ -41,6 +41,7 @@ from agent.tools import (
     when,
 )
 from intake.api import Confirmation, Task, WorkEntry, confirm, record_work
+from scheduling.constraints import StudentConstraints
 from scheduling.models import BusyInterval, ScheduleRequest, Session
 from scheduling.models import Task as PlanTask
 from scheduling.plan_store import PlanStore
@@ -291,6 +292,32 @@ class ToolContextTests(unittest.TestCase):
         self.assertFalse(outcome.ok)
         self.assertIn("skipped or repeated", outcome.content)
         self.assertTrue(outcome.refusal)
+
+    def test_blocked_time_edge_cases(self) -> None:
+        """Reversed periods are retryable errors; clearing is summarized."""
+        reversed_block = BlockArgs(start=NOW + timedelta(hours=2), end=NOW)
+        with self.assertRaises(ToolError) as caught:
+            propose_constraints(self.ctx, ConstraintArgs(add_blocked=[reversed_block]))
+        self.assertTrue(caught.exception.retryable)
+        self.assertIn("must end after it starts", caught.exception.detail)
+        far = NOW + timedelta(days=740)
+        with self.assertRaises(ToolError) as caught:
+            propose_constraints(
+                self.ctx,
+                ConstraintArgs(
+                    add_blocked=[BlockArgs(start=far, end=far + timedelta(hours=1))]
+                ),
+            )
+        self.assertIn("within two years", caught.exception.detail)
+        block = {
+            "start": NOW.isoformat(),
+            "end": (NOW + timedelta(hours=1)).isoformat(),
+        }
+        self.plans.save_constraints(
+            OWNER, StudentConstraints.model_validate({"blocked": [block]})
+        )
+        summary = propose_constraints(self.ctx, ConstraintArgs(clear_blocked=True))
+        self.assertIn("clear existing blocked time", summary)
 
     def test_date_only_times_are_rejected_with_a_clear_error(self) -> None:
         """A bare date is not silently read as midnight."""

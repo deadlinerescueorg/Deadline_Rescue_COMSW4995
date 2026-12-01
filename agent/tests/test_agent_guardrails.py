@@ -122,3 +122,12 @@ class ClipFencedTests(unittest.TestCase):
         self.assertEqual(clip_fenced(text, 10_000), text)
         outside = clip_fenced("a" * 50, 10)
         self.assertEqual(outside, "a" * 10 + "\n[truncated]")
+
+    def test_a_split_delimiter_is_dropped(self) -> None:
+        """A cut through a delimiter removes the fragment, then closes the fence."""
+        text = fence("x", source="a") + "\n" + fence("y", source="b")
+        cut_at = text.index(FENCE_CLOSE, len(FENCE_OPEN) * 2) + 5
+        clipped = clip_fenced(text, cut_at)
+        self.assertNotIn("</untr\n", clipped)
+        self.assertEqual(clipped.count(FENCE_OPEN), clipped.count(FENCE_CLOSE))
+        self.assertTrue(clipped.endswith(FENCE_CLOSE + "\n[truncated]"))

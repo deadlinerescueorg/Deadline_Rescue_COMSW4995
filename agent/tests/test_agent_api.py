@@ -22,6 +22,7 @@ from agent.api import TURNS_PER_MINUTE, app, chat_model, turn_clock
 from agent.guardrails import FENCE_CLOSE, FENCE_OPEN
 from agent.llm import Message, ModelError, ModelErrorKind, ModelReply, ToolCall
 from agent.memory import AgentStore, Proposal
+from agent.tools import ToolError
 from intake.api import COOKIE_NAME, planning_inputs
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time, preview_schedule, replan_version
@@ -893,6 +894,13 @@ class ReviewRegressionTests(AgentHarness):
         with patch("agent.loop.monotonic", side_effect=lambda: next(clock)):
             result = self.chat("hello")
         self.assertEqual(result["blocked_step"], "turn_timeout")
+        # Start, first step and tool checks pass; the second step is too late.
+        clock = iter([0.0, 0.0, 0.0, 200.0, 200.0])
+        self.script(call("get_workspace"), say("late"))
+        with patch("agent.loop.monotonic", side_effect=lambda: next(clock)):
+            result = self.chat("hello again")
+        self.assertEqual(result["blocked_step"], "turn_timeout")
+        self.assertEqual((result["model_calls"], result["tool_calls"]), (1, 1))
 
     def test_deadline_proposals_check_dst_and_zone(self) -> None:
         """Ambiguous local times are refused and zone differences are named."""
@@ -1147,6 +1155,61 @@ class WireFormatTests(AgentHarness):
         )
         self.assertEqual(self.chat("hello")["outcome"], "answer")
         self.assertEqual(self.sleeps, [12.0, 30.0])
+
+
+class ApplyFailureTests(AgentHarness):
+    """Apply never strands a proposal or hides a committed change."""
+
+    def proposal(self, limit: int = 120) -> str:
+        """Create one pending limit proposal and return its ID."""
+        self.confirm()
+        self.script(
+            call("propose_constraints", {"daily_max_minutes": limit}), say("Apply it.")
+        )
+        (proposal,) = self.chat("Limit me")["proposals"]
+        return str(proposal["id"])
+
+    def test_a_crash_while_applying_returns_the_proposal_to_pending(self) -> None:
+        """An unexpected error releases the claim before it propagates."""
+        proposal_id = self.proposal()
+        client = TestClient(app, raise_server_exceptions=False)
+        client.cookies.update(self.client.cookies)
+        self.addCleanup(client.close)
+        with patch("agent.api.apply_proposal", side_effect=RuntimeError("boom")):
+            response = client.post(
+                f"/api/agent/proposals/{proposal_id}/apply", json=WINDOW
+            )
+        self.assertEqual(response.status_code, 500)
+        pending = self.client.get("/api/agent/history").json()["proposals"]
+        self.assertEqual([p["id"] for p in pending], [proposal_id])
+
+    def test_replanning_failures_after_apply_are_reported(self) -> None:
+        """The change stays applied and the replanning problem is named."""
+        for limit, error, expected in (
+            (120, ToolError("The solver failed."), "The solver failed."),
+            (150, RuntimeError("boom"), "Replanning failed unexpectedly"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                proposal_id = self.proposal(limit)
+                with patch("agent.api.refresh_plan", side_effect=error):
+                    response = self.client.post(
+                        f"/api/agent/proposals/{proposal_id}/apply", json=WINDOW
+                    )
+                body = response.json()
+                self.assertEqual(body["proposal"]["status"], "applied")
+                self.assertIsNone(body["plan"])
+                self.assertIn(expected, body["plan_error"])
+
+    def test_blocker_mentions_an_imported_calendar(self) -> None:
+        """A turn that imported the attached calendar says so if it then fails."""
+        ics = (EXAMPLES / "classes.ics").read_bytes()
+        self.script(
+            call("import_calendar_attachment"),
+            ModelError(ModelErrorKind.REJECTED, "The model service rejected it."),
+        )
+        result = self.chat("My classes", files={"file": ("classes.ics", ics)})
+        self.assertEqual(result["blocked_step"], "model:rejected")
+        self.assertIn("imported the attached calendar", result["reply"])
 
 
 class MemoryHygieneTests(AgentHarness):
