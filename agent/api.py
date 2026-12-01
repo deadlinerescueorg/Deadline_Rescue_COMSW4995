@@ -97,8 +97,11 @@ def _cross_site() -> HTTPException:
 
 router = APIRouter(prefix="/api/agent", dependencies=[Depends(same_origin)])
 
-# Chat turns each workspace may start, per sliding window. A turn can make up
-# to eight model calls, so these bound provider cost and quota per student.
+# Chat turns each workspace may start, per sliding window. A turn takes up to
+# MAX_STEPS (8) model steps and each step up to MAX_MODEL_RETRIES (2) retries,
+# so at most 24 model calls; most turns make one or two. These bound cost per
+# student, but a client that drops its cookie gets a fresh allowance, so a
+# deployment on a shared key should also set DEADLINE_AGENT_DAILY_TURNS.
 TURNS_PER_MINUTE = 6
 TURNS_PER_DAY = 100
 TURN_LIMITS = (
@@ -106,6 +109,21 @@ TURN_LIMITS = (
     (timedelta(days=1), TURNS_PER_DAY),
 )
 TOO_MANY_REQUESTS = 429
+
+
+def shared_turn_limits() -> tuple[tuple[timedelta, int], ...]:
+    """Return the server-wide daily turn cap from ``DEADLINE_AGENT_DAILY_TURNS``.
+
+    The cap counts every workspace's turns together, so it bounds the shared
+    provider quota however many workspaces exist. Unset, malformed or
+    non-positive values mean no server-wide cap.
+    """
+    raw = os.getenv("DEADLINE_AGENT_DAILY_TURNS", "").strip()
+    try:
+        cap = int(raw)
+    except ValueError:
+        return ()
+    return ((timedelta(days=1), cap),) if cap > 0 else ()
 
 
 def agent_store() -> AgentStore:
@@ -200,8 +218,9 @@ def chat(
 ) -> TurnResult:
     """Run one chat turn in the caller's workspace.
 
-    Turns are rate limited per workspace (``TURN_LIMITS``); a refused turn is a
-    429 with ``Retry-After`` and changes nothing.
+    Turns are rate limited per workspace (``TURN_LIMITS``) and optionally
+    server-wide (``shared_turn_limits``); a refused turn is a 429 with
+    ``Retry-After`` and changes nothing.
     """
     if not message.strip():
         raise HTTPException(422, "Write a message for the assistant.")
@@ -223,13 +242,19 @@ def chat(
             "The assistant is not configured on this server, so I can't answer "
             "yet. Everything else on the page still works.",
         )
-    wait = ws.memory.admit_turn(ws.owner, ws.clock, TURN_LIMITS)
-    if wait is not None:
+    refused = ws.memory.admit_turn(
+        ws.owner, ws.clock, TURN_LIMITS, global_limits=shared_turn_limits()
+    )
+    if refused is not None:
+        reason = (
+            "The assistant is busy and has reached its daily message limit."
+            if refused.shared
+            else "You are sending messages faster than the assistant allows."
+        )
         raise HTTPException(
             TOO_MANY_REQUESTS,
-            "You are sending messages faster than the assistant allows. "
-            f"Please wait {wait} seconds and try again.",
-            headers={"Retry-After": str(wait)},
+            f"{reason} Please wait {refused.wait} seconds and try again.",
+            headers={"Retry-After": str(refused.wait)},
         )
     return run_turn(model, ctx, message)
 

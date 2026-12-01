@@ -17,7 +17,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, NamedTuple
 from uuid import uuid4
 
 from pydantic import BaseModel, BeforeValidator, Field
@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS agent_proposals (
     PRIMARY KEY (owner, id));
 CREATE TABLE IF NOT EXISTS agent_turns (owner TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS turns_by_owner ON agent_turns(owner, at);
+CREATE INDEX IF NOT EXISTS turns_by_time ON agent_turns(at);
 CREATE TABLE IF NOT EXISTS agent_seen_findings (
     owner TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY (owner, digest));
 """
@@ -71,6 +72,14 @@ def _clip(value: object) -> object:
 
 # Log and proposal summaries are display text; overlong ones are truncated.
 Summary = Annotated[str, BeforeValidator(_clip)]
+
+
+class Refusal(NamedTuple):
+    """Why a chat turn was not admitted and how long to wait."""
+
+    wait: int
+    # True when a server-wide limit, not the workspace's own, is full.
+    shared: bool
 
 
 class ChatMessage(BaseModel):
@@ -418,39 +427,52 @@ class AgentStore:
         return self._transition(owner, proposal_id, "pending", "dismissed")
 
     def admit_turn(
-        self, owner: str, now: datetime, limits: Sequence[tuple[timedelta, int]]
-    ) -> int | None:
+        self,
+        owner: str,
+        now: datetime,
+        limits: Sequence[tuple[timedelta, int]],
+        *,
+        global_limits: Sequence[tuple[timedelta, int]] = (),
+    ) -> Refusal | None:
         """Record a chat turn if every ``(window, limit)`` allows it.
 
-        Returns None when the turn is admitted, or the whole seconds until the
-        fullest window has room again. The check and the insert run in one
-        immediate transaction, so concurrent requests cannot both take the
-        last slot. Rejected turns are not recorded, and rows older than the
-        longest window are pruned.
+        ``limits`` count the owner's own turns; ``global_limits`` count every
+        owner's turns together (a server-wide cap on provider quota). Returns
+        None when the turn is admitted, or a :class:`Refusal` with the whole
+        seconds until the fullest window has room again. The check and the
+        insert run in one immediate transaction, so concurrent requests cannot
+        both take the last slot. Rejected turns are not recorded, and rows
+        older than the longest window are pruned.
         """
         stamp = now.timestamp()
-        longest = max(window for window, _ in limits).total_seconds()
+        windows = [(w, n, True) for w, n in limits]
+        windows += [(w, n, False) for w, n in global_limits]
+        longest = max(window for window, _, _ in windows).total_seconds()
         wait = 0.0
+        shared = False
         with self._database() as database:
             database.execute("BEGIN IMMEDIATE")
             database.execute(
                 "DELETE FROM agent_turns WHERE owner=? AND at<=?",
                 (owner, stamp - longest),
             )
-            for window, limit in limits:
+            for window, limit, own in windows:
                 seconds = window.total_seconds()
+                query = "SELECT at FROM agent_turns WHERE at>?"
+                params: tuple[object, ...] = (stamp - seconds,)
+                if own:
+                    query += " AND owner=?"
+                    params += (owner,)
                 times = [
-                    row[0]
-                    for row in database.execute(
-                        "SELECT at FROM agent_turns WHERE owner=? AND at>? ORDER BY at",
-                        (owner, stamp - seconds),
-                    )
+                    row[0] for row in database.execute(query + " ORDER BY at", params)
                 ]
                 if len(times) >= limit:
                     # The turn that frees a slot is the limit-th most recent.
-                    wait = max(wait, times[len(times) - limit] + seconds - stamp)
+                    free = times[len(times) - limit] + seconds - stamp
+                    if free > wait:
+                        wait, shared = free, not own
             if wait > 0:
-                return max(1, math.ceil(wait))
+                return Refusal(max(1, math.ceil(wait)), shared)
             database.execute("INSERT INTO agent_turns VALUES (?,?)", (owner, stamp))
         return None
 

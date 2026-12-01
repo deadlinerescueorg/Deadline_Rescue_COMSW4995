@@ -7,7 +7,7 @@ from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from agent.memory import ActionEntry, ActionKind, AgentStore, Proposal
+from agent.memory import ActionEntry, ActionKind, AgentStore, Proposal, Refusal
 
 NOW = datetime(2026, 11, 25, 14, tzinfo=UTC)
 
@@ -105,12 +105,14 @@ class AgentStoreTests(unittest.TestCase):
         admit = self.store.admit_turn
         self.assertIsNone(admit("alice", NOW, limits))
         self.assertIsNone(admit("alice", NOW + timedelta(seconds=10), limits))
-        self.assertEqual(admit("alice", NOW + timedelta(seconds=20), limits), 40)
+        self.assertEqual(
+            admit("alice", NOW + timedelta(seconds=20), limits), Refusal(40, False)
+        )
         self.assertIsNone(admit("bob", NOW, limits))
         self.assertIsNone(admit("alice", NOW + timedelta(seconds=61), limits))
         later = NOW + timedelta(minutes=5)
         wait = admit("alice", later, limits)
-        self.assertEqual(wait, 86_400 - 300)
+        self.assertEqual(wait, Refusal(86_400 - 300, False))
         tomorrow = NOW + timedelta(days=1, seconds=1)
         self.assertIsNone(admit("alice", tomorrow, limits))
 
@@ -205,6 +207,18 @@ class AgentStoreTests(unittest.TestCase):
         self.assertEqual(self.store.first_sightings("bob", ["a"]), ["a"])
         self.store.clear("alice")
         self.assertEqual(self.store.first_sightings("alice", ["a"]), ["a"])
+
+    def test_global_daily_turn_cap_spans_owners(self) -> None:
+        """A server-wide limit counts every owner's turns together."""
+        cap = ((timedelta(days=1), 2),)
+        limits = ((timedelta(minutes=1), 10),)
+        admit = self.store.admit_turn
+        self.assertIsNone(admit("alice", NOW, limits, global_limits=cap))
+        self.assertIsNone(admit("bob", NOW, limits, global_limits=cap))
+        wait = admit("carol", NOW + timedelta(hours=1), limits, global_limits=cap)
+        self.assertEqual(wait, Refusal(86_400 - 3_600, True))
+        # The refused turn used no slot of carol's own allowance.
+        self.assertIsNone(admit("carol", NOW + timedelta(days=1, seconds=1), limits))
 
     def test_stale_claims_return_to_pending(self) -> None:
         """A proposal stuck in applying for over ten minutes is released."""

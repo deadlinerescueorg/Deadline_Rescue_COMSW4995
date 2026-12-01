@@ -1355,9 +1355,7 @@ class InjectionSignalCoverageTests(AgentHarness):
         self.assertIn("override", flags[0]["summary"])
         self.script(say("Nothing else."))
         quiet = self.chat("Thanks")
-        self.assertEqual(
-            [a for a in quiet["actions"] if a["kind"] == "guardrail"], []
-        )
+        self.assertEqual([a for a in quiet["actions"] if a["kind"] == "guardrail"], [])
 
     def test_benign_titles_are_not_reflagged_every_turn(self) -> None:
         """Instruction-like but harmless titles warn once, then stay quiet."""
@@ -1453,6 +1451,28 @@ class RateLimitTests(AgentHarness):
         clock[0] += timedelta(seconds=61)
         self.script(say("ok"))
         self.assertEqual(self.chat("after a minute")["outcome"], "answer")
+
+    def test_server_wide_daily_cap_spans_workspaces(self) -> None:
+        """``DEADLINE_AGENT_DAILY_TURNS`` caps turns across every workspace."""
+        with patch.dict(os.environ, {"DEADLINE_AGENT_DAILY_TURNS": "2"}):
+            self.script(say("ok"))
+            self.chat("first")
+            self.script(say("ok"))
+            self.chat("second", client=self.new_client())
+            model = self.script(say("never reached"))
+            refused = self.new_client().post(
+                "/api/agent/chat", data={"message": "third", **WINDOW}
+            )
+        self.assertEqual(refused.status_code, 429)
+        self.assertIn("busy", refused.json()["detail"])
+        self.assertEqual(model.requests, [])
+
+    def test_invalid_daily_cap_is_ignored(self) -> None:
+        """A malformed or non-positive cap leaves only per-workspace limits."""
+        for value in ("lots", "0", "-3"):
+            with patch.dict(os.environ, {"DEADLINE_AGENT_DAILY_TURNS": value}):
+                self.script(say("ok"))
+                self.assertEqual(self.chat(value)["outcome"], "answer")
 
 
 class SecondReviewTests(AgentHarness):
