@@ -101,7 +101,7 @@ flowchart LR
 
 | Boundary | What crosses it | How it is constrained |
 | --- | --- | --- |
-| Documents into the app | PDF text, pasted text, calendar events, file names | Size, page and event limits. Parsed into candidates that the student must review and confirm. Text the student pastes into chat is their own message and reaches the model as the user turn. Text derived from documents and saved records (parsed candidates, excerpts, calendar names, task titles) reaches the model only JSON-encoded inside an escaped `<untrusted_data>` envelope, and instruction-like phrases are logged as `guardrail` actions. |
+| Documents into the app | PDF text, pasted text, calendar events, file names | Size, page and event limits. Parsed into candidates that the student must review and confirm. Text the student pastes into chat is their own message and reaches the model as the user turn; if a multi-line message contains instruction-like phrases, a `guardrail` action is logged on arrival and the model is told to treat the pasted part as data. Text derived from documents and saved records (parsed candidates, excerpts, calendar names, task titles) reaches the model only JSON-encoded inside an escaped `<untrusted_data>` envelope, and instruction-like phrases are logged as `guardrail` actions. |
 | Model into the app | Tool calls and reply text | Tool arguments are validated by pydantic models with `extra="forbid"`. The owner, clock and planning window come from the server. There is no approve tool, export only links to an existing current approval, and writes to confirmed records become proposals. |
 | Student clicks | Confirm, Apply, Approve plan, Download | Only these HTTP routes change confirmed records or approvals. Apply re-validates the proposal and goes through intake's and scheduling's own checks. |
 | Identity proxy | The authenticated user header | Optional. The proxy must strip client copies of the header and be the only route to the app. A missing secret answers 503; missing, duplicated or oversized identities answer 401. The raw identity is never stored. See [Appendix C](p3-agent.md#identity-and-workspaces). |
@@ -152,8 +152,11 @@ Retry and failure policy (detail in [Appendix C](p3-agent.md#decision-flow)):
 
 - A failing tool is reported to the model. Its third failure in one turn ends
   the turn with a blocker naming the tool (`tool:<name>`).
-- Model failures (timeout, HTTP 429/5xx, malformed or empty replies) are
-  retried at most twice. Rejected requests stop immediately.
+- Model failures (HTTP 429/5xx, malformed or empty replies) are retried at
+  most twice and timeouts once, and no retry starts with less than one
+  per-call timeout (30 s) of the turn budget left. Rejected requests stop
+  immediately. The attempts of one call are one action-log entry, and the
+  model's ID appears only in the server log.
 - A solver timeout is never `infeasible`. If the solver already holds a
   complete plan that passes validation, that plan is returned as `feasible`;
   otherwise the result is `unresolved`. Infeasibility is only claimed when
@@ -232,7 +235,7 @@ The proposal's section 3 lists these guardrails. Status is as of `232645f`.
 | Sessions isolate student data | Owner from an HTTP-only cookie, or from the HMAC of a proxy-authenticated identity | Implemented; 5 isolation scenarios |
 | Users can delete uploads | Raw uploads are never stored (only reviewed records and excerpts). `DELETE /api/intake/tasks/{id}` and `/api/intake/calendars/{source}` delete confirmed tasks or a calendar's busy times; `DELETE /api/intake/workspace` ("Delete all my data") deletes the workspace's agent memory, plan versions, approvals, study limits and intake records, then expires the cookie; `DELETE /api/agent/history` forgets agent memory only | Implemented, except chat-turn rate-limit timestamps (no content), which are kept. In sign-in mode the owner stays the same, so deleting cannot reset that user's turn allowance; a cookie workspace gets a new owner and a fresh allowance anyway (as it does when a client drops its cookie), which `DEADLINE_AGENT_DAILY_TURNS` bounds |
 | Parser failures, malformed model responses and API limits preserve the last valid plan and name the blocked step | Blockers such as `tool:parse_attachment`, `model:timeout`, `model:rate_limited`, `turn_timeout` | Implemented; malformed and timeout scenarios |
-| Tool errors receive at most two retries | `MAX_TOOL_RETRIES = 2`, `MAX_MODEL_RETRIES = 2` in `agent/loop.py` | Implemented |
+| Tool errors receive at most two retries | `MAX_TOOL_RETRIES = 2`, `MAX_MODEL_RETRIES = 2` (timeouts: `MAX_TIMEOUT_RETRIES = 1`) in `agent/loop.py` | Implemented |
 
 ## 7. Proposal-to-implementation mapping
 
