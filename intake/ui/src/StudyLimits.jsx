@@ -207,6 +207,7 @@ export default function StudyLimits({
                   Study hours start
                   <input
                     type="time"
+                    step={1800}
                     value={form.studyStart}
                     onChange={(e) => update({ studyStart: e.target.value })}
                   />
@@ -215,6 +216,7 @@ export default function StudyLimits({
                   Study hours end
                   <input
                     type="time"
+                    step={1800}
                     value={form.studyEnd}
                     onChange={(e) => update({ studyEnd: e.target.value })}
                   />

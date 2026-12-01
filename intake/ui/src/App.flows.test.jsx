@@ -915,7 +915,11 @@ describe("study limits", () => {
     });
     await open();
     const end = await screen.findByLabelText("Study hours end");
-    expect(screen.getByLabelText("Study hours start").value).toBe("08:00");
+    const start = screen.getByLabelText("Study hours start");
+    expect(start.value).toBe("08:00");
+    // The server takes 30-minute steps; the browser flags other times.
+    for (const input of [start, end])
+      expect(input.getAttribute("step")).toBe("1800");
     fireEvent.change(end, { target: { value: "22:00" } });
     await userEvent.click(screen.getByRole("button", { name: "Save limits" }));
     await screen.findByText(/Study limits saved/);
