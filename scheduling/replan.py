@@ -41,13 +41,18 @@ def replan_schedule(
     *,
     previous_sessions: Sequence[Session] = (),
     time_limit_seconds: float = DEFAULT_TIME_LIMIT_SECONDS,
+    deterministic_time_limit: float | None = None,
 ) -> ReplanResult:
-    """Solve remaining work and describe changes to the previous future plan."""
+    """Solve remaining work and describe changes to the previous future plan.
+
+    The limits are passed to :func:`solve_schedule` unchanged.
+    """
     previous = tuple(previous_sessions)
     schedule = solve_schedule(
         request,
         time_limit_seconds=time_limit_seconds,
         preferred_sessions=previous,
+        deterministic_time_limit=deterministic_time_limit,
     )
     changes = None
     if schedule.status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL):
@@ -63,7 +68,13 @@ def _session_order(session: Session) -> tuple[datetime, str]:
 def plan_changes(
     previous: Sequence[Session], current: Sequence[Session], now: datetime
 ) -> PlanDiff:
-    """Keep exact matches and pair the remaining blocks of each task by time."""
+    """Keep exact matches and pair the remaining blocks of each task by time.
+
+    Only blocks starting at or after ``now`` take part. A block that has
+    already started, including one in progress at replan time, is history:
+    it is neither kept nor reported as removed, and the solver cannot reuse
+    it. Its work still counts as remaining until the student logs progress.
+    """
     before = normalize_future_sessions(previous, now)
     after = normalize_future_sessions(current, now)
     unmatched: dict[str, deque[Session]] = defaultdict(deque)

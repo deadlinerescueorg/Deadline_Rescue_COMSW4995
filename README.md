@@ -11,7 +11,7 @@ See the [final project proposal](docs/proposal.md) ([PDF](docs/proposal.pdf)) fo
 
 The intake module imports assignments and calendar commitments, lets students review deadlines, and saves confirmed records for scheduling. See the [setup instructions, sample walkthrough, tests, and team API](intake/README.md).
 
-See the [Person 1 design and upload transcript](intake/DESIGN.md) and [24-bundle evaluation](evaluation/intake/README.md).
+See the [Person 1 design and upload transcript](intake/DESIGN.md) and [intake extraction evaluation](evaluation/intake/README.md) (24 templated bundles plus a 10-bundle stress split).
 
 ## Run the app
 
@@ -36,7 +36,7 @@ Log completed minutes on the remaining-work checklist. After updating progress, 
 
 Each successful draft or replan appears in Plan history, including after a page reload. A work update makes the prior approval stale. Replan and approve the new version before downloading.
 
-See the [P2 scheduling handoff](docs/p2-scheduling.md) for the API contract, a replanning walkthrough, and the 60-scenario evaluation.
+See the [P2 scheduling handoff](docs/p2-scheduling.md) for the API contract, a replanning walkthrough, and the 72-scenario evaluation (60 small development and held-out variants plus 12 open-horizon stress cases).
 
 ## Chat agent
 

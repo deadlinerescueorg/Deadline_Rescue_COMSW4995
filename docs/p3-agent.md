@@ -82,10 +82,10 @@ The system prompt also sets tool-sequencing rules: after a successful `propose_*
 
 A new proposal replaces an older pending one of the same kind for the same task only when it changes every field the older one changes; the older one is marked dismissed and the action log says so. A deadline change therefore leaves a separate pending estimate change alone, and a narrower edit never drops a field. Progress logs add up ("30 minutes Monday" and "45 minutes Tuesday" are two sessions), and so do limit changes, so neither is ever superseded. The check and the dismissal run in one immediate transaction, so a proposal being applied at that moment is never reported as dismissed.
 
-Explanations are deterministic. They come from `agent/explain.py`, not from the model:
+Explanations are deterministic. They come from `scheduling/explain.py` (re-exported by `agent/explain.py`; the scheduling API also returns them as `SchedulePreview.explanation`), not from the model:
 
 - **Infeasible result:** the explanation cites the first deadline where cumulative required work exceeds the free time before it, after busy time and daily limits are applied. This is the capacity certificate. When no capacity gap exists, it says that combined constraints such as ordering are the cause.
-- **Moved session:** each move says whether the block's old time now overlaps busy or blocked time.
+- **Moved session:** each move says whether the block's old time now overlaps busy or blocked time or falls outside the study hours.
 - **Unresolved result:** the text says the solver did not prove the work cannot fit, and that nothing was changed.
 
 ## Guardrails

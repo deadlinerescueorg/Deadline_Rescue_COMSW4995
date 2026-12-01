@@ -38,14 +38,20 @@ class EvaluationTests(unittest.TestCase):
         sessions = self.feasible.witness
         assert sessions is not None
         history = self.feasible.request.completed_sessions
-        good = assess(self.feasible, Attempt("feasible", sessions, history), 1.5)
+        # History comes from the request; a planner need not echo it.
+        good = assess(self.feasible, Attempt("feasible", sessions), 1.5)
         self.assertTrue(good.complete_valid)
         self.assertTrue(good.correct_status)
         self.assertEqual(good.moved_sessions, 0)
+        self.assertTrue(good.recorded_completed_work)
         self.assertTrue(good.completed_work_preserved)
+        overwrite = assess(
+            self.feasible, Attempt("feasible", (*sessions[:-1], history[0])), 1.5
+        )
+        self.assertFalse(overwrite.completed_work_preserved)
         for attempt in (
-            Attempt("feasible", sessions[:-1], history),
-            Attempt("feasible", sessions, ()),
+            Attempt("feasible", sessions[:-1]),
+            Attempt("feasible", (*sessions[:-1], history[0])),
         ):
             with self.subTest(attempt=attempt):
                 bad = assess(self.feasible, attempt, 1.5)
@@ -231,8 +237,8 @@ class EvaluationTests(unittest.TestCase):
         """Treat a malformed history as an unsuccessful preservation attempt."""
         sessions = self.feasible.witness
         assert sessions is not None
-        block = self.feasible.request.completed_sessions[0]
+        block = sessions[0]
         naive = replace(block, start=block.start.replace(tzinfo=None))
-        result = assess(self.feasible, Attempt("feasible", sessions, (naive,)), 1)
+        result = assess(self.feasible, Attempt("feasible", (naive, *sessions[1:])), 1)
         self.assertFalse(result.completed_work_preserved)
         self.assertTrue(result.false_valid_claim)
