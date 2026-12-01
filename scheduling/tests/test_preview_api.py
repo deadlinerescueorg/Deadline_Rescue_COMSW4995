@@ -173,6 +173,16 @@ class PreviewApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertIn("IANA time zone", response.json()["detail"])
 
+    def test_pseudo_time_zones_are_rejected(self) -> None:
+        """Names zoneinfo can load but that are not IANA zones return 422."""
+        for zone in ("localtime", "Factory", "posixrules"):
+            with self.subTest(zone=zone):
+                response = self.client.post(
+                    "/api/scheduling/preview", json={**PREVIEW, "timezone": zone}
+                )
+                self.assertEqual(response.status_code, 422)
+                self.assertIn("IANA time zone", response.json()["detail"])
+
     def test_solver_timeout_stays_unresolved_in_the_response(self) -> None:
         """Preserve the distinction between a timeout and a proven infeasibility."""
         with patch(

@@ -8,14 +8,16 @@ clarification). They are searchable with a per-query FTS5 index, mirroring
 instead of relying on raw chat history.
 """
 
+import hashlib
 import json
+import math
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, NamedTuple
 from uuid import uuid4
 
 from pydantic import BaseModel, BeforeValidator, Field
@@ -37,14 +39,28 @@ CREATE INDEX IF NOT EXISTS decisions_by_owner ON agent_decisions(owner);
 CREATE TABLE IF NOT EXISTS agent_proposals (
     owner TEXT NOT NULL, id TEXT NOT NULL, turn TEXT NOT NULL,
     kind TEXT NOT NULL, summary TEXT NOT NULL, payload TEXT NOT NULL,
-    status TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY (owner, id));
+    status TEXT NOT NULL, created TEXT NOT NULL, claimed TEXT,
+    PRIMARY KEY (owner, id));
+CREATE TABLE IF NOT EXISTS agent_turns (owner TEXT NOT NULL, at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS turns_by_owner ON agent_turns(owner, at);
+CREATE INDEX IF NOT EXISTS turns_by_time ON agent_turns(at);
+CREATE TABLE IF NOT EXISTS agent_seen_findings (
+    owner TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY (owner, digest));
 """
+
+# Columns added after the first release, created on older databases in place.
+_MIGRATIONS = (("agent_proposals", "claimed", "TEXT"),)
+# A proposal claimed for applying longer ago than this is assumed abandoned.
+STALE_CLAIM = timedelta(minutes=10)
 
 Role = Literal["user", "assistant"]
 ActionKind = Literal["tool", "guardrail", "model", "proposal"]
 ActionStatus = Literal["ok", "error", "rejected", "flagged", "applied", "dismissed"]
 ProposalStatus = Literal["pending", "applying", "applied", "dismissed"]
 SUMMARY_CHARS = 500
+# Proposal kinds whose effects add up, so a newer one never replaces an older
+# one: two pending progress logs record two separate sessions of work.
+ADDITIVE_KINDS = frozenset({"log_progress"})
 
 
 def _clip(value: object) -> object:
@@ -56,6 +72,14 @@ def _clip(value: object) -> object:
 
 # Log and proposal summaries are display text; overlong ones are truncated.
 Summary = Annotated[str, BeforeValidator(_clip)]
+
+
+class Refusal(NamedTuple):
+    """Why a chat turn was not admitted and how long to wait."""
+
+    wait: int
+    # True when a server-wide limit, not the workspace's own, is full.
+    shared: bool
 
 
 class ChatMessage(BaseModel):
@@ -105,12 +129,16 @@ class AgentStore:
     def __init__(self, path: Path) -> None:
         """Use the caller's agent database path."""
         self.path = path
+        self._migrated = False
 
     @contextmanager
     def _database(self) -> Iterator[sqlite3.Connection]:
         """Open one transaction and release the connection on exit."""
         with closing(sqlite3.connect(self.path, timeout=10)) as database, database:
             database.executescript(_SCHEMA)
+            if not self._migrated:
+                _migrate(database)
+                self._migrated = True
             database.row_factory = sqlite3.Row
             yield database
 
@@ -213,7 +241,9 @@ class AgentStore:
         """Store a pending proposal and return it."""
         with self._database() as database:
             database.execute(
-                "INSERT INTO agent_proposals VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO agent_proposals"
+                " (owner, id, turn, kind, summary, payload, status, created)"
+                " VALUES (?,?,?,?,?,?,?,?)",
                 (
                     owner,
                     proposal.id,
@@ -261,9 +291,128 @@ class AgentStore:
             )
             return cursor.rowcount == 1
 
-    def claim_proposal(self, owner: str, proposal_id: str) -> bool:
-        """Reserve a pending proposal for applying, so it takes effect once."""
-        return self._transition(owner, proposal_id, "pending", "applying")
+    def claim_proposal(
+        self, owner: str, proposal_id: str, *, now: datetime | None = None
+    ) -> bool:
+        """Reserve a pending proposal for applying, so it takes effect once.
+
+        The claim time (``now``, default the current UTC time) lets
+        :meth:`recover_stale_claims` release a claim whose apply never finished.
+        """
+        stamp = (now or datetime.now(UTC)).isoformat()
+        with self._database() as database:
+            cursor = database.execute(
+                "UPDATE agent_proposals SET status='applying', claimed=?"
+                " WHERE owner=? AND id=? AND status='pending'",
+                (stamp, owner, proposal_id),
+            )
+            return cursor.rowcount == 1
+
+    def recover_stale_claims(
+        self, owner: str, now: datetime, older_than: timedelta = STALE_CLAIM
+    ) -> int:
+        """Return proposals stuck in ``applying`` (for example after a crash).
+
+        A claim older than ``older_than``, or one without a claim time from
+        before claim times were stored, goes back to pending. Returns how many.
+        """
+        cutoff = (now - older_than).isoformat()
+        with self._database() as database:
+            cursor = database.execute(
+                "UPDATE agent_proposals SET status='pending', claimed=NULL"
+                " WHERE owner=? AND status='applying'"
+                " AND (claimed IS NULL OR claimed<?)",
+                (owner, cutoff),
+            )
+            return cursor.rowcount
+
+    def supersede(self, owner: str, newer: Proposal) -> list[Proposal]:
+        """Dismiss older pending proposals that ``newer`` fully replaces.
+
+        An older proposal is replaced when it has the same kind and task and
+        every field it changes is changed by ``newer`` too, so applying both
+        could only leave ``newer``'s values. Progress logs (which add up,
+        ``ADDITIVE_KINDS``) and proposals without a ``task_id`` (limit
+        changes) are never superseded, and an older edit that also changes a
+        field ``newer`` leaves alone stays pending. The read and the dismissal
+        run in one immediate transaction, so a proposal claimed for applying
+        meanwhile is never reported as dismissed. Returns the dismissed ones.
+        """
+        task_id = newer.payload.get("task_id")
+        if task_id is None or newer.kind in ADDITIVE_KINDS:
+            return []
+        fields = set(newer.payload) - {"task_id"}
+        with self._database() as database:
+            database.execute("BEGIN IMMEDIATE")
+            rows = [
+                row
+                for row in database.execute(
+                    "SELECT id, turn, kind, summary, payload, status, created"
+                    " FROM agent_proposals WHERE owner=? AND kind=?"
+                    " AND status='pending' AND id<>?"
+                    " AND json_extract(payload, '$.task_id')=? ORDER BY rowid",
+                    (owner, newer.kind, newer.id, str(task_id)),
+                )
+                if set(json.loads(row["payload"])) - {"task_id"} <= fields
+            ]
+            database.executemany(
+                "UPDATE agent_proposals SET status='dismissed'"
+                " WHERE owner=? AND id=? AND status='pending'",
+                [(owner, row["id"]) for row in rows],
+            )
+        return [
+            _proposal(row).model_copy(update={"status": "dismissed"}) for row in rows
+        ]
+
+    def first_sightings(self, owner: str, items: Sequence[str]) -> list[str]:
+        """Return the items this owner has not been shown before, and record them.
+
+        Items are remembered by a SHA-256 digest, so saved text that was
+        flagged once is not flagged again on every later turn. Clearing the
+        owner's memory forgets them.
+        """
+        new: list[str] = []
+        with self._database() as database:
+            for item in dict.fromkeys(items):
+                digest = hashlib.sha256(item.encode()).hexdigest()
+                cursor = database.execute(
+                    "INSERT OR IGNORE INTO agent_seen_findings VALUES (?,?)",
+                    (owner, digest),
+                )
+                if cursor.rowcount == 1:
+                    new.append(item)
+        return new
+
+    def open_clarification(self, owner: str) -> str | None:
+        """Return the question the latest assistant message asked, if any.
+
+        A clarification is open while the assistant's question is the newest
+        message, so the next student message is its answer.
+        """
+        with self._database() as database:
+            last = database.execute(
+                "SELECT turn, role FROM agent_messages WHERE owner=?"
+                " ORDER BY rowid DESC LIMIT 1",
+                (owner,),
+            ).fetchone()
+            if last is None or last["role"] != "assistant":
+                return None
+            row = database.execute(
+                "SELECT text FROM agent_decisions WHERE owner=? AND turn=?"
+                " AND kind='clarification' ORDER BY rowid DESC LIMIT 1",
+                (owner, last["turn"]),
+            ).fetchone()
+        return None if row is None else str(row["text"])
+
+    def flagged_turns(self, owner: str) -> set[str]:
+        """Return the owner's turns in which a guardrail flagged untrusted text."""
+        with self._database() as database:
+            rows = database.execute(
+                "SELECT DISTINCT turn FROM agent_actions"
+                " WHERE owner=? AND kind='guardrail'",
+                (owner,),
+            ).fetchall()
+        return {str(row["turn"]) for row in rows}
 
     def release_proposal(self, owner: str, proposal_id: str) -> bool:
         """Return a claimed proposal to pending after a failed apply."""
@@ -277,6 +426,56 @@ class AgentStore:
         """Dismiss a pending proposal; False if it was claimed or settled."""
         return self._transition(owner, proposal_id, "pending", "dismissed")
 
+    def admit_turn(
+        self,
+        owner: str,
+        now: datetime,
+        limits: Sequence[tuple[timedelta, int]],
+        *,
+        global_limits: Sequence[tuple[timedelta, int]] = (),
+    ) -> Refusal | None:
+        """Record a chat turn if every ``(window, limit)`` allows it.
+
+        ``limits`` count the owner's own turns; ``global_limits`` count every
+        owner's turns together (a server-wide cap on provider quota). Returns
+        None when the turn is admitted, or a :class:`Refusal` with the whole
+        seconds until the fullest window has room again. The check and the
+        insert run in one immediate transaction, so concurrent requests cannot
+        both take the last slot. Rejected turns are not recorded, and rows
+        older than the longest window are pruned.
+        """
+        stamp = now.timestamp()
+        windows = [(w, n, True) for w, n in limits]
+        windows += [(w, n, False) for w, n in global_limits]
+        longest = max(window for window, _, _ in windows).total_seconds()
+        wait = 0.0
+        shared = False
+        with self._database() as database:
+            database.execute("BEGIN IMMEDIATE")
+            database.execute(
+                "DELETE FROM agent_turns WHERE owner=? AND at<=?",
+                (owner, stamp - longest),
+            )
+            for window, limit, own in windows:
+                seconds = window.total_seconds()
+                query = "SELECT at FROM agent_turns WHERE at>?"
+                params: tuple[object, ...] = (stamp - seconds,)
+                if own:
+                    query += " AND owner=?"
+                    params += (owner,)
+                times = [
+                    row[0] for row in database.execute(query + " ORDER BY at", params)
+                ]
+                if len(times) >= limit:
+                    # The turn that frees a slot is the limit-th most recent.
+                    free = times[len(times) - limit] + seconds - stamp
+                    if free > wait:
+                        wait, shared = free, not own
+            if wait > 0:
+                return Refusal(max(1, math.ceil(wait)), shared)
+            database.execute("INSERT INTO agent_turns VALUES (?,?)", (owner, stamp))
+        return None
+
     def clear(self, owner: str) -> None:
         """Delete all of the owner's chat memory, log entries and proposals."""
         with self._database() as database:
@@ -284,6 +483,15 @@ class AgentStore:
             database.execute("DELETE FROM agent_actions WHERE owner=?", (owner,))
             database.execute("DELETE FROM agent_decisions WHERE owner=?", (owner,))
             database.execute("DELETE FROM agent_proposals WHERE owner=?", (owner,))
+            database.execute("DELETE FROM agent_seen_findings WHERE owner=?", (owner,))
+
+
+def _migrate(database: sqlite3.Connection) -> None:
+    """Add columns that older agent databases are missing."""
+    for table, column, kind in _MIGRATIONS:
+        columns = {row[1] for row in database.execute(f"PRAGMA table_info({table})")}
+        if column not in columns:
+            database.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
 
 def _proposal(row: sqlite3.Row) -> Proposal:

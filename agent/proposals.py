@@ -4,6 +4,13 @@ Proposals were validated when the agent created them, but the workspace may
 have changed since. Each payload is validated again here and applied through
 the same intake and scheduling handlers the UI uses, so their checks
 (remaining minutes, DST-ambiguous deadlines, constraint schema) still hold.
+
+Known limitation: limit changes and task edits read the current record and
+write the merged result back in separate transactions, because the constraint
+store belongs to ``scheduling.plan_store`` and confirmation to ``intake``.
+Claiming a proposal stops it from racing itself, but an edit made in another
+tab between the read and the write can be overwritten. Closing that gap needs
+a read-modify-write API in those packages.
 """
 
 from datetime import datetime
@@ -95,7 +102,13 @@ def _update_task(owner: str, proposal: Proposal) -> None:
 
 
 def _set_constraints(owner: str, proposal: Proposal, plans: PlanStore) -> None:
-    """Apply limit changes on top of whatever is current now."""
+    """Apply limit changes on top of whatever is current now.
+
+    Applying is idempotent: a blocked period already saved is not added again,
+    so re-applying a proposal recovered after a crash (which may have saved
+    already) leaves the same limits. Fields the proposal does not touch, such
+    as study hours, are kept.
+    """
     payload = ConstraintPayload.model_validate(proposal.payload)
     current = plans.constraints(owner) or StudentConstraints()
     daily = current.daily_max_minutes
@@ -104,10 +117,12 @@ def _set_constraints(owner: str, proposal: Proposal, plans: PlanStore) -> None:
     elif payload.daily_max_minutes is not None:
         daily = payload.daily_max_minutes
     blocked = () if payload.clear_blocked else current.blocked
+    # BlockedTime is frozen and hashable; dict keys keep the first of each.
+    merged = tuple(dict.fromkeys((*blocked, *payload.add_blocked)))
     plans.save_constraints(
         owner,
-        StudentConstraints(
-            daily_max_minutes=daily, blocked=(*blocked, *payload.add_blocked)
+        StudentConstraints.model_validate(
+            current.model_dump() | {"daily_max_minutes": daily, "blocked": merged}
         ),
     )
 

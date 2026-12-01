@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 /** Component tests for calendar grouping, navigation, and changed blocks. */
-import React from "react";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
@@ -35,7 +34,7 @@ describe("WeeklySchedule", () => {
 
     const firstDay = screen.getByRole("heading", { name: "Wed, Nov 25" });
     const day = within(firstDay.closest("li"));
-    expect(screen.getAllByRole("heading", { level: 3 })).toHaveLength(7);
+    expect(screen.getAllByRole("heading", { level: 4 })).toHaveLength(7);
     expect(day.getByText("Lab report")).toBeTruthy();
     expect(day.getByText("CHEM 101")).toBeTruthy();
     expect(day.getByText("21:00 EST")).toBeTruthy();
@@ -94,6 +93,61 @@ describe("WeeklySchedule", () => {
       "09:30 EST",
     );
     expect(within(cards[1]).queryByText(/Moved from/)).toBeNull();
+  });
+
+  it("marks added blocks and lists added and removed blocks in words", () => {
+    const kept = block("lab", "2026-11-25T15:00:00Z", "2026-11-25T15:30:00Z");
+    const added = block(
+      "essay",
+      "2026-11-26T15:00:00Z",
+      "2026-11-26T15:30:00Z",
+    );
+    const removed = block(
+      "lab",
+      "2026-11-27T15:00:00Z",
+      "2026-11-27T15:30:00Z",
+    );
+    render(
+      <WeeklySchedule
+        startDate={startDate}
+        timeZone={timeZone}
+        tasks={tasks}
+        sessions={[kept, added]}
+        changes={{ moved: [], added: [added], removed: [removed] }}
+      />,
+    );
+
+    const calendar = screen.getByRole("region", { name: "Week calendar" });
+    const newCard = within(calendar).getByText("Essay outline").closest("li");
+    expect(newCard.className).toContain("weekly-schedule__block--added");
+    expect(within(newCard).getByText("New")).toBeTruthy();
+    const summary = screen
+      .getByRole("heading", { name: "Changes from the previous version" })
+      .closest("div");
+    const rows = within(summary)
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
+    expect(rows).toEqual([
+      "Removed: Lab report · Fri, Nov 27, 10:00 EST",
+      "Added: Essay outline · Thu, Nov 26, 10:00 EST",
+    ]);
+  });
+
+  it("tolerates missing sessions and tasks", () => {
+    render(
+      <WeeklySchedule
+        startDate={startDate}
+        timeZone={timeZone}
+        tasks={undefined}
+        sessions={undefined}
+      />,
+    );
+    expect(screen.getByText("No study sessions this week.")).toBeTruthy();
+    expect(
+      screen.queryByRole("heading", {
+        name: "Changes from the previous version",
+      }),
+    ).toBeNull();
   });
 
   it("distinguishes both copies of a repeated local time", () => {

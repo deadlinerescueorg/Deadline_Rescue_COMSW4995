@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from agent.api import app
+from agent.api import CSRF_HEADER, CSRF_VALUE, app
 from agent.identity import owner_for
 from intake.api import COOKIE_NAME, TOKEN
 from intake.api import app as intake_app
@@ -45,8 +45,8 @@ class OwnerForTests(unittest.TestCase):
         self.assertNotIn("alice", owner)
 
 
-class IdentityApiTests(unittest.TestCase):
-    """Every mounted app resolves the same owner from the trusted header."""
+class IdentityHarness(unittest.TestCase):
+    """Isolated storage and a configured identity header for the full app."""
 
     def setUp(self) -> None:
         """Isolate storage, freeze the clock and configure the header."""
@@ -75,6 +75,10 @@ class IdentityApiTests(unittest.TestCase):
         client = TestClient(app, headers=headers)
         self.addCleanup(client.close)
         return client
+
+
+class IdentityApiTests(IdentityHarness):
+    """Every mounted app resolves the same owner from the trusted header."""
 
     def test_identity_follows_the_user_across_devices(self) -> None:
         """Two sessions for one identity share intake, plans and agent memory."""
@@ -212,3 +216,46 @@ class IdentityHardeningTests(IdentityApiTests):
                 json={"timezone": "America/New_York", "tasks": [TASK]},
             ).raise_for_status()
             self.assertEqual(second.get("/api/intake/workspace").json()["tasks"], [])
+
+
+class CrossSiteRequestTests(IdentityHarness):
+    """Agent writes refuse cross-site requests, which a proxy login would allow."""
+
+    def test_identity_mode_requires_the_header_or_a_same_origin_fetch(self) -> None:
+        """Without proof of same-origin, an agent write is refused with 403."""
+        alice = self.client("alice")
+        path = "/api/agent/proposals/missing/dismiss"
+        self.assertEqual(alice.post(path).status_code, 403)
+        self.assertEqual(alice.delete("/api/agent/history").status_code, 403)
+        self.assertIn("same site", alice.post(path).json()["detail"])
+        for headers in (
+            {CSRF_HEADER: CSRF_VALUE},
+            {"Sec-Fetch-Site": "same-origin"},
+        ):
+            with self.subTest(headers=headers):
+                # The guard passes; the route itself reports the missing proposal.
+                self.assertEqual(alice.post(path, headers=headers).status_code, 404)
+        self.assertEqual(
+            alice.post(path, headers={CSRF_HEADER: "something-else"}).status_code, 403
+        )
+        self.assertEqual(alice.get("/api/agent/history").status_code, 200)
+
+    def test_cross_site_fetches_are_refused_in_every_mode(self) -> None:
+        """A browser-labelled cross-site write is refused even with cookies."""
+        with patch.dict(os.environ, {"DEADLINE_IDENTITY_HEADER": ""}):
+            client = self.client(None)
+            path = "/api/agent/proposals/missing/dismiss"
+            for site in ("cross-site", "same-site"):
+                with self.subTest(site=site):
+                    response = client.post(path, headers={"Sec-Fetch-Site": site})
+                    self.assertEqual(response.status_code, 403)
+            self.assertEqual(client.post(path).status_code, 404)
+            self.assertEqual(
+                client.post(path, headers={"Sec-Fetch-Site": "none"}).status_code, 404
+            )
+            self.assertEqual(
+                client.get(
+                    "/api/agent/history", headers={"Sec-Fetch-Site": "cross-site"}
+                ).status_code,
+                200,
+            )

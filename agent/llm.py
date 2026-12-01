@@ -7,9 +7,12 @@ tools. Every transport or parsing failure becomes a :class:`ModelError` with a
 kind the turn loop can use to decide whether a retry is worthwhile.
 """
 
+import math
 import os
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from enum import StrEnum
 from typing import Any, Literal, Protocol
 
@@ -18,8 +21,13 @@ from pydantic import BaseModel, Field, ValidationError
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_TIMEOUT_SECONDS = 30.0
+# Upper bound on generated tokens per reply; tool calls and short replies fit.
+MAX_OUTPUT_TOKENS = 2048
 SERVER_ERROR = 500
 TOO_MANY_REQUESTS = 429
+REQUEST_TIMEOUT = 408
+# Assistant-message fields some providers require echoed back unchanged.
+REASONING_FIELDS = ("reasoning", "reasoning_details")
 
 # A message or tool schema in the OpenAI-compatible JSON format.
 Message = Mapping[str, Any]
@@ -48,11 +56,17 @@ RETRYABLE = frozenset(
 class ModelError(Exception):
     """A model call that produced no usable reply."""
 
-    def __init__(self, kind: ModelErrorKind, detail: str) -> None:
-        """Record the failure category and a student-safe description."""
+    def __init__(
+        self, kind: ModelErrorKind, detail: str, *, retry_after: float | None = None
+    ) -> None:
+        """Record the failure category, a student-safe description and any wait.
+
+        ``retry_after`` is the provider's ``Retry-After`` in seconds, if sent.
+        """
         super().__init__(detail)
         self.kind = kind
         self.detail = detail
+        self.retry_after = retry_after
 
     @property
     def retryable(self) -> bool:
@@ -79,11 +93,17 @@ class Usage:
 
 @dataclass(frozen=True)
 class ModelReply:
-    """The assistant's text and any tool calls it requested."""
+    """The assistant's text and any tool calls it requested.
+
+    ``reasoning`` holds provider reasoning fields (``reasoning``,
+    ``reasoning_details``) that must be echoed back on the assistant message
+    so reasoning models can continue a tool-calling turn.
+    """
 
     content: str
     tool_calls: tuple[ToolCall, ...] = ()
     usage: Usage | None = None
+    reasoning: Mapping[str, Any] = field(default_factory=dict)
 
 
 class ChatModel(Protocol):
@@ -109,10 +129,34 @@ class _ToolCall(BaseModel):
     function: _Function
 
 
+class _Part(BaseModel):
+    type: str
+    text: str | None = None
+
+
 class _Message(BaseModel):
-    content: str | None = None
+    # Some providers send content as a list of typed parts instead of a string.
+    content: str | list[_Part] | None = None
     # Some OpenAI-compatible providers send null instead of an empty list.
     tool_calls: list[_ToolCall] | None = Field(default=None, max_length=16)
+    reasoning: str | None = None
+    reasoning_details: list[Any] | None = None
+
+    def text(self) -> str:
+        """Return the message text, joining text parts when content is a list."""
+        if isinstance(self.content, list):
+            return "".join(
+                part.text or "" for part in self.content if part.type == "text"
+            )
+        return self.content or ""
+
+    def reasoning_fields(self) -> dict[str, Any]:
+        """Return the reasoning fields that were present, for echoing back."""
+        return {
+            name: getattr(self, name)
+            for name in REASONING_FIELDS
+            if getattr(self, name) is not None
+        }
 
 
 class _Choice(BaseModel):
@@ -154,6 +198,7 @@ class OpenRouterModel:
             "model": self.name,
             "messages": list(messages),
             "temperature": 0,
+            "max_tokens": MAX_OUTPUT_TOKENS,
         }
         if tools:
             payload["tools"] = list(tools)
@@ -172,7 +217,7 @@ class OpenRouterModel:
                 ModelErrorKind.TIMEOUT, "The model did not answer in time."
             ) from error
         except httpx2.HTTPStatusError as error:
-            raise _status_error(error.response.status_code) from error
+            raise _status_error(error.response) from error
         except httpx2.RequestError as error:
             raise ModelError(
                 ModelErrorKind.UNAVAILABLE, "The model service could not be reached."
@@ -184,7 +229,7 @@ class OpenRouterModel:
         message = completion.choices[0].message
         usage = completion.usage
         return ModelReply(
-            content=message.content or "",
+            content=message.text(),
             tool_calls=tuple(
                 ToolCall(call.id, call.function.name, call.function.arguments)
                 for call in message.tool_calls or ()
@@ -192,15 +237,40 @@ class OpenRouterModel:
             usage=None
             if usage is None
             else Usage(usage.prompt_tokens, usage.completion_tokens),
+            reasoning=message.reasoning_fields(),
         )
 
 
-def _status_error(status: int) -> ModelError:
-    """Classify an HTTP error status from the provider."""
+def _retry_after(value: str | None) -> float | None:
+    """Read a ``Retry-After`` header as seconds from now, or None if unusable.
+
+    The header is either a number of seconds or an HTTP date; a date in the
+    past means no wait.
+    """
+    if value is None:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            moment = parsedate_to_datetime(value)
+        except (TypeError, ValueError):
+            return None
+        return max(0.0, (moment - datetime.now(UTC)).total_seconds())
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
+
+
+def _status_error(response: httpx2.Response) -> ModelError:
+    """Classify an HTTP error response from the provider."""
+    status = response.status_code
     if status == TOO_MANY_REQUESTS:
         return ModelError(
-            ModelErrorKind.RATE_LIMITED, "The model service is rate limiting requests."
+            ModelErrorKind.RATE_LIMITED,
+            "The model service is rate limiting requests.",
+            retry_after=_retry_after(response.headers.get("Retry-After")),
         )
+    if status == REQUEST_TIMEOUT:
+        return ModelError(ModelErrorKind.TIMEOUT, "The model did not answer in time.")
     if status >= SERVER_ERROR:
         return ModelError(
             ModelErrorKind.UNAVAILABLE, f"The model service failed (HTTP {status})."
