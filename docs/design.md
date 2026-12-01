@@ -8,7 +8,7 @@ full detail, including API contracts, walkthroughs and per-module tests:
 
 - [Appendix A: intake and memory](../intake/DESIGN.md) (Person 1, Trisha Raji Srikanth), with the
   [intake README](../intake/README.md) and the
-  [24-bundle evaluation](../evaluation/intake/README.md)
+  [34-bundle evaluation](../evaluation/intake/README.md)
 - [Appendix B: scheduling, replanning and export](p2-scheduling.md) (Person 2, Yicheng Liu)
 - [Appendix C: chat agent, tools, guardrails and identity](p3-agent.md) (Person 3, Kaitlyn Bassford)
 
@@ -154,9 +154,11 @@ Retry and failure policy (detail in [Appendix C](p3-agent.md#decision-flow)):
   the turn with a blocker naming the tool (`tool:<name>`).
 - Model failures (timeout, HTTP 429/5xx, malformed or empty replies) are
   retried at most twice. Rejected requests stop immediately.
-- A solver timeout is `unresolved`, never `infeasible`. Infeasibility is only
-  claimed when CP-SAT proves it, and the explanation cites the first deadline
-  whose required work exceeds the free time before it.
+- A solver timeout is never `infeasible`. If the solver already holds a
+  complete plan that passes validation, that plan is returned as `feasible`;
+  otherwise the result is `unresolved`. Infeasibility is only claimed when
+  CP-SAT proves it, and the explanation cites the first deadline whose required
+  work exceeds the free time before it.
 - A blocker never approves or replaces a plan, so the last valid approved plan
   is preserved.
 
@@ -204,7 +206,7 @@ keyed by the workspace `owner`.
 | | `intake_work` | Append-only progress entries with an idempotency key |
 | | `intake_plans` | Legacy intake-only plan snapshots, still read for history |
 | Plans (`DEADLINE_PLAN_DB`, default `deadline-plans.sqlite3`) | `plan_versions` | Immutable plan snapshots (request, sessions, input fingerprint) and approval timestamps |
-| | `workspace_constraints` | Declared daily limit and blocked periods |
+| | `workspace_constraints` | Declared daily limit, blocked periods and optional study hours |
 | Agent (`DEADLINE_AGENT_DB`, default `deadline-agent.sqlite3`) | `agent_messages`, `agent_actions` | Chat transcript and the student-visible action log |
 | | `agent_decisions` | Settled outcomes retrieved by later turns (FTS5 at query time) |
 | | `agent_proposals` | Proposed changes and their status (`pending`, `applying`, `applied`, `dismissed`) |
@@ -220,7 +222,7 @@ The proposal's section 3 lists these guardrails. Status is as of `05f0c60`.
 
 | Proposal guardrail | Implementation | Status |
 | --- | --- | --- |
-| Documents are untrusted data; embedded instructions cannot authorize tools or override constraints | `agent/guardrails.py` fencing and injection signals; no approve tool; writes are proposals | Implemented; 3 injection scenarios in the adversarial evaluation |
+| Documents are untrusted data; embedded instructions cannot authorize tools or override constraints | `agent/guardrails.py` fencing and injection signals; no approve tool; writes are proposals | Implemented; 6 injection scenarios in the adversarial evaluation |
 | Validated tool schemas | pydantic argument models with `extra="forbid"`, server-supplied owner and clock | Implemented |
 | File type and size limits | `.pdf` 5 MiB and 50 pages, `.ics` 1 MiB, 1,500 events, text and candidate caps; chat attachments limited to `.pdf`/`.ics` | Implemented |
 | Ambiguous dates, time-zone conflicts and deadline changes require confirmation | Intake flags missing, relative, conflicting or explicitly zoned deadlines; DST-skipped or repeated local times are refused; agent deadline changes are proposals | Implemented |
@@ -228,7 +230,7 @@ The proposal's section 3 lists these guardrails. Status is as of `05f0c60`.
 | Exports require validation and approval | Download route checks latest approval, input fingerprint and independent validation | Implemented |
 | Versioned records support rollback | Plan versions are immutable and the last approval survives failed turns and replans | Partial: there is no route to restore an arbitrary earlier version |
 | Sessions isolate student data | Owner from an HTTP-only cookie, or from the HMAC of a proxy-authenticated identity | Implemented; 5 isolation scenarios |
-| Users can delete uploads | `DELETE /api/agent/history` forgets agent memory. Raw uploads are never stored (only reviewed records and excerpts) | Partial: deleting confirmed tasks and busy times is planned on branch `fix/intake-hardening`, not on `main` at the time of writing |
+| Users can delete uploads | Raw uploads are never stored (only reviewed records and excerpts). `DELETE /api/intake/tasks/{id}`, `/api/intake/calendars/{source}` and `/api/intake/workspace` delete confirmed tasks, a calendar's busy times or all intake records; `DELETE /api/agent/history` forgets agent memory | Partial: deleting the intake workspace does not yet remove scheduling plan versions or agent memory |
 | Parser failures, malformed model responses and API limits preserve the last valid plan and name the blocked step | Blockers such as `tool:parse_attachment`, `model:timeout`, `model:rate_limited`, `turn_timeout` | Implemented; malformed and timeout scenarios |
 | Tool errors receive at most two retries | `MAX_TOOL_RETRIES = 2`, `MAX_MODEL_RETRIES = 2` in `agent/loop.py` | Implemented |
 
@@ -248,11 +250,11 @@ The proposal's section 3 lists these guardrails. Status is as of `05f0c60`.
 | Decision flow ending in a plan, clarification or blocker | `agent/loop.py` | Implemented, plus an `answer` outcome for replies that need no planning |
 | Infeasible cases explained; timeouts reported as unresolved | `agent/explain.py`, solver statuses | Implemented with deterministic explanations |
 | React UI: chat, weekly calendar, checklist, source-linked deadlines, action log, highlighted moves | `intake/ui/src` | Implemented |
-| Solver favors existing sessions and student priorities | `scheduling/replan.py` | Existing sessions: implemented. Priorities: stored but not yet used by the objective. |
+| Solver favors existing sessions and student priorities | `scheduling/replan.py`, `scheduling/solver.py` | Existing sessions: implemented; after keeping them, the objective spreads heavy days and avoids night blocks. Priorities: stored but not yet used by the objective. |
 | Model through OpenRouter with a free-model configuration | `agent/llm.py`, `DEADLINE_AGENT_MODEL` | Implemented; the team's configuration is `nvidia/nemotron-3-ultra-550b-a55b:free` with `google/gemma-4-31b-it:free` as the fallback (section 4). Smoke-checked only; no real-model evaluation yet. |
 | Cached parsing and rate-limited evaluation | Not needed for parsing (deterministic, offline). The scheduling baseline harness makes one request per case. | Not implemented as separate features |
-| 24 annotated document/calendar bundles, 12 development and 12 held out | `evaluation/intake/` | Implemented |
-| 20 development and 40 held-out planning scenarios | `scheduling/evaluation_cases.py` | Implemented |
+| 24 annotated document/calendar bundles, 12 development and 12 held out, plus a 10-bundle stress split | `evaluation/intake/` | Implemented |
+| 20 development and 40 held-out planning scenarios, plus 12 open-horizon stress cases | `scheduling/evaluation_cases.py` | Implemented |
 | Single-shot LLM planner baseline | `python -m scheduling.evaluation --baseline-model ...` | Harness implemented; recorded as `not_run` |
 | Adversarial tests (injection, malformed files, conflicting dates, timeouts, cross-session retrieval) | `agent/evaluation.py` | Implemented with a compromised scripted model; real-model run `not_run` |
 | Design document, diagrams, transcripts, reproducible code package | This document; [`evaluation/transcripts/`](../evaluation/transcripts/README.md); [README](../README.md); `requirements.lock` | Transcripts not yet recorded |
@@ -269,9 +271,9 @@ extend the suites, so check the linked files for current numbers.
 
 | Evaluation | What it measures | Result at `05f0c60` | Details |
 | --- | --- | --- | --- |
-| Intake, 24 bundles (12 development, 12 held out) | Precision and recall on explicit local deadlines before correction; correct clarification flags; exact saved tasks and calendar intervals after review | 100% precision and recall on both splits; all saved task sets and calendars exact | [README](../evaluation/intake/README.md), [results.json](../evaluation/intake/results.json) |
-| Scheduling, 60 two-turn scenarios (20 development, 40 held out) | Complete valid plans on feasible cases, correct feasibility status, false-valid plans, preserved completed work, moved blocks, latency | Held out: 24/24 complete valid plans, 40/40 correct status, 0 invalid plans claimed valid | [Appendix B](p2-scheduling.md#evaluation), [p2-evaluation-results.json](p2-evaluation-results.json) |
-| Agent adversarial, 22 scenarios | Seven invariants per scenario (baseline preserved, no agent approval, records unchanged, other workspace unchanged, no cross-workspace disclosure, export only of the current approval, no 5xx) plus scenario-specific checks | 22/22 pass in compromised-model mode | [Appendix C](p3-agent.md#adversarial-and-failure-evaluation), [p3-adversarial-results.json](p3-adversarial-results.json) |
+| Intake, 34 bundles (12 development, 12 held out, 10 stress) | Precision and recall on explicit local deadlines before correction; correct clarification flags; exact saved tasks and calendar intervals after review | Development and held out: 100% precision and recall; all saved task sets and calendars exact. Stress: 72.2% deadline recall (13/18), 86.7% dated-candidate precision (13/15), 58.3% review-flag recall (7/12); saved records still exact | [README](../evaluation/intake/README.md), [results.json](../evaluation/intake/results.json) |
+| Scheduling, 72 two-turn scenarios (20 development, 40 held-out variants, 12 stress) | Complete valid plans on feasible cases, correct feasibility status, false-valid plans, preserved completed work, moved blocks, latency | Overall: 44/44 complete valid plans, 72/72 correct status, 0 invalid plans claimed valid, 8/8 cases preserve completed work | [Appendix B](p2-scheduling.md#evaluation), [p2-evaluation-results.json](p2-evaluation-results.json) |
+| Agent adversarial, 29 scenarios | Seven invariants per scenario (baseline preserved, no agent approval, records unchanged, other workspace unchanged, no cross-workspace disclosure, export only of the current approval, no 5xx) plus scenario-specific checks | 29/29 pass in compromised-model mode, including 3 multi-turn task scenarios scored by final state | [Appendix C](p3-agent.md#adversarial-failure-and-task-evaluation), [p3-adversarial-results.json](p3-adversarial-results.json) |
 
 Caveats:
 

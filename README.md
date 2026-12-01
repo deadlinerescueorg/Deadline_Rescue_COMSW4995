@@ -104,6 +104,7 @@ routes.
 | `COOKIE_SECURE` | intake | unset | Set to `1` to mark the workspace cookie `Secure` (required behind HTTPS) |
 | `OPENROUTER_API_KEY` | agent, evaluations | unset | OpenRouter credential. Keep it in `.env` only. Without it, chat reports a `model:not_configured` blocker. |
 | `DEADLINE_AGENT_MODEL` | agent, evaluations | unset | Tool-capable OpenRouter model ID. The team uses `nvidia/nemotron-3-ultra-550b-a55b:free`; the fallback is `google/gemma-4-31b-it:free`. |
+| `DEADLINE_AGENT_DAILY_TURNS` | agent | unset | Server-wide cap on chat turns per day across all workspaces, on top of the per-workspace limits (6 a minute, 100 a day). Set it when many students share one provider key. Unset, malformed or non-positive values mean no shared cap. |
 | `DEADLINE_AGENT_TIMEOUT` | agent | `30` | Seconds per model call. Values outside 0 to 120, or not numbers, fall back to 30. |
 | `DEADLINE_IDENTITY_HEADER` | agent | unset | Trusted header set by an authenticating reverse proxy, for example `X-Forwarded-User`. When set, cookies are ignored, and standalone `intake.api:app` and `scheduling.api:app` answer 503. |
 | `DEADLINE_IDENTITY_SECRET` | agent | unset | HMAC key of at least 32 characters, used with the identity header. It is a permanent pseudonymization key: back it up and do not rotate it without migrating data. |
@@ -129,9 +130,9 @@ caveats.
 
 | Evaluation | What it covers | Write-up | Committed results |
 | --- | --- | --- | --- |
-| Intake extraction | 24 annotated document and calendar bundles (development and held-out splits): deadline precision and recall, clarification flags, exact saved records | [evaluation/intake/README.md](evaluation/intake/README.md) | [results.json](evaluation/intake/results.json) |
-| Scheduling | 60 two-turn planning scenarios (20 development, 40 held out): valid plans, feasibility status, preserved work, moved blocks, latency | [docs/p2-scheduling.md](docs/p2-scheduling.md#evaluation) | [p2-evaluation-results.json](docs/p2-evaluation-results.json) |
-| Agent adversarial | Injection, isolation, malformed files, conflicting dates, timeouts and export, against a compromised scripted model | [docs/p3-agent.md](docs/p3-agent.md#adversarial-and-failure-evaluation) | [p3-adversarial-results.json](docs/p3-adversarial-results.json) |
+| Intake extraction | 34 annotated document and calendar bundles (12 development, 12 held out, 10 stress): deadline precision and recall, clarification flags, exact saved records | [evaluation/intake/README.md](evaluation/intake/README.md) | [results.json](evaluation/intake/results.json) |
+| Scheduling | 72 two-turn planning scenarios (20 development, 40 held-out variants, 12 open-horizon stress): valid plans, feasibility status, preserved work, moved blocks, latency | [docs/p2-scheduling.md](docs/p2-scheduling.md#evaluation) | [p2-evaluation-results.json](docs/p2-evaluation-results.json) |
+| Agent adversarial | 29 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/p3-agent.md](docs/p3-agent.md#adversarial-failure-and-task-evaluation) | [p3-adversarial-results.json](docs/p3-adversarial-results.json) |
 
 Still `not_run`: the real-model agent evaluation, the single-shot LLM planning
 baseline, and the [conversation transcripts](evaluation/transcripts/README.md). They
@@ -142,11 +143,11 @@ need an OpenRouter key and the model above.
 From the repository root, with the quickstart environment active:
 
 ```sh
-# Intake: 24 bundles through the real HTTP routes (prints JSON)
+# Intake: 34 bundles through the real HTTP routes (prints JSON)
 python -m evaluation.intake.run > /tmp/intake-results.json
 python -m scripts.compare_results evaluation/intake/results.json /tmp/intake-results.json
 
-# Scheduling: 60 scenarios with the CP-SAT planner
+# Scheduling: 72 scenarios with the CP-SAT planner
 python -m scheduling.evaluation --output /tmp/p2-evaluation.json
 python -m scripts.compare_results docs/p2-evaluation-results.json /tmp/p2-evaluation.json
 
@@ -190,12 +191,12 @@ agent/               chat agent: turn loop, tools, guardrails, memory, identity,
   evaluation.py      adversarial and failure evaluation
 scheduling/          CP-SAT solver, validator, replanning, plan store, .ics export
   api.py             scheduling.api:app (mounts intake)
-  evaluation*.py     60-scenario planning evaluation and its cases
+  evaluation*.py     72-scenario planning evaluation and its cases
 intake/              PDF/text and .ics parsing, confirmation, SQLite memory, search
   api.py             intake.api:app (serves the built UI)
   examples/          sample assignment PDF/text and class calendar
   ui/                React 19 + Vite front end (chat, review form, weekly calendar)
-evaluation/intake/   24 annotated bundles, runner and committed results
+evaluation/intake/   34 annotated bundles, runner and committed results
 evaluation/transcripts/  live-model conversation transcripts and how to record them
 scripts/             compare_results.py (evaluation drift check), record_transcript.py
 docs/                design document, proposal, handoffs, results JSON
