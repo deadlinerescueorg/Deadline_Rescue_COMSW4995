@@ -2,7 +2,7 @@
 #   uv pip install -r requirements-dev.txt
 -r intake/requirements.txt
 -r scheduling/requirements.txt
-httpx2>=2.0,<3  # Starlette's TestClient backend (the successor to httpx)
+-r agent/requirements.txt
 pytest>=8.3,<10
 pytest-cov>=6.0,<8
 mypy>=1.13,<3
