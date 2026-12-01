@@ -56,7 +56,7 @@ python_version = "3.11"
 strict = true
 warn_unreachable = true
 pretty = true
-files = ["intake", "scheduling", "agent"]
+files = ["intake", "scheduling", "agent", "evaluation"]
 exclude = ["intake/ui/"]
 
 # recurring-ical-events ships no type information (no py.typed or stubs).

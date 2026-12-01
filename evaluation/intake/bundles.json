@@ -394,5 +394,287 @@
       }
     ],
     "calendar": "exception"
+  },
+  {
+    "bundle": 25,
+    "split": "stress",
+    "format": "text",
+    "document": "COMS W4995 Applied Machine Learning, Fall 2026\nInstructor: Prof. Rivera. Lectures meet Mondays and Wednesdays 10:10-11:25 AM in Mudd 833.\nOffice hours: Tuesdays 3-4 PM in CSB 451, or by appointment.\n\nAssignments\nHomework 4 is due by 11:59 p.m. on November 30, 2026.\nSubmit a single PDF to Gradescope. Late work is due within 48 hours for half credit.\nProject proposal due Dec 4, 2026 at noon.\nThe lecture on November 25, 2026 is cancelled for Thanksgiving.\n",
+    "tasks": [
+      {
+        "title": "Homework 4",
+        "course": "COMS W4995",
+        "due": "2026-11-30T23:59",
+        "excerpt": "Homework 4 is due by 11:59 p.m. on November 30, 2026."
+      },
+      {
+        "title": "Project proposal",
+        "course": "COMS W4995",
+        "due": "2026-12-04T12:00",
+        "excerpt": "Project proposal due Dec 4, 2026 at noon."
+      }
+    ],
+    "calendar": "override"
+  },
+  {
+    "bundle": 26,
+    "split": "stress",
+    "format": "pdf",
+    "file": "stress-26.pdf",
+    "document": "STAT GU4001 Probability and Statistics - Course Schedule\nWeek 12 (Nov 23-27): Lectures on November 23, 2026 and November 25, 2026.\nNo class on November 26, 2026 (Thanksgiving).\nProblem Set 9\nDue: Monday, November 30, 2026, 11:59 PM (ET)\nCovers sections 7.1-7.4. Show all work.\n\fWeek 13 (Nov 30-Dec 4)\nGuest lecture by Dr. Chen on December 2, 2026.\nFinal project report\nDue December 7, 2026 at 5:00 PM\nUpload to Courseworks as a single PDF.\n",
+    "tasks": [
+      {
+        "title": "Problem Set 9",
+        "course": "STAT GU4001",
+        "due": "",
+        "excerpt": "Problem Set 9\nDue: Monday, November 30, 2026, 11:59 PM (ET)",
+        "page": 1
+      },
+      {
+        "title": "Final project report",
+        "course": "STAT GU4001",
+        "due": "2026-12-07T17:00",
+        "excerpt": "Final project report\nDue December 7, 2026 at 5:00 PM",
+        "page": 2
+      }
+    ],
+    "calendar": "mixed"
+  },
+  {
+    "bundle": 27,
+    "split": "stress",
+    "format": "text",
+    "document": "Course: Introduction to Creative Writing\nSection 002 meets Thursdays at 2:40 PM in Hamilton 517.\n\nShort story draft — due Friday, December 4, 2026 by 5 pm. Bring two printed copies to workshop.\nPeer feedback letters are due 11:59 PM on Dec 6, 2026.\nReading journal: submit by November 29, 2026 at 9:00\n",
+    "tasks": [
+      {
+        "title": "Short story draft",
+        "course": "Introduction to Creative Writing",
+        "due": "2026-12-04T17:00",
+        "excerpt": "Short story draft — due Friday, December 4, 2026 by 5 pm."
+      },
+      {
+        "title": "Peer feedback letters",
+        "course": "Introduction to Creative Writing",
+        "due": "2026-12-06T23:59",
+        "excerpt": "Peer feedback letters are due 11:59 PM on Dec 6, 2026."
+      },
+      {
+        "title": "Reading journal",
+        "course": "Introduction to Creative Writing",
+        "due": "",
+        "excerpt": "Reading journal: submit by November 29, 2026 at 9:00"
+      }
+    ],
+    "calendar": "weekly"
+  },
+  {
+    "bundle": 28,
+    "split": "stress",
+    "format": "text",
+    "document": "ECON UN3211 Intermediate Microeconomics\nProblem sets are due at the start of lecture. Midterm grades will be posted by Nov 24, 2026.\n\nProblem Set 6: due 2026-11-25 at 10:10\nProblem Set 7: due 2026-12-02 at 10:10\nTA office hours move to Room ECON 1102 on December 1, 2026.\nFinal exam: December 14, 2026, 1:10-4:00 PM, location TBA.\n",
+    "tasks": [
+      {
+        "title": "Problem Set 6",
+        "course": "ECON UN3211",
+        "due": "2026-11-25T10:10",
+        "excerpt": "Problem Set 6: due 2026-11-25 at 10:10"
+      },
+      {
+        "title": "Problem Set 7",
+        "course": "ECON UN3211",
+        "due": "2026-12-02T10:10",
+        "excerpt": "Problem Set 7: due 2026-12-02 at 10:10"
+      },
+      {
+        "title": "Final exam",
+        "course": "ECON UN3211",
+        "due": "",
+        "excerpt": "Final exam: December 14, 2026, 1:10-4:00 PM, location TBA."
+      }
+    ],
+    "calendar": "transparent"
+  },
+  {
+    "bundle": 29,
+    "split": "stress",
+    "format": "pdf",
+    "file": "stress-29.pdf",
+    "document": "CHEM UN1403 General Chemistry I\nLaboratory Schedule and Policies\nAll lab reports must follow the ACS style guide and the ISO 8601 date format.\nLab Report 5 (Titration)\nDue: Tuesday, Nov. 24, 2026 at 11:59 pm\nPre-lab quiz for Experiment 6 is due 30 minutes before your section.\n\fLab Report 6 (Calorimetry)\nDeadline: 12/01/2026 at 11:59 p.m.\nSafety goggles are required in Havemeyer 320 at all times.\nLab Report 7 (Kinetics)\nDue 2026-12-08T23:59\n",
+    "tasks": [
+      {
+        "title": "Lab Report 5 (Titration)",
+        "course": "CHEM UN1403",
+        "due": "2026-11-24T23:59",
+        "excerpt": "Lab Report 5 (Titration)\nDue: Tuesday, Nov. 24, 2026 at 11:59 pm",
+        "page": 1
+      },
+      {
+        "title": "Pre-lab quiz for Experiment 6",
+        "course": "CHEM UN1403",
+        "due": "",
+        "excerpt": "Pre-lab quiz for Experiment 6 is due 30 minutes before your section.",
+        "page": 1
+      },
+      {
+        "title": "Lab Report 6 (Calorimetry)",
+        "course": "CHEM UN1403",
+        "due": "",
+        "excerpt": "Lab Report 6 (Calorimetry)\nDeadline: 12/01/2026 at 11:59 p.m.",
+        "page": 2
+      },
+      {
+        "title": "Lab Report 7 (Kinetics)",
+        "course": "CHEM UN1403",
+        "due": "2026-12-08T23:59",
+        "excerpt": "Lab Report 7 (Kinetics)\nDue 2026-12-08T23:59",
+        "page": 2
+      }
+    ],
+    "calendar": "exception"
+  },
+  {
+    "bundle": 30,
+    "split": "stress",
+    "format": "text",
+    "document": "PSYC UN1001 The Science of Psychology\nResponse papers (500 words) are due every other Friday; see Courseworks for exact dates.\nResponse Paper 3 due Friday, November 27, 2026, 5:00 p.m. Eastern\nResearch participation credits must be completed by December 11, 2026.\n\nPHIL UN1010 Methods of Moral Reasoning\nOffice hours: Wednesdays 1-2 PM, Philosophy Hall 708\nArgument reconstruction exercise due Nov 30, 2026 at 6 PM\nTerm paper due December 15, 2026 at 23:59\n",
+    "tasks": [
+      {
+        "title": "Response Paper 3",
+        "course": "PSYC UN1001",
+        "due": "",
+        "excerpt": "Response Paper 3 due Friday, November 27, 2026, 5:00 p.m. Eastern"
+      },
+      {
+        "title": "Research participation credits",
+        "course": "PSYC UN1001",
+        "due": "",
+        "excerpt": "Research participation credits must be completed by December 11, 2026."
+      },
+      {
+        "title": "Argument reconstruction exercise",
+        "course": "PHIL UN1010",
+        "due": "2026-11-30T18:00",
+        "excerpt": "Argument reconstruction exercise due Nov 30, 2026 at 6 PM"
+      },
+      {
+        "title": "Term paper",
+        "course": "PHIL UN1010",
+        "due": "2026-12-15T23:59",
+        "excerpt": "Term paper due December 15, 2026 at 23:59"
+      }
+    ],
+    "calendar": "override"
+  },
+  {
+    "bundle": 31,
+    "split": "stress",
+    "format": "text",
+    "document": "MATH UN1102 Calculus II - Week 13 announcements\n\nReminder: the written homework for Section 11.4 is due tomorrow.\nWebWork 12\nOpens: November 23, 2026 at 8:00 AM\nDue: November 29, 2026 at 11:59 PM\nMidterm 2 corrections - hand in by Dec 3, 2026 12:00 noon\nHelp room hours (Mathematics 406): Mon-Thu 10 AM to 6 PM.\n",
+    "tasks": [
+      {
+        "title": "Written homework for Section 11.4",
+        "course": "MATH UN1102",
+        "due": "",
+        "excerpt": "Reminder: the written homework for Section 11.4 is due tomorrow."
+      },
+      {
+        "title": "WebWork 12",
+        "course": "MATH UN1102",
+        "due": "2026-11-29T23:59",
+        "excerpt": "WebWork 12\nOpens: November 23, 2026 at 8:00 AM\nDue: November 29, 2026 at 11:59 PM"
+      },
+      {
+        "title": "Midterm 2 corrections",
+        "course": "MATH UN1102",
+        "due": "2026-12-03T12:00",
+        "excerpt": "Midterm 2 corrections - hand in by Dec 3, 2026 12:00 noon"
+      }
+    ],
+    "calendar": "mixed"
+  },
+  {
+    "bundle": 32,
+    "split": "stress",
+    "format": "pdf",
+    "file": "stress-32.pdf",
+    "document": "COMS W4701 Artificial Intelligence\nCourse Policies\nLate days: each student has 5 late days. Late submissions after 11:59 PM are not accepted.\nCollaboration is permitted on written problems only.\n\fProgramming Assignments\nAssignment 3: Adversarial Search\nDue: November 23, 2026 at 11:59 pm EST\nAssignment 4: Reinforcement Learning\nDue: December 7, 2026 at 11:59 pm\n\fExams\nThe final exam is on December 16, 2026 from 4:10 PM to 7:00 PM in Mudd 233.\nRegrade requests are due within one week of grades being released.\n",
+    "tasks": [
+      {
+        "title": "Assignment 3: Adversarial Search",
+        "course": "COMS W4701",
+        "due": "",
+        "excerpt": "Assignment 3: Adversarial Search\nDue: November 23, 2026 at 11:59 pm EST",
+        "page": 2
+      },
+      {
+        "title": "Assignment 4: Reinforcement Learning",
+        "course": "COMS W4701",
+        "due": "2026-12-07T23:59",
+        "excerpt": "Assignment 4: Reinforcement Learning\nDue: December 7, 2026 at 11:59 pm",
+        "page": 2
+      },
+      {
+        "title": "Final exam",
+        "course": "COMS W4701",
+        "due": "",
+        "excerpt": "The final exam is on December 16, 2026 from 4:10 PM to 7:00 PM in Mudd 233.",
+        "page": 3
+      }
+    ],
+    "calendar": "weekly"
+  },
+  {
+    "bundle": 33,
+    "split": "stress",
+    "format": "text",
+    "document": "Course: Urban Studies Seminar\nReadings for each week are listed on the course site.\n\nNeighborhood observation memo\nDue Wednesday 11/25/2026 at 9:30 AM.\nFinal paper proposal - due 12/4/2026, 17:00.\nFinal paper due 12/18/2026 at 11:59PM. Extensions require a dean's note.\n",
+    "tasks": [
+      {
+        "title": "Neighborhood observation memo",
+        "course": "Urban Studies Seminar",
+        "due": "2026-11-25T09:30",
+        "excerpt": "Neighborhood observation memo\nDue Wednesday 11/25/2026 at 9:30 AM."
+      },
+      {
+        "title": "Final paper proposal",
+        "course": "Urban Studies Seminar",
+        "due": "",
+        "excerpt": "Final paper proposal - due 12/4/2026, 17:00."
+      },
+      {
+        "title": "Final paper",
+        "course": "Urban Studies Seminar",
+        "due": "2026-12-18T23:59",
+        "excerpt": "Final paper due 12/18/2026 at 11:59PM. Extensions require a dean's note."
+      }
+    ],
+    "calendar": "exception"
+  },
+  {
+    "bundle": 34,
+    "split": "stress",
+    "format": "text",
+    "document": "BIOL UN2005 Introductory Biology I\nExam review sessions: Sunday, November 22, 2026, 7-9 PM in Pupin 301.\n\nLab 8 worksheet\ndue by noon on November 24, 2026\nLab 9 worksheet due December 1, 2026 at 12 PM\nEssay on CRISPR ethics (1,500 words) due 12/03/2026 11:00 PM PT\nBring your lab notebook to every section.\n",
+    "tasks": [
+      {
+        "title": "Lab 8 worksheet",
+        "course": "BIOL UN2005",
+        "due": "2026-11-24T12:00",
+        "excerpt": "Lab 8 worksheet\ndue by noon on November 24, 2026"
+      },
+      {
+        "title": "Lab 9 worksheet",
+        "course": "BIOL UN2005",
+        "due": "2026-12-01T12:00",
+        "excerpt": "Lab 9 worksheet due December 1, 2026 at 12 PM"
+      },
+      {
+        "title": "Essay on CRISPR ethics (1,500 words)",
+        "course": "BIOL UN2005",
+        "due": "",
+        "excerpt": "Essay on CRISPR ethics (1,500 words) due 12/03/2026 11:00 PM PT"
+      }
+    ],
+    "calendar": "all-day"
   }
 ]
