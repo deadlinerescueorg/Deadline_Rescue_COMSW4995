@@ -23,6 +23,7 @@ concurrency:
 
 jobs:
   analyze:
+    # Required by .github/rulesets/main.json; see scripts/check_required_checks.py.
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
