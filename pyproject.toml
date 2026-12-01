@@ -68,7 +68,9 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["intake/tests", "scheduling/tests", "agent/tests", "scripts/tests"]
 pythonpath = ["."]
-addopts = "-ra --strict-markers --strict-config"
+# importlib mode imports test files without putting their folders on sys.path,
+# so same-named test modules in different packages cannot shadow each other.
+addopts = "-ra --strict-markers --strict-config --import-mode=importlib"
 
 [tool.coverage.run]
 source = ["intake", "scheduling", "agent", "scripts"]
