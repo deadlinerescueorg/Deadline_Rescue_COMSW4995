@@ -193,6 +193,17 @@ def _check(response: httpx2.Response, what: str) -> dict[str, Any]:
     return body
 
 
+def _error_detail(response: httpx2.Response) -> str:
+    """Return the server's ``detail`` message, or the raw body if not JSON."""
+    try:
+        body = response.json()
+    except json.JSONDecodeError:
+        return response.text
+    if isinstance(body, dict) and "detail" in body:
+        return str(body["detail"])
+    return response.text
+
+
 def _quote(text: str) -> str:
     """Render text as a Markdown block quote."""
     return "\n".join(f"> {line}" if line else ">" for line in text.splitlines())
@@ -331,7 +342,7 @@ class Recorder:
             )
             self.lines += [f"**Student clicks Apply:** {proposal['summary']}", ""]
             if response.is_error:
-                detail = response.json().get("detail", response.text)
+                detail = _error_detail(response)
                 self.lines += [
                     f"- Rejected (HTTP {response.status_code}): {detail}",
                     "",
@@ -355,7 +366,7 @@ class Recorder:
         outcome = (
             f"approved `{self.latest_draft}`"
             if not response.is_error
-            else f"HTTP {response.status_code}: {response.json().get('detail')}"
+            else f"HTTP {response.status_code}: {_error_detail(response)}"
         )
         self.lines += [f"**Student clicks Approve plan:** {outcome}.", ""]
 

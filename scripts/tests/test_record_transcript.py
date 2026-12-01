@@ -17,6 +17,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx2
+
 from agent.llm import Message, ModelReply, ToolCall
 from scripts import record_transcript
 from scripts.record_transcript import (
@@ -125,6 +127,23 @@ class DryRunTests(unittest.TestCase):
         text = "\n".join(recorder.lines)
         self.assertIn("Rejected (HTTP 409)", text)
         self.assertIn("**Student clicks Approve plan:** HTTP 404", text)
+
+    def test_plain_text_error_bodies_are_recorded(self) -> None:
+        """An error page that is not JSON is quoted as text, not a crash."""
+        crash = httpx2.Response(500, text="Internal Server Error")
+        with _isolated_app(Replay(progress(60))) as client:
+            recorder = Recorder(client)
+            recorder.seed()
+            recorder.chat("I did an hour on the lab report.")
+            recorder.latest_draft = "0" * 32
+            with patch.object(client, "post", return_value=crash):
+                recorder.apply_pending()
+                recorder.approve()
+        text = "\n".join(recorder.lines)
+        self.assertIn("Rejected (HTTP 500): Internal Server Error", text)
+        self.assertIn(
+            "**Student clicks Approve plan:** HTTP 500: Internal Server Error", text
+        )
 
     def test_server_errors_stop_the_recording(self) -> None:
         """A failed request raises with the server's message."""
