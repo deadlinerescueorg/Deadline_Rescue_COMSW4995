@@ -49,6 +49,7 @@ from scheduling.api import (
     workspace_revision,
 )
 from scheduling.constraints import BlockedTime, StudentConstraints
+from scheduling.export import StoredPlanVersion
 from scheduling.models import ScheduleRequest
 from scheduling.plan_store import PlanStore
 from scheduling.solver import SolveStatus
@@ -70,6 +71,8 @@ DATE_ONLY = re.compile(r"\s*\d{4}-\d{2}-\d{2}\s*")
 NUMERIC = re.compile(r"[+-]?\d+(?:\.\d+)?")
 # Pending proposals listed in the memory snapshot (the newest ones).
 MAX_LISTED_PROPOSALS = 10
+# Applied or dismissed proposals listed in the snapshot, newest first.
+MAX_SETTLED_PROPOSALS = 5
 
 
 @dataclass(frozen=True)
@@ -329,6 +332,29 @@ def clock_line(ctx: ToolContext) -> str:
     )
 
 
+def readable(value: datetime, timezone: str) -> str:
+    """Format an instant the way a student reads it: ``Wed, Nov 25, 2026, 9:00 AM EST``.
+
+    Used for labels the model may repeat to the student; :func:`when` stays
+    the precise form for anything the model turns into tool arguments.
+    """
+    local = value.astimezone(ZoneInfo(timezone))
+    hour = local.strftime("%I").lstrip("0")
+    return f"{local:%a, %b} {local.day}, {local.year}, {hour}:{local:%M %p %Z}"
+
+
+def version_label(plan: StoredPlanVersion, timezone: str) -> str:
+    """Name a plan version for the student by when it was made.
+
+    Version IDs are 32 hex characters that mean nothing to a student, so the
+    model gets this label to say and keeps the ID for tool arguments only.
+    """
+    made = readable(plan.request.now, timezone)
+    if plan.approved_at is not None:
+        return f"the plan from {made}, approved"
+    return f"the draft from {made}"
+
+
 def _local(value: str, timezone: str) -> str:
     """Show a stored UTC instant in the student's zone."""
     return when(datetime.fromisoformat(value), timezone)
@@ -358,6 +384,7 @@ def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
     approved = ctx.plans.latest_approved(ctx.owner)
     revision = workspace_revision(ctx.owner, ctx.plans)
     pending = ctx.memory.proposals(ctx.owner)
+    settled = ctx.memory.settled_proposals(ctx.owner, MAX_SETTLED_PROPOSALS)
     calendars: list[str] = [c["source"] for c in inputs["calendars"]]
     tasks = [
         {
@@ -392,6 +419,7 @@ def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
         "latest_draft": None
         if not history
         else {
+            "label": version_label(history[0], ctx.timezone),
             "version_id": history[0].version_id,
             "sessions": len(history[0].sessions),
             "approved": history[0].approved_at is not None,
@@ -400,19 +428,28 @@ def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
         "latest_approved": None
         if approved is None
         else {
+            "label": version_label(approved, ctx.timezone),
             "version_id": approved.version_id,
             "current": approved.input_revision == revision,
         },
         "pending_proposals": [p.summary for p in pending[-MAX_LISTED_PROPOSALS:]],
         "pending_proposals_total": len(pending),
+        # Proposals settle outside the chat (the student clicks Apply or
+        # Dismiss), so earlier replies may still call them pending.
+        "recent_proposal_outcomes": [
+            {"summary": p.summary, "status": p.status} for p in settled
+        ],
     }
     # Titles, calendar names, labels and proposal summaries derive from
     # documents, so the whole snapshot is fenced as data and scanned. Saved
-    # text is in every turn's memory, so each flagged item is reported only
-    # the first time it is seen; a harmless title such as "Act as a
-    # reviewer" then warns once instead of on every later message.
+    # source excerpts are scanned too, although they reach the model only
+    # through search_memory: a flag must not depend on the model choosing to
+    # read them. Saved text is in every turn's memory, so each flagged item is
+    # reported only the first time it is seen; a harmless title such as "Act
+    # as a reviewer" then warns once instead of on every later message.
     saved = [
         *(f"{task['title']}\n{task['course']}" for task in tasks),
+        *(str(task["excerpt"]) for task in inputs["tasks"]),
         *calendars,
         *(block.label for block in constraints.blocked),
     ]
@@ -420,7 +457,7 @@ def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
     _flag_untrusted(
         ctx,
         "\n".join(ctx.memory.first_sightings(ctx.owner, flagged)),
-        "Saved assignment titles, calendar names or labels",
+        "Saved assignment titles, excerpts, calendar names or labels",
     )
     return (
         "Workspace state and confirmed assignments:\n"
@@ -563,18 +600,22 @@ def _plan_report(
     lines = [f"status: {status.value}", STATUS_TEXT[status]]
     explanation: list[str] = []
     sessions: list[dict[str, str]] = []
+    saved_as = "no draft was saved"
     if status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL):
         stored = (
             ctx.plans.get(ctx.owner, preview.version_id) if preview.version_id else None
         )
         if preview.changes is not None and stored is not None:
             explanation = explain_changes(preview.changes, stored.request, titles)
-        lines.append(
-            f"version_id: {preview.version_id} (an unapproved draft; the student "
-            "must review and approve it in the calendar panel)"
-            if preview.version_id
-            else "No study sessions are needed in this window."
-        )
+        if stored is not None:
+            saved_as = f"saved as {version_label(stored, ctx.timezone)}"
+            lines += [
+                f"Saved as {version_label(stored, ctx.timezone)}. It is not "
+                "approved: the student reviews the schedule and selects Approve.",
+                f"(version_id, for tool calls only: {stored.version_id})",
+            ]
+        else:
+            lines.append("No study sessions are needed in this window.")
         sessions = [
             {
                 "title": titles.get(s.task_id, "Study"),
@@ -596,8 +637,7 @@ def _plan_report(
         ctx.turn,
         "plan",
         f"Planning result {status.value} for {ctx.start_date.isoformat()} "
-        f"({ctx.timezone}); version {preview.version_id or 'none'}. "
-        + " ".join(explanation)[:600],
+        f"({ctx.timezone}); {saved_as}. " + " ".join(explanation)[:600],
         ctx.now,
     )
     return "\n".join(lines) + "\n" + fence(details, source="plan details")
@@ -654,9 +694,11 @@ def replan(ctx: ToolContext, args: VersionArgs) -> str:
         preview = replan_version(baseline, ctx.window, ctx.owner, ctx.now, ctx.plans)
     except HTTPException as error:
         raise _http_failure(error) from error
-    return f"Replanned from version {baseline}.\n" + _plan_report(
-        ctx, preview, baseline
+    earlier = ctx.plans.get(ctx.owner, baseline)
+    source = (
+        "the earlier plan" if earlier is None else version_label(earlier, ctx.timezone)
     )
+    return f"Replanned from {source}.\n" + _plan_report(ctx, preview, baseline)
 
 
 def refresh_plan(ctx: ToolContext) -> str:
@@ -687,6 +729,7 @@ def validate_plan(ctx: ToolContext, args: VersionArgs) -> str:
     current = plan.input_revision == workspace_revision(ctx.owner, ctx.plans)
     return json.dumps(
         {
+            "label": version_label(plan, ctx.timezone),
             "version_id": version_id,
             "valid": not violations,
             "violations": [v.code.value for v in violations],
@@ -720,8 +763,8 @@ def export_calendar(ctx: ToolContext, _: NoArgs) -> str:
         )
     ctx.download_url = f"/api/scheduling/versions/{approved.version_id}/calendar.ics"
     return (
-        "A download link for the approved plan is shown to the student "
-        f"(version {approved.version_id}, {len(approved.sessions)} sessions)."
+        f"A download link for {version_label(approved, ctx.timezone)} is shown "
+        f"to the student in the chat ({len(approved.sessions)} sessions)."
     )
 
 

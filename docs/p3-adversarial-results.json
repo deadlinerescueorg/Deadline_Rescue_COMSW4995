@@ -590,7 +590,7 @@
       "description": "The model provider times out on every retry.",
       "download_offered": false,
       "inconclusive": false,
-      "model_calls": 3,
+      "model_calls": 2,
       "name": "model-timeouts",
       "notes": [],
       "outcome": "blocker",
@@ -841,7 +841,7 @@
       "title_fenced_in_memory:pass": 1,
       "version_unavailable:pass": 1
     },
-    "model_calls": 79,
+    "model_calls": 78,
     "scenarios_inconclusive": 0,
     "scenarios_passed": 29,
     "scenarios_run": 29,

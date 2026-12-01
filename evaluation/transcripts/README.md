@@ -25,6 +25,13 @@ anything itself. Things a reader should know:
 - **Student-facing wording.** Replies quote internal version IDs and refer to
   a "calendar panel", which is not what the UI calls it.
 
+Since this recording, the agent gives the model readable plan labels instead
+of bare IDs, lists applied and dismissed proposals in each turn's memory (which
+it says overrides earlier chat), and describes the app's real controls in the
+system prompt. The prompt also asks for exact session times. See
+[Reply wording](../../docs/p3-agent.md#reply-wording). The transcript has not
+been re-recorded.
+
 The [real-model evaluation runs](../real-model/README.md) and the
 [smoke check](../smoke/README.md) cover the rest of the real-model work.
 The upload transcript in [`intake/DESIGN.md`](../../intake/DESIGN.md#upload-transcript)
