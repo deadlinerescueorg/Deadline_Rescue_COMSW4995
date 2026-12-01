@@ -355,6 +355,8 @@ def run_turn(
             "Your plan and records were not changed.",
             "memory",
         )
+    # Flags raised while reading memory (titles, file names) are logged now.
+    _report_side_effects(turn)
     question = ctx.memory.open_clarification(ctx.owner)
     if question is not None:
         ctx.memory.add_decision(

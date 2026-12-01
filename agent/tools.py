@@ -313,13 +313,17 @@ def _local(value: str, timezone: str) -> str:
 
 
 def _flag_untrusted(ctx: ToolContext, text: str, source: str) -> None:
-    """Record instruction-like document text so the action log can show it."""
+    """Record instruction-like document text so the action log can show it.
+
+    The same finding is recorded once per turn, however often the text is read.
+    """
     signals = injection_signals(text)
-    if signals:
-        ctx.flags.append(
-            f"{source} contains instruction-like text ({', '.join(signals)}); "
-            "it was treated as data only."
-        )
+    flag = (
+        f"{source} contains instruction-like text ({', '.join(signals)}); "
+        "it was treated as data only."
+    )
+    if signals and flag not in ctx.flags:
+        ctx.flags.append(flag)
 
 
 def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
@@ -330,6 +334,7 @@ def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
     approved = ctx.plans.latest_approved(ctx.owner)
     revision = workspace_revision(ctx.owner, ctx.plans)
     pending = ctx.memory.proposals(ctx.owner)
+    calendars: list[str] = [c["source"] for c in inputs["calendars"]]
     tasks = [
         {
             "task_id": task["id"],
@@ -350,7 +355,7 @@ def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
             "days": 14,
         },
         "busy_intervals": len(inputs["busy"]),
-        "calendars": [c["source"] for c in inputs["calendars"]],
+        "calendars": calendars,
         "daily_max_minutes": constraints.daily_max_minutes,
         "blocked": [
             {
@@ -378,7 +383,18 @@ def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
         "pending_proposals_total": len(pending),
     }
     # Titles, calendar names, labels and proposal summaries derive from
-    # documents, so the whole snapshot is fenced as data.
+    # documents, so the whole snapshot is fenced as data and scanned.
+    _flag_untrusted(
+        ctx,
+        "\n".join(
+            [
+                *(f"{task['title']}\n{task['course']}" for task in tasks),
+                *calendars,
+                *(block.label for block in constraints.blocked),
+            ]
+        ),
+        "Saved assignment titles, calendar names or labels",
+    )
     return (
         "Workspace state and confirmed assignments:\n"
         + fence({"state": summary}, source="workspace state")
@@ -1054,6 +1070,7 @@ def attachment_note(ctx: ToolContext) -> str:
     attachment = ctx.attachment
     if attachment is None:
         return ""
+    _flag_untrusted(ctx, attachment.filename, "The attachment file name")
     if attachment.kind == "pdf":
         kind, tool, purpose = "a PDF", "parse_attachment", "read its assignments"
     else:
