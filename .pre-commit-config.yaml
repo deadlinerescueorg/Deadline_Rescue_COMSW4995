@@ -19,6 +19,16 @@ repos:
         args: [--fix=lf]
         exclude: ^intake/examples/
 
+  # Relative links and #anchors in every Markdown file resolve (offline).
+  - repo: local
+    hooks:
+      - id: markdown-links
+        name: markdown links resolve
+        entry: python scripts/check_markdown_links.py
+        language: python
+        files: \.md$
+        pass_filenames: false
+
   # ruff runs from the active virtualenv so requirements-dev.txt is the single
   # source of its version (activate .venv before committing).
   - repo: local

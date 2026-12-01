@@ -47,6 +47,7 @@ convention = "google"
 "intake/tests/**" = ["PT009", "PLR2004", "S101"]
 "scheduling/tests/**" = ["PT009", "PLR2004", "S101"]
 "agent/tests/**" = ["PT009", "PLR2004", "S101"]
+"scripts/tests/**" = ["PT009", "PLR2004", "S101"]
 
 [tool.ruff.format]
 docstring-code-format = true
@@ -56,7 +57,7 @@ python_version = "3.11"
 strict = true
 warn_unreachable = true
 pretty = true
-files = ["intake", "scheduling", "agent"]
+files = ["intake", "scheduling", "agent", "scripts"]
 exclude = ["intake/ui/"]
 
 # recurring-ical-events ships no type information (no py.typed or stubs).
@@ -65,13 +66,13 @@ module = ["recurring_ical_events"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
-testpaths = ["intake/tests", "scheduling/tests", "agent/tests"]
+testpaths = ["intake/tests", "scheduling/tests", "agent/tests", "scripts/tests"]
 pythonpath = ["."]
 addopts = "-ra --strict-markers --strict-config"
 
 [tool.coverage.run]
-source = ["intake", "scheduling", "agent"]
-omit = ["intake/tests/*", "scheduling/tests/*", "agent/tests/*"]
+source = ["intake", "scheduling", "agent", "scripts"]
+omit = ["intake/tests/*", "scheduling/tests/*", "agent/tests/*", "scripts/tests/*"]
 branch = true
 
 [tool.coverage.report]
