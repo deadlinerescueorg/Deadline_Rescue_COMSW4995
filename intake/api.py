@@ -6,9 +6,14 @@ Confirmed tasks and busy intervals are stored per *workspace* in SQLite:
 * ``intake_tasks`` - one row per (owner, candidate UUID); ``due`` is UTC ISO
   8601 and ``timezone`` records the zone the student confirmed it in.
 * ``intake_busy`` - half-open UTC intervals keyed by (owner, source file).
+* ``intake_calendars`` - the 14-day window and zone of each imported file.
+* ``intake_work`` - completed-work entries keyed by (owner, retry UUID).
+* ``intake_plans`` - deprecated intake-only plan snapshots (see
+  :func:`save_validated_plan`).
 
-``owner`` comes from the :func:`workspace` dependency, which the team app is
-expected to override with its authenticated user identifier.
+The schema is versioned with ``PRAGMA user_version`` and upgraded in place by
+:func:`migrate`. ``owner`` comes from the :func:`workspace` dependency, which
+the team app is expected to override with its authenticated user identifier.
 """
 
 import json
@@ -16,11 +21,11 @@ import os
 import re
 import secrets
 import sqlite3
-from collections.abc import Generator
+from collections.abc import Callable, Coroutine, Generator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Annotated, Literal, cast
+from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
 from fastapi import (
@@ -31,11 +36,15 @@ from fastapi import (
     File,
     Form,
     HTTPException,
+    Request,
     Response,
     UploadFile,
 )
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, field_validator
+from starlette.types import Message
 
 # Pydantic needs typing_extensions.TypedDict on Python < 3.12 to build
 # response schemas from TypedDict return annotations.
@@ -45,58 +54,181 @@ from .calendars import BusyInterval, CalendarError, busy_intervals, zone
 from .documents import Candidate, DocumentError, extract, pdf_pages
 
 MAX_TASKS = 30
+MAX_CALENDARS = 20
 MAX_PDF_BYTES = 5 * 1024 * 1024
 MAX_ICS_BYTES = 1024 * 1024
+# Declared request bodies above the largest upload cap plus multipart overhead
+# are refused before parsing (see BodyLimitRoute).
+MAX_BODY_BYTES = max(MAX_PDF_BYTES, MAX_ICS_BYTES) + 64 * 1024
 COOKIE_NAME = "dr_workspace"
-COOKIE_MAX_AGE = 30 * 24 * 60 * 60
+# The cookie is re-issued on every request, so it expires after 180 days
+# without a visit rather than 180 days after it was first issued.
+COOKIE_MAX_AGE = 180 * 24 * 60 * 60
 # secrets.token_urlsafe(32) always yields 43 URL-safe base64 characters.
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS intake_tasks (
-    owner TEXT, id TEXT, title TEXT, course TEXT, due TEXT, timezone TEXT,
-    minutes INTEGER, priority TEXT, source TEXT, page INTEGER, excerpt TEXT,
-    PRIMARY KEY(owner,id));
-CREATE TABLE IF NOT EXISTS intake_busy (
-    owner TEXT, source TEXT, start TEXT, end TEXT,
-    PRIMARY KEY(owner,source,start,end));
-CREATE TABLE IF NOT EXISTS intake_calendars (
-    owner TEXT, source TEXT, first_day TEXT, timezone TEXT, PRIMARY KEY(owner,source));
-CREATE TABLE IF NOT EXISTS intake_work (
-    owner TEXT, entry TEXT, task TEXT, minutes INTEGER, recorded TEXT,
-    PRIMARY KEY(owner,entry));
-CREATE INDEX IF NOT EXISTS work_by_task ON intake_work(owner,task);
-CREATE TABLE IF NOT EXISTS intake_plans (
-    version INTEGER PRIMARY KEY, owner TEXT, request TEXT, recorded TEXT,
-    sessions TEXT, UNIQUE(owner,request));
-"""
+DATE_ONLY = re.compile(r"\s*\d{4}-\d{2}-\d{2}\s*")
+# MIGRATIONS[n] upgrades a database from user_version n to n + 1. Version 0 is
+# any database created before versioning; CREATE ... IF NOT EXISTS keeps that
+# first step safe for databases that already have some of the tables. Append
+# new steps (e.g. "ALTER TABLE ... ADD COLUMN ...") and never edit old ones.
+MIGRATIONS: tuple[tuple[str, ...], ...] = (
+    (
+        "CREATE TABLE IF NOT EXISTS intake_tasks ("
+        " owner TEXT, id TEXT, title TEXT, course TEXT, due TEXT, timezone TEXT,"
+        " minutes INTEGER, priority TEXT, source TEXT, page INTEGER, excerpt TEXT,"
+        " PRIMARY KEY(owner,id))",
+        "CREATE TABLE IF NOT EXISTS intake_busy ("
+        " owner TEXT, source TEXT, start TEXT, end TEXT,"
+        " PRIMARY KEY(owner,source,start,end))",
+        "CREATE TABLE IF NOT EXISTS intake_calendars ("
+        " owner TEXT, source TEXT, first_day TEXT, timezone TEXT,"
+        " PRIMARY KEY(owner,source))",
+        "CREATE TABLE IF NOT EXISTS intake_work ("
+        " owner TEXT, entry TEXT, task TEXT, minutes INTEGER, recorded TEXT,"
+        " PRIMARY KEY(owner,entry))",
+        "CREATE INDEX IF NOT EXISTS work_by_task ON intake_work(owner,task)",
+        "CREATE TABLE IF NOT EXISTS intake_plans ("
+        " version INTEGER PRIMARY KEY, owner TEXT, request TEXT, recorded TEXT,"
+        " sessions TEXT, UNIQUE(owner,request))",
+    ),
+)
+SCHEMA_VERSION = len(MIGRATIONS)
+# One statement per intake table holding per-owner rows (DELETE /workspace).
+WORKSPACE_DELETES = (
+    "DELETE FROM intake_work WHERE owner=?",
+    "DELETE FROM intake_tasks WHERE owner=?",
+    "DELETE FROM intake_busy WHERE owner=?",
+    "DELETE FROM intake_calendars WHERE owner=?",
+    "DELETE FROM intake_plans WHERE owner=?",
+)
+CALENDAR_DELETES = (
+    "DELETE FROM intake_calendars WHERE owner=? AND source=?",
+    "DELETE FROM intake_busy WHERE owner=? AND source=?",
+)
 
-router = APIRouter(prefix="/api/intake")
+
+TOO_LARGE = "Request body is too large."
+
+
+class BodyLimitRoute(APIRoute):
+    """Route that refuses bodies larger than :data:`MAX_BODY_BYTES`.
+
+    FastAPI parses multipart forms (spooling files to disk) before any
+    dependency runs, so the limit has to wrap the handler. A declared
+    ``Content-Length`` over the cap is refused before reading; a chunked body
+    without one is counted as it streams in and refused once it passes the
+    cap, so it never spools more than that to disk.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        """Wrap the default handler with the ``MAX_BODY_BYTES`` check."""
+        handler = super().get_route_handler()
+
+        async def limited(request: Request) -> Response:
+            length = request.headers.get("content-length", "")
+            if length.isdigit() and int(length) > MAX_BODY_BYTES:
+                return JSONResponse({"detail": TOO_LARGE}, status_code=413)
+            receive = request.receive
+            received = 0
+
+            async def counted() -> Message:
+                nonlocal received
+                message = await receive()
+                if message["type"] == "http.request":
+                    received += len(message.get("body", b""))
+                    if received > MAX_BODY_BYTES:
+                        # FastAPI re-raises HTTPException from body parsing.
+                        raise HTTPException(status_code=413, detail=TOO_LARGE)
+                return message
+
+            return await handler(Request(request.scope, counted))
+
+        return limited
+
+
+router = APIRouter(prefix="/api/intake", route_class=BodyLimitRoute)
 Short = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
 ]
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    """Bring the database schema up to :data:`SCHEMA_VERSION`.
+
+    Raises:
+        RuntimeError: If the database was written by a newer release.
+    """
+    if conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION:
+        return
+    with conn:
+        # Re-read under the write lock in case another process just migrated.
+        conn.execute("BEGIN IMMEDIATE")
+        version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        if version > SCHEMA_VERSION:
+            raise RuntimeError(
+                f"Database schema version {version} is newer than this release "
+                f"supports ({SCHEMA_VERSION})."
+            )
+        for step in MIGRATIONS[version:]:
+            for statement in step:
+                conn.execute(statement)
+        # PRAGMA values cannot be bound parameters; SCHEMA_VERSION is an int.
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION:d}")
 
 
 @contextmanager
 def database() -> Generator[sqlite3.Connection, None, None]:
     """Open the SQLite store (``$DEADLINE_DB``) inside a single transaction.
 
-    The transaction commits when the block exits normally and rolls back if it
-    raises, so each request's writes are atomic.
+    The schema is migrated first. The transaction commits when the block exits
+    normally and rolls back if it raises, so each request's writes are atomic.
     """
     conn = sqlite3.connect(os.getenv("DEADLINE_DB", "deadline.sqlite3"), timeout=10)
     conn.row_factory = sqlite3.Row
     try:
+        migrate(conn)
         with conn:
-            conn.executescript(SCHEMA)
             yield conn
     finally:
         conn.close()
+
+
+def set_workspace_cookie(response: Response, token: str) -> None:
+    """Issue or refresh the HTTP-only, same-site workspace cookie."""
+    response.set_cookie(
+        COOKIE_NAME,
+        token,
+        httponly=True,
+        samesite="strict",
+        secure=os.getenv("COOKIE_SECURE") == "1",
+        max_age=COOKIE_MAX_AGE,
+    )
+
+
+def expire_workspace_cookie(response: Response) -> None:
+    """Replace any workspace cookie already set on ``response`` with an expiry."""
+    prefix = f"{COOKIE_NAME}=".encode()
+    # Mutate in place: Response.headers may already wrap this list.
+    response.raw_headers[:] = [
+        (name, value)
+        for name, value in response.raw_headers
+        if not (name == b"set-cookie" and value.startswith(prefix))
+    ]
+    response.delete_cookie(
+        COOKIE_NAME,
+        httponly=True,
+        samesite="strict",
+        secure=os.getenv("COOKIE_SECURE") == "1",
+    )
 
 
 def workspace(
     response: Response, dr_workspace: Annotated[str | None, Cookie()] = None
 ) -> str:
     """Return the browser workspace id, issuing a new cookie when absent or invalid.
+
+    A valid cookie is re-issued on every request so its ``COOKIE_MAX_AGE``
+    lifetime slides with use.
 
     The team app should override this dependency with its authenticated user id.
     ``agent.api:app`` does so when ``DEADLINE_IDENTITY_HEADER`` is set; this
@@ -107,17 +239,12 @@ def workspace(
         raise HTTPException(
             503, "Sign-in is enabled; serve the app with agent.api:app."
         )
-    if dr_workspace and TOKEN.fullmatch(dr_workspace):
-        return dr_workspace
-    token = secrets.token_urlsafe(32)
-    response.set_cookie(
-        COOKIE_NAME,
-        token,
-        httponly=True,
-        samesite="strict",
-        secure=os.getenv("COOKIE_SECURE") == "1",
-        max_age=COOKIE_MAX_AGE,
+    token = (
+        dr_workspace
+        if dr_workspace and TOKEN.fullmatch(dr_workspace)
+        else secrets.token_urlsafe(32)
     )
+    set_workspace_cookie(response, token)
     return token
 
 
@@ -142,6 +269,18 @@ class Task(BaseModel):
     source: Short
     page: int = Field(ge=1, le=50)
     excerpt: str = Field(max_length=80_000)
+
+    @field_validator("due", mode="before")
+    @classmethod
+    def require_time(cls, value: object) -> object:
+        """Reject date-only strings, which would otherwise become midnight.
+
+        Raises:
+            ValueError: If ``value`` is a ``YYYY-MM-DD`` string with no time.
+        """
+        if isinstance(value, str) and DATE_ONLY.fullmatch(value):
+            raise ValueError("Include a local time with the deadline.")
+        return value
 
 
 class Confirmation(BaseModel):
@@ -223,10 +362,15 @@ class Confirmed(TypedDict):
 
 
 class Imported(TypedDict):
-    """Result of ``POST /calendar``."""
+    """Result of ``POST /calendar``.
+
+    ``replaced`` is true when a calendar with the same file name already
+    existed in the workspace and was replaced by this import.
+    """
 
     count: int
     source: str
+    replaced: bool
 
 
 @router.post("/parse/text")
@@ -280,7 +424,7 @@ def planning_inputs(owner: str) -> PlanningInputs:
             " GROUP BY task) w ON t.id=w.task WHERE t.owner=? ORDER BY due,title",
             (owner, owner),
         )
-        # Rows mirror the SELECT column lists and the column types in SCHEMA.
+        # Rows mirror the SELECT column lists and the column types in MIGRATIONS.
         saved = cast("list[SavedTask]", [dict(row) for row in tasks])
         spans = db.execute(
             "SELECT source, start, end FROM intake_busy WHERE owner=?"
@@ -376,7 +520,8 @@ def record_work(task_id: UUID, body: WorkEntry, owner: Owner) -> dict[str, int]:
                 409, "Remaining work changed. Refresh before logging progress."
             )
         db.execute(
-            "INSERT INTO intake_work VALUES (?,?,?,?,?)",
+            "INSERT INTO intake_work(owner,entry,task,minutes,recorded)"
+            " VALUES (?,?,?,?,?)",
             (
                 owner,
                 str(body.entry_id),
@@ -390,7 +535,12 @@ def record_work(task_id: UUID, body: WorkEntry, owner: Owner) -> dict[str, int]:
 
 
 def save_validated_plan(owner: str, request_id: UUID, sessions: list[Session]) -> int:
-    """Archive a successful solver/validator result from trusted backend code."""
+    """Archive a successful solver/validator result from trusted backend code.
+
+    Deprecated: the combined app stores plan versions in scheduling's own
+    store and merges these older ``intake_plans`` snapshots into history, so
+    this helper and table are kept only for earlier callers and data.
+    """
     for slot in sessions:
         if (
             slot.start.utcoffset() is None
@@ -492,7 +642,9 @@ def confirm(body: Confirmation, owner: Owner) -> Confirmed:
         if any(r[6] < completed.get(r[1], 0) for r in records):
             raise HTTPException(409, "Estimate is below the work already completed.")
         db.executemany(
-            "INSERT OR REPLACE INTO intake_tasks VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO intake_tasks(owner,id,title,course,due,"
+            "timezone,minutes,priority,source,page,excerpt)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             records,
         )
     return {"confirmed": len(records)}
@@ -508,7 +660,11 @@ def import_calendar(
     """Replace this file's busy intervals with those in the 14-day window.
 
     Existing intervals from the same file name are only replaced after the new
-    calendar parses successfully.
+    calendar parses successfully; ``replaced`` reports whether there were any.
+
+    Raises:
+        HTTPException: 422 for an invalid calendar, zone or window, or a new
+            file beyond the ``MAX_CALENDARS`` limit.
     """
     data = upload_bytes(file, ".ics", MAX_ICS_BYTES)
     try:
@@ -517,18 +673,90 @@ def import_calendar(
         raise HTTPException(422, str(exc)) from exc
     source = filename(file)
     with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        sources = {
+            r[0]
+            for r in db.execute(
+                "SELECT source FROM intake_calendars WHERE owner=?"
+                " UNION SELECT source FROM intake_busy WHERE owner=?",
+                (owner, owner),
+            )
+        }
+        replaced = source in sources
+        if not replaced and len(sources) >= MAX_CALENDARS:
+            raise HTTPException(
+                422,
+                f"A workspace supports up to {MAX_CALENDARS} calendar files. "
+                "Delete one before importing another.",
+            )
         db.execute(
             "DELETE FROM intake_busy WHERE owner=? AND source=?", (owner, source)
         )
         db.execute(
-            "INSERT OR REPLACE INTO intake_calendars VALUES (?,?,?,?)",
+            "INSERT OR REPLACE INTO intake_calendars(owner,source,first_day,timezone)"
+            " VALUES (?,?,?,?)",
             (owner, source, start.isoformat(), tz_name),
         )
         db.executemany(
-            "INSERT INTO intake_busy VALUES (?,?,?,?)",
+            "INSERT INTO intake_busy(owner,source,start,end) VALUES (?,?,?,?)",
             [(owner, source, s["start"], s["end"]) for s in spans],
         )
-    return {"count": len(spans), "source": source}
+    return {"count": len(spans), "source": source, "replaced": replaced}
+
+
+@router.delete("/tasks/{task_id}", status_code=204)
+def delete_task(task_id: UUID, owner: Owner) -> None:
+    """Delete one confirmed task and its logged work from this workspace.
+
+    Raises:
+        HTTPException: 404 when the task is not in this workspace.
+    """
+    args = (owner, str(task_id))
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        deleted = db.execute(
+            "DELETE FROM intake_tasks WHERE owner=? AND id=?", args
+        ).rowcount
+        if not deleted:
+            raise HTTPException(404, "Assignment not found.")
+        db.execute("DELETE FROM intake_work WHERE owner=? AND task=?", args)
+
+
+@router.delete("/calendars/{source}", status_code=204)
+def delete_calendar(
+    source: Annotated[str, StringConstraints(min_length=1, max_length=200)],
+    owner: Owner,
+) -> None:
+    """Delete one imported calendar's window and busy intervals.
+
+    ``source`` is the stored base file name, percent-encoded in the path.
+
+    Raises:
+        HTTPException: 404 when no calendar with that name is in this workspace.
+    """
+    args = (owner, source)
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        deleted = sum(
+            db.execute(statement, args).rowcount for statement in CALENDAR_DELETES
+        )
+        if not deleted:
+            raise HTTPException(404, "Calendar not found.")
+
+
+@router.delete("/workspace", status_code=204)
+def delete_workspace(owner: Owner, response: Response) -> None:
+    """Delete every intake record for this workspace and expire its cookie.
+
+    Only intake data (tasks, work, busy intervals, calendars and legacy plan
+    snapshots) is removed; scheduling and agent stores belong to their own
+    packages.
+    """
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        for statement in WORKSPACE_DELETES:
+            db.execute(statement, (owner,))
+    expire_workspace_cookie(response)
 
 
 app = FastAPI(title="Deadline Rescue · Intake")
