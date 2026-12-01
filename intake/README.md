@@ -70,13 +70,13 @@ Calendar imports keep replace-by-filename semantics: importing `classes.ics` twi
 | Calendar upload | 1 MiB, 1,500 events | 413 / 422 |
 | Calendar recurrence work | 200,000 rule periods walked from each DTSTART (or up to `COUNT`), summed over the file | 422 |
 | Calendar expansion time | 10 s wall clock in a child process | 422 |
-| Parser child memory | 256 MiB address space per PDF or calendar child (where the OS enforces `RLIMIT_AS`, such as Linux) | 422 |
+| Parser child memory | 256 MiB of address space past the child's starting size, per PDF or calendar child (where the OS enforces `RLIMIT_AS`, such as Linux) | 422 |
 | Parser child start | A child that the OS refuses to start (out of processes or memory) | 422, "The server is busy. Retry in a moment." |
 | Calendars per workspace | 20 filenames (replacing an existing filename is always allowed) | 422 |
 | Confirmed tasks per workspace | 30 | 422 |
 | Declared request body | 5 MiB + 64 KiB (`Content-Length`, checked before the body is parsed) | 413 |
 
-PDF reading and calendar expansion run in a child process (`intake/sandbox.py`, started from a `forkserver`) that is killed when its time limit is reached, because a few kilobytes of hostile input can otherwise occupy a CPU for minutes. Each child also caps its own address space, so a PDF stream that inflates to tens of megabytes fails alone instead of adding up across concurrent uploads. Request bodies are capped at `MAX_BODY_BYTES`: a larger declared `Content-Length` is refused before reading, and a chunked body is counted as it streams in and refused with 413 once it passes the cap. A production deployment should still rate-limit upload routes at the reverse proxy.
+PDF reading and calendar expansion run in a child process (`intake/sandbox.py`, started from a `forkserver`) that is killed when its time limit is reached, because a few kilobytes of hostile input can otherwise occupy a CPU for minutes. Each child also caps how far its address space may grow past its starting size (a fork-server child re-imports the parent's `__main__`, so that size depends on the entry point), so a PDF stream that inflates to tens of megabytes fails alone instead of adding up across concurrent uploads. Request bodies are capped at `MAX_BODY_BYTES`: a larger declared `Content-Length` is refused before reading, and a chunked body is counted as it streams in and refused with 413 once it passes the cap. A production deployment should still rate-limit upload routes at the reverse proxy.
 
 The SQLite schema is versioned with `PRAGMA user_version`. `intake.api.migrate` upgrades older databases in place on first use, and INSERT statements name their columns, so later migrations can add columns safely. A database written by a newer release is refused rather than downgraded.
 

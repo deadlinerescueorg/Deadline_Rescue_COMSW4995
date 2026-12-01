@@ -7,6 +7,7 @@ import sys
 import time
 import unittest
 from collections.abc import Callable
+from pathlib import Path
 from typing import TypeVar
 from unittest.mock import patch
 
@@ -58,6 +59,19 @@ class BoundedTests(unittest.TestCase):
         # The same budget still runs ordinary work.
         self.assertEqual(bounded(math.sqrt, 9.0, budget), 3.0)
 
+    @unittest.skipUnless(sys.platform == "linux", "RLIMIT_AS is enforced on Linux")
+    def test_cap_is_headroom_over_the_child_start_size(self) -> None:
+        """A child that starts large (heavy imports) still gets its full cap.
+
+        A forkserver child re-imports the parent's ``__main__``; under a heavy
+        entry point (the agent evaluation imports OR-Tools) it starts at
+        hundreds of MiB, so an absolute cap left no room to parse anything.
+        16 MiB is far below any Python process's starting size, so only a
+        cap measured from the start size lets the child allocate 4 MiB.
+        """
+        budget = Budget(5, BoomError, "timed out", "failed", memory_bytes=16 << 20)
+        self.assertEqual(bounded(allocate, 4 << 20, budget), 4 << 20)
+
     def test_child_start_failure_is_a_safe_error(self) -> None:
         """Running out of processes shows a retry message, not a server error."""
         # A dead fork server surfaces as EOFError rather than OSError.
@@ -68,6 +82,11 @@ class BoundedTests(unittest.TestCase):
                 self.assertRaisesRegex(BoomError, "busy"),
             ):
                 bounded(math.sqrt, 9.0, BUDGET)
+
+
+def allocate(size: int) -> int:
+    """Allocate ``size`` bytes and report the length (picklable for children)."""
+    return len(bytearray(size))
 
 
 def explode(message: str) -> None:
@@ -106,11 +125,31 @@ class ChildTests(unittest.TestCase):
         for hard, expected in ((infinity, 1 << 30), (1 << 20, 1 << 20)):
             with (
                 self.subTest(hard=hard),
+                patch.object(sandbox, "address_space", return_value=0),
                 patch.object(resource, "getrlimit", return_value=(infinity, hard)),
                 patch.object(resource, "setrlimit") as setrlimit,
             ):
                 sandbox.limit_memory(1 << 30)
                 setrlimit.assert_called_once_with(resource.RLIMIT_AS, (expected, hard))
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no resource module")
+    def test_limit_is_measured_from_the_current_size(self) -> None:
+        """The cap is the current address space plus the headroom."""
+        infinity = resource.RLIM_INFINITY
+        with (
+            patch.object(sandbox, "address_space", return_value=500 << 20),
+            patch.object(resource, "getrlimit", return_value=(infinity, infinity)),
+            patch.object(resource, "setrlimit") as setrlimit,
+        ):
+            sandbox.limit_memory(256 << 20)
+        setrlimit.assert_called_once_with(resource.RLIMIT_AS, (756 << 20, infinity))
+
+    def test_address_space_is_zero_without_proc(self) -> None:
+        """Without ``/proc`` (macOS) the starting size counts as zero."""
+        with patch.object(Path, "read_text", side_effect=FileNotFoundError):
+            self.assertEqual(sandbox.address_space(), 0)
+        if sys.platform == "linux":
+            self.assertGreater(sandbox.address_space(), 0)
 
     def test_safe_errors_cross_the_process_boundary(self) -> None:
         """A safe error raised in the child keeps its message."""
