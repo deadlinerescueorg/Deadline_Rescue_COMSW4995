@@ -35,9 +35,40 @@ function sessionKey(session) {
   return `${session.task_id}@${Date.parse(session.start)}`;
 }
 
+/** Cached formatters for one zone; building Intl formatters is not cheap. */
+const zoneFormats = new Map();
+
+function formatsFor(timeZone) {
+  let formats = zoneFormats.get(timeZone);
+  if (!formats) {
+    formats = {
+      dateParts: new Intl.DateTimeFormat("en-US", {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        timeZone,
+      }),
+      day: new Intl.DateTimeFormat("en-US", { ...DAY_LABEL, timeZone }),
+      clock: new Intl.DateTimeFormat("en-US", {
+        hourCycle: "h23",
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZoneName: "short",
+        timeZone,
+      }),
+    };
+    zoneFormats.set(timeZone, formats);
+  }
+  return formats;
+}
+
 /**
  * Render a plan from its local start date and UTC session timestamps.
- * When supplied, changes.moved contains previous and current session records.
+ *
+ * When supplied, `changes` describes the difference from the previous
+ * version: `moved` pairs previous and current records (shown on the moved
+ * block), `added` blocks are marked new, and `removed` blocks are listed
+ * under the calendar because they no longer appear in it.
  */
 export default function WeeklySchedule({
   startDate,
@@ -50,39 +81,24 @@ export default function WeeklySchedule({
   const titleId = useId();
   const days = weekDays(startDate, week);
   const byDay = new Map(days.map((day) => [day.key, day.sessions]));
-  const dateParts = new Intl.DateTimeFormat("en-US", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    timeZone,
-  });
-  const formats = {
-    dateParts,
-    day: new Intl.DateTimeFormat("en-US", { ...DAY_LABEL, timeZone }),
-    clock: new Intl.DateTimeFormat("en-US", {
-      hourCycle: "h23",
-      hour: "2-digit",
-      minute: "2-digit",
-      timeZoneName: "short",
-      timeZone,
-    }),
-  };
-  for (const session of sessions) {
-    const key = localDate(dateParts, new Date(session.start));
+  const formats = formatsFor(timeZone);
+  for (const session of sessions ?? []) {
+    const key = localDate(formats.dateParts, new Date(session.start));
     byDay.get(key)?.push(session);
   }
-  const byTask = new Map(tasks.map((task) => [task.id, task]));
+  const byTask = new Map((tasks ?? []).map((task) => [task.id, task]));
   const movedFrom = new Map(
     (changes?.moved ?? []).map((move) => [
       sessionKey(move.current),
       move.previous,
     ]),
   );
+  const added = new Set((changes?.added ?? []).map(sessionKey));
 
   return (
     <section aria-labelledby={titleId} className="weekly-schedule">
       <div className="row">
-        <h2 id={titleId}>Weekly schedule</h2>
+        <h3 id={titleId}>Weekly schedule</h3>
         <div className="row">
           <button
             type="button"
@@ -114,9 +130,9 @@ export default function WeeklySchedule({
         <ol className="weekly-schedule__days">
           {days.map((day) => (
             <li key={day.key} className="weekly-schedule__day">
-              <h3>
+              <h4>
                 <time dateTime={day.key}>{dayHeading.format(day.date)}</time>
-              </h3>
+              </h4>
               {day.sessions.length > 0 && (
                 <ol className="weekly-schedule__blocks">
                   {day.sessions
@@ -129,6 +145,7 @@ export default function WeeklySchedule({
                           session={session}
                           task={byTask.get(session.task_id)}
                           previous={movedFrom.get(key)}
+                          isNew={added.has(key)}
                           formats={formats}
                         />
                       );
@@ -142,21 +159,54 @@ export default function WeeklySchedule({
       {days.every((day) => day.sessions.length === 0) && (
         <p role="status">No study sessions this week.</p>
       )}
+      <ChangeList changes={changes} byTask={byTask} formats={formats} />
     </section>
   );
 }
 
-function StudyBlock({ session, task, previous, formats }) {
+/**
+ * List the blocks a replan added and removed, in words.
+ *
+ * Removed blocks are no longer in the calendar, so this is the only place the
+ * student can see what was taken out. Moved blocks are shown on the block.
+ */
+function ChangeList({ changes, byTask, formats }) {
+  const rows = [
+    ...(changes?.removed ?? []).map((session) => ["Removed", session]),
+    ...(changes?.added ?? []).map((session) => ["Added", session]),
+  ];
+  if (!rows.length) return null;
+  const when = (session) =>
+    `${formats.day.format(new Date(session.start))}, ` +
+    `${formats.clock.format(new Date(session.start))}`;
+  return (
+    <div className="weekly-schedule__changes">
+      <h4>Changes from the previous version</h4>
+      <ul>
+        {rows.map(([kind, session]) => (
+          <li key={`${kind}:${sessionKey(session)}`}>
+            <strong>{kind}:</strong>{" "}
+            {byTask.get(session.task_id)?.title ?? "Study session"} ·{" "}
+            <time dateTime={session.start}>{when(session)}</time>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function StudyBlock({ session, task, previous, isNew, formats }) {
   const start = new Date(session.start);
   const end = new Date(session.end);
   const crossesMidnight =
     localDate(formats.dateParts, start) !== localDate(formats.dateParts, end);
-  const className = previous
-    ? "weekly-schedule__block weekly-schedule__block--moved"
-    : "weekly-schedule__block";
+  let className = "weekly-schedule__block";
+  if (previous) className += " weekly-schedule__block--moved";
+  else if (isNew) className += " weekly-schedule__block--added";
 
   return (
     <li className={className}>
+      {isNew && <p className="weekly-schedule__change">New</p>}
       <p className="weekly-schedule__time">
         <time dateTime={session.start}>{formats.clock.format(start)}</time>
         {" – "}
