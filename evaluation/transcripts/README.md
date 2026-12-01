@@ -5,8 +5,8 @@ transcripts of the chat agent working with a real model.
 
 **Status: pending.** No real-model transcript has been recorded yet. The team
 has chosen `nvidia/nemotron-3-ultra-550b-a55b:free` (fallback
-`google/gemma-4-31b-it:free`) and plans to record transcripts once the pending
-agent changes are merged. The [smoke check](../smoke/README.md) confirmed
+`google/gemma-4-31b-it:free`); with the agent fixes merged, recording
+transcripts is next. The [smoke check](../smoke/README.md) confirmed
 that the model works with this app. The agent's real-model adversarial run
 and the scheduling single-shot LLM baseline are also still `not_run` (see the
 [design document](../../docs/design.md#8-results)).

@@ -13,7 +13,7 @@ full detail, including API contracts, walkthroughs and per-module tests:
 - [Appendix C: chat agent, tools, guardrails and identity](p3-agent.md) (Person 3, Kaitlyn Bassford)
 
 When this document and an appendix disagree, the code and the appendix are
-authoritative. This summary was checked against `main` at commit `05f0c60`
+authoritative. This summary was checked against `main` at commit `232645f`
 (2026-12-01).
 
 ## 1. Problem and purpose
@@ -218,7 +218,7 @@ again.
 
 ## 6. Guardrails against the proposal
 
-The proposal's section 3 lists these guardrails. Status is as of `05f0c60`.
+The proposal's section 3 lists these guardrails. Status is as of `232645f`.
 
 | Proposal guardrail | Implementation | Status |
 | --- | --- | --- |
@@ -266,10 +266,10 @@ Each evaluation runs offline from the repository root (commands in the
 are the source of truth. CI's **Evaluations match committed results** job
 reruns all three on every pull request and fails if the JSON no longer matches
 what the code produces (latency and interpreter versions are ignored). The
-figures below were read from the JSON at `05f0c60`; later pull requests may
+figures below were read from the JSON at `232645f`; later pull requests may
 extend the suites, so check the linked files for current numbers.
 
-| Evaluation | What it measures | Result at `05f0c60` | Details |
+| Evaluation | What it measures | Result at `232645f` | Details |
 | --- | --- | --- | --- |
 | Intake, 34 bundles (12 development, 12 held out, 10 stress) | Precision and recall on explicit local deadlines before correction; correct clarification flags; exact saved tasks and calendar intervals after review | Development and held out: 100% precision and recall; all saved task sets and calendars exact. Stress: 72.2% deadline recall (13/18), 86.7% dated-candidate precision (13/15), 58.3% review-flag recall (7/12); saved records still exact | [README](../evaluation/intake/README.md), [results.json](../evaluation/intake/results.json) |
 | Scheduling, 72 two-turn scenarios (20 development, 40 held-out variants, 12 stress) | Complete valid plans on feasible cases, correct feasibility status, false-valid plans, preserved completed work, moved blocks, latency | Overall: 44/44 complete valid plans, 72/72 correct status, 0 invalid plans claimed valid, 8/8 cases preserve completed work | [Appendix B](p2-scheduling.md#evaluation), [p2-evaluation-results.json](p2-evaluation-results.json) |
@@ -280,8 +280,8 @@ Caveats:
 - **No real model has been evaluated.** The agent's real-model adversarial
   run (`python -m agent.evaluation --model`), the single-shot LLM planning
   baseline (`--baseline-model`), and the [conversation transcripts](../evaluation/transcripts/README.md)
-  are still `not_run`. The team has chosen a model (section 4) and plans to
-  run them once the pending agent changes are merged.
+  are still `not_run`. The team has chosen a model (section 4); with the
+  agent fixes merged, these runs are next.
   The compromised-model results show that the guardrails hold in code even if
   the model obeys every injected instruction. They say nothing about how well
   a real model routes requests.
