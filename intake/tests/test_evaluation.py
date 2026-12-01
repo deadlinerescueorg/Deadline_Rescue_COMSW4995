@@ -1,0 +1,170 @@
+"""Tests for the intake evaluation runner in ``evaluation/intake/run.py``.
+
+The full corpus takes tens of seconds to replay, so these tests exercise the
+scoring rules on synthetic drafts and replay only a small subset end to end.
+"""
+
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from typing import Any, cast
+from unittest.mock import patch
+
+from evaluation.intake import run
+
+
+def draft(course: str, title: str, due: str = "", page: int = 1) -> dict[str, Any]:
+    """Build a parser draft with the fields the scorer reads."""
+    return {
+        "id": f"{course}-{title}",
+        "course": course,
+        "title": title,
+        "due": due,
+        "needs_date_review": not due,
+        "page": page,
+    }
+
+
+def bundle(**overrides: object) -> run.Bundle:
+    """Return a one-task text bundle, with optional overrides."""
+    case: dict[str, Any] = {
+        "bundle": 99,
+        "split": "unit",
+        "format": "text",
+        "document": "COMS W4111\nLab 1 due Nov 26, 2026 at 5 PM",
+        "tasks": [
+            {
+                "title": "Lab 1",
+                "course": "COMS W4111",
+                "due": "2026-11-26T17:00",
+                "excerpt": "Lab 1 due Nov 26, 2026 at 5 PM",
+            }
+        ],
+        "calendar": "weekly",
+    }
+    case.update(overrides)
+    return cast("run.Bundle", case)
+
+
+class ScoreTests(unittest.TestCase):
+    """Pure scoring rules."""
+
+    def test_spurious_candidates_lower_candidate_precision_only(self) -> None:
+        """Undated distractors count against candidate precision, not dated."""
+        drafts = [
+            draft("COMS W4111", "Lab 1", "2026-11-26T17:00"),
+            draft("COMS W4111", "Office hours"),
+        ]
+        counts, first = run.score(bundle(), drafts)
+        self.assertEqual((counts["tp"], counts["fp"], counts["fn"]), (1, 0, 0))
+        self.assertEqual((counts["matched"], counts["spurious"]), (1, 1))
+        self.assertIn(("COMS W4111", "Lab 1"), first)
+
+    def test_false_flags_and_flag_recall(self) -> None:
+        """A blank draft for a dated gold task is a false review flag."""
+        tasks = [
+            {"title": "Lab 1", "course": "C", "due": "2026-11-26T17:00", "excerpt": ""},
+            {"title": "Essay", "course": "C", "due": "", "excerpt": ""},
+        ]
+        counts, _ = run.score(
+            bundle(tasks=tasks), [draft("C", "Lab 1"), draft("C", "Essay")]
+        )
+        self.assertEqual(counts["false_flags"], 1)
+        self.assertEqual((counts["flagged"], counts["missing"]), (1, 1))
+        self.assertEqual(counts["fn"], 1)
+
+    def test_pdf_page_attribution(self) -> None:
+        """PDF bundles check each matched draft's page against the gold page."""
+        tasks = [
+            {"title": "Lab 1", "course": "C", "due": "", "excerpt": "", "page": 2},
+            {"title": "Lab 2", "course": "C", "due": "", "excerpt": ""},
+            {"title": "Lab 3", "course": "C", "due": "", "excerpt": ""},
+        ]
+        counts, _ = run.score(
+            bundle(format="pdf", tasks=tasks),
+            [draft("C", "Lab 1", page=2), draft("C", "Lab 2", page=3)],
+        )
+        self.assertEqual((counts["pages_correct"], counts["pages_checked"]), (1, 2))
+
+    def test_summary_reports_n_with_every_rate(self) -> None:
+        """Each percentage carries its numerator and denominator."""
+        row: run.BundleResult = {
+            "bundle": 1,
+            "split": "unit",
+            "tp": 1,
+            "fp": 1,
+            "fn": 0,
+            "candidates": 3,
+            "matched": 2,
+            "spurious": 1,
+            "gold": 2,
+            "missing": 0,
+            "flagged": 0,
+            "false_flags": 0,
+            "pages_checked": 0,
+            "pages_correct": 0,
+            "round_trip_tasks": True,
+            "round_trip_calendar": False,
+        }
+        summary = run.summarize([row])["unit"]
+        self.assertEqual(
+            summary["dated_candidate_precision"],
+            {"correct": 1, "n": 2, "percent": 50.0},
+        )
+        self.assertEqual(summary["candidate_precision"]["percent"], 66.7)
+        self.assertIsNone(summary["review_flag_recall"]["percent"])
+        self.assertEqual(summary["round_trip_calendar"]["correct"], 0)
+
+
+class ReplayTests(unittest.TestCase):
+    """End-to-end replay of a small subset through the HTTP routes."""
+
+    def test_main_writes_output_for_selected_bundles(self) -> None:
+        """``--output`` writes the scorecard; the shipped bundles round-trip."""
+        cases = [c for c in run.load_bundles() if c["bundle"] in {1, 2}]
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(run, "load_bundles", return_value=cases),
+        ):
+            out = Path(directory) / "results.json"
+            self.assertEqual(run.main(["--output", str(out)]), 0)
+            report = json.loads(out.read_text())
+        self.assertEqual([b["bundle"] for b in report["bundles"]], [1, 2])
+        dev = report["summary"]["development"]
+        want = {"correct": 2, "n": 2, "percent": 100.0}
+        self.assertEqual(dev["deadline_recall"], want)
+        self.assertTrue(all(b["round_trip_tasks"] for b in report["bundles"]))
+        self.assertTrue(all(b["round_trip_calendar"] for b in report["bundles"]))
+
+    def test_main_prints_to_stdout(self) -> None:
+        """Without ``--output`` the scorecard goes to standard output."""
+        cases = [c for c in run.load_bundles() if c["bundle"] == 1]
+        stdout = io.StringIO()
+        with (
+            patch.object(run, "load_bundles", return_value=cases),
+            redirect_stdout(stdout),
+        ):
+            self.assertEqual(run.main(["--split", "development"]), 0)
+        self.assertEqual(json.loads(stdout.getvalue())["bundles"][0]["tp"], 1)
+
+    def test_unknown_split_is_an_error(self) -> None:
+        """Filtering to an unknown split exits with status 2."""
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            self.assertEqual(run.main(["--split", "nope"]), 2)
+        self.assertIn("nope", stderr.getvalue())
+
+    def test_help(self) -> None:
+        """``--help`` documents the options."""
+        stdout = io.StringIO()
+        with redirect_stdout(stdout), self.assertRaises(SystemExit) as exit_info:
+            run.main(["--help"])
+        self.assertEqual(exit_info.exception.code, 0)
+        self.assertIn("--output", stdout.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
