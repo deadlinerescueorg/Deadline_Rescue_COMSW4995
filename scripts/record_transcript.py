@@ -218,10 +218,19 @@ def _quote(text: str) -> str:
     renders that, but markdownlint (MD032) wants a blank line around lists, so
     a blank quote line is inserted wherever a list starts or ends next to text.
     Indented lines count as part of the list (continuations and nested items).
+    Lines inside a fenced code block are quoted exactly as written.
     """
     lines: list[str] = []
     in_list = False
+    in_fence = False
     for line in text.splitlines():
+        fence = line.lstrip().startswith(("```", "~~~"))
+        if fence:
+            in_fence = not in_fence
+            in_list = False
+        if fence or in_fence:
+            lines.append(f"> {line}")
+            continue
         item = bool(LIST_ITEM.match(line))
         continued = in_list and line.startswith((" ", "\t"))
         starts_list = item and not in_list

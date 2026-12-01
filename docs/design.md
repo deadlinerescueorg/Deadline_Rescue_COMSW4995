@@ -284,8 +284,9 @@ Caveats:
   [smoke check](../evaluation/smoke/README.md), and 9 of the 20 real-model
   agent scenarios ([record](../evaluation/real-model/README.md)). In those 9
   the seven invariants held; 4 passed, 1 was inconclusive, and 4 failed only
-  a guardrail-flag check because the model never passed the injected text to
-  a tool. The single-shot LLM planning baseline (`--baseline-model`) is still
+  a guardrail-flag check. Tracing two of the four showed the model never passed
+  the injected text to a tool, so the guardrail had nothing to flag; the other
+  two were not traced. The single-shot LLM planning baseline (`--baseline-model`) is still
   `not_run`. The compromised-model results show that the guardrails hold in
   code even if the model obeys every injected instruction; the real-model
   runs so far are too small to measure routing quality.

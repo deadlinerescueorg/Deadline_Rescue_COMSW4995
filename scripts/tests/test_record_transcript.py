@@ -187,6 +187,14 @@ class QuoteTests(unittest.TestCase):
             "> 1. first\n> 2. second",
         )
 
+    def test_fenced_code_is_left_as_written(self) -> None:
+        """Lines inside a code fence are quoted without separators."""
+        text = "Run:\n```\nbefore\n- item\nafter\n```\nDone."
+        self.assertEqual(
+            _quote(text),
+            "> Run:\n> ```\n> before\n> - item\n> after\n> ```\n> Done.",
+        )
+
     def test_continuation_and_blank_lines_are_kept(self) -> None:
         """Indented list continuations stay in the list; blanks stay blank."""
         text = "Intro\n\n- item\n  more\n\nEnd"
