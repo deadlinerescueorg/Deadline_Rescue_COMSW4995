@@ -214,6 +214,12 @@ class AgentApiTests(AgentHarness):
         self.assertEqual(result["actions"][0]["status"], "ok")
         first = model.requests[0]
         self.assertEqual(first[0]["role"], "system")
+        self.assertTrue(
+            first[1]["content"].startswith(
+                "Today is Wednesday 2026-11-25. The current time is 09:00 in "
+                "America/New_York (EST, UTC-05:00)."
+            )
+        )
         self.assertIn("Workspace memory", first[1]["content"])
         self.assertIn(
             '<untrusted_data source="saved assignments">', first[1]["content"]
@@ -429,7 +435,7 @@ class AgentApiTests(AgentHarness):
         (proposal,) = self.chat("The lab moved to Friday 5pm and needs 2 hours")[
             "proposals"
         ]
-        self.assertIn("Fri Nov 27 17:00", proposal["summary"])
+        self.assertIn("2026-11-27 17:00 EST (UTC-05:00, Fri)", proposal["summary"])
         (task,) = planning_inputs(self.owner())["tasks"]
         self.assertEqual(task["estimated_minutes"], 90)
         response = self.client.post(

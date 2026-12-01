@@ -44,7 +44,7 @@ from scheduling.plan_store import PlanStore
 from scheduling.solver import SolveStatus
 from scheduling.validation import validate_schedule
 
-from .explain import STATUS_TEXT, explain_changes, explain_infeasible, local_label
+from .explain import STATUS_TEXT, explain_changes, explain_infeasible
 from .guardrails import clip, fence, injection_signals
 from .memory import AgentStore, Proposal
 
@@ -233,9 +233,33 @@ def _titles(owner: str) -> dict[str, str]:
     return {task["id"]: task["title"] for task in planning_inputs(owner)["tasks"]}
 
 
+def when(value: datetime, timezone: str) -> str:
+    """Format an instant for the model as ``2026-11-25 09:00 EST (UTC-05:00, Wed)``.
+
+    Every time the model sees carries the year, the zone abbreviation, the UTC
+    offset and the weekday, so it cannot guess a year or misread a weekday
+    when it turns the student's words into a new date.
+    """
+    local = value.astimezone(ZoneInfo(timezone))
+    offset = local.strftime("%z")
+    return (
+        f"{local:%Y-%m-%d %H:%M} {local:%Z} (UTC{offset[:3]}:{offset[3:5]}, {local:%a})"
+    )
+
+
+def clock_line(ctx: ToolContext) -> str:
+    """State today's local date, weekday, time, zone and UTC offset in one line."""
+    local = ctx.now.astimezone(ZoneInfo(ctx.timezone))
+    offset = local.strftime("%z")
+    return (
+        f"Today is {local:%A %Y-%m-%d}. The current time is {local:%H:%M} in "
+        f"{ctx.timezone} ({local:%Z}, UTC{offset[:3]}:{offset[3:5]})."
+    )
+
+
 def _local(value: str, timezone: str) -> str:
     """Show a stored UTC instant in the student's zone."""
-    return local_label(datetime.fromisoformat(value), timezone)
+    return when(datetime.fromisoformat(value), timezone)
 
 
 def _flag_untrusted(ctx: ToolContext, text: str, source: str) -> None:
@@ -268,7 +292,7 @@ def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
         for task in inputs["tasks"]
     ]
     summary = {
-        "now": local_label(ctx.now, ctx.timezone),
+        "now": when(ctx.now, ctx.timezone),
         "planning_window": {
             "start_date": ctx.start_date.isoformat(),
             "timezone": ctx.timezone,
@@ -279,8 +303,8 @@ def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
         "daily_max_minutes": constraints.daily_max_minutes,
         "blocked": [
             {
-                "start": local_label(block.start, ctx.timezone),
-                "end": local_label(block.end, ctx.timezone),
+                "start": when(block.start, ctx.timezone),
+                "end": when(block.end, ctx.timezone),
                 "label": block.label,
             }
             for block in constraints.blocked
@@ -333,7 +357,7 @@ def search_memory(ctx: ToolContext, args: SearchArgs) -> str:
             ctx, str(match["excerpt"]), f"Saved excerpt for {match['title']}"
         )
     decisions = [
-        {"when": local_label(d.created, ctx.timezone), "kind": d.kind, "text": d.text}
+        {"when": when(d.created, ctx.timezone), "kind": d.kind, "text": d.text}
         for d in ctx.memory.search_decisions(ctx.owner, args.query)
     ]
     return (
@@ -475,7 +499,7 @@ def _plan_report(
         sessions = [
             {
                 "title": titles.get(s.task_id, "Study"),
-                "start": local_label(s.start, ctx.timezone),
+                "start": when(s.start, ctx.timezone),
             }
             for s in preview.result.sessions[:40]
         ]
@@ -670,8 +694,15 @@ def propose_task_update(ctx: ToolContext, args: TaskUpdateArgs) -> str:
                 "change. Ask the student for an unambiguous time.",
                 retryable=False,
             )
+        if aware <= ctx.now:
+            raise ToolError(
+                f"That deadline ({when(aware, task['timezone'])}) is already in the "
+                f"past. {clock_line(ctx)} Check the date and year with the student "
+                "before proposing it again.",
+                retryable=False,
+            )
         payload["due_local"] = due.isoformat(timespec="minutes")
-        label = f"deadline {aware.strftime('%a %b %d %H:%M')} ({task['timezone']})"
+        label = f"deadline {when(aware, task['timezone'])} ({task['timezone']})"
         if task["timezone"] != ctx.timezone:
             label += f", which differs from the planning zone {ctx.timezone}"
         parts.append(label)
@@ -688,6 +719,13 @@ def propose_constraints(ctx: ToolContext, args: ConstraintArgs) -> str:
     for block in args.add_blocked:
         _check_year(ctx, block.start)
         _check_year(ctx, block.end)
+        if block.end <= ctx.now:
+            raise ToolError(
+                f"The blocked period ending {when(block.end, ctx.timezone)} is "
+                f"already over, so blocking it changes nothing. {clock_line(ctx)} "
+                "Check the date and year with the student.",
+                retryable=False,
+            )
     current = ctx.plans.constraints(ctx.owner) or StudentConstraints()
     daily = current.daily_max_minutes
     if args.clear_daily_max:
@@ -744,7 +782,7 @@ def _blocked_summary(blocks: Sequence[BlockedTime], timezone: str) -> list[str]:
     """Describe new blocked periods, compactly when there are many."""
     if len(blocks) <= MAX_LISTED_BLOCKS:
         return [
-            f"block {local_label(b.start, timezone)}–{local_label(b.end, timezone)}"
+            f"block {when(b.start, timezone)}–{when(b.end, timezone)}"
             + (f" ({b.label})" if b.label else "")
             for b in blocks
         ]
@@ -752,8 +790,8 @@ def _blocked_summary(blocks: Sequence[BlockedTime], timezone: str) -> list[str]:
     last = max(b.end for b in blocks)
     labels = list(dict.fromkeys(b.label for b in blocks if b.label))[:2]
     return [
-        f"block {len(blocks)} periods between {local_label(first, timezone)} and "
-        f"{local_label(last, timezone)}" + (f" ({', '.join(labels)})" if labels else "")
+        f"block {len(blocks)} periods between {when(first, timezone)} and "
+        f"{when(last, timezone)}" + (f" ({', '.join(labels)})" if labels else "")
     ]
 
 

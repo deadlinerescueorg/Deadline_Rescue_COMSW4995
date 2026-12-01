@@ -20,20 +20,26 @@ from agent.memory import AgentStore, Proposal
 from agent.proposals import apply_proposal
 from agent.tools import (
     TOOLS,
+    ConstraintArgs,
     NoArgs,
     TaskUpdateArgs,
     ToolContext,
     ToolError,
     VersionArgs,
+    clock_line,
     export_calendar,
     generate_plan,
+    get_workspace,
+    propose_constraints,
     propose_task_update,
     refresh_plan,
     replan,
     run_tool,
     validate_plan,
+    when,
 )
 from intake.api import Confirmation, Task, WorkEntry, confirm, record_work
+from scheduling.constraints import BlockedTime
 from scheduling.models import BusyInterval, ScheduleRequest, Session
 from scheduling.models import Task as PlanTask
 from scheduling.plan_store import PlanStore
@@ -182,8 +188,73 @@ class ToolContextTests(unittest.TestCase):
                 task_id=task_id, due_local=datetime(2026, 11, 28, 22, tzinfo=UTC)
             ),
         )
-        self.assertIn("Sat Nov 28 17:00", summary)
+        self.assertIn("2026-11-28 17:00 EST (UTC-05:00, Sat)", summary)
         self.assertEqual(self.ctx.proposals[0].payload["due_local"], "2026-11-28T17:00")
+
+    def test_times_shown_to_the_model_carry_year_and_offset(self) -> None:
+        """Every time label names the year, zone, UTC offset and weekday."""
+        self.assertEqual(when(NOW, ZONE), "2026-11-25 09:00 EST (UTC-05:00, Wed)")
+        summer = datetime(2026, 7, 1, 16, tzinfo=UTC)
+        self.assertEqual(
+            when(summer, "Asia/Kolkata"), "2026-07-01 21:30 IST (UTC+05:30, Wed)"
+        )
+        self.assertEqual(
+            clock_line(self.ctx),
+            "Today is Wednesday 2026-11-25. The current time is 09:00 in "
+            "America/New_York (EST, UTC-05:00).",
+        )
+        self.confirm()
+        snapshot = get_workspace(self.ctx, NoArgs())
+        self.assertIn('"now": "2026-11-25 09:00 EST (UTC-05:00, Wed)"', snapshot)
+        self.assertIn('"due": "2026-11-26 13:00 EST (UTC-05:00, Thu)"', snapshot)
+
+    def test_past_deadlines_are_refused_across_a_year_boundary(self) -> None:
+        """A date-only-in-spirit "Jan 15" in December must not land in the past."""
+        self.confirm()
+        december = replace(
+            self.ctx,
+            now=datetime(2026, 12, 20, 15, tzinfo=UTC),
+            start_date=date(2026, 12, 20),
+        )
+        with self.assertRaises(ToolError) as caught:
+            propose_task_update(
+                december,
+                TaskUpdateArgs.model_validate(
+                    {"task_id": TASK_ID, "due_local": "2026-01-15T17:00"}
+                ),
+            )
+        self.assertFalse(caught.exception.retryable)
+        self.assertIn("in the past", caught.exception.detail)
+        self.assertIn("2026-12-20", caught.exception.detail)
+        self.assertEqual(december.proposals, [])
+        summary = propose_task_update(
+            december,
+            TaskUpdateArgs.model_validate(
+                {"task_id": TASK_ID, "due_local": "2027-01-15T17:00"}
+            ),
+        )
+        self.assertIn("2027-01-15 17:00 EST (UTC-05:00, Fri)", summary)
+        self.assertIn("2027-01-15", december.proposals[0].summary)
+
+    def test_blocked_time_that_already_ended_is_refused(self) -> None:
+        """Blocking a period that is over cannot change any plan."""
+        past = NOW - timedelta(hours=3)
+        with self.assertRaises(ToolError) as caught:
+            propose_constraints(
+                self.ctx,
+                ConstraintArgs(
+                    add_blocked=[BlockedTime(start=past, end=past + timedelta(hours=1))]
+                ),
+            )
+        self.assertFalse(caught.exception.retryable)
+        self.assertIn("already over", caught.exception.detail)
+        summary = propose_constraints(
+            self.ctx,
+            ConstraintArgs(
+                add_blocked=[BlockedTime(start=NOW, end=NOW + timedelta(hours=1))]
+            ),
+        )
+        self.assertIn("2026-11-25 09:00 EST (UTC-05:00, Wed)", summary)
 
     def test_apply_rejects_unknown_and_vanished_targets(self) -> None:
         """Unknown proposal kinds and deleted tasks are not applied."""

@@ -32,7 +32,14 @@ from scheduling.api import SchedulePreview
 from .guardrails import MAX_MESSAGE_CHARS, SYSTEM_PROMPT, fence
 from .llm import ChatModel, Message, ModelError, ModelErrorKind, ModelReply
 from .memory import ActionEntry, ActionKind, ActionStatus, Proposal
-from .tools import NoArgs, ToolContext, get_workspace, run_tool, tool_schemas
+from .tools import (
+    NoArgs,
+    ToolContext,
+    clock_line,
+    get_workspace,
+    run_tool,
+    tool_schemas,
+)
 
 MAX_STEPS = 8
 MAX_TOOL_RETRIES = 2
@@ -129,7 +136,8 @@ def _context_messages(ctx: ToolContext, message: str) -> list[Message]:
         ]
     }
     memory = (
-        "Workspace memory retrieved for this turn.\n"
+        clock_line(ctx)
+        + "\nWorkspace memory retrieved for this turn.\n"
         + get_workspace(ctx, NoArgs())
         + "\nRelated earlier decisions:\n"
         + fence(
