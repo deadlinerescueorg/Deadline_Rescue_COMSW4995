@@ -41,6 +41,13 @@ repos:
     hooks:
       - id: typos
 
+  # YAML structure beyond "it parses": duplicate keys, indentation, spacing.
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.38.0
+    hooks:
+      - id: yamllint
+        args: [--strict]
+
   # ruff runs from the active virtualenv so requirements-dev.txt is the single
   # source of its version (activate .venv before committing).
   - repo: local
