@@ -2,10 +2,13 @@
  * ESLint flat config for the intake UI.
  *
  * Uses the core recommended rules plus React Hooks and React Refresh checks
- * (the same baseline as Vite's React template). Formatting is left to
+ * (the same baseline as Vite's React template) and the strict JSX
+ * accessibility rules. jsx-a11y-x is the maintained fork of
+ * eslint-plugin-jsx-a11y that supports ESLint 10. Formatting is left to
  * Prettier, so eslint-config-prettier switches off conflicting style rules.
  */
 import js from "@eslint/js";
+import jsxA11y from "eslint-plugin-jsx-a11y-x";
 import prettier from "eslint-config-prettier";
 import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
@@ -21,6 +24,7 @@ export default defineConfig([
       reactHooks.configs.flat["recommended-latest"] ??
         reactHooks.configs["recommended-latest"],
       reactRefresh.configs.vite,
+      jsxA11y.configs.strict,
       prettier,
     ],
     languageOptions: {
@@ -33,6 +37,12 @@ export default defineConfig([
       "no-unused-vars": [
         "error",
         { varsIgnorePattern: "^[A-Z_]", argsIgnorePattern: "^_" },
+      ],
+      // A scrollable role="region" must take focus so keyboard users can
+      // scroll it (WCAG 2.1.1, axe "scrollable-region-focusable").
+      "jsx-a11y-x/no-noninteractive-tabindex": [
+        "error",
+        { roles: ["tabpanel", "region"] },
       ],
     },
   },
