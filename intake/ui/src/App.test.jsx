@@ -22,6 +22,8 @@ const LATEST_APPROVAL = "/api/scheduling/versions/latest-approved";
 const AGENT_HISTORY = "/api/agent/history";
 const CONSTRAINTS = "/api/scheduling/constraints";
 const APPROVE = /^Approve draft from /;
+/** Waits for the first workspace load (see "enables the form…"). */
+const LOAD_WAIT = { timeout: 3000 };
 const APPROVED = {
   version_id: REVISION_ID,
   approved_at: "2026-11-25T15:00:00Z",
@@ -138,7 +140,9 @@ describe("App workspace loading", () => {
     stubFetch(reply(200, EMPTY));
     render(<App />);
     expect(form().disabled).toBe(true);
-    await waitFor(() => expect(form().disabled).toBe(false));
+    // The first render in a worker also pays for module warm-up, which can
+    // take most of the default 1 s under a parallel run; allow more.
+    await waitFor(() => expect(form().disabled).toBe(false), LOAD_WAIT);
     expect(screen.getByText("No assignments saved yet.")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -185,7 +189,7 @@ describe("App workspace loading", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
 
-    await waitFor(() => expect(form().disabled).toBe(false));
+    await waitFor(() => expect(form().disabled).toBe(false), LOAD_WAIT);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });

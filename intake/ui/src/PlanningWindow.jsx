@@ -11,7 +11,11 @@
 import { memo, useId, useState } from "react";
 import { isListedZone, isTimeZone, timeZones, windowRange } from "./time.js";
 
-/** The ~420 zone suggestions, rendered once for the life of the page. */
+/**
+ * The ~420 zone suggestions. The list itself is computed once per page
+ * (`timeZones()`), and `memo` keeps re-renders of the window from rebuilding
+ * the options.
+ */
 const ZoneOptions = memo(function ZoneOptions({ id }) {
   return (
     <datalist id={id}>
@@ -40,6 +44,9 @@ export default function PlanningWindow({
   const [text, setText] = useState(timeZone);
   const [committed, setCommitted] = useState(timeZone);
   const [invalid, setInvalid] = useState(false);
+  // The ~420 suggestions are only built once the field is first focused, so
+  // the initial page render (and every DOM query in tests) skips them.
+  const [suggest, setSuggest] = useState(false);
   // Follow outside changes (restored plan, reset) without an effect.
   if (committed !== timeZone) {
     setCommitted(timeZone);
@@ -74,6 +81,7 @@ export default function PlanningWindow({
             autoComplete="off"
             aria-invalid={invalid || undefined}
             aria-describedby={invalid ? errorId : undefined}
+            onFocus={() => setSuggest(true)}
             onChange={(e) => change(e.target.value)}
             onBlur={blur}
           />
@@ -88,7 +96,7 @@ export default function PlanningWindow({
           />
         </label>
       </div>
-      <ZoneOptions id={listId} />
+      {suggest && <ZoneOptions id={listId} />}
       {invalid && (
         <p id={errorId} className="error">
           “{text}” is not a time zone this browser knows. Pick one from the
