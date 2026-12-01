@@ -8,5 +8,6 @@ pytest-cov>=6.0,<8
 mypy>=1.13,<3
 ruff>=0.17,<0.18  # minor releases can add rules or reformat
 types-python-dateutil>=2.9,<3
+types-PyYAML>=6,<7  # stubs for scripts/check_required_checks.py
 pre-commit>=4.7.0,<5
 pip-audit>=2.7,<3
