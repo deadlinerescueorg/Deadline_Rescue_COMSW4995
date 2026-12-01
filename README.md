@@ -254,7 +254,7 @@ CodeRabbit reviews pull requests once its GitHub App is installed (settings in
 
 Once the repository is public and `scripts/make-public.sh` has run, changes reach `main` only through pull requests. Two rulesets in `.github/rulesets/` decide when a pull request can merge:
 
-- `main.json` requires 9 checks to pass. Those are the CI jobs (lint and type check, tests on Python 3.11–3.13, the UI build), CodeQL analysis of Python, JavaScript and the workflows (`codeql.yml`), and dependency review (`dependency-review.yml`). Dependency review fails when a pull request adds a dependency with a known high-severity vulnerability.
+- `main.json` requires 11 checks to pass. Those are the CI jobs (lint and type check, tests on Python 3.11–3.14, the evaluations matching their committed results, the UI build), CodeQL analysis of Python, JavaScript and the workflows (`codeql.yml`), and dependency review (`dependency-review.yml`). Dependency review fails when a pull request adds a dependency with a known high-severity vulnerability.
 - `code-scanning.json` blocks pull requests that introduce new high-severity CodeQL alerts. A passing CodeQL check only means the scan ran, so this rule is what stops a merge on its findings.
 
 Organization admins can bypass both rules on a pull request in an emergency. Nobody can push to `main` directly. The required checks match workflow jobs by name, so rename a job only together with the ruleset; the `required-checks` pre-commit hook catches mismatches. OpenSSF Scorecard (`scorecard.yml`) grades the repository's supply-chain practices weekly. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
