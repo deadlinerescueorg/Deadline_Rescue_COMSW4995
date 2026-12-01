@@ -48,6 +48,11 @@ repos:
       - id: yamllint
         args: [--strict]
 
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+
   # ruff runs from the active virtualenv so requirements-dev.txt is the single
   # source of its version (activate .venv before committing).
   - repo: local
