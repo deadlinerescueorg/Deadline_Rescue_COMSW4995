@@ -389,6 +389,41 @@ describe("AgentChat", () => {
     );
   });
 
+  it("drops proposals that a newer turn superseded", async () => {
+    const newer = { ...PROPOSAL, id: "p2", summary: "Change the estimate" };
+    stub(
+      [
+        { ...EMPTY_HISTORY, proposals: [PROPOSAL] },
+        { ...EMPTY_HISTORY, proposals: [newer] },
+      ],
+      reply(
+        200,
+        turn({
+          reply: "Apply the new estimate.",
+          proposals: [newer],
+          actions: [
+            {
+              turn: "t2",
+              kind: "proposal",
+              name: "set_constraints",
+              status: "dismissed",
+              summary: "Superseded by a newer proposal",
+              created: "x",
+            },
+          ],
+        }),
+      ),
+    );
+    renderChat();
+    await screen.findByText(PROPOSAL.summary);
+    await sendMessage("Actually, change the estimate instead");
+    await waitFor(() =>
+      expect(screen.queryByText(PROPOSAL.summary)).toBeNull(),
+    );
+    expect(screen.getAllByRole("button", { name: "Apply" })).toHaveLength(1);
+    expect(screen.getByText("Change the estimate")).toBeTruthy();
+  });
+
   it("drops a proposal that was already settled elsewhere", async () => {
     stub(
       [{ ...EMPTY_HISTORY, proposals: [PROPOSAL] }, EMPTY_HISTORY],

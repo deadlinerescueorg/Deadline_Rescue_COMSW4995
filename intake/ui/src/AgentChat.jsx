@@ -254,6 +254,12 @@ export default function AgentChat({
       const turnActions = actionList(turn.actions);
       setActions((current) => [...current, ...turnActions]);
       setProposals((current) => [...current, ...proposalList(turn.proposals)]);
+      // A new proposal can supersede one from an earlier turn; the server's
+      // pending list is then the only accurate one.
+      const superseded = turnActions.some(
+        (a) => a.kind === "proposal" && a.status === "dismissed",
+      );
+      if (superseded) await reloadHistory();
       if (turn.candidates?.length) onCandidates(turn.candidates);
       const imported = turnActions.some(
         (a) => a.name === "import_calendar_attachment" && a.status === "ok",
