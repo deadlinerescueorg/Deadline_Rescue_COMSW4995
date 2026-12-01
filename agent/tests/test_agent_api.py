@@ -1587,3 +1587,19 @@ class SecondReviewTests(AgentHarness):
             result = self.chat("hello")
         self.assertEqual(result["model_calls"], 1)
         self.assertEqual(result["outcome"], "blocker")
+
+
+class ThirdReviewTests(AgentHarness):
+    """Regressions from the third review of the agent backend."""
+
+    def test_numeric_timestamps_are_not_dates(self) -> None:
+        """A Unix timestamp, as a number or digits, is refused like a bare date."""
+        self.confirm()
+        for value in (1767225600, "1767225600", 1767225600.5):
+            model = self.script(
+                call("propose_task_update", {"task_id": TASK_ID, "due_local": value}),
+                say("Which date?"),
+            )
+            result = self.chat("Move it")
+            self.assertEqual(result["proposals"], [])
+            self.assertIn("YYYY-MM-DDTHH:MM", model.tool_results()[0])

@@ -64,6 +64,8 @@ MAX_YEARS_AWAY = 2
 MAX_DISTANCE = timedelta(days=730)
 MAX_LISTED_BLOCKS = 3
 DATE_ONLY = re.compile(r"\s*\d{4}-\d{2}-\d{2}\s*")
+# Digits alone (optionally signed or with a fraction): a Unix timestamp.
+NUMERIC = re.compile(r"[+-]?\d+(?:\.\d+)?")
 # Pending proposals listed in the memory snapshot (the newest ones).
 MAX_LISTED_PROPOSALS = 10
 
@@ -172,11 +174,26 @@ class ProgressArgs(_Args):
 
 
 def _with_time(value: object) -> object:
-    """Refuse a bare date so it is never silently read as midnight."""
-    if isinstance(value, str) and DATE_ONLY.fullmatch(value):
+    """Refuse a bare date or a numeric timestamp; accept only ISO date-times.
+
+    A bare date would silently read as midnight, and pydantic would otherwise
+    accept a Unix timestamp (a number or a string of digits) as a UTC
+    instant that no student ever stated.
+    """
+    if isinstance(value, datetime):
+        return value
+    if not isinstance(value, str):
+        raise ValueError(
+            "Give the date and time as a string, YYYY-MM-DDTHH:MM, not a number."
+        )
+    if DATE_ONLY.fullmatch(value):
         raise ValueError(
             "Give a time as well as the date, as YYYY-MM-DDTHH:MM "
             "(ask the student if the time is unknown)."
+        )
+    if NUMERIC.fullmatch(value.strip()):
+        raise ValueError(
+            "Give the date and time as YYYY-MM-DDTHH:MM, not a numeric timestamp."
         )
     return value
 

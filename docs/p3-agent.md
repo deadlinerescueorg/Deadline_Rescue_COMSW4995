@@ -54,7 +54,7 @@ Every time the model sees carries the year, zone abbreviation, UTC offset and we
 
 - `propose_task_update` refuses a deadline at or before now and states today's date, so a "Jan 15" said in December cannot become a deadline in the year that just passed.
 - `propose_constraints` refuses a blocked period that already ended.
-- A bare date (`2026-12-04`) for a deadline or blocked period is an argument error; it is never read as midnight.
+- A bare date (`2026-12-04`) for a deadline or blocked period is an argument error; it is never read as midnight. So is a Unix timestamp, as a number or a string of digits, which would otherwise parse as a UTC instant the student never stated.
 - Deadlines and blocked times without an offset are local wall-clock times (the task's zone for deadlines, the planning zone for blocked time). Times skipped or repeated by a daylight-saving change are refused. Offset-qualified times are still accepted.
 - Dates more than two years (730 days) from now are refused.
 
