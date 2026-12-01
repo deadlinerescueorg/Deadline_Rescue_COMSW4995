@@ -22,6 +22,11 @@ dist/
 .env.*
 !.env.example
 
+# Ad-hoc evaluation and scratch outputs at the repository root
+# (committed results live under docs/ and evaluation/)
+/report*.json
+/tmp-*
+
 # Editors / OS
 .vscode/
 .idea/
