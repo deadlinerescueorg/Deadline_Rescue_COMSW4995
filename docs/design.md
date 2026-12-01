@@ -6,11 +6,11 @@ document (the week-4 deliverable in the [proposal](proposal.md)).
 This document describes the whole system. Each component's handoff has the
 full detail, including API contracts, walkthroughs and per-module tests:
 
-- [Appendix A: intake and memory](../intake/DESIGN.md) (Person 1), with the
+- [Appendix A: intake and memory](../intake/DESIGN.md) (Person 1, Trisha Raji Srikanth), with the
   [intake README](../intake/README.md) and the
   [24-bundle evaluation](../evaluation/intake/README.md)
-- [Appendix B: scheduling, replanning and export](p2-scheduling.md) (Person 2)
-- [Appendix C: chat agent, tools, guardrails and identity](p3-agent.md) (Person 3)
+- [Appendix B: scheduling, replanning and export](p2-scheduling.md) (Person 2, Yicheng Liu)
+- [Appendix C: chat agent, tools, guardrails and identity](p3-agent.md) (Person 3, Kaitlyn Bassford)
 
 When this document and an appendix disagree, the code and the appendix are
 authoritative. This summary was checked against `main` at commit `05f0c60`

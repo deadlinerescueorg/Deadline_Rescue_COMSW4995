@@ -22,14 +22,11 @@ Introduction to Designing LLM Agents (Fall 2026).
 
 ## Team
 
-| Role | Owns | Handoff |
-| --- | --- | --- |
-| Person 1: intake and memory | Document and calendar parsing, review and confirmation, SQLite memory, search, intake evaluation | [intake/DESIGN.md](intake/DESIGN.md) |
-| Person 2: scheduling | CP-SAT solver, independent validator, replanning, plan versions, approval and `.ics` export, planning evaluation | [docs/p2-scheduling.md](docs/p2-scheduling.md) |
-| Person 3: agent and UI | Chat agent, tools, guardrails, identity, integrated React UI, adversarial evaluation | [docs/p3-agent.md](docs/p3-agent.md) |
-
-<!-- TODO(team): add each member's name next to their role. Contributors in the
-git history: Kaitlyn Bassford, TIMETSS and TrishaSrikanth-459. -->
+| Member | Role | Owns | Handoff |
+| --- | --- | --- | --- |
+| Trisha Raji Srikanth ([@TrishaSrikanth-459](https://github.com/TrishaSrikanth-459)) | Person 1: intake and memory | Document and calendar parsing, review and confirmation, SQLite memory, search, intake evaluation | [intake/DESIGN.md](intake/DESIGN.md) |
+| Yicheng Liu ([@TIMETSS](https://github.com/TIMETSS)) | Person 2: scheduling | CP-SAT solver, independent validator, replanning, plan versions, approval and `.ics` export, planning evaluation | [docs/p2-scheduling.md](docs/p2-scheduling.md) |
+| Kaitlyn Bassford ([@dpologdvinity](https://github.com/dpologdvinity)) | Person 3: agent and UI | Chat agent, tools, guardrails, identity, integrated React UI, adversarial evaluation | [docs/p3-agent.md](docs/p3-agent.md) |
 
 ## Quickstart
 
