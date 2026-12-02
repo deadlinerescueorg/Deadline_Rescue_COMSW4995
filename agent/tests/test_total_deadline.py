@@ -9,8 +9,10 @@ for the scheduling baseline that shares its request helper.
 
 import gzip
 import json
+import threading
 import unittest
 from collections.abc import Iterator
+from time import monotonic as real_monotonic
 from unittest.mock import patch
 
 import httpx2
@@ -160,6 +162,43 @@ class PostWithinDeadlineTests(unittest.TestCase):
             transport=transport,
         )
         self.assertEqual(response.content, BODY)
+
+
+class StalledStream(httpx2.SyncByteStream):
+    """A body that sends one chunk and then goes silent until released."""
+
+    def __init__(self) -> None:
+        """Start unreleased."""
+        self.release = threading.Event()
+
+    def __iter__(self) -> Iterator[bytes]:
+        """Send one byte, then block as a stalled socket read would."""
+        yield b"{"
+        self.release.wait(timeout=10)
+
+
+class StalledReadTests(unittest.TestCase):
+    """A read that blocks past the deadline is abandoned, not waited out."""
+
+    def test_silent_connection_returns_at_the_deadline(self) -> None:
+        """The call gives up at the deadline even though the read is still blocked."""
+        stream = StalledStream()
+        self.addCleanup(stream.release.set)
+        transport = httpx2.MockTransport(
+            lambda _request: httpx2.Response(200, stream=stream)
+        )
+        started = real_monotonic()
+        with self.assertRaises(httpx2.TimeoutException):
+            post_within_deadline(
+                OPENROUTER_URL,
+                headers={},
+                json={},
+                # The phase timeout is far longer than the total deadline, as it
+                # is when a model call gets its whole budget as one timeout.
+                limits=RequestLimits(phase_seconds=30.0, total_seconds=0.3),
+                transport=transport,
+            )
+        self.assertLess(real_monotonic() - started, 5.0)
 
 
 class AgentDeadlineTests(unittest.TestCase):
