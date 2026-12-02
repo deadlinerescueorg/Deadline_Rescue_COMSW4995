@@ -114,6 +114,24 @@ export function formatClock(instant, zone) {
   }
 }
 
+/**
+ * Format a wall-clock "HH:MM" (or "HH:MM:SS") string as "9 AM" or "9:30 PM".
+ * Unparsable input is returned unchanged.
+ *
+ * @param {string} value Time of day as the server stores it.
+ * @returns {string}
+ */
+export function timeOfDay(value) {
+  const match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(value ?? "");
+  if (!match) return String(value ?? "");
+  const hour = Number(match[1]);
+  const minute = match[2];
+  if (hour > 24) return value;
+  const clock = hour % 12 || 12;
+  const suffix = hour % 24 < 12 ? "AM" : "PM";
+  return `${clock}${minute === "00" ? "" : `:${minute}`} ${suffix}`;
+}
+
 /** Cached formatter that splits an instant into numeric wall-clock parts. */
 function partsFormat(zone) {
   let format = partFormats.get(zone);

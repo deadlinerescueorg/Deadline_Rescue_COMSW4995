@@ -1,6 +1,7 @@
 /** Unit tests for the time-zone, date and id helpers. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  timeOfDay,
   formatInstant,
   isListedZone,
   isoToZonedLocal,
@@ -132,5 +133,17 @@ describe("newId", () => {
       getRandomValues: (bytes) => bytes.fill(0xff),
     });
     expect(newId()).toBe("ffffffff-ffff-4fff-bfff-ffffffffffff");
+  });
+});
+
+describe("timeOfDay", () => {
+  it("formats server times the way the rest of the page does", () => {
+    expect(timeOfDay("09:00:00")).toBe("9 AM");
+    expect(timeOfDay("21:00")).toBe("9 PM");
+    expect(timeOfDay("07:30")).toBe("7:30 AM");
+    expect(timeOfDay("00:00")).toBe("12 AM");
+    expect(timeOfDay("12:00")).toBe("12 PM");
+    expect(timeOfDay("24:00")).toBe("12 AM");
+    expect(timeOfDay("later")).toBe("later");
   });
 });
