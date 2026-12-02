@@ -337,8 +337,8 @@ class CommandTests(Folder):
     def test_serve_runs_uvicorn_around_the_pinning_wrapper(self) -> None:
         """``--serve`` seeds, prints the URLs and starts the server."""
         with patch.object(uvicorn, "run") as run:
-            code, out, _ = self.run_main("--serve", "--port", "8124")
-        self.assertEqual(code, 0)
+            code, out, err = self.run_main("--serve", "--port", "8124")
+        self.assertEqual(code, 0, err)
         self.assertIn("/?demo=loaded", out)
         (wrapper,), options = run.call_args
         self.assertIsInstance(wrapper, demo.DemoWorkspaces)
