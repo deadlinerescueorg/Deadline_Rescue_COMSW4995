@@ -12,6 +12,7 @@
 import { useEffect, useState } from "react";
 import { json, requestJson } from "./api.js";
 import { durationShort } from "./plan.js";
+import { timeOfDay } from "./time.js";
 import { CONSTRAINTS } from "./StudyLimits.jsx";
 
 /** A day's worth of minutes, the server's ceiling for the daily limit. */
@@ -66,7 +67,7 @@ export default function InfeasibleHelp({ disabled, onFixed, onAsk }) {
     options.push({
       key: "hours",
       label: "Study from 7 AM to 11 PM",
-      detail: `Your study hours are ${start} to ${end} now.`,
+      detail: `Your study hours are ${timeOfDay(start)} to ${timeOfDay(end)} now.`,
       change: { study_start: WIDE_START, study_end: WIDE_END },
     });
   }

@@ -57,8 +57,9 @@ Open `http://127.0.0.1:8000/?demo=fresh`. Heading: **Let’s get you a plan.**
 1. Under **Plan around your calendar**, drop `demo-output/busy-calendar.ics`
    on **Drop an .ics calendar here**, then select **Add calendar** (the hint
    shows the two-week range it covers). Expect "Added busy-calendar.ics: 8 busy
-   times." Do this first: the calendar area disappears once **Check details**
-   opens. Say: "Classes and a job are busy time; study sessions avoid them."
+   times." Either order works: once assignments are being checked or saved,
+   select **Add a calendar** next to **Add more** to bring this area back.
+   Say: "Classes and a job are busy time; study sessions avoid them."
 2. Under **Add work**, drop `demo-output/syllabus.pdf` on the **Upload a
    syllabus** area (**Drop a PDF here**), or paste `syllabus.txt` into
    **Paste assignment instructions**. Select **Find assignments**.
