@@ -25,6 +25,14 @@ ruff check . && ruff format --check .     # Python lint and format
 mypy                                      # strict type checking
 pytest --cov                              # tests, fails below 96% coverage
 
+# Evaluations: rerun each and diff against the committed results, as CI does
+python -m evaluation.intake.run > /tmp/intake.json
+python -m scripts.compare_results evaluation/intake/results.json /tmp/intake.json
+python -m evaluation.scheduling --output /tmp/scheduling.json
+python -m scripts.compare_results evaluation/scheduling/results.json /tmp/scheduling.json
+python -m evaluation.agent --output /tmp/agent.json
+python -m scripts.compare_results evaluation/agent/results.json /tmp/agent.json
+
 cd ui
 npm run lint && npm run format:check      # ESLint (incl. JSX accessibility) and Prettier
 npm test && npm run build                 # Vitest and the production build
