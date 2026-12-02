@@ -31,3 +31,4 @@ dist/
 .vscode/
 .idea/
 .DS_Store
+demo-output/
