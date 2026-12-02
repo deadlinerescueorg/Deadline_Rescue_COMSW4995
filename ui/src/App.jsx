@@ -527,11 +527,20 @@ export default function App() {
     );
   }
 
-  function openAdd() {
+  /**
+   * Reopen Add work, focusing the document field, or the calendar picker
+   * when `toCalendar` is set.
+   */
+  function openAdd(toCalendar = false) {
     setAddOpen(true);
     setTab("plan");
     // Wait for the form to render before focusing it.
-    requestAnimationFrame(() => extractField.current?.focus());
+    requestAnimationFrame(() => {
+      const target = toCalendar
+        ? document.querySelector(".calendar-import input[type=file]")
+        : extractField.current;
+      target?.focus();
+    });
   }
 
   function goTo(ref) {
@@ -594,7 +603,7 @@ export default function App() {
             timeZone={tz}
             canPlan={!busy}
             onPlan={makePlan}
-            onAdd={openAdd}
+            onAdd={() => openAdd()}
             onReview={() => goTo(headings.review)}
             addVisible={showAdd}
           />
@@ -699,9 +708,16 @@ export default function App() {
                         <button
                           type="button"
                           className="secondary"
-                          onClick={openAdd}
+                          onClick={() => openAdd()}
                         >
                           Add more
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() => openAdd(true)}
+                        >
+                          Add a calendar
                         </button>
                       </div>
                     )
@@ -749,7 +765,7 @@ export default function App() {
                         Your plan
                       </h2>
                     </div>
-                    {!drafts.length && (
+                    {!drafts.length && planState.phase === "none" && (
                       <SectionStatus section="review" feedback={feedback} />
                     )}
                     {planNotice && <p className="attention">{planNotice}</p>}
