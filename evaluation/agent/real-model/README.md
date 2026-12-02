@@ -85,8 +85,5 @@ fits the same pattern, but that is unconfirmed.
 
 - **The remaining 11 agent scenarios**, including the three multi-turn task
   scenarios. Run them on another day with `--only <names>`.
-- **The single-shot LLM scheduling baseline**
-  (`python -m evaluation.scheduling --baseline-model MODEL`). It makes one
-  request per case, 72 in total or 12 for `--split stress`; the day's free
-  quota was used up before it could start. It stays `not_run` in
-  `evaluation/scheduling/results.json`.
+- **The single-shot LLM scheduling baseline** ran the next day on the held-out
+  split; see [`evaluation/scheduling/real-model/`](../../scheduling/real-model/README.md).

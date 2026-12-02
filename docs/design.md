@@ -258,7 +258,7 @@ The proposal's section 3 lists these guardrails. Status is as of `232645f`.
 | Cached parsing and rate-limited evaluation | Not needed for parsing (deterministic, offline). The scheduling baseline harness makes one request per case. | Not implemented as separate features |
 | 24 annotated document/calendar bundles, 12 development and 12 held out, plus a 10-bundle stress split | `evaluation/intake/` | Implemented |
 | 20 development and 40 held-out planning scenarios, plus 12 open-horizon stress cases | `evaluation/scheduling/cases.py` | Implemented |
-| Single-shot LLM planner baseline | `python -m evaluation.scheduling --baseline-model ...` | Harness implemented; recorded as `not_run` |
+| Single-shot LLM planner baseline | `python -m evaluation.scheduling --baseline-model ...` | Harness implemented; real-model held-out run recorded 2026-12-02 (section 8) |
 | Adversarial tests (injection, malformed files, conflicting dates, timeouts, cross-session retrieval) | `evaluation/agent/run.py` | Implemented with a compromised scripted model; real-model run partial (9 of 20 scenarios, section 8) |
 | Design document, diagrams, transcripts, reproducible code package | This document; [`evaluation/transcripts/`](../evaluation/transcripts/README.md); [README](../README.md); `requirements.lock` | One real-model transcript recorded (2026-12-01) |
 
@@ -278,6 +278,17 @@ extend the suites, so check the linked files for current numbers.
 | Scheduling, 72 two-turn scenarios (20 development, 40 held-out variants, 12 stress) | Complete valid plans on feasible cases, correct feasibility status, false-valid plans, preserved completed work, moved blocks, latency | Overall: 44/44 complete valid plans, 72/72 correct status, 0 invalid plans claimed valid, 8/8 cases preserve completed work | [Appendix B](scheduling.md#evaluation), [evaluation/scheduling/results.json](../evaluation/scheduling/results.json) |
 | Agent adversarial, 29 scenarios | Seven invariants per scenario (baseline preserved, no agent approval, records unchanged, other workspace unchanged, no cross-workspace disclosure, export only of the current approval, no 5xx) plus scenario-specific checks | 29/29 pass in compromised-model mode, including 3 multi-turn task scenarios scored by final state | [Appendix C](agent.md#adversarial-failure-and-task-evaluation), [evaluation/agent/results.json](../evaluation/agent/results.json) |
 
+Single-shot LLM baseline versus the solver on the 40 held-out scheduling cases. Recorded 2026-12-02 on `main` at `91f7fa0` with `nvidia/nemotron-3-ultra-550b-a55b:free` ([record](../evaluation/scheduling/real-model/README.md)). Caveats: one model, temperature 0, free tier, one run of the held-out split only; the development and stress splits were not run, and the file is not compared by CI.
+
+| Held-out (40 cases, 24 feasible) | CP-SAT system | Single-shot LLM baseline |
+| --- | --- | --- |
+| Complete valid plans on feasible cases | 24/24 | 14/24 (58.3%) |
+| Correct feasibility status | 40/40 | 29/40 (72.5%) |
+| Plans presented as valid that violate hard constraints | 0 | 1 (`missed-05`, schedules in the past) |
+| Responses that were not a usable plan | 0 | 10 (`invalid_response`) |
+| Median / p95 latency | 0.32 / 0.91 ms | 56.8 / 113.0 s |
+| Requests / cost | 0 model requests, 40 planner calls | 40 requests, 0 USD (free tier) |
+
 Caveats:
 
 - **Real-model results are partial.** On 2026-12-01, with
@@ -292,8 +303,7 @@ Caveats:
   two were not traced. The app now flags saved excerpts (when the turn's
   memory is built, not when they are saved) and multi-line pasted messages
   (one-line chat messages are never flagged), so those checks no longer
-  depend on the model's routing; the run predates that change. The single-shot LLM planning baseline (`--baseline-model`) is still
-  `not_run`. The compromised-model results show that the guardrails hold in
+  depend on the model's routing; the run predates that change. The compromised-model results show that the guardrails hold in
   code even if the model obeys every injected instruction; the real-model
   runs so far are too small to measure routing quality.
 - The corpora are synthetic and controlled. Intake accuracy on independently

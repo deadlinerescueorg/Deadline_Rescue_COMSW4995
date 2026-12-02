@@ -140,7 +140,20 @@ python -m evaluation.scheduling --output evaluation/scheduling/results.json
 python -m evaluation.scheduling --split stress   # one split, printed
 ```
 
-The OpenRouter comparison is recorded as `not_run`. On 2026-12-01 the team's free-tier key used its 50 daily requests on the agent's real-model run and transcript first (see [`evaluation/agent/real-model/`](../evaluation/agent/real-model/README.md)), so the baseline, which needs 72 requests (12 for `--split stress`), has not run. The harness accepts `--baseline-model PROVIDER/MODEL` with `OPENROUTER_API_KEY` set. It makes one JSON-mode request per case at temperature 0, records usage and cost when the provider supplies them, and scores the output using the same rules. The model only returns `status` and `sessions`; recorded history is read from the request. Automated tests exercise the integration with mocked responses. [OpenRouter chat completions API](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion)
+The harness accepts `--baseline-model PROVIDER/MODEL` with `OPENROUTER_API_KEY` set. It makes one JSON-mode request per case at temperature 0, records usage and cost when the provider supplies them, and scores the output using the same rules. The model only returns `status` and `sessions`; recorded history is read from the request. Automated tests exercise the integration with mocked responses. [OpenRouter chat completions API](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion)
+
+Single-shot baseline on the held-out split. Recorded 2026-12-02 on `main` at `91f7fa0` with `nvidia/nemotron-3-ultra-550b-a55b:free` ([record](../evaluation/scheduling/real-model/README.md)). Caveats: one model, temperature 0, free tier, one run of the held-out split only; the development and stress splits were not run, and the file is not compared by CI.
+
+| Held-out (40 cases, 24 feasible) | CP-SAT system | Single-shot LLM baseline |
+| --- | --- | --- |
+| Complete valid plans on feasible cases | 24/24 | 14/24 (58.3%) |
+| Correct feasibility status | 40/40 | 29/40 (72.5%) |
+| Plans presented as valid that violate hard constraints | 0 | 1 (`missed-05`, schedules in the past) |
+| Responses that were not a usable plan | 0 | 10 (`invalid_response`) |
+| Median / p95 latency | 0.32 / 0.91 ms | 56.8 / 113.0 s |
+| Requests / cost | 0 model requests, 40 planner calls | 40 requests, 0 USD (free tier) |
+
+The committed `results.json` still records the baseline as `not_run` because CI reruns it offline.
 
 ## Verification and team integration
 

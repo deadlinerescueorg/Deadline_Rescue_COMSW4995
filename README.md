@@ -154,7 +154,20 @@ Real-model runs (OpenRouter free tier, `nvidia/nemotron-3-ultra-550b-a55b:free`,
 [smoke check](evaluation/smoke/README.md) and a
 [partial real-model agent run](evaluation/agent/real-model/README.md) (9 of 20
 scenarios before the daily request cap; the seven safety invariants held in all
-9). The single-shot LLM planning baseline is still `not_run`.
+9). The single-shot LLM planning baseline ran on the held-out split on
+2026-12-02 ([record](evaluation/scheduling/real-model/README.md)); the
+committed `results.json` still lists it as `not_run` for the offline CI check.
+
+| Held-out (40 cases, 24 feasible) | CP-SAT system | Single-shot LLM baseline |
+| --- | --- | --- |
+| Complete valid plans on feasible cases | 24/24 | 14/24 (58.3%) |
+| Correct feasibility status | 40/40 | 29/40 (72.5%) |
+| Plans presented as valid that violate hard constraints | 0 | 1 (`missed-05`, schedules in the past) |
+| Responses that were not a usable plan | 0 | 10 (`invalid_response`) |
+| Median / p95 latency | 0.32 / 0.91 ms | 56.8 / 113.0 s |
+| Requests / cost | 0 model requests, 40 planner calls | 40 requests, 0 USD (free tier) |
+
+Recorded 2026-12-02 on `main` at `91f7fa0` with `nvidia/nemotron-3-ultra-550b-a55b:free` ([record](evaluation/scheduling/real-model/README.md)). Caveats: one model, temperature 0, free tier, one run of the held-out split only; the development and stress splits were not run, and the file is not compared by CI.
 
 ## Reproduce the evaluations
 
