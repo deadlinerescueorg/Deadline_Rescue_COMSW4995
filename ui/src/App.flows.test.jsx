@@ -1232,6 +1232,10 @@ describe("calm defaults", () => {
     expect(
       screen.getByRole("button", { name: "Study from 7 AM to 11 PM" }),
     ).toBeTruthy();
+    // Times read like the rest of the page, not as raw "09:00".
+    expect(
+      screen.getByText("Your study hours are 9 AM to 5 PM now."),
+    ).toBeTruthy();
 
     // Asking the assistant only fills in the question; nothing is sent.
     await userEvent.click(
@@ -1255,6 +1259,68 @@ describe("calm defaults", () => {
     });
     expect(options.headers).toMatchObject(CSRF);
     expect(calls(fetchMock, "POST /api/scheduling/preview")).toHaveLength(2);
+  });
+
+  it("clears the saved-assignments status once a plan exists", async () => {
+    const infeasible = {
+      ...DRAFT,
+      version_id: null,
+      result: { status: "infeasible", sessions: [], violations: [] },
+    };
+    serve({
+      [WORKSPACE]: [
+        ok({ tasks: [], busy: [] }),
+        ok({ tasks: [TASK], busy: [] }),
+      ],
+      "POST /api/intake/parse/text": ok(CANDIDATES.slice(0, 1)),
+      "POST /api/intake/confirm": ok({}),
+      "POST /api/scheduling/preview": ok(infeasible),
+    });
+    await open();
+    await selectPlanningWindow();
+    await userEvent.type(
+      screen.getByLabelText("Paste assignment instructions"),
+      "Problem Set 3 due Nov 29",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Find assignments" }),
+    );
+    await screen.findByRole("heading", { name: "Check details" });
+    fireEvent.change(screen.getByLabelText("Time needed (hours)"), {
+      target: { value: "1" },
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save 1 assignment" }),
+    );
+    await screen.findByText("1 assignment saved. Next, make your plan.");
+    await makePlan();
+    await screen.findByRole("heading", { name: "Ways to make it fit" });
+    expect(screen.queryByText(/Next, make your plan/)).toBeNull();
+  });
+
+  it("keeps a calendar reachable while checking and after saving", async () => {
+    serve({
+      [WORKSPACE]: ok({ tasks: [], busy: [] }),
+      "POST /api/intake/parse/text": ok(CANDIDATES.slice(0, 1)),
+    });
+    await open();
+    await userEvent.type(
+      screen.getByLabelText("Paste assignment instructions"),
+      "Problem Set 3 due Nov 29",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Find assignments" }),
+    );
+    await screen.findByRole("heading", { name: "Check details" });
+    expect(screen.queryByLabelText("Calendar file (.ics)")).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Add a calendar" }),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByLabelText("Calendar file (.ics)"),
+      ),
+    );
   });
 
   it("closes settings with Escape and returns focus to the button", async () => {
