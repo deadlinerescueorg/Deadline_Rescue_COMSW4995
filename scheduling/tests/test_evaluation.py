@@ -135,7 +135,7 @@ class EvaluationTests(unittest.TestCase):
             request=httpx2.Request("POST", OPENROUTER_URL),
         )
         with patch(
-            "evaluation.scheduling.run.httpx2.post", return_value=response
+            "evaluation.scheduling.run.post_within_deadline", return_value=response
         ) as post:
             attempt = openrouter_attempt(
                 self.feasible, model="example/fake", api_key="fixture"
@@ -171,7 +171,7 @@ class EvaluationTests(unittest.TestCase):
             with (
                 self.subTest(status=status, failure=failure),
                 patch(
-                    "evaluation.scheduling.run.httpx2.post",
+                    "evaluation.scheduling.run.post_within_deadline",
                     side_effect=value if isinstance(value, Exception) else None,
                     return_value=value,
                 ) as post,
@@ -190,7 +190,7 @@ class EvaluationTests(unittest.TestCase):
             output = Path(folder) / "benchmark.json"
             with (
                 patch.dict("os.environ", {"OPENROUTER_API_KEY": ""}),
-                patch("evaluation.scheduling.run.httpx2.post") as post,
+                patch("evaluation.scheduling.run.post_within_deadline") as post,
             ):
                 self.assertEqual(
                     main(

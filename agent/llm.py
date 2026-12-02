@@ -10,10 +10,15 @@ kind the turn loop can use to decide whether a retry is worthwhile.
 import math
 import os
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from enum import StrEnum
+from threading import Event
+from time import monotonic
 from typing import Any, Literal, Protocol
 
 import httpx2
@@ -31,6 +36,97 @@ REASONING_FIELDS = ("reasoning", "reasoning_details")
 
 # A message or tool schema in the OpenAI-compatible JSON format.
 Message = Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class RequestLimits:
+    """How long one request may take.
+
+    ``phase_seconds`` is the httpx timeout applied to connect, read and write
+    separately; ``total_seconds`` is the true deadline for the whole exchange.
+    """
+
+    phase_seconds: float
+    total_seconds: float
+
+
+def post_within_deadline(
+    url: str,
+    *,
+    headers: Mapping[str, str],
+    json: Mapping[str, object],
+    limits: RequestLimits,
+    transport: httpx2.BaseTransport | None = None,
+) -> httpx2.Response:
+    """POST JSON and return the whole reply, enforcing a true total deadline.
+
+    An httpx ``timeout`` limits connect, read and write separately, so a
+    provider that keeps a connection alive by sending bytes while the model
+    thinks resets the read timer forever and the request is unbounded. The
+    exchange runs in a worker thread that streams the body and checks a
+    monotonic deadline after every chunk, while the caller waits at most
+    ``limits.total_seconds``. Past that, the caller gets
+    :class:`httpx2.ReadTimeout`, which callers already treat as a timeout, even
+    if the worker is blocked in a silent read; the worker then closes its
+    stream the next time it wakes (at the latest when the phase timeout expires)
+    and exits. The phase timeout, capped at the total, still applies so a
+    connection that goes silent fails sooner.
+
+    The reply's status and headers (for example ``Retry-After``) are returned
+    on an ordinary :class:`httpx2.Response` whose body is already decoded.
+    ``transport`` exists so tests can supply a mock transport.
+    """
+    abandoned = Event()
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="model-request")
+    request = httpx2.Request("POST", url, headers=headers, json=json)
+    future = pool.submit(_stream_reply, request, limits, transport, abandoned)
+    try:
+        return future.result(timeout=limits.total_seconds)
+    except FutureTimeout:
+        abandoned.set()
+        raise httpx2.ReadTimeout(
+            f"No complete reply within {limits.total_seconds:g} s."
+        ) from None
+    finally:
+        # Do not wait for a worker that may still be blocked in a silent read.
+        pool.shutdown(wait=False)
+
+
+def _stream_reply(
+    request: httpx2.Request,
+    limits: RequestLimits,
+    transport: httpx2.BaseTransport | None,
+    abandoned: Event,
+) -> httpx2.Response:
+    """Stream one reply body, stopping once the deadline passes or the caller left."""
+    total_seconds = limits.total_seconds
+    deadline = monotonic() + total_seconds
+    phase = httpx2.Timeout(min(limits.phase_seconds, total_seconds))
+    with (
+        httpx2.Client(timeout=phase, transport=transport) as client,
+        closing(client.send(request, stream=True)) as response,
+    ):
+        chunks: list[bytes] = []
+        for chunk in response.iter_bytes():
+            chunks.append(chunk)
+            if abandoned.is_set() or monotonic() >= deadline:
+                raise httpx2.ReadTimeout(
+                    f"No complete reply within {total_seconds:g} s.",
+                    request=response.request,
+                )
+        # iter_bytes already decoded any Content-Encoding and the framing is
+        # gone, so those headers would be wrong on the rebuilt response.
+        kept = [
+            (name, value)
+            for name, value in response.headers.multi_items()
+            if name.lower() not in {"content-encoding", "content-length"}
+        ]
+        return httpx2.Response(
+            response.status_code,
+            headers=kept,
+            content=b"".join(chunks),
+            request=response.request,
+        )
 
 
 class ModelErrorKind(StrEnum):
@@ -183,12 +279,14 @@ class OpenRouterModel:
         model: str,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         url: str = OPENROUTER_URL,
+        transport: httpx2.BaseTransport | None = None,
     ) -> None:
         """Store the credentials and model ID; no request is made yet."""
         self.name = model
         self._api_key = api_key
         self._timeout = timeout_seconds
         self._url = url
+        self._transport = transport
 
     def complete(
         self, messages: Sequence[Message], tools: Sequence[Message]
@@ -204,11 +302,12 @@ class OpenRouterModel:
             payload["tools"] = list(tools)
             payload["tool_choice"] = "auto"
         try:
-            response = httpx2.post(
+            response = post_within_deadline(
                 self._url,
                 headers={"Authorization": f"Bearer {self._api_key}"},
                 json=payload,
-                timeout=self._timeout,
+                limits=RequestLimits(self._timeout, self._timeout),
+                transport=self._transport,
             )
             response.raise_for_status()
             completion = _Completion.model_validate_json(response.content)
