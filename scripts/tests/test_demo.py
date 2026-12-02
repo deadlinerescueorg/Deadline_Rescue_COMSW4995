@@ -336,7 +336,13 @@ class CommandTests(Folder):
 
     def test_serve_runs_uvicorn_around_the_pinning_wrapper(self) -> None:
         """``--serve`` seeds, prints the URLs and starts the server."""
-        with patch.object(uvicorn, "run") as run:
+        built = self.folder / "root"
+        (built / "ui" / "dist").mkdir(parents=True)
+        (built / "ui" / "dist" / "index.html").write_text("<html>", encoding="utf-8")
+        with (
+            patch.object(demo, "ROOT", built),
+            patch.object(uvicorn, "run") as run,
+        ):
             code, out, err = self.run_main("--serve", "--port", "8124")
         self.assertEqual(code, 0, err)
         self.assertIn("/?demo=loaded", out)
