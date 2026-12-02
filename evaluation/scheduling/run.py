@@ -21,6 +21,7 @@ from typing import Literal
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from agent.llm import RequestLimits, post_within_deadline
 from scheduling.models import ScheduleRequest, Session, as_utc
 from scheduling.replan import plan_changes, replan_schedule
 from scheduling.validation import validate_schedule
@@ -29,7 +30,14 @@ from .cases import Scenario, evaluation_cases, stress_cases
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 BASELINE_MAX_TOKENS = 4096
-BASELINE_TIMEOUT_SECONDS = 30
+# Per-phase httpx timeout (connect, read, write): how long a silent connection
+# may stall. It does not bound the request, because a provider that keeps
+# sending bytes while the model thinks resets the read timer.
+BASELINE_PHASE_TIMEOUT_SECONDS = 30
+# True total deadline for one request, enforced by streaming the reply. Slow
+# reasoning models need minutes, so this is generous; it is recorded in the
+# report as ``total_timeout_seconds``.
+BASELINE_TOTAL_TIMEOUT_SECONDS = 180
 # Deterministic CP-SAT work units per case, and a generous wall-clock guard.
 EVALUATION_DETERMINISTIC_LIMIT = 10.0
 EVALUATION_WALL_LIMIT_SECONDS = 120.0
@@ -220,7 +228,13 @@ class _Completion(BaseModel):
     usage: _Usage | None = None
 
 
-def openrouter_attempt(case: Scenario, *, model: str, api_key: str) -> Attempt:
+def openrouter_attempt(
+    case: Scenario,
+    *,
+    model: str,
+    api_key: str,
+    transport: httpx2.BaseTransport | None = None,
+) -> Attempt:
     """Ask one model to plan from confirmed inputs, with no tools or retries."""
     inputs = {
         "request": _REQUEST_JSON.dump_python(
@@ -239,11 +253,14 @@ def openrouter_attempt(case: Scenario, *, model: str, api_key: str) -> Attempt:
         ],
     }
     try:
-        response = httpx2.post(
+        response = post_within_deadline(
             OPENROUTER_URL,
             headers={"Authorization": f"Bearer {api_key}"},
             json=payload,
-            timeout=BASELINE_TIMEOUT_SECONDS,
+            limits=RequestLimits(
+                BASELINE_PHASE_TIMEOUT_SECONDS, BASELINE_TOTAL_TIMEOUT_SECONDS
+            ),
+            transport=transport,
         )
         response.raise_for_status()
         completion = _Completion.model_validate_json(response.content)
@@ -291,7 +308,8 @@ def _baseline_report(cases: Sequence[Scenario], model: str | None) -> dict[str, 
         "model": model,
         "temperature": 0,
         "max_tokens": BASELINE_MAX_TOKENS,
-        "timeout_seconds": BASELINE_TIMEOUT_SECONDS,
+        "phase_timeout_seconds": BASELINE_PHASE_TIMEOUT_SECONDS,
+        "total_timeout_seconds": BASELINE_TOTAL_TIMEOUT_SECONDS,
         "system_prompt": BASELINE_PROMPT,
         **_report(rows),
     }

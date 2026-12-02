@@ -47,7 +47,9 @@ class OpenRouterModelTests(unittest.TestCase):
                 }
             ],
         }
-        with patch("agent.llm.httpx2.post", return_value=completion(message)) as post:
+        with patch(
+            "agent.llm.post_within_deadline", return_value=completion(message)
+        ) as post:
             reply = self.model.complete([{"role": "user", "content": "hi"}], TOOLS)
         payload = post.call_args.kwargs["json"]
         self.assertEqual(payload["model"], "vendor/model:free")
@@ -66,7 +68,7 @@ class OpenRouterModelTests(unittest.TestCase):
     def test_plain_reply_without_tools_or_usage(self) -> None:
         """A text reply omits tool fields from the request when none are given."""
         response = completion({"content": "Hello"}, usage=False)
-        with patch("agent.llm.httpx2.post", return_value=response) as post:
+        with patch("agent.llm.post_within_deadline", return_value=response) as post:
             reply = self.model.complete([{"role": "user", "content": "hi"}], [])
         self.assertNotIn("tools", post.call_args.kwargs["json"])
         self.assertEqual(reply.content, "Hello")
@@ -100,7 +102,7 @@ class OpenRouterModelTests(unittest.TestCase):
                     else {"return_value": outcome}
                 )
                 with (
-                    patch("agent.llm.httpx2.post", **mock),
+                    patch("agent.llm.post_within_deadline", **mock),
                     self.assertRaises(ModelError) as caught,
                 ):
                     self.model.complete([], [])
@@ -122,7 +124,7 @@ class OpenRouterModelTests(unittest.TestCase):
             ]
         }
         with (
-            patch("agent.llm.httpx2.post", return_value=completion(message)),
+            patch("agent.llm.post_within_deadline", return_value=completion(message)),
             self.assertRaises(ModelError) as caught,
         ):
             self.model.complete([], [])
@@ -139,7 +141,7 @@ class ProviderQuirkTests(unittest.TestCase):
     def test_requests_bound_the_output_length(self) -> None:
         """Every request carries max_tokens."""
         with patch(
-            "agent.llm.httpx2.post", return_value=completion({"content": "x"})
+            "agent.llm.post_within_deadline", return_value=completion({"content": "x"})
         ) as post:
             self.model.complete([], [])
         self.assertEqual(post.call_args.kwargs["json"]["max_tokens"], MAX_OUTPUT_TOKENS)
@@ -153,7 +155,7 @@ class ProviderQuirkTests(unittest.TestCase):
                 {"type": "text", "text": "there."},
             ]
         }
-        with patch("agent.llm.httpx2.post", return_value=completion(message)):
+        with patch("agent.llm.post_within_deadline", return_value=completion(message)):
             reply = self.model.complete([], [])
         self.assertEqual(reply.content, "Hello there.")
 
@@ -165,19 +167,21 @@ class ProviderQuirkTests(unittest.TestCase):
             "reasoning": "think",
             "reasoning_details": details,
         }
-        with patch("agent.llm.httpx2.post", return_value=completion(message)):
+        with patch("agent.llm.post_within_deadline", return_value=completion(message)):
             reply = self.model.complete([], [])
         self.assertEqual(
             reply.reasoning, {"reasoning": "think", "reasoning_details": details}
         )
-        with patch("agent.llm.httpx2.post", return_value=completion({"content": "ok"})):
+        with patch(
+            "agent.llm.post_within_deadline", return_value=completion({"content": "ok"})
+        ):
             self.assertEqual(self.model.complete([], []).reasoning, {})
 
     def test_request_timeout_status_is_a_timeout(self) -> None:
         """HTTP 408 is retryable like a transport timeout."""
         with (
             patch(
-                "agent.llm.httpx2.post",
+                "agent.llm.post_within_deadline",
                 return_value=httpx2.Response(408, request=REQUEST),
             ),
             self.assertRaises(ModelError) as caught,
@@ -199,7 +203,7 @@ class ProviderQuirkTests(unittest.TestCase):
             with self.subTest(headers=headers):
                 response = httpx2.Response(429, request=REQUEST, headers=headers)
                 with (
-                    patch("agent.llm.httpx2.post", return_value=response),
+                    patch("agent.llm.post_within_deadline", return_value=response),
                     self.assertRaises(ModelError) as caught,
                 ):
                     self.model.complete([], [])
@@ -247,6 +251,6 @@ class NullFieldTests(unittest.TestCase):
             },
         )
         model = OpenRouterModel(api_key="k", model="m")
-        with patch("agent.llm.httpx2.post", return_value=response):
+        with patch("agent.llm.post_within_deadline", return_value=response):
             reply = model.complete([], [])
         self.assertEqual((reply.content, reply.tool_calls), ("hi", ()))

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from enum import StrEnum
+from time import monotonic
 from typing import Any, Literal, Protocol
 
 import httpx2
@@ -31,6 +32,73 @@ REASONING_FIELDS = ("reasoning", "reasoning_details")
 
 # A message or tool schema in the OpenAI-compatible JSON format.
 Message = Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class RequestLimits:
+    """How long one request may take.
+
+    ``phase_seconds`` is the httpx timeout applied to connect, read and write
+    separately; ``total_seconds`` is the true deadline for the whole exchange.
+    """
+
+    phase_seconds: float
+    total_seconds: float
+
+
+def post_within_deadline(
+    url: str,
+    *,
+    headers: Mapping[str, str],
+    json: Mapping[str, object],
+    limits: RequestLimits,
+    transport: httpx2.BaseTransport | None = None,
+) -> httpx2.Response:
+    """POST JSON and return the whole reply, enforcing a true total deadline.
+
+    An httpx ``timeout`` limits connect, read and write separately, so a
+    provider that keeps a connection alive by sending bytes while the model
+    thinks resets the read timer forever and the request is unbounded. This
+    streams the body and checks a monotonic deadline after every chunk; once
+    ``limits.total_seconds`` have passed since the call began, the stream is closed
+    and :class:`httpx2.ReadTimeout` is raised, which callers already treat as a
+    timeout. The phase timeout (capped at ``total_seconds``) still applies, so
+    a connection that goes silent fails sooner. A silent read is only noticed
+    when the phase timeout expires, so the deadline can be overrun by at most
+    one phase timeout.
+
+    The reply's status and headers (for example ``Retry-After``) are returned
+    on an ordinary :class:`httpx2.Response` whose body is already decoded.
+    ``transport`` exists so tests can supply a mock transport.
+    """
+    total_seconds = limits.total_seconds
+    deadline = monotonic() + total_seconds
+    phase = httpx2.Timeout(min(limits.phase_seconds, total_seconds))
+    with (
+        httpx2.Client(timeout=phase, transport=transport) as client,
+        client.stream("POST", url, headers=headers, json=json) as response,
+    ):
+        chunks: list[bytes] = []
+        for chunk in response.iter_bytes():
+            chunks.append(chunk)
+            if monotonic() >= deadline:
+                raise httpx2.ReadTimeout(
+                    f"No complete reply within {total_seconds:g} s.",
+                    request=response.request,
+                )
+        # iter_bytes already decoded any Content-Encoding and the framing is
+        # gone, so those headers would be wrong on the rebuilt response.
+        kept = [
+            (name, value)
+            for name, value in response.headers.multi_items()
+            if name.lower() not in {"content-encoding", "content-length"}
+        ]
+        return httpx2.Response(
+            response.status_code,
+            headers=kept,
+            content=b"".join(chunks),
+            request=response.request,
+        )
 
 
 class ModelErrorKind(StrEnum):
@@ -183,12 +251,14 @@ class OpenRouterModel:
         model: str,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         url: str = OPENROUTER_URL,
+        transport: httpx2.BaseTransport | None = None,
     ) -> None:
         """Store the credentials and model ID; no request is made yet."""
         self.name = model
         self._api_key = api_key
         self._timeout = timeout_seconds
         self._url = url
+        self._transport = transport
 
     def complete(
         self, messages: Sequence[Message], tools: Sequence[Message]
@@ -204,11 +274,12 @@ class OpenRouterModel:
             payload["tools"] = list(tools)
             payload["tool_choice"] = "auto"
         try:
-            response = httpx2.post(
+            response = post_within_deadline(
                 self._url,
                 headers={"Authorization": f"Bearer {self._api_key}"},
                 json=payload,
-                timeout=self._timeout,
+                limits=RequestLimits(self._timeout, self._timeout),
+                transport=self._transport,
             )
             response.raise_for_status()
             completion = _Completion.model_validate_json(response.content)
