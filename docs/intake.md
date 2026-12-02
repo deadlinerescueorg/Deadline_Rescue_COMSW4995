@@ -2,7 +2,7 @@
 
 ## Setup and demonstration
 
-Follow the [local setup and sample walkthrough](README.md#run-locally) from the repository root. Use Python with SQLite FTS5 enabled for source search. The frontend and API run on the same origin. The sample uses synthetic coursework, the America/New_York time zone and a calendar window starting November 22, 2026. The standalone intake runs offline after dependencies are installed.
+Follow the [local setup and sample walkthrough](../intake/README.md#run-locally) from the repository root. Use Python with SQLite FTS5 enabled for source search. The frontend and API run on the same origin. The sample uses synthetic coursework, the America/New_York time zone and a calendar window starting November 22, 2026. The standalone intake runs offline after dependencies are installed.
 
 ## Assignment and calendar parsing
 

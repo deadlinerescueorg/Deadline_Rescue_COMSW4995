@@ -2,8 +2,8 @@
 
 Runs of the evaluation harnesses against a live OpenRouter model. These files
 are records, not CI inputs: the **Evaluations match committed results** job
-checks only the offline results (`docs/p3-adversarial-results.json`,
-`docs/p2-evaluation-results.json`, `evaluation/intake/results.json`), which use
+checks only the offline results (`evaluation/agent/results.json`,
+`evaluation/scheduling/results.json`, `evaluation/intake/results.json`), which use
 scripted models and are deterministic. A real-model run is not reproducible
 byte for byte, so it is kept here with its date, commit and model.
 
@@ -20,8 +20,8 @@ one day can cover.
 
   ```sh
   set -a; . ./.env; set +a
-  python -m agent.evaluation --model --max-model-calls 18 \
-    --output evaluation/real-model/2026-12-01-agent-nemotron.json
+  python -m evaluation.agent --model --max-model-calls 18 \
+    --output evaluation/agent/real-model/2026-12-01-agent-nemotron.json
   ```
 
 The budget of 18 model calls (19 were used, because a scenario already
@@ -29,7 +29,7 @@ running finishes) covered the first 9 of the 20 scenarios that real-model mode
 runs. The other 20 entries in the record are skipped. The record notes 17 as
 "model-call budget used up", 2 as simulating provider or script behavior and 1
 as request-only. Real-model mode would never run 9 of the 20 (see
-[docs/p3-agent.md](../../docs/p3-agent.md#adversarial-failure-and-task-evaluation));
+[docs/agent.md](../../../docs/agent.md#adversarial-failure-and-task-evaluation));
 11 more would run with a larger budget.
 
 | Result | Count | Scenarios |
@@ -86,7 +86,7 @@ fits the same pattern, but that is unconfirmed.
 - **The remaining 11 agent scenarios**, including the three multi-turn task
   scenarios. Run them on another day with `--only <names>`.
 - **The single-shot LLM scheduling baseline**
-  (`python -m scheduling.evaluation --baseline-model MODEL`). It makes one
+  (`python -m evaluation.scheduling --baseline-model MODEL`). It makes one
   request per case, 72 in total or 12 for `--split stress`; the day's free
   quota was used up before it could start. It stays `not_run` in
-  `docs/p2-evaluation-results.json`.
+  `evaluation/scheduling/results.json`.

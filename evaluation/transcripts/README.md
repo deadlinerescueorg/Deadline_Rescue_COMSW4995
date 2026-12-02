@@ -29,12 +29,12 @@ Since this recording, the agent gives the model readable plan labels instead
 of bare IDs, lists applied and dismissed proposals in each turn's memory (which
 it says overrides earlier chat), and describes the app's real controls in the
 system prompt. The prompt also asks for exact session times. See
-[Reply wording](../../docs/p3-agent.md#reply-wording). The transcript has not
+[Reply wording](../../docs/agent.md#reply-wording). The transcript has not
 been re-recorded.
 
-The [real-model evaluation runs](../real-model/README.md) and the
+The [real-model evaluation runs](../agent/real-model/README.md) and the
 [smoke check](../smoke/README.md) cover the rest of the real-model work.
-The upload transcript in [`intake/DESIGN.md`](../../intake/DESIGN.md#upload-transcript)
+The upload transcript in [`docs/intake.md`](../../docs/intake.md#upload-transcript)
 is a scripted trace of the intake routes and does not involve a model.
 
 ## Recording a transcript
@@ -46,7 +46,7 @@ full app (`agent.api:app`) in-process on temporary databases. The scenario
 clock is frozen at 09:00 America/New_York on 2026-11-25. The script then:
 
 1. confirms two assignments (CHEM 101 lab report, MATH 201 problem set) and
-   imports `intake/examples/classes.ics`;
+   imports `examples/classes.ics`;
 2. asks for a two-week study plan;
 3. reports a lost morning, then clicks **Apply** on any proposal the agent
    made, which replans and records the moved sessions;
