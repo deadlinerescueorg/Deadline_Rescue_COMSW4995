@@ -54,22 +54,23 @@ three workspaces. If the date changed overnight, this also moves every deadline.
 
 Open `http://127.0.0.1:8000/?demo=fresh`. Heading: **Let’s get you a plan.**
 
-1. Under **Add work**, drop `demo-output/syllabus.pdf` on the **Syllabus or
-   assignment PDF** area (**Drop a PDF here**), or paste `syllabus.txt` into
+1. Under **Plan around your calendar**, drop `demo-output/busy-calendar.ics`
+   on **Drop an .ics calendar here**, then select **Add calendar** (the hint
+   shows the two-week range it covers). Expect "Added busy-calendar.ics: 8 busy
+   times." Do this first: the calendar area disappears once **Check details**
+   opens. Say: "Classes and a job are busy time; study sessions avoid them."
+2. Under **Add work**, drop `demo-output/syllabus.pdf` on the **Upload a
+   syllabus** area (**Drop a PDF here**), or paste `syllabus.txt` into
    **Paste assignment instructions**. Select **Find assignments**.
    Say: "Intake reads deadlines written in ET and the effort estimates."
-2. Drop `demo-output/busy-calendar.ics` on **Drop an .ics calendar here**
-   under **Plan around your calendar**, then select **Add calendar** (the
-   hint shows the two-week range it covers). Say: "Classes and
-   a job are busy time; study sessions avoid them."
 3. **Check details** lists four assignments. Each shows **Due** and **Time
    needed (hours)** already filled and a note "Converted from ET to
    America/New_York. Verify the deadline." Open **See where this came from** to
    show the source line. Select **Save 4 assignments**.
-4. Hero reads **You have 17 h of work before ...**. Select **Make my plan**.
-   Expected: **Here’s your plan: 17 h over N days.** and a week grid.
+4. Hero reads **You have 17 hours of work before Fri, Dec 11.** Select **Make my plan**.
+   Expected: **Here’s your plan: 17 hours over 5 days.** and a week grid.
    Say: "Every session is validated independently; nothing is approved yet."
-5. Select **Approve this plan**. Expected: **Plan approved: 17 hours over N
+5. Select **Approve this plan**. Expected: **Plan approved: 17 hours over 5
    days. Every deadline in these two weeks is covered.** and hero **You’re on
    track.**
 6. Select **Download calendar (.ics)**; `deadline-rescue.ics` downloads with
