@@ -59,6 +59,8 @@ OUTPUT_DIR: Final = ROOT / "demo-output"
 TIMEZONE: Final = "America/New_York"
 COURSE: Final = "COMS W4995"
 DEFAULT_PORT: Final = 8000
+# The demo workspaces use public fixed cookies, so only this machine may connect.
+HOST: Final = "127.0.0.1"
 DAILY_LIMIT_MINUTES: Final = 240
 STUDY_START: Final = "09:00"
 STUDY_END: Final = "21:00"
@@ -649,7 +651,7 @@ def describe(prepared: Prepared, host: str, port: int, env: Mapping[str, str]) -
         [
             f"Demo ready. Dates are relative to {prepared.today.isoformat()} (ET).",
             "",
-            f"  Scenario 1, a successful plan:  {base}/",
+            f"  Scenario 1, a successful plan:  {base}/?demo=fresh",
             f"  Scenario 2, a missed session:   {base}/?demo=missed",
             f"  Scenario 3, clarify or no fit:  {base}/?demo=loaded",
             "",
@@ -661,6 +663,8 @@ def describe(prepared: Prepared, host: str, port: int, env: Mapping[str, str]) -
             f"  overload text    {files.overload}",
             "",
             f"Assistant: {chat}",
+            "The workspace is a browser cookie, so open one scenario URL at a time:",
+            "opening another URL switches every tab of that browser to it.",
             "Stop the server with Ctrl+C. Rerun this command to reset everything.",
         ]
     )
@@ -687,7 +691,6 @@ def parser() -> argparse.ArgumentParser:
     mode.add_argument(
         "--rehearse", action="store_true", help="verify all scenarios, no server"
     )
-    cli.add_argument("--host", default="127.0.0.1", help="interface to listen on")
     cli.add_argument("--port", type=int, default=DEFAULT_PORT)
     cli.add_argument("--db-dir", type=Path, help="folder for the three databases")
     cli.add_argument("--output", type=Path, default=OUTPUT_DIR, help="inputs folder")
@@ -700,7 +703,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     prepared = prepare(args.output, args.db_dir)
     try:
         if args.serve:
-            serve(prepared, args.host, args.port)
+            serve(prepared, HOST, args.port)
         elif args.rehearse:
             checks = rehearse(prepared, datetime.now(UTC))
             for check in checks:
@@ -708,7 +711,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"      {check.detail}")
             return 0 if all(check.passed for check in checks) else 1
         else:
-            print(describe(prepared, args.host, args.port, os.environ))
+            print(describe(prepared, HOST, args.port, os.environ))
     except DemoError as error:
         print(f"demo: {error}", file=sys.stderr)
         return 1

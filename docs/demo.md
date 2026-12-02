@@ -19,11 +19,15 @@ already saved), so the scenarios do not depend on each other:
 
 | Scenario | URL | Starts with |
 | --- | --- | --- |
-| 1. A successful plan | `http://127.0.0.1:8000/` | an empty workspace |
+| 1. A successful plan | `http://127.0.0.1:8000/?demo=fresh` | an empty workspace (also the default) |
 | 2. Recovery after a missed session | `http://127.0.0.1:8000/?demo=missed` | a plan approved yesterday, 30 minutes logged |
 | 3. Clarify or cannot fit | `http://127.0.0.1:8000/?demo=loaded` | the syllabus and calendar saved, no plan |
 
-The fixed demo cookies make the server local-only; it listens on `127.0.0.1`.
+The workspace is a browser cookie, so open **one scenario URL at a time**:
+opening another switches every tab of that browser to it. (Use a separate
+browser profile or a private window if you want two side by side.) The demo
+cookies are fixed and public, so the server only listens on `127.0.0.1`, and
+`--db-dir` files named `intake`, `plans` and `agent` `.sqlite3` are wiped on every run.
 
 ## Pre-demo checklist
 
@@ -36,19 +40,19 @@ The fixed demo cookies make the server local-only; it listens on `127.0.0.1`.
    are set (see the README's environment variables; load `.env` with
    `set -a; . ./.env; set +a`). The seed prints whether the assistant is
    configured without showing the key.
-5. `python -m scripts.demo --serve`, then open the three URLs in separate
-   tabs and confirm each page loads. Set the browser to the same time zone as
+5. `python -m scripts.demo --serve`, then open each of the three URLs once
+   to confirm it loads, then leave the browser on scenario 1. Set the browser to the same time zone as
    the plan (America/New_York); the page adopts it automatically in scenario 2.
 
 ### Reset in one minute
 
-Press Ctrl+C, rerun `python -m scripts.demo --serve`, and hard-refresh each
-tab. This wipes the databases, rewrites the inputs for today and reseeds all
+Press Ctrl+C, rerun `python -m scripts.demo --serve`, and reopen the scenario
+URL. This wipes the databases, rewrites the inputs for today and reseeds all
 three workspaces. If the date changed overnight, this also moves every deadline.
 
 ## Scenario 1: a successful plan
 
-Open `http://127.0.0.1:8000/`. Heading: **Let’s get you a plan.**
+Open `http://127.0.0.1:8000/?demo=fresh`. Heading: **Let’s get you a plan.**
 
 1. Under **Add work**, drop `demo-output/syllabus.pdf` on the **Syllabus or
    assignment PDF** area (**Drop a PDF here**), or paste `syllabus.txt` into
@@ -146,8 +150,8 @@ holds an approved plan, so you can still approve, replan and download from it.
 ## If something looks off
 
 * Page 404 or blank: the UI is not built (step 2).
-* Everything empty after a reset: hard-refresh; the cookie is pinned by the
-  `?demo=` URL, so reopen the scenario URL.
+* Wrong or empty workspace: another tab switched the cookie, or the server was
+  reset. Reopen the scenario URL.
 * A scenario's numbers differ from this runbook: they depend on the time of
   day; the structure (flagged date, infeasible then feasible, moves explained)
   is what the rehearsal guarantees at any hour.
