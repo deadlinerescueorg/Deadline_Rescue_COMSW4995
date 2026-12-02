@@ -95,7 +95,7 @@ class LinkCheckTests(unittest.TestCase):
 
     def test_local_only_folders_are_skipped(self) -> None:
         """Markdown in dependencies and virtualenvs is not checked."""
-        self.write("intake/ui/node_modules/pkg/README.md", "[x](missing.md)\n")
+        self.write("ui/node_modules/pkg/README.md", "[x](missing.md)\n")
         self.write(".venv/lib/README.md", "[x](missing.md)\n")
         self.write("README.md", "# Fine\n")
         self.assertEqual(markdown_files(self.root), [self.root / "README.md"])

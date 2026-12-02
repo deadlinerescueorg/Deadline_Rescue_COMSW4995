@@ -27,7 +27,7 @@ updates:
         patterns: ["*"]
 
   - package-ecosystem: npm
-    directory: /intake/ui
+    directory: /ui
     schedule:
       interval: weekly
       day: monday

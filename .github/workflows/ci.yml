@@ -139,12 +139,12 @@ jobs:
           python -m scripts.compare_results evaluation/intake/results.json "$RUNNER_TEMP/intake.json"
       - name: Scheduling evaluation
         run: |
-          python -m scheduling.evaluation --output "$RUNNER_TEMP/scheduling.json"
-          python -m scripts.compare_results docs/p2-evaluation-results.json "$RUNNER_TEMP/scheduling.json"
+          python -m evaluation.scheduling --output "$RUNNER_TEMP/scheduling.json"
+          python -m scripts.compare_results evaluation/scheduling/results.json "$RUNNER_TEMP/scheduling.json"
       - name: Agent adversarial evaluation (compromised scripted model)
         run: |
-          python -m agent.evaluation --output "$RUNNER_TEMP/agent.json"
-          python -m scripts.compare_results docs/p3-adversarial-results.json "$RUNNER_TEMP/agent.json"
+          python -m evaluation.agent --output "$RUNNER_TEMP/agent.json"
+          python -m scripts.compare_results evaluation/agent/results.json "$RUNNER_TEMP/agent.json"
 
   ui:
     # Required by .github/rulesets/main.json; see scripts/check_required_checks.py.
@@ -153,16 +153,16 @@ jobs:
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: intake/ui
+        working-directory: ui
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: intake/ui/.nvmrc
+          node-version-file: ui/.nvmrc
           cache: npm
-          cache-dependency-path: intake/ui/package-lock.json
+          cache-dependency-path: ui/package-lock.json
       - run: npm ci
       - run: npm run lint
       - run: npm run format:check
@@ -172,5 +172,5 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: intake-ui-dist
-          path: intake/ui/dist
+          path: ui/dist
           retention-days: 14

@@ -18,10 +18,10 @@ reviews:
     base_branches: ["main"]
     ignore_title_keywords: ["WIP", "[skip review]"]
   path_filters:
-    - "!intake/ui/package-lock.json"
+    - "!ui/package-lock.json"
     - "!requirements.lock"
-    - "!intake/ui/dist/**"
-    - "!intake/examples/*.pdf"
+    - "!ui/dist/**"
+    - "!examples/*.pdf"
   path_instructions:
     - path: "intake/**/*.py"
       instructions: >-
@@ -51,7 +51,7 @@ reviews:
       instructions: >-
         Tests use unittest.TestCase run by pytest. Each bug fix should come
         with a regression test; flag assertions that cannot fail.
-    - path: "intake/ui/**"
+    - path: "ui/**"
       instructions: >-
         React 19 + Vite. Watch for hook-rule violations, state updates after
         unmount, accessibility of form controls, and errors shown to students

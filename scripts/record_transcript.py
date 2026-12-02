@@ -48,7 +48,7 @@ from scheduling.api import planning_time
 
 REPO = Path(__file__).resolve().parents[1]
 TRANSCRIPTS = REPO / "evaluation" / "transcripts"
-CALENDAR = REPO / "intake" / "examples" / "classes.ics"
+CALENDAR = REPO / "examples" / "classes.ics"
 
 ZONE = "America/New_York"
 # 09:00 in New York on the Wednesday before Thanksgiving 2026.

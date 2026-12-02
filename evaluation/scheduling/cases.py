@@ -5,7 +5,7 @@ ten families (held-out cases are unseen variants, not unseen structures). The
 stress split adds genuinely different structures: full 14-day open horizons
 with 25-30 tasks, mixed deadlines with daily caps, chained prerequisites, DST
 weeks and infeasibility that comes from deadline or cap structure rather than
-total capacity. Its labels and witnesses come from ``evaluation_oracle``,
+total capacity. Its labels and witnesses come from ``oracle``,
 which shares no code with the solver or the validator.
 """
 
@@ -15,8 +15,7 @@ from functools import cache
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from .evaluation_oracle import label
-from .models import (
+from scheduling.models import (
     BLOCK,
     BLOCK_MINUTES,
     BusyInterval,
@@ -26,6 +25,8 @@ from .models import (
     Task,
     TimeInterval,
 )
+
+from .oracle import label
 
 Split = Literal["development", "held_out", "stress"]
 DEVELOPMENT_VARIANTS = 2

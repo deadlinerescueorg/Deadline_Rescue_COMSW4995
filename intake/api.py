@@ -788,6 +788,6 @@ def delete_workspace(owner: Owner, response: Response) -> None:
 
 app = FastAPI(title="Deadline Rescue · Intake")
 app.include_router(router)
-dist = Path(__file__).parent / "ui" / "dist"
+dist = Path(__file__).parent.parent / "ui" / "dist"
 if dist.exists():
     app.mount("/", StaticFiles(directory=dist, html=True))

@@ -14,7 +14,7 @@ requires-python = ">=3.11"
 [tool.ruff]
 target-version = "py311"
 line-length = 88
-extend-exclude = ["intake/ui"]
+extend-exclude = ["ui"]
 
 [tool.ruff.lint]
 select = [
@@ -84,7 +84,7 @@ strict = true
 warn_unreachable = true
 pretty = true
 files = ["intake", "scheduling", "agent", "evaluation", "scripts"]
-exclude = ["intake/ui/"]
+exclude = ["ui/"]
 
 # recurring-ical-events ships no type information (no py.typed or stubs).
 [[tool.mypy.overrides]]
@@ -104,7 +104,7 @@ pythonpath = ["."]
 addopts = "-ra --strict-markers --strict-config --import-mode=importlib"
 
 [tool.coverage.run]
-source = ["intake", "scheduling", "agent", "scripts"]
+source = ["intake", "scheduling", "agent", "evaluation", "scripts"]
 omit = ["intake/tests/*", "scheduling/tests/*", "agent/tests/*", "scripts/tests/*"]
 branch = true
 
