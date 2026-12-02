@@ -1,0 +1,153 @@
+# Live demo runbook
+
+Three scenarios, matching [the proposal](proposal.md) section 5. The seed
+script writes inputs dated from the day it runs, so the demo never goes stale.
+Run it on the day of the demo (deadlines land 3 to 9 days out).
+
+```sh
+python -m scripts.demo --serve              # seed and serve on :8000
+python -m scripts.demo --rehearse           # headless check of all three, no server
+python -m scripts.demo --serve --port 8123  # another port
+```
+
+`--serve` starts the combined app on fresh throwaway databases
+(`DEADLINE_DB`, `DEADLINE_PLAN_DB`, `DEADLINE_AGENT_DB` in a temp folder, or
+`--db-dir`). It writes the inputs to `demo-output/` (git-ignored) and prints
+one URL per scenario plus the file paths to drag in. Each URL opens its own
+pre-seeded workspace (a 4 hour daily limit and 9 AM to 9 PM study hours are
+already saved), so the scenarios do not depend on each other:
+
+| Scenario | URL | Starts with |
+| --- | --- | --- |
+| 1. A successful plan | `http://127.0.0.1:8000/` | an empty workspace |
+| 2. Recovery after a missed session | `http://127.0.0.1:8000/?demo=missed` | a plan approved yesterday, 30 minutes logged |
+| 3. Clarify or cannot fit | `http://127.0.0.1:8000/?demo=loaded` | the syllabus and calendar saved, no plan |
+
+The fixed demo cookies make the server local-only; it listens on `127.0.0.1`.
+
+## Pre-demo checklist
+
+1. `git pull` on `main`.
+2. `cd ui && npm ci && npm run build` (the server refuses to start without
+   `ui/dist`).
+3. `python -m scripts.demo --rehearse` prints nine `PASS` lines. Anything else,
+   stop and read the `FAIL` detail.
+4. Only if you will show chat: `OPENROUTER_API_KEY` and `DEADLINE_AGENT_MODEL`
+   are set (see the README's environment variables; load `.env` with
+   `set -a; . ./.env; set +a`). The seed prints whether the assistant is
+   configured without showing the key.
+5. `python -m scripts.demo --serve`, then open the three URLs in separate
+   tabs and confirm each page loads. Set the browser to the same time zone as
+   the plan (America/New_York); the page adopts it automatically in scenario 2.
+
+### Reset in one minute
+
+Press Ctrl+C, rerun `python -m scripts.demo --serve`, and hard-refresh each
+tab. This wipes the databases, rewrites the inputs for today and reseeds all
+three workspaces. If the date changed overnight, this also moves every deadline.
+
+## Scenario 1: a successful plan
+
+Open `http://127.0.0.1:8000/`. Heading: **Let’s get you a plan.**
+
+1. Under **Add work**, drop `demo-output/syllabus.pdf` on the **Syllabus or
+   assignment PDF** area (**Drop a PDF here**), or paste `syllabus.txt` into
+   **Paste assignment instructions**. Select **Find assignments**.
+   Say: "Intake reads deadlines written in ET and the effort estimates."
+2. Drop `demo-output/busy-calendar.ics` on **Drop an .ics calendar here**
+   under **Plan around your calendar**, then select **Add calendar** (the
+   hint shows the two-week range it covers). Say: "Classes and
+   a job are busy time; study sessions avoid them."
+3. **Check details** lists four assignments. Each shows **Due** and **Time
+   needed (hours)** already filled and a note "Converted from ET to
+   America/New_York. Verify the deadline." Open **See where this came from** to
+   show the source line. Select **Save 4 assignments**.
+4. Hero reads **You have 17 h of work before ...**. Select **Make my plan**.
+   Expected: **Here’s your plan: 17 h over N days.** and a week grid.
+   Say: "Every session is validated independently; nothing is approved yet."
+5. Select **Approve this plan**. Expected: **Plan approved: 17 hours over N
+   days. Every deadline in these two weeks is covered.** and hero **You’re on
+   track.**
+6. Select **Download calendar (.ics)**; `deadline-rescue.ics` downloads with
+   one event per session.
+
+## Scenario 2: recovery after a missed work session
+
+Open `http://127.0.0.1:8000/?demo=missed`. The plan was approved yesterday, so
+its earlier sessions have passed. Only 30 minutes of **Problem Set 3** are
+logged. Heading: **Your plan needs a quick refresh.**
+
+1. Under **Your assignments**, **Problem Set 3** shows its progress. To log
+   more (optional), select **Log time**, a quick amount or **Minutes**, then
+   **Log completed work** ("Progress saved.").
+2. Say: "I missed yesterday's session, so some of this work is not done."
+3. Select **Replan, keeping what I can**.
+4. Expected: status **Draft ready. Look it over, then approve it.** Most
+   upcoming sessions are unchanged; open **Why sessions moved**: one line moves
+   a session ("Final Presentation: moved from ... because other changes needed
+   that time.") and the rest are "added" lines for the missed work.
+   The grid highlights the changes.
+5. Select **Approve this plan** to finish.
+
+The rehearsal asserts this: about 25 upcoming sessions kept, 1 moved, 7 added,
+every change explained.
+
+### Optional: the chat path
+
+Needs the model (see the checklist). In the **assistant** column try "I missed
+yesterday's session on Problem Set 3". Changes to saved records arrive as
+proposals you apply; it cannot approve a plan for you. Without a key the
+assistant answers that it is not configured.
+
+## Scenario 3: a case that needs clarification or cannot fit
+
+Open `http://127.0.0.1:8000/?demo=loaded` (syllabus and calendar already
+saved; **Your assignments** lists four).
+
+**Part A, the ambiguous deadline.**
+
+1. Select **Add more**, paste `demo-output/ambiguous-deadline.txt` into
+   **Paste assignment instructions**, select **Find assignments**.
+2. **Check details** shows **Peer Review** with an empty **Due** field
+   highlighted, the note **The text didn’t say clearly. When is it due?** and
+   the source open under **See where this came from** ("due next Friday").
+   Say: "It does not guess a date. It asks."
+3. Pick a date and time in **Due** and **Save 1 assignment** (or discard it
+   with the Discard button, to keep part B clean).
+
+**Part B, a workload that does not fit.**
+
+1. Select **Add more**, paste `demo-output/overload.txt`, **Find
+   assignments**, then **Save 1 assignment**. This adds a 13 hour Take-Home Exam
+   due in 4 days.
+2. Select **Make my plan** (or **Replan**). Expected: hero **This stretch is
+   tight, but there are options.**, the notice **The work doesn’t fit in these
+   two weeks as things stand.**, and an explanation such as "Work due by ...
+   needs 1020 minutes, but only 960 minutes of study time remain before then."
+3. Under **Ways to make it fit**, select **Allow up to 6 h a day** (hint:
+   "Your limit is 4 h a day now."). **Study from 7 AM to 11 PM** is also offered.
+   The plan is remade automatically: **Here’s your plan**. Say: "One click and
+   the limit is saved in Settings under **Study limits**."
+
+If you did part A's date entry, the extra Peer Review is a small assignment
+and the plan still fits at 6 hours.
+
+## No network / quota fallback
+
+Everything above runs without the chat model: intake, planning, approval,
+download, replan and the one-click fixes are deterministic. For scenario 2
+without chat, use **Log time** then **Replan, keeping what I can**, as written.
+Scenario 3's **Ask the assistant what to change** button needs the model; skip
+it and say so.
+
+If scenario 1 goes wrong live, switch to the `?demo=missed` tab: it already
+holds an approved plan, so you can still approve, replan and download from it.
+
+## If something looks off
+
+* Page 404 or blank: the UI is not built (step 2).
+* Everything empty after a reset: hard-refresh; the cookie is pinned by the
+  `?demo=` URL, so reopen the scenario URL.
+* A scenario's numbers differ from this runbook: they depend on the time of
+  day; the structure (flagged date, infeasible then feasible, moves explained)
+  is what the rehearsal guarantees at any hour.

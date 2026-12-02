@@ -206,6 +206,7 @@ python -m scripts.record_transcript                                    # transcr
 | Document | Contents |
 | --- | --- |
 | [docs/design.md](docs/design.md) | System design document (start here) |
+| [docs/demo.md](docs/demo.md) | Live demo runbook: seed script, three scenarios, fallback and reset |
 | [docs/proposal.md](docs/proposal.md) | Final project proposal ([PDF](docs/proposal.pdf)) |
 | [ui/README.md](ui/README.md) | Web interface: development server, layout, checks |
 | [intake/README.md](intake/README.md) | Intake setup, sample walkthrough and API |
