@@ -17,3 +17,9 @@ CP-SAT system.
 This file is not deterministic and is not compared by CI. It must not replace
 [`../results.json`](../results.json), which CI reruns offline. Only the held-out
 split was run; the development and stress splits were not.
+
+Timeout caveat: this run predates the total-deadline fix. Its recorded
+`timeout_seconds: 30` was an httpx per-phase limit that OpenRouter's keep-alive
+bytes kept resetting, so it was not enforced on the whole request (median
+latency 56.8 s, p95 113 s). The result file is unchanged. Later runs enforce a
+180 s total deadline and record it as `total_timeout_seconds`.
