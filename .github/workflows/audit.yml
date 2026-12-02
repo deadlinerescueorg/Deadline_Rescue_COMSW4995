@@ -21,8 +21,8 @@ on:
       - "agent/requirements.txt"
       - "requirements-dev.txt"
       - "requirements.lock"
-      - "intake/ui/package.json"
-      - "intake/ui/package-lock.json"
+      - "ui/package.json"
+      - "ui/package-lock.json"
       - ".github/workflows/audit.yml"
   pull_request:
     paths:
@@ -31,8 +31,8 @@ on:
       - "agent/requirements.txt"
       - "requirements-dev.txt"
       - "requirements.lock"
-      - "intake/ui/package.json"
-      - "intake/ui/package-lock.json"
+      - "ui/package.json"
+      - "ui/package-lock.json"
       - ".github/workflows/audit.yml"
   schedule:
     - cron: "0 13 * * 1" # Mondays 13:00 UTC
@@ -85,13 +85,13 @@ jobs:
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: intake/ui
+        working-directory: ui
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: intake/ui/.nvmrc
+          node-version-file: ui/.nvmrc
       - name: Audit all packages (high severity and above)
         run: npm audit --audit-level=high

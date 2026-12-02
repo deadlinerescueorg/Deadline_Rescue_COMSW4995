@@ -2,7 +2,7 @@
 
 import unittest
 
-from scheduling.evaluation_cases import evaluation_cases
+from evaluation.scheduling.cases import evaluation_cases
 from scheduling.models import BLOCK, BLOCK_MINUTES
 from scheduling.validation import validate_schedule
 

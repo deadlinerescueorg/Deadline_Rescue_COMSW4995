@@ -4,14 +4,14 @@ Students can paste instructions or upload a selectable-text PDF, compare draft a
 
 ## Run locally
 
-From the directory containing the `intake/` package, use Python 3.11+ and Node 24+ (`intake/ui/package.json` `engines`; `intake/ui/.nvmrc` pins it).
+From the repository root, use Python 3.11+ and Node 24+ (`ui/package.json` `engines`; `ui/.nvmrc` pins it).
 
 ```sh
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r intake/requirements.txt
-npm ci --prefix intake/ui
-npm run build --prefix intake/ui
+npm ci --prefix ui
+npm run build --prefix ui
 python -m uvicorn intake.api:app --reload
 ```
 
@@ -19,28 +19,18 @@ Open <http://127.0.0.1:8000>. The built React interface and API use the same ori
 
 ### Interface development
 
-For hot reload while editing the React code, keep the API running on port 8000 (as above, or `python -m uvicorn agent.api:app --reload` for the full app with scheduling and the assistant) and start Vite in a second terminal:
-
-```sh
-npm run dev --prefix intake/ui
-```
-
-Open the URL Vite prints (usually <http://localhost:5173>). `intake/ui/vite.config.js` proxies `/api` to <http://127.0.0.1:8000>, so cookies and the `X-Requested-With` header that every write carries work without CORS settings.
-
-The page leads with a one-sentence summary of where the student stands (`src/summary.js`) and the single next step, then three steps: **Add work** (paste text or drop a PDF, optionally an `.ics` calendar), **Check details** (only unclear deadlines and missing estimates are highlighted) and **Your plan** (approve and download; the week is a time grid with merged blocks, busy times and deadlines, or a one-day agenda below 700px). Finished steps fold to one line. The planning assistant sits beside the flow at 1100px and wider and behind a tab on phones. Time zone, first day, study limits, imported calendars, plan history and deleting all data live in the **Settings** drawer. Found assignments that are not saved yet survive a reload (`localStorage`, `src/persist.js`), and so does the latest unapproved draft (restored from plan history when its sessions have not started). Assistant replies render as Markdown without raw HTML, images or non-web links (`src/MessageBody.jsx`). When a plan cannot fit, the panel offers one-click changes (a higher daily limit, wider study hours) or a prefilled question for the assistant. Controls for optional routes (study limits, removing assignments or calendars, deleting all data) hide themselves when the server answers 404/405, so the standalone intake server still works.
-
-Fonts are self-hosted from npm (OFL): Newsreader for headings and Lexend for everything else. Light and dark themes follow the system setting, and motion is limited to the summary settling in and the drawer opening, both skipped under `prefers-reduced-motion`.
+The React interface lives in [`ui/`](../ui/README.md), which covers hot reload, the page layout and its checks.
 
 ## Try the development example
 
-1. Upload `intake/examples/assignments.pdf`, or paste the contents of the matching text file. Choose America/New_York.
+1. Upload `examples/assignments.pdf`, or paste the contents of the matching text file. Choose America/New_York.
 2. Compare each draft with its excerpt. Problem Set 3 is due November 29, 2026 at 5 PM. The checkpoint says “next Friday,” so supply a specific date and time. Enter each effort estimate and confirm.
-3. Import `intake/examples/classes.ics` with November 22, 2026 as the first day. Expect three 10:00–11:15 AM meetings on November 23, November 30 and December 2. November 25 is excluded.
+3. Import `examples/classes.ics` with November 22, 2026 as the first day. Expect three 10:00–11:15 AM meetings on November 23, November 30 and December 2. November 25 is excluded.
 4. Reload the page. Confirmed tasks and busy intervals persist in the same browser workspace.
 
 ## Team integration
 
-Person 3's `agent.api:app` mounts this app through the scheduling app and resolves every owner through the shared `workspace` dependency (see the [agent handoff](../docs/p3-agent.md)). Its tools call `intake.documents.extract(pages, source)` for evidence-linked drafts, `import_calendar` for attached calendars, and `record_work` and `confirm` when a student applies a proposal. `extract` and `busy_intervals` are pure functions that do not modify memory.
+Person 3's `agent.api:app` mounts this app through the scheduling app and resolves every owner through the shared `workspace` dependency (see the [agent handoff](../docs/agent.md)). Its tools call `intake.documents.extract(pages, source)` for evidence-linked drafts, `import_calendar` for attached calendars, and `record_work` and `confirm` when a student applies a proposal. `extract` and `busy_intervals` are pure functions that do not modify memory.
 
 Person 2 can read `planning_inputs(owner)` with the trusted identifier supplied by the server, or use the workspace endpoint in the same browser session. `tasks[].due` and busy `start/end` are UTC ISO 8601 strings. Busy intervals are half-open. Intervals from different files can overlap. Effort is in minutes. The scheduler should filter by its own horizon and round required work up to 30-minute blocks.
 
@@ -91,7 +81,7 @@ Calendar support includes weekly/daily recurrence, exclusions, exceptions, all-d
 ```sh
 python -m pip install -r requirements-dev.txt
 python -m pytest --cov          # or: python -m unittest discover -v -s intake/tests
-npm test --prefix intake/ui     # interface tests: API client, helpers and React components (Vitest + Testing Library)
+npm test --prefix ui     # interface tests: API client, helpers and React components (Vitest + Testing Library)
 ```
 
-These development tests cover source evidence, both upload formats, multi-page page attribution, clock and time-zone ambiguity, atomic confirmation, repeat submissions, deletion and browser-workspace isolation, cookie attributes, calendar reimport and limits, recurrence exclusions and overrides, transparency, daylight-saving transitions, extreme UTC offsets, schema migration and the hostile-input time limits. See the [extraction evaluation](../evaluation/intake/README.md) (24 development/held-out bundles plus a 10-bundle stress split) and [memory design, history integration and upload transcript](DESIGN.md).
+These development tests cover source evidence, both upload formats, multi-page page attribution, clock and time-zone ambiguity, atomic confirmation, repeat submissions, deletion and browser-workspace isolation, cookie attributes, calendar reimport and limits, recurrence exclusions and overrides, transparency, daylight-saving transitions, extreme UTC offsets, schema migration and the hostile-input time limits. See the [extraction evaluation](../evaluation/intake/README.md) (24 development/held-out bundles plus a 10-bundle stress split) and [memory design, history integration and upload transcript](../docs/intake.md).

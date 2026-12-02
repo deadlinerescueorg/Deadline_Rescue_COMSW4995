@@ -8,4 +8,4 @@ config:
     allowed_elements: [a]
 ignores:
   - "**/node_modules/**"
-  - "intake/ui/dist/**"
+  - "ui/dist/**"

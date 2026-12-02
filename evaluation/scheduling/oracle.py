@@ -27,7 +27,7 @@ from datetime import date, datetime, timedelta
 from itertools import product
 from zoneinfo import ZoneInfo
 
-from .models import ScheduleRequest, Session
+from scheduling.models import ScheduleRequest, Session
 
 HALF_HOUR = timedelta(minutes=30)
 _MINUTES_PER_BLOCK = 30

@@ -13,6 +13,6 @@ We aim to acknowledge reports within a few days during the semester. Only the la
 
 ## Scope
 
-In scope: the FastAPI backend (`intake/`, `scheduling/`, `agent/`), the React UI (`intake/ui/`), and the GitHub Actions workflows.
+In scope: the FastAPI backend (`intake/`, `scheduling/`, `agent/`), the React UI (`ui/`), and the GitHub Actions workflows.
 
 Out of scope: third-party services the project calls (for example OpenRouter or model providers) and denial-of-service by request volume against a local development server.

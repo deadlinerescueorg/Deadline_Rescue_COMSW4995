@@ -1,0 +1,31 @@
+# Deadline Rescue · Web interface
+
+React 19 + Vite front end for the whole app (assignment intake, review, weekly plan and the planning assistant). The built output, `ui/dist`, is served at `/` by `intake.api:app` (and therefore by the scheduling and agent apps that mount it).
+
+## Development
+
+Install once with `npm ci` in this directory (Node 24, pinned in `.nvmrc`). For hot reload while editing the React code, keep the API running on port 8000 (as above, or `python -m uvicorn agent.api:app --reload` for the full app with scheduling and the assistant) and start Vite in a second terminal:
+
+```sh
+npm run dev --prefix ui   # from the repository root, or `npm run dev` here
+```
+
+Open the URL Vite prints (usually <http://localhost:5173>). `ui/vite.config.js` proxies `/api` to <http://127.0.0.1:8000>, so cookies and the `X-Requested-With` header that every write carries work without CORS settings.
+
+## Interface
+
+The page leads with a one-sentence summary of where the student stands (`src/summary.js`) and the single next step, then three steps: **Add work** (paste text or drop a PDF, optionally an `.ics` calendar), **Check details** (only unclear deadlines and missing estimates are highlighted) and **Your plan** (approve and download; the week is a time grid with merged blocks, busy times and deadlines, or a one-day agenda below 700px). Finished steps fold to one line. The planning assistant sits beside the flow at 1100px and wider and behind a tab on phones. Time zone, first day, study limits, imported calendars, plan history and deleting all data live in the **Settings** drawer. Found assignments that are not saved yet survive a reload (`localStorage`, `src/persist.js`), and so does the latest unapproved draft (restored from plan history when its sessions have not started). Assistant replies render as Markdown without raw HTML, images or non-web links (`src/MessageBody.jsx`). When a plan cannot fit, the panel offers one-click changes (a higher daily limit, wider study hours) or a prefilled question for the assistant. Controls for optional routes (study limits, removing assignments or calendars, deleting all data) hide themselves when the server answers 404/405, so the standalone intake server still works.
+
+## Fonts and themes
+
+Fonts are self-hosted from npm (OFL): Newsreader for headings and Lexend for everything else. Light and dark themes follow the system setting, and motion is limited to the summary settling in and the drawer opening, both skipped under `prefers-reduced-motion`.
+
+## Checks
+
+```sh
+npm run lint && npm run format:check   # ESLint (incl. JSX accessibility) and Prettier
+npm test                               # API client, helpers and React components (Vitest + Testing Library)
+npm run build                          # production build into dist/
+```
+
+Sample files for trying the upload flow are in [`../examples/`](../examples/); the walkthrough is in the [intake README](../intake/README.md#try-the-development-example).

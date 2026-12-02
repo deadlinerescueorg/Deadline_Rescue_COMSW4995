@@ -19,7 +19,7 @@ from intake.api import app
 from intake.calendars import busy_intervals
 from intake.documents import extract
 
-EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 BASE = "/api/intake"
 
 

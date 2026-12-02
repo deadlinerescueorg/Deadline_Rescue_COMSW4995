@@ -21,10 +21,11 @@ from typing import Literal
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from .evaluation_cases import Scenario, evaluation_cases, stress_cases
-from .models import ScheduleRequest, Session, as_utc
-from .replan import plan_changes, replan_schedule
-from .validation import validate_schedule
+from scheduling.models import ScheduleRequest, Session, as_utc
+from scheduling.replan import plan_changes, replan_schedule
+from scheduling.validation import validate_schedule
+
+from .cases import Scenario, evaluation_cases, stress_cases
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 BASELINE_MAX_TOKENS = 4096

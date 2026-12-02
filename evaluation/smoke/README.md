@@ -1,6 +1,6 @@
 # Real-model smoke check
 
-A quick check that the agent works against a live OpenRouter model, not just the scripted models used in tests. This is a smoke check, not an evaluation: one run, no repetitions, and a live server clock. The systematic tests are the adversarial evaluation (`python -m agent.evaluation`) and the scheduling benchmark (`python -m scheduling.evaluation`).
+A quick check that the agent works against a live OpenRouter model, not just the scripted models used in tests. This is a smoke check, not an evaluation: one run, no repetitions, and a live server clock. The systematic tests are the adversarial evaluation (`python -m evaluation.agent`) and the scheduling benchmark (`python -m evaluation.scheduling`).
 
 `run.py` makes two checks:
 

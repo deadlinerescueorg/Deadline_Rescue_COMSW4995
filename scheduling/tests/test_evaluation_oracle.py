@@ -5,13 +5,12 @@ from dataclasses import replace
 from datetime import UTC, date, datetime
 from unittest.mock import patch
 
-from scheduling.evaluation import run_cases, summary
-from scheduling.evaluation_cases import (
+from evaluation.scheduling.cases import (
     _stress_scenario,
     evaluation_cases,
     stress_cases,
 )
-from scheduling.evaluation_oracle import (
+from evaluation.scheduling.oracle import (
     Label,
     brute_force,
     check,
@@ -19,6 +18,7 @@ from scheduling.evaluation_oracle import (
     label,
     list_schedule,
 )
+from evaluation.scheduling.run import run_cases, summary
 from scheduling.models import BLOCK, ScheduleRequest, Session, Task
 from scheduling.validation import validate_schedule
 
@@ -100,7 +100,7 @@ class OracleTests(unittest.TestCase):
         end = datetime(2026, 12, 9, tzinfo=UTC)
         request = tiny(Task("a", end, 30), Task("b", end, 30, ("a",)))
         self.assertEqual(len(list_schedule(request)), 2)
-        with patch("scheduling.evaluation_oracle.list_schedule", return_value=()):
+        with patch("evaluation.scheduling.oracle.list_schedule", return_value=()):
             verdict = label(request)
         self.assertEqual((verdict.feasible, verdict.method), (None, "undetermined"))
 
@@ -124,7 +124,7 @@ class OracleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _stress_scenario("bad", infeasible, feasible, "")
         with (
-            patch("scheduling.evaluation_cases.label") as oracle,
+            patch("evaluation.scheduling.cases.label") as oracle,
             self.assertRaises(ValueError),
         ):
             oracle.side_effect = [label(feasible), Label(None, None, "undetermined")]

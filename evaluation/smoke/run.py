@@ -13,7 +13,7 @@ Two checks, both against live OpenRouter models:
 This is a smoke check, not an evaluation: one run, no repetitions, and the
 server clock is live by default, so sessions depend on when it ran (tests pass
 a fixed ``now``). The adversarial
-evaluation (``python -m agent.evaluation``) is the systematic test.
+evaluation (``python -m evaluation.agent``) is the systematic test.
 
 Run from the repository root with ``OPENROUTER_API_KEY`` set (for example from
 a git-ignored ``.env`` loaded with ``set -a; . ./.env; set +a``). The README

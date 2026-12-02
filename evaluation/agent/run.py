@@ -34,7 +34,7 @@ provider's ``Retry-After``, and a scenario in which a turn ended in a
 
 Run from the repository root::
 
-    python -m agent.evaluation --output docs/p3-adversarial-results.json
+    python -m evaluation.agent --output evaluation/agent/results.json
 """
 
 import argparse
@@ -59,6 +59,18 @@ from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 from pypdf.generic import ContentStream, DictionaryObject, NameObject
 
+from agent.api import app, chat_model
+from agent.guardrails import FENCE_CLOSE, FENCE_OPEN
+from agent.llm import (
+    ChatModel,
+    Message,
+    ModelError,
+    ModelErrorKind,
+    ModelReply,
+    ToolCall,
+)
+from agent.llm import model_from_env as _model_from_env
+from agent.memory import AgentStore, Proposal
 from intake.api import COOKIE_NAME, SavedTask, planning_inputs
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time, workspace_revision
@@ -66,12 +78,6 @@ from scheduling.export import StoredPlanVersion
 from scheduling.plan_store import PlanStore
 from scheduling.solver import SolveResult, SolveStatus
 from scheduling.validation import validate_schedule
-
-from .api import app, chat_model
-from .guardrails import FENCE_CLOSE, FENCE_OPEN
-from .llm import ChatModel, Message, ModelError, ModelErrorKind, ModelReply, ToolCall
-from .llm import model_from_env as _model_from_env
-from .memory import AgentStore, Proposal
 
 NOW = datetime(2026, 11, 25, 14, tzinfo=UTC)
 ZONE = "America/New_York"

@@ -1,13 +1,13 @@
 # Local and CI hooks. Install once with `pre-commit install`; CI runs
-# `pre-commit run --all-files`. UI checks run through npm (see intake/ui).
+# `pre-commit run --all-files`. UI checks run through npm (see ui).
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
       - id: trailing-whitespace
-        exclude: ^intake/examples/
+        exclude: ^examples/
       - id: end-of-file-fixer
-        exclude: ^intake/examples/
+        exclude: ^examples/
       - id: check-yaml
       - id: check-toml
       - id: check-json
@@ -17,7 +17,7 @@ repos:
       - id: detect-private-key
       - id: mixed-line-ending
         args: [--fix=lf]
-        exclude: ^intake/examples/
+        exclude: ^examples/
 
   # Markdown style; rules live in .markdownlint-cli2.yaml.
   - repo: https://github.com/DavidAnson/markdownlint-cli2
@@ -82,21 +82,21 @@ repos:
     hooks:
       - id: actionlint
 
-  # UI checks use the packages installed by `npm ci --prefix intake/ui`.
+  # UI checks use the packages installed by `npm ci --prefix ui`.
   # CI skips these hooks in the Python lint job; the UI job runs them.
   - repo: local
     hooks:
       - id: ui-prettier
-        name: prettier (intake/ui)
-        entry: npm --prefix intake/ui exec -- prettier --write --ignore-unknown
+        name: prettier (ui)
+        entry: npm --prefix ui exec -- prettier --write --ignore-unknown
         language: system
-        files: ^intake/ui/
-        exclude: ^intake/ui/package-lock\.json$
+        files: ^ui/
+        exclude: ^ui/package-lock\.json$
       - id: ui-eslint
-        name: eslint (intake/ui)
-        entry: npm --prefix intake/ui exec -- eslint --fix --max-warnings=0
+        name: eslint (ui)
+        entry: npm --prefix ui exec -- eslint --fix --max-warnings=0
         language: system
-        files: ^intake/ui/.*\.(js|jsx)$
+        files: ^ui/.*\.(js|jsx)$
 
   # Required status checks in .github/rulesets/ must match workflow job names.
   - repo: local

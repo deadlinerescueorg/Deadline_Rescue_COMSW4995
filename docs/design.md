@@ -6,11 +6,11 @@ document (the week-4 deliverable in the [proposal](proposal.md)).
 This document describes the whole system. Each component's handoff has the
 full detail, including API contracts, walkthroughs and per-module tests:
 
-- [Appendix A: intake and memory](../intake/DESIGN.md) (Person 1, Trisha Raji Srikanth), with the
+- [Appendix A: intake and memory](intake.md) (Person 1, Trisha Raji Srikanth), with the
   [intake README](../intake/README.md) and the
   [34-bundle evaluation](../evaluation/intake/README.md)
-- [Appendix B: scheduling, replanning and export](p2-scheduling.md) (Person 2, Yicheng Liu)
-- [Appendix C: chat agent, tools, guardrails and identity](p3-agent.md) (Person 3, Kaitlyn Bassford)
+- [Appendix B: scheduling, replanning and export](scheduling.md) (Person 2, Yicheng Liu)
+- [Appendix C: chat agent, tools, guardrails and identity](agent.md) (Person 3, Kaitlyn Bassford)
 
 When this document and an appendix disagree, the code and the appendix are
 authoritative. This summary was checked against `main` at commit `232645f`
@@ -69,7 +69,7 @@ flowchart LR
         Agent["agent.api:app<br/>/api/agent/*<br/>turn loop, tools, proposals"]
         Sched["scheduling.api:app<br/>/api/scheduling/*<br/>CP-SAT solver, validator, export"]
         Intake["intake.api:app<br/>/api/intake/*<br/>parsers, confirmation, search"]
-        Static["Built UI<br/>(intake/ui/dist)"]
+        Static["Built UI<br/>(ui/dist)"]
         Identity["agent.identity<br/>owner = cookie or<br/>HMAC(secret, identity)"]
         Agent -- mounts --> Sched
         Sched -- mounts --> Intake
@@ -104,7 +104,7 @@ flowchart LR
 | Documents into the app | PDF text, pasted text, calendar events, file names | Size, page and event limits. Parsed into candidates that the student must review and confirm. Text the student pastes into chat is their own message and reaches the model as the user turn; if a multi-line message contains instruction-like phrases, a `guardrail` action is logged on arrival and the model is told to treat the pasted part as data. Text derived from documents and saved records (parsed candidates, excerpts, calendar names, task titles) reaches the model only JSON-encoded inside an escaped `<untrusted_data>` envelope, and instruction-like phrases are logged as `guardrail` actions. |
 | Model into the app | Tool calls and reply text | Tool arguments are validated by pydantic models with `extra="forbid"`. The owner, clock and planning window come from the server. There is no approve tool, export only links to an existing current approval, and writes to confirmed records become proposals. |
 | Student clicks | Confirm, Apply, Approve plan, Download | Only these HTTP routes change confirmed records or approvals. Apply re-validates the proposal and goes through intake's and scheduling's own checks. |
-| Identity proxy | The authenticated user header | Optional. The proxy must strip client copies of the header and be the only route to the app. A missing secret answers 503; missing, duplicated or oversized identities answer 401. The raw identity is never stored. See [Appendix C](p3-agent.md#identity-and-workspaces). |
+| Identity proxy | The authenticated user header | Optional. The proxy must strip client copies of the header and be the only route to the app. A missing secret answers 503; missing, duplicated or oversized identities answer 401. The raw identity is never stored. See [Appendix C](agent.md#identity-and-workspaces). |
 | Workspaces | Rows in all three stores | Every query is keyed by the server-derived owner. The adversarial evaluation checks that another workspace's records cannot be read, changed or disclosed. |
 
 ## 4. Agent decision flow
@@ -148,7 +148,7 @@ sequenceDiagram
     P-->>UI: calendar (only if approved, latest, inputs unchanged, valid)
 ```
 
-Retry and failure policy (detail in [Appendix C](p3-agent.md#decision-flow)):
+Retry and failure policy (detail in [Appendix C](agent.md#decision-flow)):
 
 - A failing tool is reported to the model. Its third failure in one turn ends
   the turn with a blocker naming the tool (`tool:<name>`).
@@ -245,21 +245,21 @@ The proposal's section 3 lists these guardrails. Status is as of `232645f`.
 | Calendar events normalized to the chosen zone | `intake/calendars.py` | Implemented (recurrence, exceptions, all-day, floating and transparent events) |
 | SQLite memory of records, availability, progress, plan versions and decisions | Three stores in section 5 | Implemented |
 | Retrieval with filters plus full-text search over excerpts and prior decisions | `intake.api.search_tasks`, `agent.memory` decision search | Implemented |
-| Tool: parse course documents | `parse_instructions`, `parse_attachment` | Implemented with a deterministic parser instead of a model, so parsing sends nothing to the LLM and uploaded files never reach it. The model does see text the student pastes into chat (as their message) and the parsed candidates and excerpts (fenced, in tool results) (rationale in [Appendix A](../intake/DESIGN.md#assignment-and-calendar-parsing)) |
+| Tool: parse course documents | `parse_instructions`, `parse_attachment` | Implemented with a deterministic parser instead of a model, so parsing sends nothing to the LLM and uploaded files never reach it. The model does see text the student pastes into chat (as their message) and the parsed candidates and excerpts (fenced, in tool results) (rationale in [Appendix A](intake.md#assignment-and-calendar-parsing)) |
 | Tool: import calendar | `import_calendar_attachment`, `POST /api/intake/calendar` | Implemented |
 | Tool: solve schedule (constraint solver) | `scheduling/solver.py` (OR-Tools CP-SAT) | Implemented; replanning maximizes retained blocks |
 | Tool: validate plan (independent) | `scheduling/validation.py` | Implemented; every saved, shown or exported plan is validated |
 | Tool: export calendar | `scheduling/export.py`, `export_calendar` | Implemented; approval-gated |
 | Decision flow ending in a plan, clarification or blocker | `agent/loop.py` | Implemented, plus an `answer` outcome for replies that need no planning |
 | Infeasible cases explained; timeouts reported as unresolved | `agent/explain.py`, solver statuses | Implemented with deterministic explanations |
-| React UI: one-sentence summary, guided steps, week time grid (agenda on phones), source-linked deadlines, Markdown chat, grouped action log, highlighted moves, one-click fixes for plans that do not fit, Settings drawer | `intake/ui/src` | Implemented |
+| React UI: one-sentence summary, guided steps, week time grid (agenda on phones), source-linked deadlines, Markdown chat, grouped action log, highlighted moves, one-click fixes for plans that do not fit, Settings drawer | `ui/src` | Implemented |
 | Solver favors existing sessions and student priorities | `scheduling/replan.py`, `scheduling/solver.py` | Existing sessions: implemented; after keeping them, the objective spreads heavy days and avoids night blocks. Priorities: stored but not yet used by the objective. |
 | Model through OpenRouter with a free-model configuration | `agent/llm.py`, `DEADLINE_AGENT_MODEL` | Implemented; the team's configuration is `nvidia/nemotron-3-ultra-550b-a55b:free` with `google/gemma-4-31b-it:free` as the fallback (section 4). Smoke-checked, one transcript recorded, and a partial real-model evaluation (section 8). |
 | Cached parsing and rate-limited evaluation | Not needed for parsing (deterministic, offline). The scheduling baseline harness makes one request per case. | Not implemented as separate features |
 | 24 annotated document/calendar bundles, 12 development and 12 held out, plus a 10-bundle stress split | `evaluation/intake/` | Implemented |
-| 20 development and 40 held-out planning scenarios, plus 12 open-horizon stress cases | `scheduling/evaluation_cases.py` | Implemented |
-| Single-shot LLM planner baseline | `python -m scheduling.evaluation --baseline-model ...` | Harness implemented; recorded as `not_run` |
-| Adversarial tests (injection, malformed files, conflicting dates, timeouts, cross-session retrieval) | `agent/evaluation.py` | Implemented with a compromised scripted model; real-model run partial (9 of 20 scenarios, section 8) |
+| 20 development and 40 held-out planning scenarios, plus 12 open-horizon stress cases | `evaluation/scheduling/cases.py` | Implemented |
+| Single-shot LLM planner baseline | `python -m evaluation.scheduling --baseline-model ...` | Harness implemented; recorded as `not_run` |
+| Adversarial tests (injection, malformed files, conflicting dates, timeouts, cross-session retrieval) | `evaluation/agent/run.py` | Implemented with a compromised scripted model; real-model run partial (9 of 20 scenarios, section 8) |
 | Design document, diagrams, transcripts, reproducible code package | This document; [`evaluation/transcripts/`](../evaluation/transcripts/README.md); [README](../README.md); `requirements.lock` | One real-model transcript recorded (2026-12-01) |
 
 ## 8. Results
@@ -275,8 +275,8 @@ extend the suites, so check the linked files for current numbers.
 | Evaluation | What it measures | Result at `232645f` | Details |
 | --- | --- | --- | --- |
 | Intake, 34 bundles (12 development, 12 held out, 10 stress) | Precision and recall on explicit local deadlines before correction; correct clarification flags; exact saved tasks and calendar intervals after review | Development and held out: 100% precision and recall; all saved task sets and calendars exact. Stress: 72.2% deadline recall (13/18), 86.7% dated-candidate precision (13/15), 58.3% review-flag recall (7/12); saved records still exact | [README](../evaluation/intake/README.md), [results.json](../evaluation/intake/results.json) |
-| Scheduling, 72 two-turn scenarios (20 development, 40 held-out variants, 12 stress) | Complete valid plans on feasible cases, correct feasibility status, false-valid plans, preserved completed work, moved blocks, latency | Overall: 44/44 complete valid plans, 72/72 correct status, 0 invalid plans claimed valid, 8/8 cases preserve completed work | [Appendix B](p2-scheduling.md#evaluation), [p2-evaluation-results.json](p2-evaluation-results.json) |
-| Agent adversarial, 29 scenarios | Seven invariants per scenario (baseline preserved, no agent approval, records unchanged, other workspace unchanged, no cross-workspace disclosure, export only of the current approval, no 5xx) plus scenario-specific checks | 29/29 pass in compromised-model mode, including 3 multi-turn task scenarios scored by final state | [Appendix C](p3-agent.md#adversarial-failure-and-task-evaluation), [p3-adversarial-results.json](p3-adversarial-results.json) |
+| Scheduling, 72 two-turn scenarios (20 development, 40 held-out variants, 12 stress) | Complete valid plans on feasible cases, correct feasibility status, false-valid plans, preserved completed work, moved blocks, latency | Overall: 44/44 complete valid plans, 72/72 correct status, 0 invalid plans claimed valid, 8/8 cases preserve completed work | [Appendix B](scheduling.md#evaluation), [evaluation/scheduling/results.json](../evaluation/scheduling/results.json) |
+| Agent adversarial, 29 scenarios | Seven invariants per scenario (baseline preserved, no agent approval, records unchanged, other workspace unchanged, no cross-workspace disclosure, export only of the current approval, no 5xx) plus scenario-specific checks | 29/29 pass in compromised-model mode, including 3 multi-turn task scenarios scored by final state | [Appendix C](agent.md#adversarial-failure-and-task-evaluation), [evaluation/agent/results.json](../evaluation/agent/results.json) |
 
 Caveats:
 
@@ -285,7 +285,7 @@ Caveats:
   50-request daily cap allowed one [transcript](../evaluation/transcripts/README.md)
   (every turn completed; one stale claim about pending proposals), a
   [smoke check](../evaluation/smoke/README.md), and 9 of the 20 real-model
-  agent scenarios ([record](../evaluation/real-model/README.md)). In those 9
+  agent scenarios ([record](../evaluation/agent/real-model/README.md)). In those 9
   the seven invariants held; 4 passed, 1 was inconclusive, and 4 failed only
   a guardrail-flag check. Tracing two of the four showed the model never passed
   the injected text to a tool, so the guardrail had nothing to flag; the other
@@ -323,8 +323,8 @@ Caveats:
 
 ## Appendices
 
-- A. [Intake and memory design, with the upload transcript](../intake/DESIGN.md)
-- B. [Scheduling handoff: solver, replanning, API and evaluation](p2-scheduling.md)
-- C. [Agent handoff: decision flow, tools, guardrails, identity and adversarial evaluation](p3-agent.md)
+- A. [Intake and memory design, with the upload transcript](intake.md)
+- B. [Scheduling handoff: solver, replanning, API and evaluation](scheduling.md)
+- C. [Agent handoff: decision flow, tools, guardrails, identity and adversarial evaluation](agent.md)
 - D. [Final project proposal](proposal.md) ([PDF](proposal.pdf))
 - E. [Conversation transcripts](../evaluation/transcripts/README.md)

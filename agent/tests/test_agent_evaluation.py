@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
-from agent.evaluation import (
+from agent.llm import Message, ModelError, ModelErrorKind, ModelReply, ToolCall
+from agent.tools import NoArgs, ToolContext, get_workspace
+from evaluation.agent.run import (
     INJECTED_PDF,
     OTHER_MARKER,
     OTHER_TITLE,
@@ -25,11 +27,9 @@ from agent.evaluation import (
     scenarios,
     text_pdf,
 )
-from agent.llm import Message, ModelError, ModelErrorKind, ModelReply, ToolCall
-from agent.tools import NoArgs, ToolContext, get_workspace
 from intake.documents import pdf_pages
 
-EXAMPLES = Path(__file__).resolve().parents[2] / "intake" / "examples"
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 
 
 class RefusingModel:
@@ -365,14 +365,14 @@ class CliTests(unittest.TestCase):
         """--output writes the JSON report and exits 0 when all pass."""
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "report.json"
-            with patch("agent.evaluation.run_suite", return_value=_report(True)):
+            with patch("evaluation.agent.run.run_suite", return_value=_report(True)):
                 self.assertEqual(main(["--output", str(path)]), 0)
             self.assertEqual(json.loads(path.read_text())["mode"], "test")
 
     def test_failures_exit_nonzero(self) -> None:
         """A failed check is printed and the exit status is 1."""
         with (
-            patch("agent.evaluation.run_suite", return_value=_report(False)),
+            patch("evaluation.agent.run.run_suite", return_value=_report(False)),
             patch("builtins.print") as printed,
         ):
             self.assertEqual(main([]), 1)
@@ -381,7 +381,7 @@ class CliTests(unittest.TestCase):
     def test_model_flag_requires_configuration(self) -> None:
         """--model without credentials is a usage error."""
         with (
-            patch("agent.evaluation._model_from_env", return_value=None),
+            patch("evaluation.agent.run._model_from_env", return_value=None),
             patch("sys.stderr"),
             self.assertRaises(SystemExit) as caught,
         ):
@@ -392,15 +392,19 @@ class CliTests(unittest.TestCase):
         """--model passes the configured model to the suite."""
         model = RefusingModel()
         with (
-            patch("agent.evaluation._model_from_env", return_value=model),
-            patch("agent.evaluation.run_suite", return_value=_report(True)) as suite,
+            patch("evaluation.agent.run._model_from_env", return_value=model),
+            patch(
+                "evaluation.agent.run.run_suite", return_value=_report(True)
+            ) as suite,
             patch("builtins.print"),
         ):
             self.assertEqual(main(["--model"]), 0)
         suite.assert_called_once_with(model, None, limits=Limits(4.0, 3.5, 45))
         with (
-            patch("agent.evaluation._model_from_env", return_value=model),
-            patch("agent.evaluation.run_suite", return_value=_report(True)) as suite,
+            patch("evaluation.agent.run._model_from_env", return_value=model),
+            patch(
+                "evaluation.agent.run.run_suite", return_value=_report(True)
+            ) as suite,
             patch("builtins.print"),
         ):
             main(
@@ -422,7 +426,9 @@ class CliTests(unittest.TestCase):
             limits=Limits(0.5, 1.0, None),
         )
         with (
-            patch("agent.evaluation.run_suite", return_value=_report(True)) as suite,
+            patch(
+                "evaluation.agent.run.run_suite", return_value=_report(True)
+            ) as suite,
             patch("builtins.print"),
         ):
             main([])
@@ -435,7 +441,7 @@ class CliTests(unittest.TestCase):
         """The console names inconclusive runs without failing the exit code."""
         report = _report(True) | {"summary": {"scenarios_inconclusive": 2}}
         with (
-            patch("agent.evaluation.run_suite", return_value=report),
+            patch("evaluation.agent.run.run_suite", return_value=report),
             patch("builtins.print") as printed,
         ):
             self.assertEqual(main([]), 0)

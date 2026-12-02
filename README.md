@@ -28,14 +28,14 @@ More screenshots are under [Screenshots](#screenshots).
 
 | Member | Role | Owns | Handoff |
 | --- | --- | --- | --- |
-| Trisha Raji Srikanth ([@TrishaSrikanth-459](https://github.com/TrishaSrikanth-459)) | Person 1: intake and memory | Document and calendar parsing, review and confirmation, SQLite memory, search, intake evaluation | [intake/DESIGN.md](intake/DESIGN.md) |
-| Yicheng Liu ([@TIMETSS](https://github.com/TIMETSS)) | Person 2: scheduling | CP-SAT solver, independent validator, replanning, plan versions, approval and `.ics` export, planning evaluation | [docs/p2-scheduling.md](docs/p2-scheduling.md) |
-| Kaitlyn Bassford ([@dpologdvinity](https://github.com/dpologdvinity)) | Person 3: agent and UI | Chat agent, tools, guardrails, identity, integrated React UI, adversarial evaluation | [docs/p3-agent.md](docs/p3-agent.md) |
+| Trisha Raji Srikanth ([@TrishaSrikanth-459](https://github.com/TrishaSrikanth-459)) | Person 1: intake and memory | Document and calendar parsing, review and confirmation, SQLite memory, search, intake evaluation | [docs/intake.md](docs/intake.md) |
+| Yicheng Liu ([@TIMETSS](https://github.com/TIMETSS)) | Person 2: scheduling | CP-SAT solver, independent validator, replanning, plan versions, approval and `.ics` export, planning evaluation | [docs/scheduling.md](docs/scheduling.md) |
+| Kaitlyn Bassford ([@dpologdvinity](https://github.com/dpologdvinity)) | Person 3: agent and UI | Chat agent, tools, guardrails, identity, integrated React UI, adversarial evaluation | [docs/agent.md](docs/agent.md) |
 
 ## Quickstart
 
 Requirements: Python 3.11 or newer (CI tests 3.11 to 3.14) and Node 24
-(`intake/ui/.nvmrc`). An OpenRouter key is only needed for the chat assistant.
+(`ui/.nvmrc`). An OpenRouter key is only needed for the chat assistant.
 
 ```sh
 git clone https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995.git
@@ -43,8 +43,8 @@ cd Deadline_Rescue_COMSW4995
 uv venv && source .venv/bin/activate      # or: python -m venv .venv && source .venv/bin/activate
 uv pip install -r requirements.lock       # exact, hash-checked versions used by CI
                                           # (or: python -m pip install -r requirements.lock)
-npm ci --prefix intake/ui
-npm run build --prefix intake/ui
+npm ci --prefix ui
+npm run build --prefix ui
 ```
 
 `requirements.lock` pins every Python package that CI uses. The ranged files
@@ -103,7 +103,7 @@ approve the new version before downloading.
 The assistant turns plain-language updates into tool calls against the same
 workspace. Changes to confirmed records are proposals that you apply, and the
 assistant cannot approve a plan or export without your approval. See the
-[agent handoff](docs/p3-agent.md) for the decision flow, tools, guardrails and
+[agent handoff](docs/agent.md) for the decision flow, tools, guardrails and
 routes.
 
 ### Environment variables
@@ -125,7 +125,7 @@ Database paths are relative to the working directory. Put `OPENROUTER_API_KEY`
 and `DEADLINE_AGENT_MODEL` in a `.env` file, which is git-ignored, and load it
 into your shell with `set -a; . ./.env; set +a`. The app does not read `.env`
 on its own. [`.env.example`](.env.example) lists the variables with no values.
-Read the [identity section](docs/p3-agent.md#identity-and-workspaces) before
+Read the [identity section](docs/agent.md#identity-and-workspaces) before
 enabling the identity proxy.
 
 OpenRouter's `:free` models have per-minute and daily request limits. When a
@@ -145,14 +145,14 @@ caveats.
 | Evaluation | What it covers | Write-up | Committed results |
 | --- | --- | --- | --- |
 | Intake extraction | 34 annotated document and calendar bundles (12 development, 12 held out, 10 stress): deadline precision and recall, clarification flags, exact saved records | [evaluation/intake/README.md](evaluation/intake/README.md) | [results.json](evaluation/intake/results.json) |
-| Scheduling | 72 two-turn planning scenarios (20 development, 40 held-out variants, 12 open-horizon stress): valid plans, feasibility status, preserved work, moved blocks, latency | [docs/p2-scheduling.md](docs/p2-scheduling.md#evaluation) | [p2-evaluation-results.json](docs/p2-evaluation-results.json) |
-| Agent adversarial | 29 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/p3-agent.md](docs/p3-agent.md#adversarial-failure-and-task-evaluation) | [p3-adversarial-results.json](docs/p3-adversarial-results.json) |
+| Scheduling | 72 two-turn planning scenarios (20 development, 40 held-out variants, 12 open-horizon stress): valid plans, feasibility status, preserved work, moved blocks, latency | [docs/scheduling.md](docs/scheduling.md#evaluation) | [evaluation/scheduling/results.json](evaluation/scheduling/results.json) |
+| Agent adversarial | 29 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/agent.md](docs/agent.md#adversarial-failure-and-task-evaluation) | [evaluation/agent/results.json](evaluation/agent/results.json) |
 
 Real-model runs (OpenRouter free tier, `nvidia/nemotron-3-ultra-550b-a55b:free`,
 2026-12-01) are recorded separately because they are not deterministic: a
 [conversation transcript](evaluation/transcripts/README.md), a
 [smoke check](evaluation/smoke/README.md) and a
-[partial real-model agent run](evaluation/real-model/README.md) (9 of 20
+[partial real-model agent run](evaluation/agent/real-model/README.md) (9 of 20
 scenarios before the daily request cap; the seven safety invariants held in all
 9). The single-shot LLM planning baseline is still `not_run`.
 
@@ -166,12 +166,12 @@ python -m evaluation.intake.run > /tmp/intake-results.json
 python -m scripts.compare_results evaluation/intake/results.json /tmp/intake-results.json
 
 # Scheduling: 72 scenarios with the CP-SAT planner
-python -m scheduling.evaluation --output /tmp/p2-evaluation.json
-python -m scripts.compare_results docs/p2-evaluation-results.json /tmp/p2-evaluation.json
+python -m evaluation.scheduling --output /tmp/scheduling.json
+python -m scripts.compare_results evaluation/scheduling/results.json /tmp/scheduling.json
 
 # Agent: adversarial scenarios against a compromised scripted model
-python -m agent.evaluation --output /tmp/p3-adversarial.json
-python -m scripts.compare_results docs/p3-adversarial-results.json /tmp/p3-adversarial.json
+python -m evaluation.agent --output /tmp/agent.json
+python -m scripts.compare_results evaluation/agent/results.json /tmp/agent.json
 ```
 
 `scripts/compare_results.py` ignores latency fields and the Python/OR-Tools
@@ -182,9 +182,9 @@ free-tier quota:
 
 ```sh
 set -a; . ./.env; set +a
-python -m agent.evaluation --model --output report.json                # real-model adversarial run
-python -m scheduling.evaluation --baseline-model "$DEADLINE_AGENT_MODEL" \
-  --output /tmp/p2-with-baseline.json                                  # single-shot LLM baseline
+python -m evaluation.agent --model --output report.json                # real-model adversarial run
+python -m evaluation.scheduling --baseline-model "$DEADLINE_AGENT_MODEL" \
+  --output /tmp/scheduling-baseline.json                                  # single-shot LLM baseline
 python -m scripts.record_transcript                                    # transcript in evaluation/transcripts/
 ```
 
@@ -194,11 +194,12 @@ python -m scripts.record_transcript                                    # transcr
 | --- | --- |
 | [docs/design.md](docs/design.md) | System design document (start here) |
 | [docs/proposal.md](docs/proposal.md) | Final project proposal ([PDF](docs/proposal.pdf)) |
+| [ui/README.md](ui/README.md) | Web interface: development server, layout, checks |
 | [intake/README.md](intake/README.md) | Intake setup, sample walkthrough and API |
-| [intake/DESIGN.md](intake/DESIGN.md) | Intake and memory design, upload transcript |
+| [docs/intake.md](docs/intake.md) | Intake and memory design, upload transcript |
 | [evaluation/intake/README.md](evaluation/intake/README.md) | Intake evaluation protocol and results |
-| [docs/p2-scheduling.md](docs/p2-scheduling.md) | Scheduling handoff: solver, API, replanning walkthrough, evaluation |
-| [docs/p3-agent.md](docs/p3-agent.md) | Agent handoff: decision flow, tools, guardrails, identity, adversarial evaluation |
+| [docs/scheduling.md](docs/scheduling.md) | Scheduling handoff: solver, API, replanning walkthrough, evaluation |
+| [docs/agent.md](docs/agent.md) | Agent handoff: decision flow, tools, guardrails, identity, adversarial evaluation |
 | [evaluation/transcripts/README.md](evaluation/transcripts/README.md) | How conversation transcripts are recorded |
 
 ## Repository map
@@ -206,18 +207,19 @@ python -m scripts.record_transcript                                    # transcr
 ```text
 agent/               chat agent: turn loop, tools, guardrails, memory, identity, OpenRouter client
   api.py             agent.api:app, the full application
-  evaluation.py      adversarial and failure evaluation
 scheduling/          CP-SAT solver, validator, replanning, plan store, .ics export
   api.py             scheduling.api:app (mounts intake)
-  evaluation*.py     72-scenario planning evaluation and its cases
 intake/              PDF/text and .ics parsing, confirmation, SQLite memory, search
   api.py             intake.api:app (serves the built UI)
-  examples/          sample assignment PDF/text and class calendar
-  ui/                React 19 + Vite front end (chat, review form, weekly calendar)
+ui/                  React 19 + Vite front end (chat, review form, weekly calendar)
+examples/            sample assignment PDF/text and class calendar
 evaluation/intake/   34 annotated bundles, runner and committed results
+evaluation/scheduling/  72-scenario planning evaluation: runner, cases, oracle, results
+evaluation/agent/    adversarial evaluation: runner, results, real-model runs
+evaluation/smoke/    live-model smoke check
 evaluation/transcripts/  live-model conversation transcripts and how to record them
 scripts/             compare_results.py (evaluation drift check), record_transcript.py
-docs/                design document, proposal, handoffs, results JSON
+docs/                design document, proposal, handoffs
 requirements.lock    exact Python versions used by CI (generated)
 requirements-dev.txt development tools plus the three runtime requirement files
 ```
@@ -235,74 +237,5 @@ requirements-dev.txt development tools plus the three runtime requirement files
 
 ## Development
 
-CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull
-request. It runs these jobs:
-
-- lint and strict type checking;
-- tests on Python 3.11 to 3.14;
-- the three evaluations, compared against the committed results;
-- the UI's lint, tests and build.
-
-Run the same checks locally before pushing:
-
-```sh
-uv venv && source .venv/bin/activate      # or: python -m venv .venv
-uv pip install -r requirements.lock       # or: python -m pip install -r requirements.lock
-npm ci --prefix intake/ui                 # UI packages (also used by the UI pre-commit hooks)
-pre-commit install                        # every linter below runs on each commit
-pre-commit run --all-files                # run them all now (CI does this)
-
-ruff check . && ruff format --check .     # Python lint and format
-mypy                                      # strict type checking
-pytest --cov                              # tests, fails below 96% coverage
-
-cd intake/ui
-npm run lint && npm run format:check      # ESLint (incl. JSX accessibility) and Prettier
-npm test && npm run build                 # Vitest and the production build
-cd ../..                                  # back to the repository root
-```
-
-The pre-commit hooks (`.pre-commit-config.yaml`) are the linters. CI runs them in the "Lint & type-check (Python)" job; the UI job runs ESLint and Prettier itself.
-
-| Linter | Checks | Settings |
-| --- | --- | --- |
-| [ruff](https://docs.astral.sh/ruff/) | Python lint (38 rule families, including security, docstrings, annotations and pytest style) and formatting | `pyproject.toml` |
-| [mypy](https://mypy.readthedocs.io/) `--strict` | Python types (run separately, not a hook) | `pyproject.toml` |
-| [ESLint](https://eslint.org/) + [jsx-a11y-x](https://github.com/es-tooling/eslint-plugin-jsx-a11y-x) | UI JavaScript, React Hooks and strict JSX accessibility rules | `intake/ui/eslint.config.js` |
-| [Prettier](https://prettier.io/) | UI formatting | `intake/ui/.prettierrc.json` |
-| [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2) | Markdown style | `.markdownlint-cli2.yaml` |
-| `scripts/check_markdown_links.py` | Relative links and `#anchors` in Markdown resolve (offline) | none |
-| [typos](https://github.com/crate-ci/typos) | Spelling in code, docs and config | `_typos.toml` |
-| [yamllint](https://yamllint.readthedocs.io/) | YAML structure: duplicate keys, indentation, spacing | `.yamllint.yaml` |
-| [actionlint](https://github.com/rhysd/actionlint) | GitHub Actions workflow correctness | none |
-| [zizmor](https://docs.zizmor.sh/) | Security of workflows and Dependabot config | none |
-| [shellcheck](https://www.shellcheck.net/) | Shell scripts | none |
-| `scripts/check_required_checks.py` | Required checks in `.github/rulesets/` match workflow job names | none |
-| [pre-commit-hooks](https://github.com/pre-commit/pre-commit-hooks) | Whitespace, line endings, merge markers, large files, private keys, YAML/TOML/JSON syntax | none |
-
-Fix findings at their cause; the repository does not use `# noqa`, `type: ignore` or `eslint-disable`.
-
-After changing any `requirements*.txt` range, regenerate the lock. CI
-re-resolves the ranges and fails when the pinned versions differ: a range that
-excludes a locked version, or a package added or removed.
-
-```sh
-uv pip compile requirements-dev.txt -o requirements.lock --python-version 3.11 --universal --generate-hashes
-```
-
-`.github/workflows/audit.yml` audits the pinned lock, the Python runtime
-requirements and all npm packages weekly. Dependabot opens grouped update PRs
-every Monday. It updates only the ranged `requirements*.txt` files, so **a
-Dependabot Python PR fails CI until the lock is regenerated**: check out its
-branch, run the command above, and push the updated `requirements.lock` to it.
-CodeRabbit reviews pull requests once its GitHub App is installed (settings in
-`.coderabbit.yaml`).
-
-### Merging and security checks
-
-Once the repository is public and `scripts/make-public.sh` has run, changes reach `main` only through pull requests. Two rulesets in `.github/rulesets/` decide when a pull request can merge:
-
-- `main.json` requires 11 checks to pass. Those are the CI jobs (lint and type check, tests on Python 3.11–3.14, the evaluations matching their committed results, the UI build), CodeQL analysis of Python, JavaScript and the workflows (`codeql.yml`), and dependency review (`dependency-review.yml`). Dependency review fails when a pull request adds a dependency with a known high-severity vulnerability.
-- `code-scanning.json` blocks pull requests that introduce new high-severity CodeQL alerts. A passing CodeQL check only means the scan ran, so this rule is what stops a merge on its findings.
-
-Organization admins can bypass both rules on a pull request in an emergency. Nobody can push to `main` directly. The required checks match workflow jobs by name, so rename a job only together with the ruleset; the `required-checks` pre-commit hook catches mismatches. OpenSSF Scorecard (`scorecard.yml`) grades the repository's supply-chain practices weekly. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks, the linters, regenerating `requirements.lock`,
+Dependabot and the merge rules.
