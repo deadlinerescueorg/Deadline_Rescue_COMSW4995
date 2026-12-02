@@ -554,7 +554,13 @@ export default function App() {
 
   function closeSettings() {
     setSettingsOpen(false);
-    requestAnimationFrame(() => settingsButton.current?.focus());
+    // Return focus to the opener only if nothing else took it meanwhile;
+    // otherwise this deferred focus lands in the middle of the next thing the
+    // student does (typing a space there would reopen Settings).
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body)
+        settingsButton.current?.focus();
+    });
   }
 
   const time = (value) => formatInstant(value, tz);

@@ -1274,4 +1274,23 @@ describe("calm defaults", () => {
       ),
     );
   });
+
+  it("does not pull focus back to Settings after the student moved on", async () => {
+    // Hold animation frames so the deferred focus restore runs after the
+    // student has already clicked into another field (a slow machine does
+    // this on its own; typing a space on the Settings button reopens it).
+    const frames = [];
+    vi.stubGlobal("requestAnimationFrame", (callback) => frames.push(callback));
+    serve({ [WORKSPACE]: ok({ tasks: [], busy: [] }) });
+    await open();
+    await openSettings();
+    await closeSettings();
+    const field = screen.getByLabelText("Paste assignment instructions");
+    await userEvent.click(field);
+    expect(document.activeElement).toBe(field);
+
+    frames.splice(0).forEach((callback) => callback(0));
+
+    expect(document.activeElement).toBe(field);
+  });
 });
