@@ -7,6 +7,11 @@ dependency, which this module overrides with :func:`agent.identity.resolve_owner
 in all three apps. Chat, intake, approval and export therefore act on the same
 workspace: the signed-in identity when ``DEADLINE_IDENTITY_HEADER`` is set,
 otherwise the browser cookie.
+
+Chat is bring-your-own-key (:mod:`agent.byok`): each chat or key-test request
+carries the student's provider, model and key in headers, and the server uses
+that key for that request only. The server never reads a model key from its
+environment for chat, so everything except chat works with no key at all.
 """
 
 import logging
@@ -18,6 +23,7 @@ from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
 
+import httpx2
 from fastapi import (
     APIRouter,
     Depends,
@@ -54,9 +60,17 @@ from scheduling.api import app as scheduling_app
 from scheduling.plan_store import PlanStore
 
 from . import identity
+from .byok import (
+    KeyCheck,
+    MissingKeyError,
+    UserModelError,
+    check_key,
+    user_model_settings,
+)
+from .byok import UserModelSettings as UserModel
 from .guardrails import MAX_MESSAGE_CHARS
-from .llm import ChatModel, model_from_env
-from .loop import TurnResult, blocker_turn, run_turn
+from .llm import ChatModel
+from .loop import TurnResult, run_turn
 from .memory import ActionEntry, ActionStatus, AgentStore, ChatMessage, Proposal
 from .proposals import apply_proposal
 from .tools import Attachment, ToolContext, ToolError, refresh_plan
@@ -108,14 +122,23 @@ router = APIRouter(prefix="/api/agent", dependencies=[Depends(same_origin)])
 
 # Chat turns each workspace may start, per sliding window. A turn takes up to
 # MAX_STEPS (8) model steps and each step up to MAX_MODEL_RETRIES (2) retries,
-# so at most 24 model calls; most turns make one or two. These bound cost per
-# student, but a client that drops its cookie gets a fresh allowance, so a
-# deployment on a shared key should also set DEADLINE_AGENT_DAILY_TURNS.
+# so at most 24 model calls; most turns make one or two. Every turn runs on
+# the student's own key, so these protect the server (threads, time, storage)
+# rather than a shared quota; a client that drops its cookie gets a fresh
+# allowance, and DEADLINE_AGENT_DAILY_TURNS caps the server as a whole.
 TURNS_PER_MINUTE = 6
 TURNS_PER_DAY = 100
 TURN_LIMITS = (
     (timedelta(minutes=1), TURNS_PER_MINUTE),
     (timedelta(days=1), TURNS_PER_DAY),
+)
+# Key tests each workspace may run. Each is one outbound GET, counted apart
+# from chat turns so testing a key never spends the chat allowance.
+KEY_CHECKS_PER_MINUTE = 5
+KEY_CHECKS_PER_DAY = 30
+KEY_CHECK_LIMITS = (
+    (timedelta(minutes=1), KEY_CHECKS_PER_MINUTE),
+    (timedelta(days=1), KEY_CHECKS_PER_DAY),
 )
 TOO_MANY_REQUESTS = 429
 
@@ -123,8 +146,8 @@ TOO_MANY_REQUESTS = 429
 def shared_turn_limits() -> tuple[tuple[timedelta, int], ...]:
     """Return the server-wide daily turn cap from ``DEADLINE_AGENT_DAILY_TURNS``.
 
-    The cap counts every workspace's turns together, so it bounds the shared
-    provider quota however many workspaces exist. Unset, malformed or
+    The cap counts every workspace's turns together, so it bounds the load on
+    the server however many workspaces exist. Unset, malformed or
     non-positive values mean no server-wide cap.
     """
     raw = os.getenv("DEADLINE_AGENT_DAILY_TURNS", "").strip()
@@ -140,9 +163,42 @@ def agent_store() -> AgentStore:
     return AgentStore(Path(os.getenv("DEADLINE_AGENT_DB", "deadline-agent.sqlite3")))
 
 
-def chat_model() -> ChatModel | None:
-    """Return the configured model, or None when the agent is not configured."""
-    return model_from_env()
+def provider_transport() -> httpx2.BaseTransport | None:
+    """Return the HTTP transport for provider calls (None: the real network).
+
+    Tests override this dependency with a mock transport.
+    """
+    return None
+
+
+Transport = Annotated[httpx2.BaseTransport | None, Depends(provider_transport)]
+
+
+def user_model(request: Request) -> UserModel:
+    """Read the student's provider, model and key from this request's headers.
+
+    Raises:
+        HTTPException: 400 without a key, 422 for an unknown provider or a
+            malformed model or key. Details never repeat a header's value.
+    """
+    try:
+        return user_model_settings(request.headers)
+    except MissingKeyError as error:
+        raise HTTPException(400, str(error)) from None
+    except UserModelError as error:
+        raise HTTPException(422, str(error)) from None
+
+
+StudentKey = Annotated[UserModel, Depends(user_model)]
+
+
+def chat_model(settings: StudentKey, transport: Transport) -> ChatModel:
+    """Build this request's chat client from the student's own key.
+
+    Server environment keys (``OPENROUTER_API_KEY``, ``GEMINI_API_KEY``) are
+    never read here; they exist only for the offline evaluation scripts.
+    """
+    return settings.chat_model(transport)
 
 
 def turn_clock() -> datetime:
@@ -155,7 +211,7 @@ def turn_clock() -> datetime:
 
 
 AgentMemory = Annotated[AgentStore, Depends(agent_store)]
-Model = Annotated[ChatModel | None, Depends(chat_model)]
+Model = Annotated[ChatModel, Depends(chat_model)]
 TurnClock = Annotated[datetime, Depends(turn_clock)]
 
 
@@ -225,11 +281,12 @@ def chat(
     window: Annotated[PreviewRequest, Depends(planning_window)],
     file: Annotated[UploadFile | None, File()] = None,
 ) -> TurnResult:
-    """Run one chat turn in the caller's workspace.
+    """Run one chat turn in the caller's workspace on the student's own key.
 
-    Turns are rate limited per workspace (``TURN_LIMITS``) and optionally
-    server-wide (``shared_turn_limits``); a refused turn is a 429 with
-    ``Retry-After`` and changes nothing.
+    Without a key the request is refused (400) before anything is stored or
+    any provider is called. Turns are rate limited per workspace
+    (``TURN_LIMITS``) and optionally server-wide (``shared_turn_limits``); a
+    refused turn is a 429 with ``Retry-After`` and changes nothing.
     """
     if not message.strip():
         raise HTTPException(422, "Write a message for the assistant.")
@@ -243,14 +300,6 @@ def chat(
         timezone=window.timezone,
         attachment=_attachment(file),
     )
-    if model is None:
-        return blocker_turn(
-            ctx,
-            message,
-            "model:not_configured",
-            "The assistant is not configured on this server, so I can't answer "
-            "yet. Everything else on the page still works.",
-        )
     refused = ws.memory.admit_turn(
         ws.owner, ws.clock, TURN_LIMITS, global_limits=shared_turn_limits()
     )
@@ -274,14 +323,12 @@ class History(BaseModel):
     messages: list[ChatMessage]
     actions: list[ActionEntry]
     proposals: list[Proposal]
-    configured: bool
 
 
 @router.get("/history")
 def history(
     owner: Owner,
     memory: AgentMemory,
-    model: Model,
     clock: TurnClock,
     response: Response,
 ) -> History:
@@ -296,8 +343,32 @@ def history(
         messages=memory.messages(owner),
         actions=memory.actions(owner),
         proposals=memory.proposals(owner),
-        configured=model is not None,
     )
+
+
+@router.post("/key/test")
+def check_student_key(
+    settings: StudentKey,
+    owner: Owner,
+    memory: AgentMemory,
+    clock: TurnClock,
+    transport: Transport,
+) -> KeyCheck:
+    """Check the student's key with one cheap provider call (no tokens spent).
+
+    Answers 200 with ``ok``, ``rejected``, ``rate_limited`` or ``unavailable``
+    and a plain-language message. Each workspace may test ``KEY_CHECK_LIMITS``
+    times; past that the answer is 429 with ``Retry-After`` and no call.
+    """
+    refused = memory.admit_key_check(owner, clock, KEY_CHECK_LIMITS)
+    if refused is not None:
+        raise HTTPException(
+            TOO_MANY_REQUESTS,
+            f"That's a lot of key tests. Please wait {refused.wait} seconds "
+            "and try again.",
+            headers={"Retry-After": str(refused.wait)},
+        )
+    return check_key(settings, transport)
 
 
 @router.delete("/history", status_code=204)

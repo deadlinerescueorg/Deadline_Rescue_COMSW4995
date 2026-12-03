@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS agent_proposals (
 CREATE TABLE IF NOT EXISTS agent_turns (owner TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS turns_by_owner ON agent_turns(owner, at);
 CREATE INDEX IF NOT EXISTS turns_by_time ON agent_turns(at);
+CREATE TABLE IF NOT EXISTS agent_key_checks (owner TEXT NOT NULL, at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS key_checks_by_owner ON agent_key_checks(owner, at);
 CREATE TABLE IF NOT EXISTS agent_seen_findings (
     owner TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY (owner, digest));
 """
@@ -58,6 +60,27 @@ ActionKind = Literal["tool", "guardrail", "model", "proposal"]
 ActionStatus = Literal["ok", "error", "rejected", "flagged", "applied", "dismissed"]
 ProposalStatus = Literal["pending", "applying", "applied", "dismissed"]
 SUMMARY_CHARS = 500
+
+
+class _RateTable(NamedTuple):
+    """The fixed statements for one rate-limit table (no SQL is built at runtime)."""
+
+    prune: str
+    select: str
+    insert: str
+
+
+_TURNS = _RateTable(
+    "DELETE FROM agent_turns WHERE owner=? AND at<=?",
+    "SELECT at FROM agent_turns WHERE at>?",
+    "INSERT INTO agent_turns VALUES (?,?)",
+)
+_KEY_CHECKS = _RateTable(
+    "DELETE FROM agent_key_checks WHERE owner=? AND at<=?",
+    "SELECT at FROM agent_key_checks WHERE at>?",
+    "INSERT INTO agent_key_checks VALUES (?,?)",
+)
+
 # Proposal kinds whose effects add up, so a newer one never replaces an older
 # one: two pending progress logs record two separate sessions of work.
 ADDITIVE_KINDS = frozenset({"log_progress"})
@@ -448,6 +471,30 @@ class AgentStore:
     ) -> Refusal | None:
         """Record a chat turn if every ``(window, limit)`` allows it.
 
+        See :meth:`_admit`; chat turns are counted in ``agent_turns``.
+        """
+        return self._admit(_TURNS, owner, now, limits, global_limits)
+
+    def admit_key_check(
+        self, owner: str, now: datetime, limits: Sequence[tuple[timedelta, int]]
+    ) -> Refusal | None:
+        """Record a key test if the owner's ``(window, limit)`` pairs allow it.
+
+        Key tests are counted apart from chat turns (``agent_key_checks``), so
+        testing a key never uses up the chat allowance.
+        """
+        return self._admit(_KEY_CHECKS, owner, now, limits, ())
+
+    def _admit(
+        self,
+        sql: _RateTable,
+        owner: str,
+        now: datetime,
+        limits: Sequence[tuple[timedelta, int]],
+        global_limits: Sequence[tuple[timedelta, int]],
+    ) -> Refusal | None:
+        """Record one event if every ``(window, limit)`` allows it.
+
         ``limits`` count the owner's own turns; ``global_limits`` count every
         owner's turns together (a server-wide cap on provider quota). Returns
         None when the turn is admitted, or a :class:`Refusal` with the whole
@@ -464,13 +511,10 @@ class AgentStore:
         shared = False
         with self._database() as database:
             database.execute("BEGIN IMMEDIATE")
-            database.execute(
-                "DELETE FROM agent_turns WHERE owner=? AND at<=?",
-                (owner, stamp - longest),
-            )
+            database.execute(sql.prune, (owner, stamp - longest))
             for window, limit, own in windows:
                 seconds = window.total_seconds()
-                query = "SELECT at FROM agent_turns WHERE at>?"
+                query = sql.select
                 params: tuple[object, ...] = (stamp - seconds,)
                 if own:
                     query += " AND owner=?"
@@ -485,7 +529,7 @@ class AgentStore:
                         wait, shared = free, not own
             if wait > 0:
                 return Refusal(max(1, math.ceil(wait)), shared)
-            database.execute("INSERT INTO agent_turns VALUES (?,?)", (owner, stamp))
+            database.execute(sql.insert, (owner, stamp))
         return None
 
     def clear(self, owner: str) -> None:
