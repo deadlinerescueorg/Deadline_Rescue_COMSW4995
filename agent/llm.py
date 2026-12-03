@@ -575,12 +575,21 @@ def model_from_env(
     model = env.get("DEADLINE_AGENT_MODEL", "").strip() or chosen.default_model
     if not key or not model:
         return None
+    return ChatCompletionsModel(
+        api_key=key, model=model, provider=chosen, timeout_seconds=timeout_from_env(env)
+    )
+
+
+def timeout_from_env(environ: Mapping[str, str] | None = None) -> float:
+    """Return ``DEADLINE_AGENT_TIMEOUT`` seconds per model call, or the default.
+
+    Values that are not numbers or fall outside 0 to 120 use the default.
+    """
+    env = os.environ if environ is None else environ
     try:
         timeout = float(env.get("DEADLINE_AGENT_TIMEOUT", DEFAULT_TIMEOUT_SECONDS))
     except ValueError:
-        timeout = DEFAULT_TIMEOUT_SECONDS
+        return DEFAULT_TIMEOUT_SECONDS
     if not 0 < timeout <= DEFAULT_TIMEOUT_SECONDS * 4:
-        timeout = DEFAULT_TIMEOUT_SECONDS
-    return ChatCompletionsModel(
-        api_key=key, model=model, provider=chosen, timeout_seconds=timeout
-    )
+        return DEFAULT_TIMEOUT_SECONDS
+    return timeout

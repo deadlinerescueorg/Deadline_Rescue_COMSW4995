@@ -69,7 +69,7 @@ from .byok import (
 )
 from .byok import UserModelSettings as UserModel
 from .guardrails import MAX_MESSAGE_CHARS
-from .llm import ChatModel
+from .llm import ChatModel, timeout_from_env
 from .loop import TurnResult, run_turn
 from .memory import ActionEntry, ActionStatus, AgentStore, ChatMessage, Proposal
 from .proposals import apply_proposal
@@ -198,7 +198,7 @@ def chat_model(settings: StudentKey, transport: Transport) -> ChatModel:
     Server environment keys (``OPENROUTER_API_KEY``, ``GEMINI_API_KEY``) are
     never read here; they exist only for the offline evaluation scripts.
     """
-    return settings.chat_model(transport)
+    return settings.chat_model(transport, timeout_from_env())
 
 
 def turn_clock() -> datetime:

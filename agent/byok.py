@@ -29,6 +29,7 @@ from enum import StrEnum
 import httpx2
 
 from .llm import (
+    DEFAULT_TIMEOUT_SECONDS,
     ChatCompletionsModel,
     ModelErrorKind,
     RequestLimits,
@@ -110,13 +111,16 @@ class UserModelSettings:
     key: str = field(repr=False)
 
     def chat_model(
-        self, transport: httpx2.BaseTransport | None = None
+        self,
+        transport: httpx2.BaseTransport | None = None,
+        timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     ) -> ChatCompletionsModel:
         """Build the chat client for this request only."""
         return ChatCompletionsModel(
             api_key=self.key,
             model=self.model,
             provider=self.provider,
+            timeout_seconds=timeout_seconds,
             transport=transport,
         )
 
