@@ -156,6 +156,40 @@ class TableTests(unittest.TestCase):
         )
         self.assertEqual(drafts(text)[0]["due"], "2026-11-03T23:59")
 
+    def test_named_date_cell_takes_the_time_from_the_work_cell(self) -> None:
+        """``Homework 1 due 11:59 pm`` plus a ``Date`` cell fixes the deadline."""
+        text = (
+            "| Assignment | Date |\n|--|--|\n| Homework 1 due 11:59 pm | Feb 3 2025 |\n"
+        )
+        self.assertEqual(drafts(text)[0]["due"], "2025-02-03T23:59")
+
+    def test_header_tables_skip_cancelled_and_review_rows(self) -> None:
+        """The exclusions apply to rows read through a header too."""
+        text = (
+            "| Assignment | Due date |\n|--|--|\n"
+            "| (CANCELLED) Exam 1 | Feb 25 2025 |\n"
+            "| Exam review session | Feb 24 2025 |\n"
+            "| Participation | Mar 4 2025 |\n"
+        )
+        self.assertEqual(titles(text), ["Participation"])
+
+    def test_empty_leading_cells_keep_their_columns(self) -> None:
+        """``||Essay 1|date|`` has an empty first cell, so columns do not shift."""
+        text = (
+            "|Week|Assignment|Date|Notes|\n"
+            "||Essay 1|Nov 3, 2026 5 PM|Nov 4, 2026 5 PM|\n"
+        )
+        row = drafts(text)[0]
+        self.assertEqual((row["title"], row["due"]), ("Essay 1", "2026-11-03T17:00"))
+
+    def test_two_column_pipe_header_without_outer_pipes(self) -> None:
+        """``Assessment | Due date`` is a table even with a single pipe per row."""
+        text = "Assessment | Due date\nParticipation | Nov 3, 2026 5 PM\n"
+        row = drafts(text)[0]
+        self.assertEqual(
+            (row["title"], row["due"]), ("Participation", "2026-11-03T17:00")
+        )
+
     def test_csv_commas_outside_tables_are_prose(self) -> None:
         """A comma-separated sentence is not read as a table."""
         text = "Essay 1, due Nov 3, 2026 at 5 PM, is worth 10%"
@@ -171,6 +205,13 @@ class BareDueTests(unittest.TestCase):
         rows = drafts(text)
         self.assertEqual([row["title"] for row in rows], ["Homework: Yahtzee"])
         self.assertIn("(11:59pm)", rows[0]["excerpt"])
+
+    def test_due_line_after_a_markdown_course_heading_has_no_title(self) -> None:
+        """A recognised heading is not borrowed as the title of the next ``Due``."""
+        text = "# UBC CPSC 330: Machine Learning\nDue Nov 3, 2026 at 5 PM"
+        row = drafts(text)[0]
+        self.assertEqual((row["course"], row["due"]), ("CPSC 330", "2026-11-03T17:00"))
+        self.assertNotIn("Machine Learning", row["title"])
 
     def test_due_line_with_a_date_still_borrows_the_title_above(self) -> None:
         """``Due: <date>`` keeps taking its title from the line above."""

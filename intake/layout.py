@@ -61,10 +61,20 @@ def row(line: str) -> list[str] | None:
     if SEPARATOR.fullmatch(line) and "|" in line:
         return None
     if line.count("|") >= MIN_PIPES:
-        return [cell.strip() for cell in line.strip().strip("|").split("|")]
+        return pipe_cells(line)
     if "\t" in line:
         return [cell.strip() for cell in line.split("\t")]
     return None
+
+
+def pipe_cells(line: str) -> list[str]:
+    """Split a pipe row, dropping at most one boundary pipe from each end.
+
+    Empty cells stay: ``||Essay 1|Nov 3|`` has an empty first cell.
+    """
+    body = line.strip()
+    body = body.removeprefix("|").removesuffix("|")
+    return [cell.strip() for cell in body.split("|")]
 
 
 def is_separator(line: str) -> bool:
@@ -83,6 +93,8 @@ def cells(line: str, table: Table) -> list[str] | None:
     if table.delimiter == ",":
         parsed = next(csv.reader([line]), [])
         return [c.strip() for c in parsed] if len(parsed) == table.width else None
+    if table.delimiter == "|" and not is_separator(line) and "|" in line:
+        return pipe_cells(line)
     return row(line)
 
 
@@ -97,12 +109,14 @@ def header(line: str) -> Table | None:
     Returns:
         The columns, or ``None`` when ``line`` is not such a header.
     """
-    delimiter = "|" if line.count("|") >= MIN_PIPES else "\t" if "\t" in line else ","
+    delimiter = "|" if "|" in line else "\t" if "\t" in line else ","
     if delimiter == ",":
         parsed = next(csv.reader([line]), [])
         names = [c.strip() for c in parsed]
         if len(names) < MIN_CSV_COLUMNS:
             return None
+    elif delimiter == "|":
+        names = pipe_cells(line)
     else:
         names = row(line) or []
     work = column(names, WORK_HEADER)

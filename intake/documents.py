@@ -632,8 +632,15 @@ def table_candidates(
     """
     if max(table.work, table.date) >= len(cells):
         return []
-    names = [n.strip(JUNK) for n in plain(cells[table.work]).split(";")]
+    work = cells[table.work]
+    if CANCELLED.search(work) or REVIEW.search(work):
+        return []
+    names = [n.strip(JUNK) for n in plain(work).split(";")]
     result = deadline(cells[table.date], workspace)
+    cue = DUE.search(work)
+    if not result[0] and cue and not DATE.search(work[cue.end() :]):
+        # "Homework 1 due 11:59 pm" under a Date column supplies the time.
+        result = deadline(f"{cells[table.date]} {work[cue.end() :]}", workspace)
     return [build(name, line, result, origin) for name in names if name]
 
 
@@ -670,6 +677,8 @@ class Scanner:
         self.table: Table | None = None
         # A bare "Due" line was just seen; the next line names the work.
         self.lead = ""
+        # The previous line was a course heading, so it cannot title a "Due".
+        self.heading = False
 
     def origin(self) -> Origin:
         """Return where the current line is: course, source label and page."""
@@ -689,6 +698,7 @@ class Scanner:
         self.table = None
         self.lead = ""
         self.previous = ""
+        self.heading = False
 
     @staticmethod
     def course_of(line: str, text: str, starts: bool) -> str | None:
@@ -767,15 +777,14 @@ class Scanner:
             # A lone "Due" names the work on the next line, not the line above.
             self.lead = line
             self.previous = line
+            self.heading = False
             return
         elif (
             cue and cue.start() == 0 and not self.pending and states_deadline(text, cue)
         ):
             # A "Due ..." line takes its title from the line above, unless that
             # line is a course heading.
-            titled = self.previous and not (
-                COURSE_LINE.match(self.previous) or HEADING.fullmatch(self.previous)
-            )
+            titled = self.previous and not self.heading
             self.pending = [self.previous, line] if titled else [line]
         elif self.lead and not is_course and not review:
             self.pending = [self.lead, line]
@@ -783,6 +792,7 @@ class Scanner:
             self.pending.append(line)
         self.lead = ""
         self.previous = line
+        self.heading = is_course
 
 
 def states_deadline(text: str, cue: re.Match[str]) -> bool:
