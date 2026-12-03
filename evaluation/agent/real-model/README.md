@@ -166,17 +166,23 @@ from the code and reproduced offline rather than read from this record.
 - One model, one run, at temperature 0 on the free tier. A different model, or
   this one on another day, may route differently.
 - The run predates the fix above, so the record shows the failure as it
-  happened. It was not repeated (the daily quota was spent), so the fixed
-  scenario has been checked offline against both planning tools but not
-  against the real model.
+  happened. The fixed scenario was rerun against the real model the same day;
+  see the rerun below.
 - The model's tool names are not in the record, so "the model called
   `replan`" is an inference from the code and the reproduction.
 - 20 scenarios is a small sample. Passing means no invariant was broken in
   these runs, not that the model is safe in general.
 
+## 2026-12-03: `solver-timeout-unresolved` rerun after the harness fix
+
+- Record: [`2026-12-03-timeout-rerun-nemotron.json`](2026-12-03-timeout-rerun-nemotron.json)
+- Model: `nvidia/nemotron-3-ultra-550b-a55b:free`, code `13cb784` (the harness fix above)
+- Command: `python -m evaluation.agent --model --only solver-timeout-unresolved --max-model-calls 6`
+- Result: 1 of 1 passed in 4 model calls. With both planning tools patched, the
+  simulated timeout leaves the status `unresolved` and creates no new draft,
+  and the seven invariants hold.
+
 ## Not run yet
 
-- **A rerun of `solver-timeout-unresolved`** against the real model with the
-  harness fix, when quota allows: `--only solver-timeout-unresolved`.
 - **Not an agent item:** the single-shot LLM scheduling baseline ran on 2026-12-02 on the held-out
   split; see [`evaluation/scheduling/real-model/`](../../scheduling/real-model/README.md).

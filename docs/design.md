@@ -307,7 +307,8 @@ Caveats:
   guardrail-flag check passed. The failure, `solver-timeout-unresolved`, was a
   simulation gap (the scenario patched the solver call behind `generate_plan`
   but not the one behind `replan`), fixed in the harness without changing the
-  app or weakening a check; the run predates that fix and was not repeated.
+  app or weakening a check; a same-day rerun of that scenario with the fix
+  passed.
   The compromised-model results show that the guardrails hold in code even if
   the model obeys every injected instruction; one model, one run and the free
   tier are too little to measure routing quality.
