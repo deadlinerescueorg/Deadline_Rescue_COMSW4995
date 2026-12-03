@@ -2684,9 +2684,9 @@
       "attribution": "Dickinson College COMP 491/492 (Dickinson-COMP-491-492 on GitHub)",
       "retrieved": "2026-12-02",
       "kind": "table",
-      "changes": "HTML table rendered one row per line with cells joined by ' | '; kept only rows with a non-empty Due cell plus the 'COMP 491 Outline' heading and the column header row; dropped other rows. Due items are codes (PA01 etc.), dates have 2-digit year, times only 'Mon. noon'. Cells containing line breaks (e.g. 'ER02PE04') were joined with no separator, as in the extracted HTML text."
+      "changes": "HTML table rendered one row per line with cells joined by ' | '; kept only rows with a non-empty Due cell plus the 'COMP 491 Outline' heading and the column header row; dropped other rows. Due items are codes (PA01 etc.), dates have 2-digit year, times only 'Mon. noon'. Cells containing line breaks (e.g. 'ER02PE04') were joined with no separator, as in the extracted HTML text.; last two rows (12/08 and 12/16) dropped so the gold labels fit the confirm route's 30-task limit"
     },
-    "document": "COMP 491 Outline\nDate | Class Topic | Assigned | Due\nR 09/03/26 | C02: Project Explorations | PA03, RD01 | PA01, PA02\nT 09/08/26 | C03: Project Reviews | PA04 | PA03\nR 09/10/26 | C04: Introduction to Ethics |  | RD01\nT 09/15/26 | C05: Team & Project Selection | PA05, RD02 | PA04 (Mon. noon)\nT 09/22/26 | C07: Software Engineering Ethics 1 |  | RD02\nR 09/24/26 | C08: Tech Spikes | PA06, RD03 | PA05\nT 09/29/26 | C09: Work Day + Clarke Forum Event (7pm ATS) | ER01 | PA06\nR 10/01/26 | C10: Software Engineering Ethics 2 | RD04 | ER01, RD03\nT 10/06/26 | C11: Work Day (Team Meetings) | PP01 | PE01 (Mon. noon)\nR 10/08/26 | C12: Professional Ethics |  | RD04\nT 10/13/26 | C13: Work Day (Team Meetings) |  | PE02 (Mon. noon)\nR 10/15/26 | C14: Tech Spike Presentations |  | PP01\nT 10/27/26 | C16: Work Day (Team Meetings) |  | PE03 (Mon. noon)\nR 10/29/26 | C17: Ethics and AI (5:30-7:30 Stern) | RD05, ER02 | PA07\nT 11/03/26 | C18: Work Day (Team Meetings) |  | ER02PE04 (Mon. noon)\nR 11/05/26 | C19: Ethical Decision Making | WA01, RD06 | RD05\nT 11/10/26 | C20: Hadley Wickham Q&A Session Work Day | [ER03] | RD06PE05 (Mon. noon)\nR 11/12/26 | C21: Alumni Zoom Panel | ER04 | [ER03]\nT 11/17/26 | C22: Work Day (Team meetings) | RD07 | ER04PE06 (Mon. noon)\nR 11/19/26 | C23: Agile Game Round 1 |  | RD07\nT 11/24/26 | C24: Agile Game Round 2 | WA02 | WA01\nT 12/01/26 | C25: Work Day (Team meetings) |  | PE07 (Mon. noon)\nR 12/03/26 | C26: WA02 Workshop | [ER05], PP02 | WA02 Draft x 2\nT 12/08/26 | C27: Work Day (Team meetings) |  | [ER05]PE08 (Mon. noon)\nW 12/16/26 | 2:00pm - Presentations |  | PP02, WA02, [ER06]\n",
+    "document": "COMP 491 Outline\nDate | Class Topic | Assigned | Due\nR 09/03/26 | C02: Project Explorations | PA03, RD01 | PA01, PA02\nT 09/08/26 | C03: Project Reviews | PA04 | PA03\nR 09/10/26 | C04: Introduction to Ethics |  | RD01\nT 09/15/26 | C05: Team & Project Selection | PA05, RD02 | PA04 (Mon. noon)\nT 09/22/26 | C07: Software Engineering Ethics 1 |  | RD02\nR 09/24/26 | C08: Tech Spikes | PA06, RD03 | PA05\nT 09/29/26 | C09: Work Day + Clarke Forum Event (7pm ATS) | ER01 | PA06\nR 10/01/26 | C10: Software Engineering Ethics 2 | RD04 | ER01, RD03\nT 10/06/26 | C11: Work Day (Team Meetings) | PP01 | PE01 (Mon. noon)\nR 10/08/26 | C12: Professional Ethics |  | RD04\nT 10/13/26 | C13: Work Day (Team Meetings) |  | PE02 (Mon. noon)\nR 10/15/26 | C14: Tech Spike Presentations |  | PP01\nT 10/27/26 | C16: Work Day (Team Meetings) |  | PE03 (Mon. noon)\nR 10/29/26 | C17: Ethics and AI (5:30-7:30 Stern) | RD05, ER02 | PA07\nT 11/03/26 | C18: Work Day (Team Meetings) |  | ER02PE04 (Mon. noon)\nR 11/05/26 | C19: Ethical Decision Making | WA01, RD06 | RD05\nT 11/10/26 | C20: Hadley Wickham Q&A Session Work Day | [ER03] | RD06PE05 (Mon. noon)\nR 11/12/26 | C21: Alumni Zoom Panel | ER04 | [ER03]\nT 11/17/26 | C22: Work Day (Team meetings) | RD07 | ER04PE06 (Mon. noon)\nR 11/19/26 | C23: Agile Game Round 1 |  | RD07\nT 11/24/26 | C24: Agile Game Round 2 | WA02 | WA01\nT 12/01/26 | C25: Work Day (Team meetings) |  | PE07 (Mon. noon)\nR 12/03/26 | C26: WA02 Workshop | [ER05], PP02 | WA02 Draft x 2\n",
     "tasks": [
       {
         "title": "PA01",
@@ -2964,56 +2964,6 @@
         "due": "",
         "excerpt": "R 12/03/26 | C26: WA02 Workshop | [ER05], PP02 | WA02 Draft x 2",
         "stated": "12/03/26",
-        "zone": "",
-        "review_reason": "ambiguous date order; two-digit year; no time",
-        "title_note": "title is the code in the Due cell; the text does not name the work"
-      },
-      {
-        "title": "ER05",
-        "course": "COMP 491",
-        "due": "",
-        "excerpt": "T 12/08/26 | C27: Work Day (Team meetings) |  | [ER05]PE08 (Mon. noon)",
-        "stated": "12/08/26",
-        "zone": "",
-        "review_reason": "ambiguous date order; two-digit year; no time",
-        "title_note": "title is the code in the Due cell; the text does not name the work"
-      },
-      {
-        "title": "PE08",
-        "course": "COMP 491",
-        "due": "",
-        "excerpt": "T 12/08/26 | C27: Work Day (Team meetings) |  | [ER05]PE08 (Mon. noon)",
-        "stated": "12/08/26 (Mon. noon)",
-        "zone": "",
-        "review_reason": "ambiguous date order; two-digit year; due on the Monday before, no date given",
-        "title_note": "title is the code in the Due cell; the text does not name the work"
-      },
-      {
-        "title": "PP02",
-        "course": "COMP 491",
-        "due": "",
-        "excerpt": "W 12/16/26 | 2:00pm - Presentations |  | PP02, WA02, [ER06]",
-        "stated": "12/16/26",
-        "zone": "",
-        "review_reason": "ambiguous date order; two-digit year; no time",
-        "title_note": "title is the code in the Due cell; the text does not name the work"
-      },
-      {
-        "title": "WA02",
-        "course": "COMP 491",
-        "due": "",
-        "excerpt": "W 12/16/26 | 2:00pm - Presentations |  | PP02, WA02, [ER06]",
-        "stated": "12/16/26",
-        "zone": "",
-        "review_reason": "ambiguous date order; two-digit year; no time",
-        "title_note": "title is the code in the Due cell; the text does not name the work"
-      },
-      {
-        "title": "ER06",
-        "course": "COMP 491",
-        "due": "",
-        "excerpt": "W 12/16/26 | 2:00pm - Presentations |  | PP02, WA02, [ER06]",
-        "stated": "12/16/26",
         "zone": "",
         "review_reason": "ambiguous date order; two-digit year; no time",
         "title_note": "title is the code in the Due cell; the text does not name the work"
