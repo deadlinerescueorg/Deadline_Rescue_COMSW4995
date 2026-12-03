@@ -144,7 +144,16 @@ class TokenBudgetTests(unittest.TestCase):
             ),
             redirect_stdout(output),
         ):
-            code = main(("--split", "development", "--baseline-model", "example/fake"))
+            code = main(
+                (
+                    "--split",
+                    "development",
+                    "--provider",
+                    "openrouter",
+                    "--baseline-model",
+                    "example/fake",
+                )
+            )
         self.assertEqual(code, 0)
         baseline = json.loads(output.getvalue())["baseline"]
         self.assertEqual(baseline["max_tokens"], BASELINE_MAX_TOKENS)

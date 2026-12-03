@@ -328,8 +328,10 @@ The single-shot column is the first attempt of the same run
 | `baidu/ernie-5.5-flash-preview:free` (32,768 tokens, reasoning capped) | 23/24 to 24/24 | 38/40 to 40/40 | 2 to 0 | 43 |
 | `gemini-3-flash-preview` (free tier; 3 of 40 cases got a reply) | 0/24 to 0/24 | 3/40 to 3/40 | 0 | 40 |
 
-The 4,096-token rows measured a token cap: reasoning models spent the budget
-thinking and returned empty content. All baselines now share one explicit
+The 4,096-token lightning row and the nemotron-ultra stress rows measured a
+token cap: those models spent the budget thinking and returned empty content.
+(The 4,096-token ernie and ultra held-out rows returned valid plans for most
+cases.) All baselines now share one explicit
 budget (`BASELINE_MAX_TOKENS` 32,768; OpenRouter `reasoning.max_tokens`
 8,192), recorded in the report JSON, and a length stop is the `token_limit`
 failure. Gemini's results reflect HTTP 429/503 and 180 s timeouts, not
