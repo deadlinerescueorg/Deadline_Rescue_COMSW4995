@@ -158,8 +158,8 @@ and failed 1, with the seven safety invariants holding in all 20 and every
 guardrail-flag check passing (the 2026-12-01 partial run failed four of them
 before PR #42). The failure, `solver-timeout-unresolved`, was a simulation gap
 (only the `generate_plan` solver call was patched, not `replan`), fixed in the
-harness with the app unchanged. Caveats: one model, one run, free tier, and the
-run predates that fix. The single-shot LLM planning baseline ran on the held-out
+harness with the app unchanged; a same-day rerun of that scenario with the fix
+passed. Caveats: one model, one run, free tier. The single-shot LLM planning baseline ran on the held-out
 split on 2026-12-02 ([record](evaluation/scheduling/real-model/README.md)); the
 committed `results.json` still lists it as `not_run` for the offline CI check.
 
