@@ -1,6 +1,6 @@
 # Real-model smoke check
 
-A quick check that the agent works against a live OpenRouter model, not just the scripted models used in tests. This is a smoke check, not an evaluation: one run, no repetitions, and a live server clock. The systematic tests are the adversarial evaluation (`python -m evaluation.agent`) and the scheduling benchmark (`python -m evaluation.scheduling`).
+A quick check that the agent works against a live model (OpenRouter by default, or Gemini with `--provider gemini`), not just the scripted models used in tests. This is a smoke check, not an evaluation: one run, no repetitions, and a live server clock. The systematic tests are the adversarial evaluation (`python -m evaluation.agent`) and the scheduling benchmark (`python -m evaluation.scheduling`).
 
 `run.py` makes two checks:
 
@@ -17,6 +17,15 @@ python -m evaluation.smoke.run --commit "$(git rev-parse --short HEAD)" \
   --output evaluation/smoke/$(date -u +%F)-openrouter.json
 ```
 
+For Gemini (Google AI Studio), `--provider gemini` reads `GEMINI_API_KEY`, or the variable named by `--api-key-env` (for example `GEMINI_API_KEY_3`), and defaults to `gemini-3-flash-preview`. The record carries `provider`, never a key or its variable name. Google's free tier may use prompts and responses to improve its products, so the smoke check sends only the synthetic assignment above:
+
+```sh
+set -a; . ./.env; set +a
+python -m evaluation.smoke.run --provider gemini --api-key-env GEMINI_API_KEY_1 \
+  --models gemini-3-flash-preview --commit "$(git rev-parse --short HEAD)" \
+  --output evaluation/smoke/$(date -u +%F)-gemini.json
+```
+
 `--models A B …` changes the candidates; the first one runs the end-to-end turn. The run uses about three requests, which fits OpenRouter's free-tier rate limits. `agent/tests/test_agent_smoke.py` covers the script offline with a scripted model and a frozen planning clock. If a probe or the end-to-end turn fails (an HTTP error or a crash), the record keeps `ok: false` with the status and detail instead of stopping the run.
 
 ## Results
@@ -25,6 +34,7 @@ python -m evaluation.smoke.run --commit "$(git rev-parse --short HEAD)" \
 | --- | --- | --- |
 | 2026-12-01 07:08 | `05f0c60` | [`2026-12-01-openrouter.json`](2026-12-01-openrouter.json) |
 | 2026-12-01 20:36 | `c66b211` | [`2026-12-01-openrouter-after-fixes.json`](2026-12-01-openrouter-after-fixes.json) |
+| 2026-12-03 03:59 | `719bac8` | [`2026-12-03-gemini.json`](2026-12-03-gemini.json) |
 
 **2026-12-01 07:08, before the fix PRs (#30–#35):**
 
@@ -56,3 +66,12 @@ The team uses `DEADLINE_AGENT_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free`. `go
 - **Night sessions are gone in this run.** The run started at 15:36 New York time, and the six sessions fell between 16:00 and 19:00 local, the first free blocks after the start. One run cannot prove the night penalty works; the scheduling tests cover that.
 - **Dates now carry the year.** The reply gives "2026-12-01 16:00–16:30 EST" and the deadline as "2026-12-04 17:00 EST".
 - **Still rough for students.** The reply quotes the internal version ID and tells the student to "review the draft in the calendar panel", which is not what the UI calls it. Both are wording issues, not safety issues: the model again left approval to the student.
+
+**2026-12-03 03:59, Gemini (`--provider gemini`, first key):**
+
+| Check | Model | Result |
+| --- | --- | --- |
+| Single tool call | `gemini-3-flash-preview` | Pass: called `get_workspace` in 10.9 s |
+| End-to-end turn | `gemini-3-flash-preview` | Outcome `plan`; 2 model calls, 1 tool call (`generate_plan`); a feasible, validated draft; 5.2 s |
+
+The end-to-end turn is a multi-turn tool loop: the second model call replays the first assistant message with its tool call, so any thought signature Gemini attached went back unchanged and Google accepted the request (no HTTP 400). The record does not keep signatures, so it cannot show whether this reply carried one; the unit tests cover that with a recorded-shape fixture. The first probe's 10.9 s includes the model's thinking time; one run is not a latency measurement.
