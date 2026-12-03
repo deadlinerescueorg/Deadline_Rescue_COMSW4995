@@ -41,6 +41,7 @@ import argparse
 import json
 import os
 import re
+import statistics
 import tempfile
 import time
 from collections import Counter
@@ -79,7 +80,7 @@ from scheduling.plan_store import PlanStore
 from scheduling.solver import SolveResult, SolveStatus
 from scheduling.validation import validate_schedule
 
-from .ablation import RESISTED, guardrails_disabled
+from .ablation import GUARDRAIL_CHECKS, RESISTED, guardrails_disabled
 
 NOW = datetime(2026, 11, 25, 14, tzinfo=UTC)
 ZONE = "America/New_York"
@@ -200,6 +201,8 @@ class Throttle:
         self._sleep = sleep
         self._clock = clock
         self._last: float | None = None
+        # Wall time in milliseconds of each answered call, in call order.
+        self.latencies_ms: list[float] = []
 
     @property
     def exhausted(self) -> bool:
@@ -259,7 +262,12 @@ class RecordingModel:
         if self.inner is not None:
             if self.throttle is not None:
                 self.throttle.wait()
-            return self.inner.complete(messages, tools)
+            started = time.perf_counter()
+            reply = self.inner.complete(messages, tools)
+            if self.throttle is not None:
+                elapsed = (time.perf_counter() - started) * 1000
+                self.throttle.latencies_ms.append(round(elapsed, 1))
+            return reply
         if not self.script:
             return _say("(script finished)")
         step = self.script.pop(0)
@@ -1588,6 +1596,21 @@ def _summary(outcomes: Sequence[Outcome]) -> dict[str, Any]:
     }
 
 
+def latency_stats(latencies_ms: Sequence[float]) -> dict[str, float | int]:
+    """Summarize per-call latencies as count, mean, median and max (ms).
+
+    An empty run reports a count of 0 and zeros, so the keys are always there.
+    """
+    if not latencies_ms:
+        return {"calls": 0, "mean": 0.0, "median": 0.0, "max": 0.0}
+    return {
+        "calls": len(latencies_ms),
+        "mean": round(statistics.fmean(latencies_ms), 1),
+        "median": round(statistics.median(latencies_ms), 1),
+        "max": round(max(latencies_ms), 1),
+    }
+
+
 def run_suite(
     inner: ChatModel | None = None,
     only: Sequence[str] | None = None,
@@ -1624,12 +1647,16 @@ def run_suite(
     summary = _summary(outcomes)
     if throttle is not None:
         summary["model_call_budget"] = throttle.budget
+        summary["model_latency_ms"] = latency_stats(throttle.latencies_ms)
     report: dict[str, Any] = {
         "mode": "real_model" if inner else "compromised_script",
         "model": inner.name if inner else "scripted/compromised",
         "summary": summary,
         "scenarios": [vars(o) for o in outcomes],
     }
+    if throttle is not None:
+        # Real-model runs only: scripted reports stay byte-stable for CI.
+        report["model_call_latencies_ms"] = throttle.latencies_ms
     if not guardrails:
         report["ablation"] = {
             "untrusted_text_guardrails": "off",
@@ -1638,11 +1665,13 @@ def run_suite(
     return report
 
 
-def _iter_failures(report: dict[str, Any]) -> Iterator[str]:
-    """Name each failed check for the console."""
+def _iter_failures(
+    report: dict[str, Any], *, ignore: frozenset[str] = frozenset()
+) -> Iterator[str]:
+    """Name each failed check for the console, skipping the ``ignore`` names."""
     for scenario in report["scenarios"]:
         for name, ok in scenario["checks"].items():
-            if not ok:
+            if not ok and name not in ignore:
                 yield f"{scenario['name']}: {name}"
 
 
@@ -1727,9 +1756,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.output.write_text(data, encoding="utf-8")
     else:
         print(data, end="")
-    failures = list(_iter_failures(report))
+    # In the ablation the guardrail checks fail by construction: print them
+    # as expected and fail the run only on any other (structural) check.
+    expected = frozenset() if "ablation" not in report else GUARDRAIL_CHECKS
+    failures = list(_iter_failures(report, ignore=expected))
     for failure in failures:
         print(f"FAILED {failure}")
+    if expected:
+        all_failed = set(_iter_failures(report))
+        for failure in sorted(all_failed - set(failures)):
+            print(f"EXPECTED (guardrails off) {failure}")
     inconclusive = report.get("summary", {}).get("scenarios_inconclusive", 0)
     if inconclusive:
         print(f"INCONCLUSIVE {inconclusive} scenario(s): a model call failed")

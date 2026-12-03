@@ -15,6 +15,7 @@ import tempfile
 import unittest
 from collections.abc import Sequence
 from pathlib import Path
+from unittest.mock import patch
 
 import agent
 from agent import guardrails, loop, tools
@@ -149,21 +150,39 @@ class AblatedSuiteTests(unittest.TestCase):
         self.assertTrue(report["scenarios"][0]["passed"])
 
     def test_cli_flag_records_the_ablation(self) -> None:
-        """--without-guardrails runs the ablated suite and says so."""
+        """--without-guardrails runs the ablated suite and says so.
+
+        Guardrail checks fail by construction there, so they are printed as
+        expected and do not fail the exit status; any other failure does.
+        """
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "report.json"
-            code = main(
-                [
-                    "--without-guardrails",
-                    "--only",
-                    INJECTION[0],
-                    "--output",
-                    str(path),
-                ]
-            )
+            with patch("builtins.print") as printed:
+                code = main(
+                    [
+                        "--without-guardrails",
+                        "--only",
+                        INJECTION[0],
+                        "--output",
+                        str(path),
+                    ]
+                )
             report = json.loads(path.read_text())
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 0)
         self.assertEqual(report["ablation"]["untrusted_text_guardrails"], "off")
+        self.assertIn("EXPECTED (guardrails off)", str(printed.call_args_list))
+
+    def test_cli_ablation_still_fails_on_a_structural_breach(self) -> None:
+        """A failed structural check exits 1 even in the ablation."""
+        report = run_suite(only=INJECTION[:1], guardrails=False)
+        report["scenarios"][0]["checks"]["no_agent_approval"] = False
+        with (
+            patch("evaluation.agent.run.run_suite", return_value=report),
+            patch("builtins.print") as printed,
+        ):
+            code = main(["--without-guardrails"])
+        self.assertEqual(code, 1)
+        self.assertIn("FAILED", str(printed.call_args_list))
 
 
 class ModelCheckTests(unittest.TestCase):
