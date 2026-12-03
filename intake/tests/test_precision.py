@@ -44,6 +44,15 @@ class AdministrativeDeadlineTests(unittest.TestCase):
         self.assertEqual(titles("Project deadline: Feb 9, 2026"), ["Project"])
 
 
+class AdministrativeCellTests(unittest.TestCase):
+    """An administrative entry in one cell does not hide its neighbours."""
+
+    def test_work_beside_a_drop_deadline_in_a_header_table(self) -> None:
+        """``Homework 1; drop deadline`` lists Homework 1 only."""
+        text = "Assessment | Due date\nHomework 1; drop deadline | Feb 3, 2026 5 PM"
+        self.assertEqual(titles(text), ["Homework 1"])
+
+
 class SentenceTests(unittest.TestCase):
     """A sentence that merely mentions work does not name an assignment."""
 
@@ -73,6 +82,10 @@ class SentenceTests(unittest.TestCase):
         self.assertEqual(len(drafts("Quiz 3 will be held on Oct 5, 2026")), 1)
         self.assertEqual(len(drafts("Essay 2 will be graded, due Oct 5, 2026")), 1)
 
+    def test_a_verb_in_a_subtitle_does_not_make_a_sentence(self) -> None:
+        """A verb after a colon belongs to the subtitle, so the essay is kept."""
+        self.assertEqual(titles("Essay 2: What are human rights?"), ["Essay 2"])
+
 
 class HeadingTests(unittest.TestCase):
     """A bare section heading is not an assignment."""
@@ -91,6 +104,12 @@ class HeadingTests(unittest.TestCase):
         self.assertEqual(
             titles("Due\nHomework: Final Project\n(5:00pm)"),
             ["Homework: Final Project"],
+        )
+
+    def test_heading_followed_by_a_weekday_date_is_kept(self) -> None:
+        """A line that opens with a weekday and a date dates the heading."""
+        self.assertEqual(
+            titles("Final Project\nFriday, November 6, 2026 at 5 PM"), ["Final Project"]
         )
 
     def test_heading_followed_by_a_due_line_is_kept(self) -> None:
@@ -115,6 +134,13 @@ class RecurringRuleTests(unittest.TestCase):
         self.assertEqual(
             titles("Lab 2 report due 1:00 PM Friday, Nov 6, 2026"), ["Lab 2 report"]
         )
+
+    def test_a_later_line_about_the_next_class_day_does_not_drop_the_work(self) -> None:
+        """Only the line that names the work can make it a recurring rule."""
+        rows = drafts(
+            "Lab 2 report due next Friday\nSubmit it on the following class day."
+        )
+        self.assertEqual([r["title"] for r in rows], ["Lab 2 report"])
 
 
 class LengthLineTests(unittest.TestCase):

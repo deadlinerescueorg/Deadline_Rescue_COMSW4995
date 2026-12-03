@@ -645,7 +645,7 @@ def opens_with_when(text: str) -> bool:
     """Return whether a line opens with a due cue, a date or a clock time."""
     lead = text.lstrip("(@[ ")
     cue = DUE.match(lead)
-    return bool(cue or DATE.match(lead) or WHEN.match(lead))
+    return bool(cue or DATE.match(lead) or WHEN.match(lead) or RELATIVE.match(lead))
 
 
 def candidate(
@@ -659,7 +659,7 @@ def candidate(
     if CANCELLED.search(lines[0]):
         return None
     excerpt = "\n".join(lines)
-    if is_heading(lines) or (RECURRING.search(excerpt) and not DATE.search(excerpt)):
+    if is_heading(lines) or (RECURRING.search(lines[0]) and not DATE.search(excerpt)):
         return None
     due = DUE.search(excerpt)
     result = shared_date(lines[0], workspace)
@@ -684,9 +684,10 @@ def table_candidates(
     if max(table.work, table.date) >= len(cells):
         return []
     work = cells[table.work]
-    if CANCELLED.search(work) or REVIEW.search(work) or ADMIN.search(work):
+    if CANCELLED.search(work) or REVIEW.search(work):
         return []
     names = [n.strip(JUNK) for n in plain(work).split(";")]
+    names = [n for n in names if not ADMIN.search(n)]
     result = deadline(cells[table.date], workspace)
     cue = DUE.search(work)
     if not result[0] and cue and not DATE.search(work[cue.end() :]):
@@ -883,7 +884,8 @@ def is_sentence(text: str, dated_cue: bool) -> bool:
     due cue in the first sentence (``Essay 2 will be graded, due Oct 5``) keeps
     the line an assignment.
     """
-    first = SENTENCE.split(text, maxsplit=1)[0]
+    # A verb after a colon belongs to a subtitle ("Essay 2: What are rights?").
+    first = SENTENCE.split(text, maxsplit=1)[0].split(":", maxsplit=1)[0]
     cue = DUE.search(first)
     if cue and dated_cue:
         return False
