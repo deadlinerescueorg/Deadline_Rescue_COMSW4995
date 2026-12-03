@@ -679,7 +679,7 @@
   },
   {
     "bundle": 35,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "CS 2130 Semester Schedule (University of Virginia, Spring 2025)",
@@ -788,7 +788,7 @@
   },
   {
     "bundle": 36,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "Syllabus, CS50x 2025 (Harvard University)",
@@ -816,7 +816,7 @@
   },
   {
     "bundle": 37,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "COMS 2200A Big Data and Society, Fall 2018 (Carleton University)",
@@ -906,7 +906,7 @@
   },
   {
     "bundle": 38,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "UBC CPSC 330 Applied Machine Learning (2024W1) course homepage",
@@ -1032,7 +1032,7 @@
   },
   {
     "bundle": 39,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "CSC 161 Schedule, Spring 2025 (Grinnell College)",
@@ -1104,7 +1104,7 @@
   },
   {
     "bundle": 40,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "MAT 320 Homework, Spring 2020 (Dana C. Ernst, Northern Arizona University)",
@@ -1230,7 +1230,7 @@
   },
   {
     "bundle": 41,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "BKS 1002H Book History in Practice, Winter 2024 syllabus (University of Toronto)",
@@ -1266,7 +1266,7 @@
   },
   {
     "bundle": 42,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "SI 666 Organization of Information Resources, Fall 2024 syllabus (University of Michigan School of Information)",
@@ -1320,7 +1320,7 @@
   },
   {
     "bundle": 43,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "CS 377 Ethical Issues in Computing schedule, Fall 2026 (University of Illinois Chicago)",
@@ -1455,7 +1455,7 @@
   },
   {
     "bundle": 44,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "license": "CC BY-NC-SA 4.0",
@@ -1472,7 +1472,7 @@
   },
   {
     "bundle": 45,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "license": "CC BY-NC-SA 4.0",
@@ -1489,7 +1489,7 @@
   },
   {
     "bundle": 46,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "license": "CC BY-NC-SA 4.0",
@@ -1506,7 +1506,7 @@
   },
   {
     "bundle": 47,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "license": "CC BY-NC-SA 4.0",
@@ -1523,7 +1523,7 @@
   },
   {
     "bundle": 48,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "license": "CC BY-NC-SA 4.0",
@@ -1540,7 +1540,7 @@
   },
   {
     "bundle": 49,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "license": "CC BY-NC-SA 4.0",
@@ -1554,5 +1554,1797 @@
     "document": "**Course:** CS 377 — Ethical Issues in Computing (3 credit hours)\n**Term:** Fall 2026\n## Student Accountability for Coursework\nDetailed instructions and a rubric for every exercise will be posted on Canvas, usually at least one week before the work is due. If an exercise is still being developed, its Canvas page will say so, and I will announce it in class once it is ready.\n- Out-of-class exercises and pre-class reflections are submitted in Canvas by the posted due date.\n- \"Read a Book\" milestones (selection, report, presentation) each have their own due date, spread across the semester\n## Late Work\nDue dates will be listed in Canvas, and there is an automatic \"sliding scale\" that will deduct points based on how late you submitted the work, down to 50%.\nAnything submitted more than one week after the original due date will only receive 50% credit.\nIf you anticipate any difficulty meeting a due date, contact the instructor as soon as possible. I am often able to adjust due dates, especially if multiple people want/need an extension.\n**There is no final exam in this course**, and no meeting will be scheduled during the university's final examination period. Check Canvas for due dates at the end of the semester.\n",
     "tasks": [],
     "calendar": "transparent"
+  },
+  {
+    "bundle": 50,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "Program Evaluation (Spring 2025), Andrew Heiss, Georgia State University - assignment pages",
+      "url": "https://evalsp25.classes.andrewheiss.com/assignment/",
+      "license": "CC BY-NC 4.0",
+      "license_evidence": "Site footer: 'Content 2025 by Andrew Heiss All content licensed under a Creative Commons Attribution-NonCommercial 4.0 International license (CC BY-NC 4.0)' linking https://creativecommons.org/licenses/by-nc/4.0/",
+      "attribution": "Andrew Heiss, Georgia State University, evalsp25.classes.andrewheiss.com",
+      "retrieved": "2026-12-02",
+      "kind": "list",
+      "changes": "Assembled one line per assignment page as '<HTML page title> | <Due by line>' from separate assignment pages of the same site; dropped all non-deadline lines; assignment index pages (no due line) omitted; page order as in the assignment index (not chronological)"
+    },
+    "document": "Background and theory – Program Evaluation | Due by 11:59 PM on Thursday, February 6, 2025\nProblem set 1 – Program Evaluation | Due by 11:59 PM on Thursday, January 23, 2025\nMeasurement – Program Evaluation | Due by 11:59 PM on Thursday, February 13, 2025\nProblem set 2 – Program Evaluation | Due by 11:59 PM on Thursday, January 30, 2025\nCausal model – Program Evaluation | Due by 11:59 PM on Thursday, February 20, 2025\nProblem set 3 – Program Evaluation | Due by 11:59 PM on Thursday, March 6, 2025\nThreats to validity – Program Evaluation | Due by 11:59 PM on Thursday, February 27, 2025\nProblem set 4 – Program Evaluation | Due by 11:59 PM on Thursday, March 13, 2025\nProblem set 5 – Program Evaluation | Due by 11:59 PM on Thursday, March 27, 2025\nProblem set 6 – Program Evaluation | Due by 11:59 PM on Thursday, April 3, 2025\nProblem set 7 – Program Evaluation | Due by 11:59 PM on Thursday, April 10, 2025\nProblem set 8 – Program Evaluation | Due by 11:59 PM on Thursday, April 17, 2025\nProblem set 9 – Program Evaluation | Due by 11:59 PM on Thursday, April 24, 2025\nFinal project – Program Evaluation | Due by 11:59 PM on Monday, May 5, 2025\n",
+    "tasks": [
+      {
+        "title": "Background and theory",
+        "course": "Program Evaluation",
+        "due": "2025-02-06T23:59",
+        "excerpt": "Background and theory – Program Evaluation | Due by 11:59 PM on Thursday, February 6, 2025",
+        "stated": "February 6, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Problem set 1",
+        "course": "Program Evaluation",
+        "due": "2025-01-23T23:59",
+        "excerpt": "Problem set 1 – Program Evaluation | Due by 11:59 PM on Thursday, January 23, 2025",
+        "stated": "January 23, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Measurement",
+        "course": "Program Evaluation",
+        "due": "2025-02-13T23:59",
+        "excerpt": "Measurement – Program Evaluation | Due by 11:59 PM on Thursday, February 13, 2025",
+        "stated": "February 13, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Problem set 2",
+        "course": "Program Evaluation",
+        "due": "2025-01-30T23:59",
+        "excerpt": "Problem set 2 – Program Evaluation | Due by 11:59 PM on Thursday, January 30, 2025",
+        "stated": "January 30, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Causal model",
+        "course": "Program Evaluation",
+        "due": "2025-02-20T23:59",
+        "excerpt": "Causal model – Program Evaluation | Due by 11:59 PM on Thursday, February 20, 2025",
+        "stated": "February 20, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Problem set 3",
+        "course": "Program Evaluation",
+        "due": "2025-03-06T23:59",
+        "excerpt": "Problem set 3 – Program Evaluation | Due by 11:59 PM on Thursday, March 6, 2025",
+        "stated": "March 6, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Threats to validity",
+        "course": "Program Evaluation",
+        "due": "2025-02-27T23:59",
+        "excerpt": "Threats to validity – Program Evaluation | Due by 11:59 PM on Thursday, February 27, 2025",
+        "stated": "February 27, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Problem set 4",
+        "course": "Program Evaluation",
+        "due": "2025-03-13T23:59",
+        "excerpt": "Problem set 4 – Program Evaluation | Due by 11:59 PM on Thursday, March 13, 2025",
+        "stated": "March 13, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Problem set 5",
+        "course": "Program Evaluation",
+        "due": "2025-03-27T23:59",
+        "excerpt": "Problem set 5 – Program Evaluation | Due by 11:59 PM on Thursday, March 27, 2025",
+        "stated": "March 27, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Problem set 6",
+        "course": "Program Evaluation",
+        "due": "2025-04-03T23:59",
+        "excerpt": "Problem set 6 – Program Evaluation | Due by 11:59 PM on Thursday, April 3, 2025",
+        "stated": "April 3, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Problem set 7",
+        "course": "Program Evaluation",
+        "due": "2025-04-10T23:59",
+        "excerpt": "Problem set 7 – Program Evaluation | Due by 11:59 PM on Thursday, April 10, 2025",
+        "stated": "April 10, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Problem set 8",
+        "course": "Program Evaluation",
+        "due": "2025-04-17T23:59",
+        "excerpt": "Problem set 8 – Program Evaluation | Due by 11:59 PM on Thursday, April 17, 2025",
+        "stated": "April 17, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Problem set 9",
+        "course": "Program Evaluation",
+        "due": "2025-04-24T23:59",
+        "excerpt": "Problem set 9 – Program Evaluation | Due by 11:59 PM on Thursday, April 24, 2025",
+        "stated": "April 24, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Final project",
+        "course": "Program Evaluation",
+        "due": "2025-05-05T23:59",
+        "excerpt": "Final project – Program Evaluation | Due by 11:59 PM on Monday, May 5, 2025",
+        "stated": "May 5, 2025, 11:59 PM",
+        "zone": ""
+      }
+    ],
+    "calendar": "weekly"
+  },
+  {
+    "bundle": 51,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "Data Visualization (PMAP 8551, Summer 2025), Andrew Heiss, Georgia State University - assignment pages",
+      "url": "https://datavizs25.classes.andrewheiss.com/assignment/",
+      "license": "CC BY-NC 4.0",
+      "license_evidence": "Site footer: 'Content 2025 by Andrew Heiss All content licensed under a Creative Commons Attribution-NonCommercial 4.0 International license (CC BY-NC 4.0)'",
+      "attribution": "Andrew Heiss, Georgia State University, datavizs25.classes.andrewheiss.com",
+      "retrieved": "2026-12-02",
+      "kind": "list",
+      "changes": "Assembled one line per assignment page as '<HTML page title> | <Due by line>' from separate assignment pages of the same site; dropped all non-deadline lines; assignment index pages (no due line) omitted"
+    },
+    "document": "Introduction to R and the tidyverse – Data Visualization with R | Due by 11:59 PM on Monday, June 16, 2025\nMini project 1 – Data Visualization with R | Due by 11:59 PM on Monday, July 7, 2025\nGraphic design – Data Visualization with R | Due by 11:59 PM on Monday, June 16, 2025\nMini project 2 – Data Visualization with R | Due by 11:59 PM on Monday, July 21, 2025\nMapping data to graphics – Data Visualization with R | Due by 11:59 PM on Monday, June 23, 2025\nAmounts and proportions – Data Visualization with R | Due by 11:59 PM on Monday, June 23, 2025\nThemes – Data Visualization with R | Due by 11:59 PM on Monday, June 30, 2025\nUncertainty – Data Visualization with R | Due by 11:59 PM on Monday, June 30, 2025\nRelationships – Data Visualization with R | Due by 11:59 PM on Monday, July 7, 2025\nComparisons – Data Visualization with R | Due by 11:59 PM on Monday, July 7, 2025\nAnnotations – Data Visualization with R | Due by 11:59 PM on Monday, July 14, 2025\nEnhancing graphics – Data Visualization with R | Due by 11:59 PM on Monday, July 14, 2025\nInteractivity – Data Visualization with R | Due by 11:59 PM on Monday, July 21, 2025\nSpace – Data Visualization with R | Due by 11:59 PM on Monday, July 21, 2025\nTime – Data Visualization with R | Due by 11:59 PM on Monday, July 28, 2025\nText – Data Visualization with R | Due by 11:59 PM on Monday, July 28, 2025\nTruth, beauty, and data revisited – Data Visualization with R | Due by 11:59 PM on Tuesday, July 29, 2025\nFinal project – Data Visualization with R | Due by 11:59 PM on Sunday, August 3, 2025\n",
+    "tasks": [
+      {
+        "title": "Introduction to R and the tidyverse",
+        "course": "Data Visualization with R",
+        "due": "2025-06-16T23:59",
+        "excerpt": "Introduction to R and the tidyverse – Data Visualization with R | Due by 11:59 PM on Monday, June 16, 2025",
+        "stated": "June 16, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Mini project 1",
+        "course": "Data Visualization with R",
+        "due": "2025-07-07T23:59",
+        "excerpt": "Mini project 1 – Data Visualization with R | Due by 11:59 PM on Monday, July 7, 2025",
+        "stated": "July 7, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Graphic design",
+        "course": "Data Visualization with R",
+        "due": "2025-06-16T23:59",
+        "excerpt": "Graphic design – Data Visualization with R | Due by 11:59 PM on Monday, June 16, 2025",
+        "stated": "June 16, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Mini project 2",
+        "course": "Data Visualization with R",
+        "due": "2025-07-21T23:59",
+        "excerpt": "Mini project 2 – Data Visualization with R | Due by 11:59 PM on Monday, July 21, 2025",
+        "stated": "July 21, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Mapping data to graphics",
+        "course": "Data Visualization with R",
+        "due": "2025-06-23T23:59",
+        "excerpt": "Mapping data to graphics – Data Visualization with R | Due by 11:59 PM on Monday, June 23, 2025",
+        "stated": "June 23, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Amounts and proportions",
+        "course": "Data Visualization with R",
+        "due": "2025-06-23T23:59",
+        "excerpt": "Amounts and proportions – Data Visualization with R | Due by 11:59 PM on Monday, June 23, 2025",
+        "stated": "June 23, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Themes",
+        "course": "Data Visualization with R",
+        "due": "2025-06-30T23:59",
+        "excerpt": "Themes – Data Visualization with R | Due by 11:59 PM on Monday, June 30, 2025",
+        "stated": "June 30, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Uncertainty",
+        "course": "Data Visualization with R",
+        "due": "2025-06-30T23:59",
+        "excerpt": "Uncertainty – Data Visualization with R | Due by 11:59 PM on Monday, June 30, 2025",
+        "stated": "June 30, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Relationships",
+        "course": "Data Visualization with R",
+        "due": "2025-07-07T23:59",
+        "excerpt": "Relationships – Data Visualization with R | Due by 11:59 PM on Monday, July 7, 2025",
+        "stated": "July 7, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Comparisons",
+        "course": "Data Visualization with R",
+        "due": "2025-07-07T23:59",
+        "excerpt": "Comparisons – Data Visualization with R | Due by 11:59 PM on Monday, July 7, 2025",
+        "stated": "July 7, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Annotations",
+        "course": "Data Visualization with R",
+        "due": "2025-07-14T23:59",
+        "excerpt": "Annotations – Data Visualization with R | Due by 11:59 PM on Monday, July 14, 2025",
+        "stated": "July 14, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Enhancing graphics",
+        "course": "Data Visualization with R",
+        "due": "2025-07-14T23:59",
+        "excerpt": "Enhancing graphics – Data Visualization with R | Due by 11:59 PM on Monday, July 14, 2025",
+        "stated": "July 14, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Interactivity",
+        "course": "Data Visualization with R",
+        "due": "2025-07-21T23:59",
+        "excerpt": "Interactivity – Data Visualization with R | Due by 11:59 PM on Monday, July 21, 2025",
+        "stated": "July 21, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Space",
+        "course": "Data Visualization with R",
+        "due": "2025-07-21T23:59",
+        "excerpt": "Space – Data Visualization with R | Due by 11:59 PM on Monday, July 21, 2025",
+        "stated": "July 21, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Time",
+        "course": "Data Visualization with R",
+        "due": "2025-07-28T23:59",
+        "excerpt": "Time – Data Visualization with R | Due by 11:59 PM on Monday, July 28, 2025",
+        "stated": "July 28, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Text",
+        "course": "Data Visualization with R",
+        "due": "2025-07-28T23:59",
+        "excerpt": "Text – Data Visualization with R | Due by 11:59 PM on Monday, July 28, 2025",
+        "stated": "July 28, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Truth, beauty, and data revisited",
+        "course": "Data Visualization with R",
+        "due": "2025-07-29T23:59",
+        "excerpt": "Truth, beauty, and data revisited – Data Visualization with R | Due by 11:59 PM on Tuesday, July 29, 2025",
+        "stated": "July 29, 2025, 11:59 PM",
+        "zone": ""
+      },
+      {
+        "title": "Final project",
+        "course": "Data Visualization with R",
+        "due": "2025-08-03T23:59",
+        "excerpt": "Final project – Data Visualization with R | Due by 11:59 PM on Sunday, August 3, 2025",
+        "stated": "August 3, 2025, 11:59 PM",
+        "zone": ""
+      }
+    ],
+    "calendar": "exception"
+  },
+  {
+    "bundle": 52,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "SOCI 3040 Quantitative Research Methods, Assessment page (Winter 2025), Memorial University of Newfoundland",
+      "url": "https://github.com/mclevey/SOCI3040/blob/main/syllabus/assessment.qmd",
+      "license": "CC BY-SA 4.0",
+      "license_evidence": "Repository LICENSE.md (GitHub license API reports spdx_id CC-BY-SA-4.0, 'Creative Commons Attribution Share Alike 4.0 International') in mclevey/SOCI3040",
+      "attribution": "John McLevey, SOCI 3040 course repository (mclevey/SOCI3040)",
+      "retrieved": "2026-12-02",
+      "kind": "table",
+      "changes": "Dropped the |:---| alignment row, YAML front matter other than the subtitle line, the HTML comment block and blank lines; no text altered."
+    },
+    "document": "subtitle: \"SOCI 3040 -- Quantitative Research Methods\"\nThere are four lab assignments (i.e., \"Data Stories\") and a final exam in this course.\n| Due (on or before) | By | Assignment | Weight |\n| January 28, 2025 | 11:59 pm | Data Stories 1 | 10% |\n| February 20, 2025 | 11:59 pm | Data Stories 2 | 15% |\n| March 20, 2025 | 11:59 pm | Data Stories 3 | 25% |\n| April 8, 2025 | 11:59 pm | Data Stories 4 | 25% |\n| TBA | TBA | **Final Exam** | 25% |\n",
+    "tasks": [
+      {
+        "title": "Data Stories 1",
+        "course": "SOCI 3040",
+        "due": "2025-01-28T23:59",
+        "excerpt": "| January 28, 2025 | 11:59 pm | Data Stories 1 | 10% |",
+        "stated": "January 28, 2025, 11:59 pm",
+        "zone": ""
+      },
+      {
+        "title": "Data Stories 2",
+        "course": "SOCI 3040",
+        "due": "2025-02-20T23:59",
+        "excerpt": "| February 20, 2025 | 11:59 pm | Data Stories 2 | 15% |",
+        "stated": "February 20, 2025, 11:59 pm",
+        "zone": ""
+      },
+      {
+        "title": "Data Stories 3",
+        "course": "SOCI 3040",
+        "due": "2025-03-20T23:59",
+        "excerpt": "| March 20, 2025 | 11:59 pm | Data Stories 3 | 25% |",
+        "stated": "March 20, 2025, 11:59 pm",
+        "zone": ""
+      },
+      {
+        "title": "Data Stories 4",
+        "course": "SOCI 3040",
+        "due": "2025-04-08T23:59",
+        "excerpt": "| April 8, 2025 | 11:59 pm | Data Stories 4 | 25% |",
+        "stated": "April 8, 2025, 11:59 pm",
+        "zone": ""
+      }
+    ],
+    "calendar": "overlap"
+  },
+  {
+    "bundle": 53,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "CS 475 KIIS AI and Machine Learning, Summer 2025 (Taiwan), final project and homework deadlines",
+      "url": "https://github.com/KIIS-AI-and-machine-learning/kiis-ai-and-machine-learning.github.io/blob/main/index-2025.md",
+      "license": "CC BY-SA 4.0 (US)",
+      "license_evidence": "Page footer line: 'Copyright (c) 2025 | Licensed under a Creative Commons Attribution-Share Alike 4.0 United States License' (last line of index-2025.md; copyright symbol written as in source)",
+      "attribution": "Dr. Jan Pearce, CS 475 KIIS AI and Machine Learning",
+      "retrieved": "2026-12-02",
+      "kind": "markdown",
+      "changes": "none beyond dropping non-deadline lines"
+    },
+    "document": "## CS 475: KIIS AI and Machine Learning\n\n\n- Project Proposal due Monday, June 16, 2025 8 am - submit a link to your Google Colab notebook in the Google Classroom. Here is an [Example Proposal](https://colab.research.google.com/drive/1ebBqtQYsWs-wBeH-OKWxXx4XlG_T8UAj?usp=sharing). Be sure to read the proposal and project requirements in [Details of the final project](project.md).\n- [Details of the final project](project.md) due Monday, June 23, 2025 10:30 am\n- Complete and submit your [final project](project.md) in Google Classroom by Monday, June 23, 2025 at 8 am.\n(Note that unless otherwise stated, all homework is due at 8 am on the day of the next class session.) Use the AI and Machine Learning Field Pad to record your in-class reflections.\n",
+    "tasks": [
+      {
+        "title": "Project Proposal",
+        "course": "CS 475",
+        "due": "2025-06-16T08:00",
+        "excerpt": "- Project Proposal due Monday, June 16, 2025 8 am - submit a link to your Google Colab notebook in the Google Classroom. Here is an [Example Proposal](https://colab.research.google.com/drive/1ebBqtQYsWs-wBeH-OKWxXx4XlG_T8UAj?usp=sharing). Be sure to read the proposal and project requirements in [Details of the final project](project.md).",
+        "stated": "Monday, June 16, 2025 8 am",
+        "zone": ""
+      },
+      {
+        "title": "Details of the final project",
+        "course": "CS 475",
+        "due": "2025-06-23T10:30",
+        "excerpt": "- [Details of the final project](project.md) due Monday, June 23, 2025 10:30 am",
+        "stated": "Monday, June 23, 2025 10:30 am",
+        "zone": ""
+      },
+      {
+        "title": "Complete and submit your final project in Google Classroom",
+        "course": "CS 475",
+        "due": "2025-06-23T08:00",
+        "excerpt": "- Complete and submit your [final project](project.md) in Google Classroom by Monday, June 23, 2025 at 8 am.",
+        "stated": "Monday, June 23, 2025 at 8 am",
+        "zone": "",
+        "title_note": "title is the sentence's verb phrase; the text names no assignment label"
+      }
+    ],
+    "calendar": "mixed"
+  },
+  {
+    "bundle": 54,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "UVA CS 3130 Fall 2025: Homeworks and Labs",
+      "url": "https://www.cs.virginia.edu/~cr4bd/3130/F2025/assignments.html",
+      "license": "CC BY-NC-SA 4.0",
+      "license_evidence": "Page footer: 'Released under the CC-BY-NC-SA 4.0' with link http://creativecommons.org/licenses/by-nc-sa/4.0/",
+      "attribution": "Footer: By Luther Tychnoviech and Charles Reiss. University of Virginia CS 3130",
+      "retrieved": "2026-12-02",
+      "kind": "list",
+      "changes": "HTML list items rendered as plain text one per line (anchor tags stripped, whitespace collapsed; text otherwise unchanged); only the 'HW:' items plus the heading and the page's 'Homeworks are due at 11:59pm Eastern Time' sentence kept; Lab items and nav dropped. Heading line 'CS 3130 Fall 2025' is the page title from the navigation. Per-line time absent: the 11:59pm time is stated once in the sentence line."
+    },
+    "document": "CS 3130 Fall 2025\nHomeworks are due at 11:59pm Eastern Time unless otherwise noted.\nHW: warmup— due 2025-09-12\nHW: timing— due 2025-09-26\nHW: fork HW— due 2025-10-03\nHW: pagetable part 1— due 2025-10-10\nHW: pagetable part 2 (pre code review) due BEFORE FIRST LAB — normal late policy does not apply— on 2025-10-22\nHW: pagetable 3 (post code review)— due 2025-10-24\nHW: cache programs— due 2025-10-31\nHW: TLB— due 2025-11-07\nHW: life— due 2025-11-14\nHW: pipeline— due 2025-12-02\nHW: OOO due 10:45am — normal late policy does not apply— on 2025-12-09\n",
+    "tasks": [
+      {
+        "title": "HW: warmup",
+        "course": "CS 3130",
+        "due": "",
+        "excerpt": "HW: warmup— due 2025-09-12",
+        "stated": "2025-09-12",
+        "zone": "Eastern",
+        "review_reason": "no time; named zone"
+      },
+      {
+        "title": "HW: timing",
+        "course": "CS 3130",
+        "due": "",
+        "excerpt": "HW: timing— due 2025-09-26",
+        "stated": "2025-09-26",
+        "zone": "Eastern",
+        "review_reason": "no time; named zone"
+      },
+      {
+        "title": "HW: fork HW",
+        "course": "CS 3130",
+        "due": "",
+        "excerpt": "HW: fork HW— due 2025-10-03",
+        "stated": "2025-10-03",
+        "zone": "Eastern",
+        "review_reason": "no time; named zone"
+      },
+      {
+        "title": "HW: pagetable part 1",
+        "course": "CS 3130",
+        "due": "",
+        "excerpt": "HW: pagetable part 1— due 2025-10-10",
+        "stated": "2025-10-10",
+        "zone": "Eastern",
+        "review_reason": "no time; named zone"
+      },
+      {
+        "title": "HW: pagetable part 2 (pre code review)",
+        "course": "CS 3130",
+        "due": "",
+        "excerpt": "HW: pagetable part 2 (pre code review) due BEFORE FIRST LAB — normal late policy does not apply— on 2025-10-22",
+        "stated": "2025-10-22",
+        "zone": "Eastern",
+        "review_reason": "no time; named zone"
+      },
+      {
+        "title": "HW: pagetable 3 (post code review)",
+        "course": "CS 3130",
+        "due": "",
+        "excerpt": "HW: pagetable 3 (post code review)— due 2025-10-24",
+        "stated": "2025-10-24",
+        "zone": "Eastern",
+        "review_reason": "no time; named zone"
+      },
+      {
+        "title": "HW: cache programs",
+        "course": "CS 3130",
+        "due": "",
+        "excerpt": "HW: cache programs— due 2025-10-31",
+        "stated": "2025-10-31",
+        "zone": "Eastern",
+        "review_reason": "no time; named zone"
+      },
+      {
+        "title": "HW: TLB",
+        "course": "CS 3130",
+        "due": "",
+        "excerpt": "HW: TLB— due 2025-11-07",
+        "stated": "2025-11-07",
+        "zone": "Eastern",
+        "review_reason": "no time; named zone"
+      },
+      {
+        "title": "HW: life",
+        "course": "CS 3130",
+        "due": "",
+        "excerpt": "HW: life— due 2025-11-14",
+        "stated": "2025-11-14",
+        "zone": "Eastern",
+        "review_reason": "no time; named zone"
+      },
+      {
+        "title": "HW: pipeline",
+        "course": "CS 3130",
+        "due": "",
+        "excerpt": "HW: pipeline— due 2025-12-02",
+        "stated": "2025-12-02",
+        "zone": "Eastern",
+        "review_reason": "no time; named zone"
+      },
+      {
+        "title": "HW: OOO",
+        "course": "CS 3130",
+        "due": "",
+        "excerpt": "HW: OOO due 10:45am — normal late policy does not apply— on 2025-12-09",
+        "stated": "2025-12-09",
+        "zone": "Eastern",
+        "review_reason": "no time; named zone"
+      }
+    ],
+    "calendar": "all-day"
+  },
+  {
+    "bundle": 55,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "Statistics 5421 (Geyer, Fall 2026) Homework Assignments, University of Minnesota School of Statistics",
+      "url": "https://www.stat.umn.edu/geyer/5421/hw/",
+      "license": "CC BY-SA 4.0",
+      "license_evidence": "Page footer: \"This work is licensed under a Creative Commons Attribution-ShareAlike 4.0 International License.\"",
+      "attribution": "Charles J. Geyer, Statistics 5421, University of Minnesota, CC BY-SA 4.0",
+      "retrieved": "2026-12-02",
+      "kind": "prose",
+      "changes": "HTML source line breaks within each assignment item joined into one line with single spaces (two spaces after 'HTML.' kept); page title line kept; instruction text dropped. Times are given as 'one minute before midnight' (i.e. 11:59 PM), not numerically."
+    },
+    "document": "Statistics 5421 (Geyer, Fall 2026) Homework Assignments\nAssignment 1: HTML.  Due Monday, September 28, 2026, at one minute before midnight.\nAssignment 2: HTML.  Due Monday, October 19, 2026, at one minute before midnight.\nAssignment 3: HTML.  Due Monday, November 9, 2026, at one minute before midnight.\nAssignment 4: HTML.  Due Monday, November 30, 2026, at one minute before midnight.\nAssignment 5: HTML.  Due Wednesday, December 16, 2026, at one minute before midnight.\n",
+    "tasks": [
+      {
+        "title": "Assignment 1",
+        "course": "Statistics 5421",
+        "due": "",
+        "excerpt": "Assignment 1: HTML.  Due Monday, September 28, 2026, at one minute before midnight.",
+        "stated": "Monday, September 28, 2026, one minute before midnight",
+        "zone": "",
+        "review_reason": "no clock time"
+      },
+      {
+        "title": "Assignment 2",
+        "course": "Statistics 5421",
+        "due": "",
+        "excerpt": "Assignment 2: HTML.  Due Monday, October 19, 2026, at one minute before midnight.",
+        "stated": "Monday, October 19, 2026, one minute before midnight",
+        "zone": "",
+        "review_reason": "no clock time"
+      },
+      {
+        "title": "Assignment 3",
+        "course": "Statistics 5421",
+        "due": "",
+        "excerpt": "Assignment 3: HTML.  Due Monday, November 9, 2026, at one minute before midnight.",
+        "stated": "Monday, November 9, 2026, one minute before midnight",
+        "zone": "",
+        "review_reason": "no clock time"
+      },
+      {
+        "title": "Assignment 4",
+        "course": "Statistics 5421",
+        "due": "",
+        "excerpt": "Assignment 4: HTML.  Due Monday, November 30, 2026, at one minute before midnight.",
+        "stated": "Monday, November 30, 2026, one minute before midnight",
+        "zone": "",
+        "review_reason": "no clock time"
+      },
+      {
+        "title": "Assignment 5",
+        "course": "Statistics 5421",
+        "due": "",
+        "excerpt": "Assignment 5: HTML.  Due Wednesday, December 16, 2026, at one minute before midnight.",
+        "stated": "Wednesday, December 16, 2026, one minute before midnight",
+        "zone": "",
+        "review_reason": "no clock time"
+      }
+    ],
+    "calendar": "transparent"
+  },
+  {
+    "bundle": 56,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "Statistics 8054 (Geyer, Spring 2024) Homework Assignments, University of Minnesota School of Statistics",
+      "url": "https://www.stat.umn.edu/geyer/8054/hw/",
+      "license": "CC BY-SA 4.0",
+      "license_evidence": "Page footer: \"This work is licensed under a Creative Commons Attribution-ShareAlike 4.0 International License,\"",
+      "attribution": "Charles J. Geyer, Statistics 8054, University of Minnesota, CC BY-SA 4.0",
+      "retrieved": "2026-12-02",
+      "kind": "list",
+      "changes": "In the HTML each assignment name and its 'Due ...' sentence are on separate lines; joined as 'name | Due ...'. Kept only 2024 items with a complete Due sentence; page title line kept. Source typos (e.g. other items say 2023) are not in the kept lines. Year present, clock time absent."
+    },
+    "document": "Statistics 8054 (Geyer, Spring 2024) Homework Assignments\nThinking Assignment 1 | Due Wednesday, Feb 14, 2024.\nReading Assignment 0 | Due Friday, Jan 19, 2024.\nReading Assignment 1 | Due Monday, Jan 22, 2024.\nReading Assignment 2 | Due Friday, Jan 26, 2024.\nReading Assignment 3 | Due Friday, Feb 2, 2024.\nReading Assignment 4 | Due Friday, Feb 9, 2024.\nReading Assignment 5 | Due Friday, Feb 16, 2024.\nReading Assignment 7 | Due Monday, Feb 26, 2024.\nReading Assignment 8 | Due Monday, Mar 13, 2024.\nReading Assignment 9 | Due Friday, Mar 22, 2024.\nReading Assignment 10 | Due Monday, Mar 25, 2024.\nReading Assignment 11 | Due Monday, Apr 1, 2024.\nDoing Assignment 2 | Due Wednesday, Mar 13, 2024.\nDoing Assignment 4 | Due Monday, Apr 29, 2024.\n",
+    "tasks": [
+      {
+        "title": "Thinking Assignment 1",
+        "course": "Statistics 8054",
+        "due": "",
+        "excerpt": "Thinking Assignment 1 | Due Wednesday, Feb 14, 2024.",
+        "stated": "Wednesday, Feb 14, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Reading Assignment 0",
+        "course": "Statistics 8054",
+        "due": "",
+        "excerpt": "Reading Assignment 0 | Due Friday, Jan 19, 2024.",
+        "stated": "Friday, Jan 19, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Reading Assignment 1",
+        "course": "Statistics 8054",
+        "due": "",
+        "excerpt": "Reading Assignment 1 | Due Monday, Jan 22, 2024.",
+        "stated": "Monday, Jan 22, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Reading Assignment 2",
+        "course": "Statistics 8054",
+        "due": "",
+        "excerpt": "Reading Assignment 2 | Due Friday, Jan 26, 2024.",
+        "stated": "Friday, Jan 26, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Reading Assignment 3",
+        "course": "Statistics 8054",
+        "due": "",
+        "excerpt": "Reading Assignment 3 | Due Friday, Feb 2, 2024.",
+        "stated": "Friday, Feb 2, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Reading Assignment 4",
+        "course": "Statistics 8054",
+        "due": "",
+        "excerpt": "Reading Assignment 4 | Due Friday, Feb 9, 2024.",
+        "stated": "Friday, Feb 9, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Reading Assignment 5",
+        "course": "Statistics 8054",
+        "due": "",
+        "excerpt": "Reading Assignment 5 | Due Friday, Feb 16, 2024.",
+        "stated": "Friday, Feb 16, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Reading Assignment 7",
+        "course": "Statistics 8054",
+        "due": "",
+        "excerpt": "Reading Assignment 7 | Due Monday, Feb 26, 2024.",
+        "stated": "Monday, Feb 26, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Reading Assignment 8",
+        "course": "Statistics 8054",
+        "due": "",
+        "excerpt": "Reading Assignment 8 | Due Monday, Mar 13, 2024.",
+        "stated": "Monday, Mar 13, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Reading Assignment 9",
+        "course": "Statistics 8054",
+        "due": "",
+        "excerpt": "Reading Assignment 9 | Due Friday, Mar 22, 2024.",
+        "stated": "Friday, Mar 22, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Reading Assignment 10",
+        "course": "Statistics 8054",
+        "due": "",
+        "excerpt": "Reading Assignment 10 | Due Monday, Mar 25, 2024.",
+        "stated": "Monday, Mar 25, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Reading Assignment 11",
+        "course": "Statistics 8054",
+        "due": "",
+        "excerpt": "Reading Assignment 11 | Due Monday, Apr 1, 2024.",
+        "stated": "Monday, Apr 1, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Doing Assignment 2",
+        "course": "Statistics 8054",
+        "due": "",
+        "excerpt": "Doing Assignment 2 | Due Wednesday, Mar 13, 2024.",
+        "stated": "Wednesday, Mar 13, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Doing Assignment 4",
+        "course": "Statistics 8054",
+        "due": "",
+        "excerpt": "Doing Assignment 4 | Due Monday, Apr 29, 2024.",
+        "stated": "Monday, Apr 29, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      }
+    ],
+    "calendar": "floating"
+  },
+  {
+    "bundle": 57,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "Math 154 Computational Statistics, Fall 2025, Pomona College (Jo Hardin)",
+      "url": "https://m154-comp-stats.netlify.app/syllabus",
+      "license": "CC BY 4.0",
+      "license_evidence": "Rendered Quarto page shows a 'Reuse' section reading 'CC BY 4.0' at the end of the syllabus page",
+      "attribution": "Jo Hardin, Pomona College, Math 154 course site",
+      "retrieved": "2026-12-02",
+      "kind": "list",
+      "changes": "Rendered HTML converted to text (tags stripped, leading whitespace trimmed, one list item per line); HTML entities left out of selected lines; non-deadline lines dropped. Deadlines give year only as two digits and 'by midnight' rather than a clock time."
+    },
+    "document": "Computational Statistics\nMath 154, Fall 2025\nCheck-in quizzes on 9.10, 9.24, 10.8, 10.22, 11.12, and 12.3 (in class)\n10.15.25 Initial Project Proposal due (to Canvas by midnight)\n10.29.25 Final Project Proposal due (to GitHub by midnight)\n11.12.25 Project Update due (to GitHub by midnight)\n12.05.25 (Friday) or 12.08.25 (Monday) Group Presentations (both 2-5pm)\n12.8.25 Final write-up due (to GitHub by midnight)\nHomework will be due on Wednesdays by 11:59pm to GitHub + Gradescope.\nHW should be turned in to your GitHub repository and posted to Gradescope by Wednesday at 11:59pm.\n",
+    "tasks": [
+      {
+        "title": "Check-in quizzes",
+        "course": "Math 154",
+        "due": "",
+        "excerpt": "Check-in quizzes on 9.10, 9.24, 10.8, 10.22, 11.12, and 12.3 (in class)",
+        "stated": "9.10, 9.24, 10.8, 10.22, 11.12, and 12.3",
+        "zone": "",
+        "review_reason": "no year; no time",
+        "title_note": "one task for one line that lists six in-class quiz dates"
+      },
+      {
+        "title": "Initial Project Proposal",
+        "course": "Math 154",
+        "due": "",
+        "excerpt": "10.15.25 Initial Project Proposal due (to Canvas by midnight)",
+        "stated": "10.15.25, by midnight",
+        "zone": "",
+        "review_reason": "no clock time; two-digit year"
+      },
+      {
+        "title": "Final Project Proposal",
+        "course": "Math 154",
+        "due": "",
+        "excerpt": "10.29.25 Final Project Proposal due (to GitHub by midnight)",
+        "stated": "10.29.25, by midnight",
+        "zone": "",
+        "review_reason": "no clock time; two-digit year"
+      },
+      {
+        "title": "Project Update",
+        "course": "Math 154",
+        "due": "",
+        "excerpt": "11.12.25 Project Update due (to GitHub by midnight)",
+        "stated": "11.12.25, by midnight",
+        "zone": "",
+        "review_reason": "no clock time; two-digit year"
+      },
+      {
+        "title": "Final write-up",
+        "course": "Math 154",
+        "due": "",
+        "excerpt": "12.8.25 Final write-up due (to GitHub by midnight)",
+        "stated": "12.8.25, by midnight",
+        "zone": "",
+        "review_reason": "no clock time; two-digit year"
+      }
+    ],
+    "calendar": "override"
+  },
+  {
+    "bundle": 58,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "Applied Computational Genomics, University of Utah, Spring 2024 (README schedule)",
+      "url": "https://github.com/quinlan-lab/applied-computational-genomics",
+      "license": "CC BY-SA 4.0",
+      "license_evidence": "Repository LICENSE file begins 'Attribution-ShareAlike 4.0 International' (GitHub reports spdx CC-BY-SA-4.0)",
+      "attribution": "Aaron Quinlan, quinlan-lab, University of Utah",
+      "retrieved": "2026-12-02",
+      "kind": "markdown",
+      "changes": "Raw README.md (master) lines 1,29,32,33,48,51,52,67,70,71,81,82 kept verbatim; all other lines dropped. Due lines carry time but no year; year is on the preceding lecture-date line."
+    },
+    "document": "### Applied Computational Genomics Course at UU: Spring 2024\n- Jan 16, 2024: Intro to Unix, Part 2\n    - Homework #1: https://gist.github.com/arq5x/c0eb84bce2086fbfbe9184668ef87b31#file-hw1-md\n        - due Jan 25 at 11:59PM\n- Feb 1, 2024: Sequence mapping and alignment\n    - Homework #2: https://gist.github.com/arq5x/c0eb84bce2086fbfbe9184668ef87b31#file-hw2-md\n        - due Feb 13 at 11:59PM\n- Feb 20, 2024: Poisson Processes in Biology\n    - Homework #3: https://gist.github.com/arq5x/c0eb84bce2086fbfbe9184668ef87b31#file-hw3-2024-md\n        - due Feb 29 at 11:59PM\n- Apr 2, 2024: Homework #4\n    - due at 11:59 PM\n",
+    "tasks": [
+      {
+        "title": "Homework #1",
+        "course": "Applied Computational Genomics",
+        "due": "",
+        "excerpt": "    - Homework #1: https://gist.github.com/arq5x/c0eb84bce2086fbfbe9184668ef87b31#file-hw1-md",
+        "stated": "Jan 25 at 11:59PM",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Homework #2",
+        "course": "Applied Computational Genomics",
+        "due": "",
+        "excerpt": "    - Homework #2: https://gist.github.com/arq5x/c0eb84bce2086fbfbe9184668ef87b31#file-hw2-md",
+        "stated": "Feb 13 at 11:59PM",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Homework #3",
+        "course": "Applied Computational Genomics",
+        "due": "",
+        "excerpt": "    - Homework #3: https://gist.github.com/arq5x/c0eb84bce2086fbfbe9184668ef87b31#file-hw3-2024-md",
+        "stated": "Feb 29 at 11:59PM",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Homework #4",
+        "course": "Applied Computational Genomics",
+        "due": "",
+        "excerpt": "- Apr 2, 2024: Homework #4",
+        "stated": "at 11:59 PM",
+        "zone": "",
+        "review_reason": "no date given for the due line; no year on it"
+      }
+    ],
+    "calendar": "weekly"
+  },
+  {
+    "bundle": 59,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "Writing New Media (50:989:312, Fall 2020) Schedule, James J. Brown Jr.",
+      "url": "https://courses.jamesjbrownjr.net/node/3566",
+      "license": "CC BY-NC-SA 4.0",
+      "license_evidence": "Page footer: \"Jim Brown's Courses by James J. Brown, Jr. is licensed under a Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License.\"",
+      "attribution": "James J. Brown, Jr., Writing New Media (Fall 2020), CC BY-NC-SA 4.0",
+      "retrieved": "2026-12-02",
+      "kind": "list",
+      "changes": "Dropped non-deadline lines; heading line is the page breadcrumb with the leading 'Home Course Archive' removed. Humanities course (outside requested disciplines). Times present, year only in heading (Fall 2020)."
+    },
+    "document": "50:989:312 Writing New Media (Fall 2020) Schedule\nReading and Hypothesis Annotation (due 9/8, 5:00pm): Syllabus annotation, continued\nReading and Hypothesis Annotation (due 9/15, 5:00pm): Aurora and Gardiner, \"How to Respond to Code of Conduct Reports\"\nReading and Hypothesis Annotation (due 9/22, 5:00pm): Kazemi, \"Run Your Own Social\"\nReading and Hypothesis Annotation (due 10/6, 5:00pm): Costanza-Chock, \"Design Justice\"\nReading and Hypothesis Annotation (due 10/13, 5:00pm): Pariser, \"Filter Bubbles\"; Bruns, \"It's Not the Technology Stupid\"\nMastodon: Post five Mastodon engagements, First Mastodon Report due 10/18, 5:00pm\nReading and Hypothesis Annotation (due 10/20, 5:00pm): Harlowe 3.1.0 Manual\nAssignment Deadlines: Post five Mastodon engagements, Twine project Version 1 due October 27, 5:00pm\nAssignment Deadlines: Post five Mastodon engagements, Written Peer Review Due November 6, Twine project Version 2 due November 9, 5:00pm\nReading and Hypothesis Annotation (due 11/10, 5:00pm): Millhiser, \"The night they’ll tear old Dixie down\"\nAssignment Deadlines: Post five Mastodon engagements, Project proposal due 11/25, 5:00pm\nAssignment Deadlines: Final Project due 12/8, 5:00pm, Final Mastodon Report due 12/11, 5:00pm\n",
+    "tasks": [
+      {
+        "title": "Reading and Hypothesis Annotation",
+        "course": "50:989:312",
+        "due": "",
+        "excerpt": "Reading and Hypothesis Annotation (due 9/8, 5:00pm): Syllabus annotation, continued",
+        "stated": "9/8, 5:00pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Reading and Hypothesis Annotation",
+        "course": "50:989:312",
+        "due": "",
+        "excerpt": "Reading and Hypothesis Annotation (due 9/15, 5:00pm): Aurora and Gardiner, \"How to Respond to Code of Conduct Reports\"",
+        "stated": "9/15, 5:00pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Reading and Hypothesis Annotation",
+        "course": "50:989:312",
+        "due": "",
+        "excerpt": "Reading and Hypothesis Annotation (due 9/22, 5:00pm): Kazemi, \"Run Your Own Social\"",
+        "stated": "9/22, 5:00pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Reading and Hypothesis Annotation",
+        "course": "50:989:312",
+        "due": "",
+        "excerpt": "Reading and Hypothesis Annotation (due 10/6, 5:00pm): Costanza-Chock, \"Design Justice\"",
+        "stated": "10/6, 5:00pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Reading and Hypothesis Annotation",
+        "course": "50:989:312",
+        "due": "",
+        "excerpt": "Reading and Hypothesis Annotation (due 10/13, 5:00pm): Pariser, \"Filter Bubbles\"; Bruns, \"It's Not the Technology Stupid\"",
+        "stated": "10/13, 5:00pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Reading and Hypothesis Annotation",
+        "course": "50:989:312",
+        "due": "",
+        "excerpt": "Reading and Hypothesis Annotation (due 10/20, 5:00pm): Harlowe 3.1.0 Manual",
+        "stated": "10/20, 5:00pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Reading and Hypothesis Annotation",
+        "course": "50:989:312",
+        "due": "",
+        "excerpt": "Reading and Hypothesis Annotation (due 11/10, 5:00pm): Millhiser, \"The night they’ll tear old Dixie down\"",
+        "stated": "11/10, 5:00pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "First Mastodon Report",
+        "course": "50:989:312",
+        "due": "",
+        "excerpt": "Mastodon: Post five Mastodon engagements, First Mastodon Report due 10/18, 5:00pm",
+        "stated": "10/18, 5:00pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Twine project Version 1",
+        "course": "50:989:312",
+        "due": "",
+        "excerpt": "Assignment Deadlines: Post five Mastodon engagements, Twine project Version 1 due October 27, 5:00pm",
+        "stated": "October 27, 5:00pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Written Peer Review",
+        "course": "50:989:312",
+        "due": "",
+        "excerpt": "Assignment Deadlines: Post five Mastodon engagements, Written Peer Review Due November 6, Twine project Version 2 due November 9, 5:00pm",
+        "stated": "November 6",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Twine project Version 2",
+        "course": "50:989:312",
+        "due": "",
+        "excerpt": "Assignment Deadlines: Post five Mastodon engagements, Written Peer Review Due November 6, Twine project Version 2 due November 9, 5:00pm",
+        "stated": "November 9, 5:00pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Project proposal",
+        "course": "50:989:312",
+        "due": "",
+        "excerpt": "Assignment Deadlines: Post five Mastodon engagements, Project proposal due 11/25, 5:00pm",
+        "stated": "11/25, 5:00pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Final Project",
+        "course": "50:989:312",
+        "due": "",
+        "excerpt": "Assignment Deadlines: Final Project due 12/8, 5:00pm, Final Mastodon Report due 12/11, 5:00pm",
+        "stated": "12/8, 5:00pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Final Mastodon Report",
+        "course": "50:989:312",
+        "due": "",
+        "excerpt": "Assignment Deadlines: Final Project due 12/8, 5:00pm, Final Mastodon Report due 12/11, 5:00pm",
+        "stated": "12/11, 5:00pm",
+        "zone": "",
+        "review_reason": "no year"
+      }
+    ],
+    "calendar": "exception"
+  },
+  {
+    "bundle": 60,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "CS 101 Fundamentals of Computer Science I, Fall 2023, York College of Pennsylvania - home page",
+      "url": "https://ycpcs.github.io/cs101-fall2023/",
+      "license": "CC BY-SA 4.0",
+      "license_evidence": "Page footer carries Creative Commons License badge linking http://creativecommons.org/licenses/by-sa/4.0/; repo README (github.com/ycpcs/cs101-fall2023): 'Unless indicated otherwise, all of the materials on this website are open source, and may be used, modified, and redistributed under the terms of the [CC-BY-SA 4.0] license.'",
+      "attribution": "York College of Pennsylvania CS faculty (ycpcs), course site cs101-fall2023",
+      "retrieved": "2026-12-02",
+      "kind": "list",
+      "changes": "HTML list items rendered to text (bold and link tags stripped, link text kept inline); first line 'CS 101, Fall 2023' is the page heading; dropped non-deadline lines (e.g. welcome notice). Dates have no year; times only 'by 11:59pm'."
+    },
+    "document": "CS 101, Fall 2023\nAug 31 — Assignment 1 Design Artifact Due in class.\nSept 6 — Assignment 1 Code Due to Marmoset by 11:59pm.\nSept 12 — Assignment 2 Milestone 1 Milestone 1 Design Artifact Due in class.\nSept 15 — Assignment 2 Milestone 1 Milestone 1 Code Due to Marmoset by 11:59pm.\nSept 19 — Assignment 2 Milestone 2 Milestone 2 Design Artifact Due in class.\nSept 25 — Assignment 2 Milestone 2 Milestone 2 Code Due to Marmoset by 11:59pm.\nOct 5 — Assignment 3 Milestone 1 Milestone 1 Code Due to Marmoset by 11:59pm.\nOct 12 — Assignment 3 Milestone 2 Milestone 2 Design Artifact Due in class.\nOct 16 — Assignment 3 Milestone 2 Milestone 2 Code Due to Marmoset by 11:59pm.\nOct 23 — Assignment 4 Code Due to Marmoset by 11:59pm.\nNov 7 — Assignment 5 Exercises Due in Cloudcoder by 11:59pm.\nNov 17 — Assignment 6 Milestone 1 Milestone 1 Code Due to Marmoset by 11:59pm.\nDec 1 — Assignment 6 Milestone 2 Milestone 2 Code Due to Marmoset by 11:59pm.\n",
+    "tasks": [
+      {
+        "title": "Assignment 1 Design Artifact",
+        "course": "CS 101",
+        "due": "",
+        "excerpt": "Aug 31 — Assignment 1 Design Artifact Due in class.",
+        "stated": "Aug 31, in class",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Assignment 1 Code",
+        "course": "CS 101",
+        "due": "",
+        "excerpt": "Sept 6 — Assignment 1 Code Due to Marmoset by 11:59pm.",
+        "stated": "Sept 6, 11:59pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Assignment 2 Milestone 1 Milestone 1 Design Artifact",
+        "course": "CS 101",
+        "due": "",
+        "excerpt": "Sept 12 — Assignment 2 Milestone 1 Milestone 1 Design Artifact Due in class.",
+        "stated": "Sept 12, in class",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Assignment 2 Milestone 1 Milestone 1 Code",
+        "course": "CS 101",
+        "due": "",
+        "excerpt": "Sept 15 — Assignment 2 Milestone 1 Milestone 1 Code Due to Marmoset by 11:59pm.",
+        "stated": "Sept 15, 11:59pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Assignment 2 Milestone 2 Milestone 2 Design Artifact",
+        "course": "CS 101",
+        "due": "",
+        "excerpt": "Sept 19 — Assignment 2 Milestone 2 Milestone 2 Design Artifact Due in class.",
+        "stated": "Sept 19, in class",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Assignment 2 Milestone 2 Milestone 2 Code",
+        "course": "CS 101",
+        "due": "",
+        "excerpt": "Sept 25 — Assignment 2 Milestone 2 Milestone 2 Code Due to Marmoset by 11:59pm.",
+        "stated": "Sept 25, 11:59pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Assignment 3 Milestone 1 Milestone 1 Code",
+        "course": "CS 101",
+        "due": "",
+        "excerpt": "Oct 5 — Assignment 3 Milestone 1 Milestone 1 Code Due to Marmoset by 11:59pm.",
+        "stated": "Oct 5, 11:59pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Assignment 3 Milestone 2 Milestone 2 Design Artifact",
+        "course": "CS 101",
+        "due": "",
+        "excerpt": "Oct 12 — Assignment 3 Milestone 2 Milestone 2 Design Artifact Due in class.",
+        "stated": "Oct 12, in class",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Assignment 3 Milestone 2 Milestone 2 Code",
+        "course": "CS 101",
+        "due": "",
+        "excerpt": "Oct 16 — Assignment 3 Milestone 2 Milestone 2 Code Due to Marmoset by 11:59pm.",
+        "stated": "Oct 16, 11:59pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Assignment 4 Code",
+        "course": "CS 101",
+        "due": "",
+        "excerpt": "Oct 23 — Assignment 4 Code Due to Marmoset by 11:59pm.",
+        "stated": "Oct 23, 11:59pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Assignment 5 Exercises",
+        "course": "CS 101",
+        "due": "",
+        "excerpt": "Nov 7 — Assignment 5 Exercises Due in Cloudcoder by 11:59pm.",
+        "stated": "Nov 7, 11:59pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Assignment 6 Milestone 1 Milestone 1 Code",
+        "course": "CS 101",
+        "due": "",
+        "excerpt": "Nov 17 — Assignment 6 Milestone 1 Milestone 1 Code Due to Marmoset by 11:59pm.",
+        "stated": "Nov 17, 11:59pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Assignment 6 Milestone 2 Milestone 2 Code",
+        "course": "CS 101",
+        "due": "",
+        "excerpt": "Dec 1 — Assignment 6 Milestone 2 Milestone 2 Code Due to Marmoset by 11:59pm.",
+        "stated": "Dec 1, 11:59pm",
+        "zone": "",
+        "review_reason": "no year"
+      }
+    ],
+    "calendar": "overlap"
+  },
+  {
+    "bundle": 61,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "COMP 491/492 Senior Seminar Fall 2026, Dickinson College - course outline",
+      "url": "https://dickinson-comp-491-492.github.io/website/",
+      "license": "CC BY-NC-SA 4.0",
+      "license_evidence": "Page footer: 'All textual materials used in this course are licensed under a Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License'",
+      "attribution": "Dickinson College COMP 491/492 (Dickinson-COMP-491-492 on GitHub)",
+      "retrieved": "2026-12-02",
+      "kind": "table",
+      "changes": "HTML table rendered one row per line with cells joined by ' | '; kept only rows with a non-empty Due cell plus the 'COMP 491 Outline' heading and the column header row; dropped other rows. Due items are codes (PA01 etc.), dates have 2-digit year, times only 'Mon. noon'. Cells containing line breaks (e.g. 'ER02PE04') were joined with no separator, as in the extracted HTML text.; last two rows (12/08 and 12/16) dropped so the gold labels fit the confirm route's 30-task limit"
+    },
+    "document": "COMP 491 Outline\nDate | Class Topic | Assigned | Due\nR 09/03/26 | C02: Project Explorations | PA03, RD01 | PA01, PA02\nT 09/08/26 | C03: Project Reviews | PA04 | PA03\nR 09/10/26 | C04: Introduction to Ethics |  | RD01\nT 09/15/26 | C05: Team & Project Selection | PA05, RD02 | PA04 (Mon. noon)\nT 09/22/26 | C07: Software Engineering Ethics 1 |  | RD02\nR 09/24/26 | C08: Tech Spikes | PA06, RD03 | PA05\nT 09/29/26 | C09: Work Day + Clarke Forum Event (7pm ATS) | ER01 | PA06\nR 10/01/26 | C10: Software Engineering Ethics 2 | RD04 | ER01, RD03\nT 10/06/26 | C11: Work Day (Team Meetings) | PP01 | PE01 (Mon. noon)\nR 10/08/26 | C12: Professional Ethics |  | RD04\nT 10/13/26 | C13: Work Day (Team Meetings) |  | PE02 (Mon. noon)\nR 10/15/26 | C14: Tech Spike Presentations |  | PP01\nT 10/27/26 | C16: Work Day (Team Meetings) |  | PE03 (Mon. noon)\nR 10/29/26 | C17: Ethics and AI (5:30-7:30 Stern) | RD05, ER02 | PA07\nT 11/03/26 | C18: Work Day (Team Meetings) |  | ER02PE04 (Mon. noon)\nR 11/05/26 | C19: Ethical Decision Making | WA01, RD06 | RD05\nT 11/10/26 | C20: Hadley Wickham Q&A Session Work Day | [ER03] | RD06PE05 (Mon. noon)\nR 11/12/26 | C21: Alumni Zoom Panel | ER04 | [ER03]\nT 11/17/26 | C22: Work Day (Team meetings) | RD07 | ER04PE06 (Mon. noon)\nR 11/19/26 | C23: Agile Game Round 1 |  | RD07\nT 11/24/26 | C24: Agile Game Round 2 | WA02 | WA01\nT 12/01/26 | C25: Work Day (Team meetings) |  | PE07 (Mon. noon)\nR 12/03/26 | C26: WA02 Workshop | [ER05], PP02 | WA02 Draft x 2\n",
+    "tasks": [
+      {
+        "title": "PA01",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "R 09/03/26 | C02: Project Explorations | PA03, RD01 | PA01, PA02",
+        "stated": "09/03/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "PA02",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "R 09/03/26 | C02: Project Explorations | PA03, RD01 | PA01, PA02",
+        "stated": "09/03/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "PA03",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "T 09/08/26 | C03: Project Reviews | PA04 | PA03",
+        "stated": "09/08/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "RD01",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "R 09/10/26 | C04: Introduction to Ethics |  | RD01",
+        "stated": "09/10/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "PA04",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "T 09/15/26 | C05: Team & Project Selection | PA05, RD02 | PA04 (Mon. noon)",
+        "stated": "09/15/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "RD02",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "T 09/22/26 | C07: Software Engineering Ethics 1 |  | RD02",
+        "stated": "09/22/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "PA05",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "R 09/24/26 | C08: Tech Spikes | PA06, RD03 | PA05",
+        "stated": "09/24/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "PA06",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "T 09/29/26 | C09: Work Day + Clarke Forum Event (7pm ATS) | ER01 | PA06",
+        "stated": "09/29/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "ER01",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "R 10/01/26 | C10: Software Engineering Ethics 2 | RD04 | ER01, RD03",
+        "stated": "10/01/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "RD03",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "R 10/01/26 | C10: Software Engineering Ethics 2 | RD04 | ER01, RD03",
+        "stated": "10/01/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "PE01",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "T 10/06/26 | C11: Work Day (Team Meetings) | PP01 | PE01 (Mon. noon)",
+        "stated": "10/06/26 (Mon. noon)",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; due on the Monday before, no date given",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "RD04",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "R 10/08/26 | C12: Professional Ethics |  | RD04",
+        "stated": "10/08/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "PE02",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "T 10/13/26 | C13: Work Day (Team Meetings) |  | PE02 (Mon. noon)",
+        "stated": "10/13/26 (Mon. noon)",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; due on the Monday before, no date given",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "PP01",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "R 10/15/26 | C14: Tech Spike Presentations |  | PP01",
+        "stated": "10/15/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "PE03",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "T 10/27/26 | C16: Work Day (Team Meetings) |  | PE03 (Mon. noon)",
+        "stated": "10/27/26 (Mon. noon)",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; due on the Monday before, no date given",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "PA07",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "R 10/29/26 | C17: Ethics and AI (5:30-7:30 Stern) | RD05, ER02 | PA07",
+        "stated": "10/29/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "ER02",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "T 11/03/26 | C18: Work Day (Team Meetings) |  | ER02PE04 (Mon. noon)",
+        "stated": "11/03/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "PE04",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "T 11/03/26 | C18: Work Day (Team Meetings) |  | ER02PE04 (Mon. noon)",
+        "stated": "11/03/26 (Mon. noon)",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; due on the Monday before, no date given",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "RD05",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "R 11/05/26 | C19: Ethical Decision Making | WA01, RD06 | RD05",
+        "stated": "11/05/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "RD06",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "T 11/10/26 | C20: Hadley Wickham Q&A Session Work Day | [ER03] | RD06PE05 (Mon. noon)",
+        "stated": "11/10/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "PE05",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "T 11/10/26 | C20: Hadley Wickham Q&A Session Work Day | [ER03] | RD06PE05 (Mon. noon)",
+        "stated": "11/10/26 (Mon. noon)",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; due on the Monday before, no date given",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "ER03",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "R 11/12/26 | C21: Alumni Zoom Panel | ER04 | [ER03]",
+        "stated": "11/12/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "ER04",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "T 11/17/26 | C22: Work Day (Team meetings) | RD07 | ER04PE06 (Mon. noon)",
+        "stated": "11/17/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "PE06",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "T 11/17/26 | C22: Work Day (Team meetings) | RD07 | ER04PE06 (Mon. noon)",
+        "stated": "11/17/26 (Mon. noon)",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; due on the Monday before, no date given",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "RD07",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "R 11/19/26 | C23: Agile Game Round 1 |  | RD07",
+        "stated": "11/19/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "WA01",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "T 11/24/26 | C24: Agile Game Round 2 | WA02 | WA01",
+        "stated": "11/24/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "PE07",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "T 12/01/26 | C25: Work Day (Team meetings) |  | PE07 (Mon. noon)",
+        "stated": "12/01/26 (Mon. noon)",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; due on the Monday before, no date given",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      },
+      {
+        "title": "WA02 Draft x 2",
+        "course": "COMP 491",
+        "due": "",
+        "excerpt": "R 12/03/26 | C26: WA02 Workshop | [ER05], PP02 | WA02 Draft x 2",
+        "stated": "12/03/26",
+        "zone": "",
+        "review_reason": "ambiguous date order; two-digit year; no time",
+        "title_note": "title is the code in the Due cell; the text does not name the work"
+      }
+    ],
+    "calendar": "mixed"
+  },
+  {
+    "bundle": 62,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "CRD 150 Quantitative Methods in Community Research, Spring 2025, UC Davis, schedule table",
+      "url": "https://crd150.github.io/syllabus.html",
+      "license": "CC BY-NC 4.0",
+      "license_evidence": "Syllabus page footer: 'This work is licensed under a Creative Commons Attribution-NonCommercial 4.0 International License.'",
+      "attribution": "Noli Brazil, UC Davis, CRD 150",
+      "retrieved": "2026-12-02",
+      "kind": "table",
+      "changes": "HTML table rendered one row per line with cells joined by ' | '; title and subtitle taken from the document header (subtitle and 'author: Spring 2025' front matter); only rows with assignment/quiz/activity/project entries or due times kept. Dates have no year."
+    },
+    "document": "CRD 150 - Quantitative Methods in Community Research\nSpring 2025\nDate | Class | Topic | Readings | Assignment | Quiz | Activity | Project\n9-Apr | Lecture | Data wrangling in R |  | HW 1 |  |  | \n14-Apr | Lecture | Intro to the U.S. Census | Handout 3 |  |  | A 1 | \n16-Apr | Lecture | Working with U.S. Census data in R |  | HW 2 |  |  | \n23-Apr | Lecture | Exploratory data analysis in R |  | HW 3 |  |  | \n28-Apr | Lecture | Intro to spatial data | Handout 5 |  | Q 1 |  | \n30-Apr | Lecture | Spatial data in R |  | HW 4 |  |  | \n5-May | Lecture | Exploratory spatial data analysis | Handout 6 |  |  | A 2 | \n7-May | Lecture | Exploratory spatial data analysis in R |  | HW 5 |  |  | \n14-May | Lecture | Working with open data in R |  | HW 6 |  |  | \n21-May | Lecture | Measuring gentrification | Handout 9 | HW 7 |  |  | \n22-May | Lab | Segregation and gentrification in R |  |  |  |  | Proposal\n28-May | Lecture | Story Maps using ArcGIS online | Lung-Amam & Dawkins; Davis et al. | HW 8 | Q 2 |  | \n11-Jun |  | StoryMap due 5:00 pm |  |  |  |  | StoryMap\n12-Jun |  | StoryMap eval due 5:00 pm |  |  |  |  | StoryMap peer evals\n",
+    "tasks": [
+      {
+        "title": "HW 1",
+        "course": "CRD 150",
+        "due": "",
+        "excerpt": "9-Apr | Lecture | Data wrangling in R |  | HW 1 |  |  | ",
+        "stated": "9-Apr",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "HW 2",
+        "course": "CRD 150",
+        "due": "",
+        "excerpt": "16-Apr | Lecture | Working with U.S. Census data in R |  | HW 2 |  |  | ",
+        "stated": "16-Apr",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "HW 3",
+        "course": "CRD 150",
+        "due": "",
+        "excerpt": "23-Apr | Lecture | Exploratory data analysis in R |  | HW 3 |  |  | ",
+        "stated": "23-Apr",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "HW 4",
+        "course": "CRD 150",
+        "due": "",
+        "excerpt": "30-Apr | Lecture | Spatial data in R |  | HW 4 |  |  | ",
+        "stated": "30-Apr",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "HW 5",
+        "course": "CRD 150",
+        "due": "",
+        "excerpt": "7-May | Lecture | Exploratory spatial data analysis in R |  | HW 5 |  |  | ",
+        "stated": "7-May",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "HW 6",
+        "course": "CRD 150",
+        "due": "",
+        "excerpt": "14-May | Lecture | Working with open data in R |  | HW 6 |  |  | ",
+        "stated": "14-May",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "HW 7",
+        "course": "CRD 150",
+        "due": "",
+        "excerpt": "21-May | Lecture | Measuring gentrification | Handout 9 | HW 7 |  |  | ",
+        "stated": "21-May",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "HW 8",
+        "course": "CRD 150",
+        "due": "",
+        "excerpt": "28-May | Lecture | Story Maps using ArcGIS online | Lung-Amam & Dawkins; Davis et al. | HW 8 | Q 2 |  | ",
+        "stated": "28-May",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Q 1",
+        "course": "CRD 150",
+        "due": "",
+        "excerpt": "28-Apr | Lecture | Intro to spatial data | Handout 5 |  | Q 1 |  | ",
+        "stated": "28-Apr",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Q 2",
+        "course": "CRD 150",
+        "due": "",
+        "excerpt": "28-May | Lecture | Story Maps using ArcGIS online | Lung-Amam & Dawkins; Davis et al. | HW 8 | Q 2 |  | ",
+        "stated": "28-May",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "StoryMap",
+        "course": "CRD 150",
+        "due": "",
+        "excerpt": "11-Jun |  | StoryMap due 5:00 pm |  |  |  |  | StoryMap",
+        "stated": "11-Jun, 5:00 pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "StoryMap eval",
+        "course": "CRD 150",
+        "due": "",
+        "excerpt": "12-Jun |  | StoryMap eval due 5:00 pm |  |  |  |  | StoryMap peer evals",
+        "stated": "12-Jun, 5:00 pm",
+        "zone": "",
+        "review_reason": "no year"
+      }
+    ],
+    "calendar": "all-day"
+  },
+  {
+    "bundle": 63,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "STAT 540 (BIOF/GSAT 540), 2025-2026 Winter Term 2, UBC, syllabus evaluation section",
+      "url": "https://stat540-ubc.github.io/syllabus.html",
+      "license": "CC BY-NC 4.0",
+      "license_evidence": "Syllabus footer: 'All materials of the course are licensed by the course instructors under the Attribution-NonCommercial 4.0 International license' (badge alt text 'License: CC BY-NC 4.0')",
+      "attribution": "UBC STAT 540 course instructors, stat540-ubc.github.io",
+      "retrieved": "2026-12-02",
+      "kind": "table",
+      "changes": "HTML tables rendered as text (HTML entity &amp; shown as &), one row per line with cells joined by ' | ' (category | assignment | date); first line prefixed with 'STAT 540' and the term line from the page; the long 'Evaluation' sentence kept verbatim. Seminar dates have no year; only the intro assignment has a year; the time (11:59 pm Pacific) is given once in the rule sentence."
+    },
+    "document": "STAT 540 2025-2026 Winter Term 2 (January 6, 2025 - April 9, 2026)\nYou will have three individual assignments, six seminar submissions (one divided into two parts), and one group project.   Deadlines are all by 11:59 pm (Pacific time) on the due date. Any submission or modification after the due date will not be graded unless you have requested an extension  . If you anticipate having trouble meeting a deadline and need to request an extension/academic concession please reach out in advance via email to the instructors.\nIntro Assignment | Sun 11 January 2026\nSeminar | Seminar 1 | Tue Jan 06\nSeminar | Seminar 2a & 2b | Tue Jan 13\nSeminar | Seminar 3 | Tue Jan 20\nSeminar | Seminar 4 | Tue Jan 27\nSeminar | Seminar 5 | Tue Feb 03\nSeminar | Seminar 6 | Tue Feb 17\nSeminar | Seminar 7 | Tue Feb 24\nSeminar | Seminar 8 | Tue Mar 03\n",
+    "tasks": [
+      {
+        "title": "Intro Assignment",
+        "course": "STAT 540",
+        "due": "",
+        "excerpt": "Intro Assignment | Sun 11 January 2026",
+        "stated": "Sun 11 January 2026",
+        "zone": "Pacific",
+        "review_reason": "no time; named zone"
+      },
+      {
+        "title": "Seminar 1",
+        "course": "STAT 540",
+        "due": "",
+        "excerpt": "Seminar | Seminar 1 | Tue Jan 06",
+        "stated": "Tue Jan 06",
+        "zone": "Pacific",
+        "review_reason": "no year; no time; named zone"
+      },
+      {
+        "title": "Seminar 2a & 2b",
+        "course": "STAT 540",
+        "due": "",
+        "excerpt": "Seminar | Seminar 2a & 2b | Tue Jan 13",
+        "stated": "Tue Jan 13",
+        "zone": "Pacific",
+        "review_reason": "no year; no time; named zone"
+      },
+      {
+        "title": "Seminar 3",
+        "course": "STAT 540",
+        "due": "",
+        "excerpt": "Seminar | Seminar 3 | Tue Jan 20",
+        "stated": "Tue Jan 20",
+        "zone": "Pacific",
+        "review_reason": "no year; no time; named zone"
+      },
+      {
+        "title": "Seminar 4",
+        "course": "STAT 540",
+        "due": "",
+        "excerpt": "Seminar | Seminar 4 | Tue Jan 27",
+        "stated": "Tue Jan 27",
+        "zone": "Pacific",
+        "review_reason": "no year; no time; named zone"
+      },
+      {
+        "title": "Seminar 5",
+        "course": "STAT 540",
+        "due": "",
+        "excerpt": "Seminar | Seminar 5 | Tue Feb 03",
+        "stated": "Tue Feb 03",
+        "zone": "Pacific",
+        "review_reason": "no year; no time; named zone"
+      },
+      {
+        "title": "Seminar 6",
+        "course": "STAT 540",
+        "due": "",
+        "excerpt": "Seminar | Seminar 6 | Tue Feb 17",
+        "stated": "Tue Feb 17",
+        "zone": "Pacific",
+        "review_reason": "no year; no time; named zone"
+      },
+      {
+        "title": "Seminar 7",
+        "course": "STAT 540",
+        "due": "",
+        "excerpt": "Seminar | Seminar 7 | Tue Feb 24",
+        "stated": "Tue Feb 24",
+        "zone": "Pacific",
+        "review_reason": "no year; no time; named zone"
+      },
+      {
+        "title": "Seminar 8",
+        "course": "STAT 540",
+        "due": "",
+        "excerpt": "Seminar | Seminar 8 | Tue Mar 03",
+        "stated": "Tue Mar 03",
+        "zone": "Pacific",
+        "review_reason": "no year; no time; named zone"
+      }
+    ],
+    "calendar": "transparent"
+  },
+  {
+    "bundle": 64,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "SENG 480A / BCOM 450 Startup course, University of Victoria, Fall 2024 (README)",
+      "url": "https://github.com/margaretstorey/startupfall2024",
+      "license": "CC BY-SA 4.0",
+      "license_evidence": "README: 'This work is licensed under the Creative Commons Attribution-ShareAlike 4.0 International License (http://creativecommons.org/licenses/by-sa/4.0/). This doesn't include the students' projects...'",
+      "attribution": "Margaret-Anne Storey et al., University of Victoria",
+      "retrieved": "2026-12-02",
+      "kind": "markdown",
+      "changes": "Raw README.md lines 3,4,31,34,37,41,42 (heading lines plus the Markdown table rows for Assignments 1-5), trailing whitespace trimmed; other lines dropped. Dates carry year but no deadline clock time (only class-session times)."
+    },
+    "document": "##### Fall 2024, University of Victoria\n##### [SENG 480A](https://heat.csc.uvic.ca/coview/course/2024091/SENG480A))  /[BCOM 450]()\n|   3 | 20 Sept, 2024 | 1:30-2:00 🔈 Mentor Introductions <br> 2:00-3:30 🚩Assignment 1 - Project proposal presentations (See Brightspace for the requirements)  <br> 3:30 -4:20 🔈 Value Proposition Canvas Workshop          |\n| 6 | 11 Oct, 2024  | 🚩 Assignment 2: Milestone 1 presentation - Proof Of Concept (see Brightspace for the requirements) <br> 1:30-1:35 Welcome and Presentations setup <br> 1:35-2:00  👥  nurtuRe (Group 6) + Q&A and Mentors' Feedback <br> 2:00-2:25  👥 Spot On (Group 5) + Q&A and Mentors' Feedback <br> 2:25-2:50  👥  StreetSense (Group 4) + Q&A and Mentors' Feedback <br> 2:50-3:00 ☕ Break <br> 3:00-3:25  👥  CrowdShip (Group 3) + Q&A and Mentors' Feedback <br> 3:25-3:50 👥  Build Stats (Group 2) + Q&A and Mentors' Feedback <br> 3:50-4:15  👥  Allergy Aware (Group 1) + Q&A and Mentors' Feedback <br> 4:15-4:20 Closing |\n|   9 | 1 Nov, 2024 | 🚩 Assignment 3: Milestone 2 presentation - Release Candidate (see Brightspace for the requirements) <br> 1:30-1:35 Welcome and Presentations setup <br> 1:35-2:00  👥  CrowdShip (Group 3) + Q&A and Mentors' Feedback <br> 2:00-2:25  👥 Allergy Aware (Group 1) + Q&A and Mentors' Feedback <br> 2:25-2:50  👥  SiteReady (Group 2) + Q&A and Mentors' Feedback <br> 2:50-3:00 ☕ Break <br> 3:00-3:25  👥  EasyPath (Group 6) + Q&A and Mentors' Feedback <br> 3:25-3:50 👥  StreetSense (Group 4) + Q&A and Mentors' Feedback <br> 3:50-4:15  👥  Spot On (Group 5) + Q&A and Mentors' Feedback <br> 4:15-4:20 Closing |\n|  13 | 29 Nov, 2024  |  🚩 Assignment 4: Milesone 3 presentation - Public live BETA (see Brightspace for the requirements) <br> 1:30-1:35 Welcome and Presentations setup <br> 1:35-2:00 👥 SiteReady (Group 2) + Q&A and Mentors' Feedback <br> 2:00-2:25 👥 StreetSense (Group 4) + Q&A and Mentors' Feedback <br> 2:25-2:50 👥 EasyPath (Group 6) + Q&A and Mentors' Feedback <br> 2:50-3:00 ☕ Break <br> 3:00-3:25 👥  Spot On (Group 5) + Q&A and Mentors' Feedback <br> 3:25-3:50 👥  Allergy Aware (Group 1) + Q&A and Mentors' Feedback <br> 3:50-4:15 👥  CrowdShip (Group 3) + Q&A and Mentors' Feedback <br> 4:15-4:45 Closing and Celebration (🎊🍕) |\n|  14   | 6 Dec, 2024 | 🏁 Assignment 5: Final submission (see Brightspace for the requirements) <br> No Course Meeting |\n",
+    "tasks": [
+      {
+        "title": "Assignment 1 - Project proposal presentations",
+        "course": "SENG 480A",
+        "due": "",
+        "excerpt": "|   3 | 20 Sept, 2024 | 1:30-2:00 🔈 Mentor Introductions <br> 2:00-3:30 🚩Assignment 1 - Project proposal presentations (See Brightspace for the requirements)  <br> 3:30 -4:20 🔈 Value Proposition Canvas Workshop          |",
+        "stated": "20 Sept, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Assignment 2: Milestone 1 presentation - Proof Of Concept",
+        "course": "SENG 480A",
+        "due": "",
+        "excerpt": "| 6 | 11 Oct, 2024  | 🚩 Assignment 2: Milestone 1 presentation - Proof Of Concept (see Brightspace for the requirements) <br> 1:30-1:35 Welcome and Presentations setup <br> 1:35-2:00  👥  nurtuRe (Group 6) + Q&A and Mentors' Feedback <br> 2:00-2:25  👥 Spot On (Group 5) + Q&A and Mentors' Feedback <br> 2:25-2:50  👥  StreetSense (Group 4) + Q&A and Mentors' Feedback <br> 2:50-3:00 ☕ Break <br> 3:00-3:25  👥  CrowdShip (Group 3) + Q&A and Mentors' Feedback <br> 3:25-3:50 👥  Build Stats (Group 2) + Q&A and Mentors' Feedback <br> 3:50-4:15  👥  Allergy Aware (Group 1) + Q&A and Mentors' Feedback <br> 4:15-4:20 Closing |",
+        "stated": "11 Oct, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Assignment 3: Milestone 2 presentation - Release Candidate",
+        "course": "SENG 480A",
+        "due": "",
+        "excerpt": "|   9 | 1 Nov, 2024 | 🚩 Assignment 3: Milestone 2 presentation - Release Candidate (see Brightspace for the requirements) <br> 1:30-1:35 Welcome and Presentations setup <br> 1:35-2:00  👥  CrowdShip (Group 3) + Q&A and Mentors' Feedback <br> 2:00-2:25  👥 Allergy Aware (Group 1) + Q&A and Mentors' Feedback <br> 2:25-2:50  👥  SiteReady (Group 2) + Q&A and Mentors' Feedback <br> 2:50-3:00 ☕ Break <br> 3:00-3:25  👥  EasyPath (Group 6) + Q&A and Mentors' Feedback <br> 3:25-3:50 👥  StreetSense (Group 4) + Q&A and Mentors' Feedback <br> 3:50-4:15  👥  Spot On (Group 5) + Q&A and Mentors' Feedback <br> 4:15-4:20 Closing |",
+        "stated": "1 Nov, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Assignment 4: Milesone 3 presentation - Public live BETA",
+        "course": "SENG 480A",
+        "due": "",
+        "excerpt": "|  13 | 29 Nov, 2024  |  🚩 Assignment 4: Milesone 3 presentation - Public live BETA (see Brightspace for the requirements) <br> 1:30-1:35 Welcome and Presentations setup <br> 1:35-2:00 👥 SiteReady (Group 2) + Q&A and Mentors' Feedback <br> 2:00-2:25 👥 StreetSense (Group 4) + Q&A and Mentors' Feedback <br> 2:25-2:50 👥 EasyPath (Group 6) + Q&A and Mentors' Feedback <br> 2:50-3:00 ☕ Break <br> 3:00-3:25 👥  Spot On (Group 5) + Q&A and Mentors' Feedback <br> 3:25-3:50 👥  Allergy Aware (Group 1) + Q&A and Mentors' Feedback <br> 3:50-4:15 👥  CrowdShip (Group 3) + Q&A and Mentors' Feedback <br> 4:15-4:45 Closing and Celebration (🎊🍕) |",
+        "stated": "29 Nov, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Assignment 5: Final submission",
+        "course": "SENG 480A",
+        "due": "",
+        "excerpt": "|  14   | 6 Dec, 2024 | 🏁 Assignment 5: Final submission (see Brightspace for the requirements) <br> No Course Meeting |",
+        "stated": "6 Dec, 2024",
+        "zone": "",
+        "review_reason": "no time"
+      }
+    ],
+    "calendar": "floating"
+  },
+  {
+    "bundle": 65,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "HST.953 Clinical Data Learning, Visualization, and Deployments, Fall 2024 - Calendar (MIT OpenCourseWare)",
+      "url": "https://ocw.mit.edu/courses/hst-953-clinical-data-learning-visualization-and-deployments-fall-2024/pages/calendar/",
+      "license": "CC BY-NC-SA 4.0",
+      "license_evidence": "Page footer 'Creative Commons License' link to https://creativecommons.org/licenses/by-nc-sa/4.0/",
+      "attribution": "Marzyeh Ghassemi, Leo A. Celi, Adam Rodman, Ned McCague, MIT OpenCourseWare, https://ocw.mit.edu",
+      "retrieved": "2026-12-02",
+      "kind": "list",
+      "changes": "Each 'Key Dates' due line is prefixed with its week heading ('Week N | ') on one line; heading 'Calendar' kept; lecture and non-deadline lines dropped. Week-number deadlines only (no calendar dates)."
+    },
+    "document": "Calendar\nWeek 2 | Reflection 1 due\nWeek 3 | Reflection 2 due\nWeek 4 | Problem set 1 due\nWeek 4 | Reflection 3 due\nWeek 5 | Final project signup due\nWeek 5 | Reflection 4 due\nWeek 6 | Reflection 5 due\nWeek 7 | Reflection 6 due\nWeek 8 | Reflection 7 due\nWeek 9 | Reflection 8 due\nWeek 10 | Reflection 9 due\nWeek 11 | Problem set 3 due\nWeek 12 | Reflection 10 due\nWeek 13 | Project work week [no lectures, no assignments due]\nWeek 14 | Final project reports due\n",
+    "tasks": [],
+    "calendar": "override"
+  },
+  {
+    "bundle": 66,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "CS 3710 Introduction to Cybersecurity syllabus, fall 2025, University of Virginia",
+      "url": "https://aaronbloomfield.github.io/ics/uva/syllabus.html",
+      "license": "CC BY-SA",
+      "license_evidence": "Syllabus text: 'all the non-source code material in that repository is released under a Creative Commons license (CC BY-SA). Note that this license and the public availability does NOT apply to the lecture videos.' Repo index page: 'The material in this repository is released under a Creative Commons Attribution-ShareAlike 4.0 International License (CC BY-SA).'",
+      "attribution": "Aaron Bloomfield, University of Virginia, github.com/aaronbloomfield/ics",
+      "retrieved": "2026-12-02",
+      "kind": "prose",
+      "changes": "HTML paragraphs rendered one per line; kept title and the exam, reading-quiz and late-policy lines; dropped others. Source itself says 'December 15, 2024' for a fall 2025 course (verbatim). Mostly rule-style deadlines (precision check)."
+    },
+    "document": "CS 3710: ICS Syllabus, fall 2025\nTwo midterms: Thursday, October 2nd and Thursday, November 6th, both in lecture\nThe final is Monday, December 15, 2024 from 9am to noon\nReadings will typically have in-class quizzes when they are due\nExtensions and late submissions: Assignments turned in after the due date are penalized 25% per day (or fraction thereof) late; this means a maximum of 3 days (i.e. 72 hours) late. For example, anywhere from 1 second late to 24 hours late receives 25% percent off.\n",
+    "tasks": [
+      {
+        "title": "Midterm",
+        "course": "CS 3710",
+        "due": "",
+        "excerpt": "Two midterms: Thursday, October 2nd and Thursday, November 6th, both in lecture",
+        "stated": "Thursday, October 2nd",
+        "zone": "",
+        "review_reason": "no year; no time",
+        "title_note": "the text names two midterms without numbers; one task per midterm"
+      },
+      {
+        "title": "Midterm",
+        "course": "CS 3710",
+        "due": "",
+        "excerpt": "Two midterms: Thursday, October 2nd and Thursday, November 6th, both in lecture",
+        "stated": "Thursday, November 6th",
+        "zone": "",
+        "review_reason": "no year; no time",
+        "title_note": "the text names two midterms without numbers; one task per midterm"
+      },
+      {
+        "title": "Final",
+        "course": "CS 3710",
+        "due": "",
+        "excerpt": "The final is Monday, December 15, 2024 from 9am to noon",
+        "stated": "Monday, December 15, 2024 from 9am to noon",
+        "zone": "",
+        "review_reason": "time range; year conflicts with the term heading (fall 2025)",
+        "title_note": "title is my wording; the text says 'The final'"
+      }
+    ],
+    "calendar": "weekly"
+  },
+  {
+    "bundle": 67,
+    "split": "real_heldout",
+    "format": "text",
+    "source": {
+      "title": "Introduction to Digital Humanities, Tufts University, Fall 2025 (deadline rules only)",
+      "url": "https://github.com/pletcher/Fall2025-IntroDH/blob/main/README.md",
+      "license": "CC BY-SA 4.0",
+      "license_evidence": "Repository LICENSE file starts 'Attribution-ShareAlike 4.0 International'; README says course content 'is freely available on GitHub under a Creative Commons license'",
+      "attribution": "Matthew Pletcher (pletcher), Tufts University, Introduction to Digital Humanities",
+      "retrieved": "2026-12-02",
+      "kind": "markdown",
+      "changes": "none beyond dropping non-deadline lines; precision-check document with relative deadlines and no calendar dates"
+    },
+    "document": "# Introduction to Digital Humanities - Tufts University, Fall 2025\nStarting in Week 2, we will have a reading quiz approximately every other class. These quizzes\n### 1/3 Labs and midterm projects\nWe will start a lab in class approximately every other week; the lab will be due at 11:59 p.m.\nfollowing the next class.\n",
+    "tasks": [],
+    "calendar": "exception"
   }
 ]

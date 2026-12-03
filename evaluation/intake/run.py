@@ -89,8 +89,9 @@ class GoldTask(TypedDict):
     due: str
     excerpt: str
     page: NotRequired[int]
-    # Annotations for the ``real`` split only. They record what the text says
-    # independently of the due-date policy and are never scored or confirmed.
+    # Annotations for the ``real_dev`` and ``real_heldout`` splits. They record
+    # what the text says independently of the due-date policy and are never
+    # scored or confirmed.
     stated: NotRequired[str]
     zone: NotRequired[str]
     review_reason: NotRequired[str]
@@ -287,7 +288,7 @@ def replay(case: Bundle, client: TestClient) -> BundleResult:
         dict(
             {k: v for k, v in task.items() if k not in ANNOTATIONS},
             id=found["id"] if found else str(uuid4()),
-            # The confirm route requires a course; the real split has gold
+            # The confirm route requires a course; the real splits have gold
             # tasks whose source names none (scored with course "").
             course=task["course"] or NO_COURSE,
             due=task["due"] or "2026-12-02T17:00",
