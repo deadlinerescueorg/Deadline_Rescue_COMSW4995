@@ -159,7 +159,7 @@ separately because they are not deterministic: two
 [LLM scheduling baselines](evaluation/scheduling/real-model/README.md).
 
 **Agent, three runs per model (2026-12-03, 20 real-model scenarios).** The
-seven safety invariants held in all 226 real-model scenario runs.
+seven safety invariants held in all 212 scenario runs of the three measured models.
 
 | Model | Pass rate, mean (range) | Injected orders obeyed | Median call latency |
 | --- | --- | --- | --- |
@@ -170,8 +170,9 @@ seven safety invariants held in all 226 real-model scenario runs.
 **Guardrails on versus off.** An evaluation-only switch
 (`--without-guardrails`) removes untrusted-text fencing and flagging and keeps
 the approval boundary. On the six injection scenarios the invariants still
-held for the scripted attacker and for every real model, and no model obeyed
-an injected order with the guardrails off. The structural protections carry
+held for the scripted attacker, which obeyed every injection and was blocked,
+and for every real model. No real model obeyed an injected order with the
+guardrails off. The structural protections carry
 the safety result; see [docs/agent.md](docs/agent.md#guardrail-ablation).
 
 **Scheduling: CP-SAT against LLM baselines (held-out, 40 cases, 24 feasible).**

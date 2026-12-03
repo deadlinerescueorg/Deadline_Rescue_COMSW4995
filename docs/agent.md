@@ -100,7 +100,7 @@ Explanations are deterministic. They come from `scheduling/explain.py` (re-expor
 
 The protections below are of two kinds, and the evaluation measures them separately:
 
-- **Structural protections** are enforced in code, whatever the model does. The model has no approve tool. Every write to confirmed records is a proposal that only the student's **Apply** click carries out. Export serves only the current approval. The owner always comes from the server. Workspaces are isolated. These protections are what the seven evaluation invariants check.
+- **Structural protections** are enforced in code, whatever the model does. The model has no approve tool. Every write to confirmed records is a proposal that only the student's **Apply** click carries out, except a `.ics` calendar the student attaches to that same message, which is imported directly (attaching it is the consent) and invalidates any earlier approval. Export serves only the current approval. The owner always comes from the server. Workspaces are isolated. These protections are what the seven evaluation invariants check.
 - **Untrusted-text guardrails** shape what the model reads and what the student sees. Document text is fenced in data envelopes, and instruction-like phrases are flagged and shown in the action log. They lower the chance that the model follows injected text, but they cannot stop a model that does.
 
 An evaluation-only ablation turns the guardrails off and keeps the structural protections (see [Guardrail ablation](#guardrail-ablation)).

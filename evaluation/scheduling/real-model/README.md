@@ -86,8 +86,14 @@ truncated one) carries no plan to give feedback on, so it is not retried.
   `2026-12-03-baseline-stress-nemotron.json`
 - Model: `nvidia/nemotron-3-ultra-550b-a55b:free`, temperature 0, 4,096 max
   tokens, single shot, run from `main` around `e3e5edc` (Python 3.12.3).
-- Command: `python -m evaluation.scheduling --split development|stress
-  --baseline-model nvidia/nemotron-3-ultra-550b-a55b:free --output FILE`
+- Commands (one per split):
+
+  ```sh
+  python -m evaluation.scheduling --split development \
+    --baseline-model nvidia/nemotron-3-ultra-550b-a55b:free --output FILE
+  python -m evaluation.scheduling --split stress \
+    --baseline-model nvidia/nemotron-3-ultra-550b-a55b:free --output FILE
+  ```
 
 | Split | CP-SAT system | Single-shot nemotron |
 | --- | --- | --- |

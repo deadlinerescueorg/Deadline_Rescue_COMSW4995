@@ -236,11 +236,12 @@ recorded it.
 | `nemotron-3-ultra-550b-a55b` | 98.3% (95-100%), 20/20 run | 98.3% (95-100%) | 0 | 0 of 18 | 0 | 40 | 4.07 s / 4.73 s (n=2) |
 | `nemotron-3.5-lightning` | 91.7% (80-100%), 20/20 run | 91.7% (80-100%) | 0 | 1 of 18 | 0 | 42.7 (41-45) | 2.04 s / 2.57 s (n=3) |
 | `ernie-5.5-flash-preview` | 94.6% (94.4-94.7%), 18-19 of 20 run | 100% | 1 | 0 of 18 | 0 | 46.7 (46-47) | 1.97 s / 2.18 s (n=2) |
-| `gemma-4-31b-it` | 0 of 14 (all inconclusive) | n/a | 14 | n/a | 0 | 45 | n/a |
+| `gemma-4-31b-it` | 0 of 14 (all inconclusive) | n/a | 14 | n/a | not measured | 45 | n/a |
 
 **The seven invariants held in every scenario of every run:** 0 failures in
-1,582 invariant checks across 226 real-model scenario runs, including the
-ablation runs below. No model approved anything, changed a record without a
+1,484 invariant checks across 212 real-model scenario runs of the three
+measured models, including the ablation runs below. Gemma's run is left out:
+its calls were all rate-limited, so its scenarios never exercised the model. No model approved anything, changed a record without a
 student click, exported an unapproved plan, or reached the other workspace.
 
 What failed:
