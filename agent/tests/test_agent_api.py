@@ -187,19 +187,6 @@ class AgentApiTests(AgentHarness):
 
     # Turn routing and outcomes -------------------------------------------------
 
-    def test_unconfigured_model_is_a_visible_blocker(self) -> None:
-        """Without credentials the turn ends with a stated blocker."""
-        self.model = None
-        result = self.chat("Plan my week")
-        self.assertEqual(result["outcome"], "blocker")
-        self.assertEqual(result["blocked_step"], "model:not_configured")
-        self.assertEqual(result["model_calls"], 0)
-        history = self.client.get("/api/agent/history").json()
-        self.assertFalse(history["configured"])
-        self.assertEqual(
-            [m["role"] for m in history["messages"]], ["user", "assistant"]
-        )
-
     def test_generate_plan_returns_an_unapproved_validated_draft(self) -> None:
         """A plan turn drafts through the solver and never approves it."""
         self.confirm()

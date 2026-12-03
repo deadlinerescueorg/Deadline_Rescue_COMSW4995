@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AgentChat from "./AgentChat.jsx";
 
 const START = "2026-11-25";
@@ -19,7 +19,6 @@ const EMPTY_HISTORY = {
   messages: [],
   actions: [],
   proposals: [],
-  configured: true,
 };
 const PLAN = {
   start_date: START,
@@ -124,8 +123,22 @@ async function sendMessage(text) {
   await userEvent.click(screen.getByRole("button", { name: "Send" }));
 }
 
+/** Every chat test starts with a saved key; the assistant needs one. */
+beforeEach(() => {
+  sessionStorage.setItem(
+    "deadline-rescue:model-key",
+    JSON.stringify({
+      provider: "gemini",
+      model: "gemini-3-flash-preview",
+      key: "SENTINEL-ui-key-0000",
+    }),
+  );
+});
+
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
+  localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -142,7 +155,7 @@ describe("AgentChat", () => {
     );
   });
 
-  it("restores the conversation, log and configuration state", async () => {
+  it("restores the conversation and log", async () => {
     stub({
       messages: [
         { turn: "t", role: "user", content: "Plan my week", created: "x" },
@@ -159,11 +172,9 @@ describe("AgentChat", () => {
         },
       ],
       proposals: [PROPOSAL],
-      configured: false,
     });
     renderChat();
     expect(await within(transcript()).findByText("Drafted.")).toBeTruthy();
-    expect(screen.getByText(/not configured on this server/)).toBeTruthy();
     expect(screen.getByText("Action log (1)")).toBeTruthy();
     // Flagged entries open the log and use readable names.
     expect(screen.getByText("Action log (1)").closest("details").open).toBe(
@@ -185,7 +196,6 @@ describe("AgentChat", () => {
       ],
       actions: "not a list",
       proposals: [{ id: 3 }],
-      configured: true,
     });
     renderChat();
     expect(await within(transcript()).findByText("kept")).toBeTruthy();
@@ -243,7 +253,12 @@ describe("AgentChat", () => {
     expect(options.body.get("timezone")).toBe(ZONE);
     expect(options.body.get("file")).toBeNull();
     expect(options.method).toBe("POST");
-    expect(options.headers).toEqual(CSRF);
+    expect(options.headers).toEqual({
+      ...CSRF,
+      "X-Model-Provider": "gemini",
+      "X-Model-Name": "gemini-3-flash-preview",
+      "X-Model-Key": "SENTINEL-ui-key-0000",
+    });
     expect(handlers.onPlan).toHaveBeenCalledWith(PLAN);
     expect(handlers.onWorkspaceChange).not.toHaveBeenCalled();
     expect(handlers.onBusy.mock.calls).toEqual([[true], [false]]);

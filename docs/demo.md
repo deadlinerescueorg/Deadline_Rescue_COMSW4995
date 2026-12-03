@@ -36,10 +36,10 @@ cookies are fixed and public, so the server only listens on `127.0.0.1`, and
    `ui/dist`).
 3. `python -m scripts.demo --rehearse` prints nine `PASS` lines. Anything else,
    stop and read the `FAIL` detail.
-4. Only if you will show chat: `OPENROUTER_API_KEY` and `DEADLINE_AGENT_MODEL`
-   (or `DEADLINE_AGENT_PROVIDER=gemini` and `GEMINI_API_KEY`) are set (see the README's environment variables; load `.env` with
-   `set -a; . ./.env; set +a`). The seed prints whether the assistant is
-   configured without showing the key.
+4. Only if you will show chat: have your own Gemini key (from
+   [Google AI Studio](https://aistudio.google.com/apikey)) or OpenRouter key
+   ready to paste. The server needs no model key and ignores any in its
+   environment; chat runs on the key you enter in the browser.
 5. `python -m scripts.demo --serve`, then open each of the three URLs once
    to confirm it loads, then leave the browser on scenario 1. Set the browser to the same time zone as
    the plan (America/New_York); the page adopts it automatically in scenario 2.
@@ -100,10 +100,15 @@ every change explained.
 
 ### Optional: the chat path
 
-Needs the model (see the checklist). In the **assistant** column try "I missed
-yesterday's session on Problem Set 3". Changes to saved records arrive as
-proposals you apply; it cannot approve a plan for you. Without a key the
-assistant answers that it is not configured.
+Needs your own key (see the checklist). Open **Settings → Assistant** (or
+select **Add a key** in the assistant column), choose the provider, paste the
+key, keep the suggested model and select **Test key**, then **Save**. Leave
+**Remember on this device** off so the key is gone when the tab closes. Paste
+it off screen, or with the key field hidden, if you are projecting. Then in
+the **assistant** column try "I missed yesterday's session on Problem Set 3".
+Changes to saved records arrive as proposals you apply; it cannot approve a
+plan for you. Without a key the assistant column asks for one and everything
+else still works.
 
 ## Scenario 3: a case that needs clarification or cannot fit
 

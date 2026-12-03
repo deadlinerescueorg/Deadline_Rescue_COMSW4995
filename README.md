@@ -35,7 +35,7 @@ More screenshots are under [Screenshots](#screenshots).
 ## Quickstart
 
 Requirements: Python 3.11 or newer (CI tests 3.11 to 3.14) and Node 24
-(`ui/.nvmrc`). An OpenRouter key is only needed for the chat assistant.
+(`ui/.nvmrc`). The server needs no model key; each user adds their own Gemini or OpenRouter key in the app to use the chat assistant.
 
 ```sh
 git clone https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995.git
@@ -60,7 +60,7 @@ To install only the runtime packages within their ranges, run
 From the repository root, after the quickstart:
 
 ```sh
-cp .env.example .env                      # then add your key; .env is git-ignored
+cp .env.example .env                      # optional; only evaluation scripts read keys; git-ignored
 set -a; . ./.env; set +a                  # nothing loads .env automatically
 python -m uvicorn agent.api:app --reload
 ```
@@ -80,9 +80,11 @@ sentence about where you stand and follows three steps:
 Time zone, the first day of the two-week window, study limits, imported
 calendars, plan history and deleting your data are under **Settings**.
 
-Without a model key (`OPENROUTER_API_KEY` and `DEADLINE_AGENT_MODEL`, or
-`DEADLINE_AGENT_PROVIDER=gemini` with `GEMINI_API_KEY`), everything except the
-chat works, and chat turns report that the assistant is not configured.
+The server needs no model key to run. The chat assistant is bring-your-own-key:
+each student pastes their own Gemini or OpenRouter key under **Settings →
+Assistant**, and the browser sends it with each chat request. Without a key
+the chat panel asks for one, and intake, planning, approval and export all
+work. See [Bring your own key](docs/agent.md#bring-your-own-key).
 `scheduling.api:app` serves the same app without the chat agent, and
 `intake.api:app` serves intake alone.
 
@@ -115,27 +117,29 @@ routes.
 | `DEADLINE_PLAN_DB` | scheduling | `deadline-plans.sqlite3` | SQLite file for plan versions, approvals and declared constraints |
 | `DEADLINE_AGENT_DB` | agent | `deadline-agent.sqlite3` | SQLite file for chat, action log, decisions and proposals |
 | `COOKIE_SECURE` | intake | unset | Set to `1` to mark the workspace cookie `Secure` (required behind HTTPS) |
-| `DEADLINE_AGENT_PROVIDER` | agent, evaluations | `openrouter` | Model provider: `openrouter` or `gemini` (Google AI Studio). Endpoints are fixed in code; no URL is read from the environment. An unknown value leaves chat unconfigured. |
-| `OPENROUTER_API_KEY` | agent, evaluations | unset | OpenRouter credential, used when the provider is `openrouter`. Keep it in `.env` only. Without a key for the chosen provider, chat reports a `model:not_configured` blocker. |
-| `GEMINI_API_KEY` | agent, evaluations | unset | Google AI Studio credential, used when the provider is `gemini`. Keep it in `.env` only. See the [free-tier data note](docs/agent.md#using-gemini). |
-| `DEADLINE_AGENT_MODEL` | agent, evaluations | unset (`gemini-3-flash-preview` for Gemini) | Tool-capable model ID for the provider. For OpenRouter the team uses `nvidia/nemotron-3-ultra-550b-a55b:free`; the fallback is `google/gemma-4-31b-it:free`. |
-| `DEADLINE_AGENT_DAILY_TURNS` | agent | unset | Server-wide cap on chat turns per day across all workspaces, on top of the per-workspace limits (6 a minute, 100 a day). Set it when many students share one provider key. Unset, malformed or non-positive values mean no shared cap. |
+| `DEADLINE_AGENT_PROVIDER` | evaluations only | `openrouter` | Model provider for the evaluation scripts: `openrouter` or `gemini` (Google AI Studio). Endpoints are fixed in code. The app ignores it for chat. |
+| `OPENROUTER_API_KEY` | evaluations only | unset | OpenRouter credential for the evaluation, smoke and transcript scripts. Keep it in `.env` only. The app ignores it for chat. |
+| `GEMINI_API_KEY` | evaluations only | unset | Google AI Studio credential for the same scripts. Keep it in `.env` only. The app ignores it for chat. See the [free-tier data note](docs/agent.md#using-gemini). |
+| `DEADLINE_AGENT_MODEL` | evaluations only | unset (`gemini-3-flash-preview` for Gemini) | Tool-capable model ID for the evaluation scripts; the app ignores it, and students choose a model in Settings. For OpenRouter the team uses `nvidia/nemotron-3-ultra-550b-a55b:free`; the fallback is `google/gemma-4-31b-it:free`. |
+| `DEADLINE_AGENT_DAILY_TURNS` | agent | unset | Server-wide cap on chat turns per day across all workspaces, on top of the per-workspace limits (6 a minute, 100 a day). It protects the server, not a shared quota, because every student uses their own key. Unset, malformed or non-positive values mean no shared cap. |
 | `DEADLINE_AGENT_TIMEOUT` | agent | `30` | Seconds per model call. Values outside 0 to 120, or not numbers, fall back to 30. |
 | `DEADLINE_IDENTITY_HEADER` | agent | unset | Trusted header set by an authenticating reverse proxy, for example `X-Forwarded-User`. When set, cookies are ignored, and standalone `intake.api:app` and `scheduling.api:app` answer 503. |
 | `DEADLINE_IDENTITY_SECRET` | agent | unset | HMAC key of at least 32 characters, used with the identity header. It is a permanent pseudonymization key: back it up and do not rotate it without migrating data. |
 
-Database paths are relative to the working directory. Put the provider key
-(`OPENROUTER_API_KEY` or `GEMINI_API_KEY`) and `DEADLINE_AGENT_MODEL` in a `.env` file, which is git-ignored, and load it
-into your shell with `set -a; . ./.env; set +a`. The app does not read `.env`
-on its own. [`.env.example`](.env.example) lists the variables with no values.
+Database paths are relative to the working directory. The evaluation scripts
+read their provider key (`OPENROUTER_API_KEY` or `GEMINI_API_KEY`) and
+`DEADLINE_AGENT_MODEL` from a `.env` file, which is git-ignored; load it into
+your shell with `set -a; . ./.env; set +a`. The server does not need it and
+does not read it on its own. [`.env.example`](.env.example) lists the variables with no values.
 Read the [identity section](docs/agent.md#identity-and-workspaces) before
 enabling the identity proxy.
 
-OpenRouter's `:free` models have per-minute and daily request limits. When a
-limit is hit, the turn ends with a `model:rate_limited` blocker. Approvals
+A student's own key has its own provider limits (OpenRouter's `:free` models
+have per-minute and daily request limits). When a limit is hit, the turn ends
+with a `model:rate_limited` blocker. Approvals
 never change, but work the turn already did stays (a draft, a pending proposal
 or an imported calendar attachment), and the reply lists it. Review it before
-retrying, wait, or switch to the fallback model.
+retrying, wait, or choose another model in Settings.
 
 ## Results
 

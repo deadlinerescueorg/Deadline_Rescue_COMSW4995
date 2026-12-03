@@ -7,8 +7,9 @@ endpoints. Everything that differs between providers lives in one
 default model, request headers and extra request fields.
 
 Endpoints are constants in this file. No URL is ever read from the
-environment, a command-line flag or user input, so a hostile setting cannot
-point the server's outbound requests at an internal address (SSRF). Callers
+environment, a command-line flag, a request header or other user input, so a
+hostile setting cannot point the server's outbound requests at an internal
+address (SSRF). Callers
 choose a provider by *name*, and an unknown name raises
 :class:`UnknownProviderError` instead of falling back to anything.
 """
@@ -29,6 +30,10 @@ ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+# One cheap authenticated GET per provider, used to test a student's key.
+# OpenRouter's model list is public, so its key-information endpoint is used.
+OPENROUTER_CHECK_URL = "https://openrouter.ai/api/v1/key"
+GEMINI_CHECK_URL = "https://generativelanguage.googleapis.com/v1beta/openai/models"
 
 
 class UnknownProviderError(ValueError):
@@ -41,11 +46,14 @@ class Provider:
 
     ``extra_body`` fields are added to every request unless the caller already
     set that field. ``default_model`` is used when no model is configured.
+    ``check_url`` answers an authenticated GET cheaply (no tokens are spent),
+    so a key can be tested without a chat turn.
     """
 
     name: str
     label: str
     url: str
+    check_url: str
     key_env: str
     default_model: str | None = None
     extra_body: Mapping[str, Any] = field(default_factory=dict)
@@ -63,6 +71,7 @@ OPENROUTER = Provider(
     name="openrouter",
     label="OpenRouter",
     url=OPENROUTER_URL,
+    check_url=OPENROUTER_CHECK_URL,
     key_env="OPENROUTER_API_KEY",
 )
 # Google AI Studio's OpenAI-compatible endpoint. Gemini 3 also needs the
@@ -71,6 +80,7 @@ GEMINI = Provider(
     name="gemini",
     label="Gemini",
     url=GEMINI_URL,
+    check_url=GEMINI_CHECK_URL,
     key_env="GEMINI_API_KEY",
     default_model="gemini-3-flash-preview",
 )

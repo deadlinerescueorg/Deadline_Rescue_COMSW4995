@@ -94,7 +94,7 @@ flowchart LR
     Intake --- DB1
     Sched --- DB2
     Agent --- DB3
-    Agent -- "chat completions,<br/>provider API key" --> LLM
+    Agent -- "chat completions,<br/>student's own key" --> LLM
 ```
 
 ### Trust boundaries
@@ -168,9 +168,11 @@ Retry and failure policy (detail in [Appendix C](agent.md#decision-flow)):
 ### Model configuration
 
 The agent talks to any tool-capable model through an OpenAI-compatible
-chat-completions endpoint at temperature 0 (`agent/llm.py`). The provider is
-`DEADLINE_AGENT_PROVIDER`: `openrouter` (the default) or `gemini` (Google AI
-Studio). Endpoints, key variables and defaults live in one allowlist in
+chat-completions endpoint at temperature 0 (`agent/llm.py`). The app is
+bring-your-own-key: each student picks `openrouter` or `gemini` (Google AI
+Studio) and supplies their own key and model in Settings, so the server holds
+no model key (see the threat model below). `DEADLINE_AGENT_PROVIDER` and the key
+variables only configure the offline evaluation scripts. Endpoints, key variables and defaults live in one allowlist in
 `agent/providers.py`, shared with the scheduling baseline; no URL is taken from
 the environment or from input, which closes off server-side request forgery.
 The proposal asked for a free-model configuration. The team chose, on
@@ -187,8 +189,7 @@ is not an evaluation (see section 8).
 OpenRouter's `:free` models have per-minute and daily request limits, so long
 evaluation runs can hit `model:rate_limited` blockers.
 
-**Gemini.** `DEADLINE_AGENT_PROVIDER=gemini` with `GEMINI_API_KEY` uses
-`gemini-3-flash-preview` unless `DEADLINE_AGENT_MODEL` says otherwise. Gemini 3
+**Gemini.** The default model is `gemini-3-flash-preview`. Gemini 3
 tool calls carry an opaque `extra_content.google.thought_signature` that must
 come back unchanged on the assistant message in later steps, or Google returns
 HTTP 400. The client keeps it on each tool call and the loop echoes it for the
@@ -196,6 +197,31 @@ rest of the turn; it is never shown to the student or stored. Data note: on
 Google's unpaid tier, prompts and responses may be used to improve Google's
 products and read by human reviewers, so do not send sensitive or personal data
 through a free key. See [the agent guide](agent.md#using-gemini).
+
+### BYOK threat model
+
+**Asset.** A student's Gemini or OpenRouter key, which spends their quota or credit.
+
+**Trust boundaries.** Browser to app server, and app server to the provider. The key crosses both, once per request, in the `X-Model-Key` header and then in `Authorization: Bearer`.
+
+**Where the key can appear.** In browser storage (`sessionStorage`, or `localStorage` if the student opts in), in request headers, and in server memory for the duration of one request. It cannot appear in a URL, query string, request body, database row, action log, chat history, access log (which records paths only), response, error detail or traceback.
+
+**Controls.**
+
+- Provider allowlist with fixed endpoints in `agent/providers.py`; no URL comes from the client, so the key cannot be sent to an attacker's host (SSRF guard).
+- The `X-Requested-With` CSRF header on chat and key-test requests, so another site cannot make a student's browser spend their key.
+- Headers read by hand so no 422 body echoes them; model and key shape validation; a model name that looks like or contains the key is refused.
+- Fixed error strings raised `from None`, and `[redacted]` for any reply text or tool-call argument that repeats the key.
+- Per-workspace limits on chat turns and on key tests (5 a minute, 30 a day), a server-wide cap on key tests (30 a minute, 1,000 a day) so the server cannot be used as a stolen-key checker, plus the optional server-wide daily chat cap. A missing key is a 400 with no upstream call.
+- Storage choice: `sessionStorage` by default so the key dies with the tab; the "Remember on this device" opt-in moves it to `localStorage`, and Forget removes every copy.
+
+**Residual risks.**
+
+- The key transits server memory on every request. A malicious or compromised operator could capture it, so students must trust the deployment, as with any BYOK web app.
+- A reverse proxy in front must not log request headers.
+- Script running on the page origin can read browser storage. React escapes model text and the UI has no `dangerouslySetInnerHTML`, and remember is off by default, but an XSS bug would expose the key. Do not use "Remember" on a shared computer.
+- On Google's unpaid tier, prompts may be used to improve its products.
+- A student's own key quota is theirs to manage.
 
 ### Tools
 
@@ -389,6 +415,7 @@ Caveats:
 - Deleting confirmed tasks and calendar imports is not yet available on `main`.
 - A crash between claiming and finishing a proposal leaves it `applying`,
   which needs manual cleanup.
+- The chat assistant needs the student's own model key, and that key passes through the server for each request; there is no server-held key.
 - Without an identity proxy, a workspace is an anonymous browser cookie: a
   different browser or cleared cookies starts an empty workspace.
 - The identity secret is a permanent pseudonymization key; rotating it gives

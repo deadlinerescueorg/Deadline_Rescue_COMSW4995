@@ -10,7 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App.jsx";
 
 const EMPTY = { tasks: [], busy: [] };
@@ -132,8 +132,22 @@ function stubWorkspace(plan, ...responses) {
 /** The fieldset wrapping every input that needs a loaded workspace. */
 const form = () => screen.getByRole("group", { name: "Assignment intake" });
 
+/** Every chat test starts with a saved key; the assistant needs one. */
+beforeEach(() => {
+  sessionStorage.setItem(
+    "deadline-rescue:model-key",
+    JSON.stringify({
+      provider: "gemini",
+      model: "gemini-3-flash-preview",
+      key: "SENTINEL-ui-key-0000",
+    }),
+  );
+});
+
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
+  localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   localStorage.clear();
@@ -708,7 +722,6 @@ describe("App planning assistant", () => {
             messages: [],
             actions: [],
             proposals: [],
-            configured: true,
           }),
       });
       if (answer) return Promise.resolve(answer);

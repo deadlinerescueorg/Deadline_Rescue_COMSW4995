@@ -82,7 +82,9 @@ class ChatCompletionsModelTests(unittest.TestCase):
             (httpx2.ConnectError("down"), ModelErrorKind.UNAVAILABLE, True),
             (httpx2.Response(429, request=REQUEST), ModelErrorKind.RATE_LIMITED, True),
             (httpx2.Response(503, request=REQUEST), ModelErrorKind.UNAVAILABLE, True),
-            (httpx2.Response(401, request=REQUEST), ModelErrorKind.REJECTED, False),
+            (httpx2.Response(401, request=REQUEST), ModelErrorKind.KEY_REJECTED, False),
+            (httpx2.Response(402, request=REQUEST), ModelErrorKind.REJECTED, False),
+            (httpx2.Response(404, request=REQUEST), ModelErrorKind.REJECTED, False),
             (
                 httpx2.Response(200, request=REQUEST, text="not json"),
                 ModelErrorKind.MALFORMED,

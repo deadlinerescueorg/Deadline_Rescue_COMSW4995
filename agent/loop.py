@@ -86,6 +86,8 @@ MAX_TURN_SECONDS = 90.0
 # per-call timeout (agent.llm.DEFAULT_TIMEOUT_SECONDS), so a retry that also
 # times out still ends inside the turn budget.
 RETRY_FLOOR_SECONDS = 30.0
+# Model failures whose detail already tells the student what to do next.
+SELF_EXPLAINING = frozenset({ModelErrorKind.KEY_REJECTED, ModelErrorKind.RATE_LIMITED})
 # Longest per-turn memory message; longer ones are clipped and marked.
 MAX_MEMORY_CHARS = 16_000
 # Tool calls executed from one model reply; extra calls get an error result.
@@ -580,10 +582,16 @@ def _route(model: ChatModel, turn: _Turn, messages: list[Message]) -> TurnResult
         try:
             reply = turn.call_model(model, messages, tools)
         except ModelError as error:
+            # A rejected key or the key's own rate limit already says what to do.
+            again = (
+                ""
+                if error.kind in SELF_EXPLAINING
+                else " Please try again in a moment."
+            )
             return _finish(
                 turn,
                 "blocker",
-                f"{error.detail} {_changes_so_far(turn)} Please try again in a moment.",
+                f"{error.detail} {_changes_so_far(turn)}{again}",
                 f"model:{error.kind.value}",
             )
         if not reply.tool_calls:

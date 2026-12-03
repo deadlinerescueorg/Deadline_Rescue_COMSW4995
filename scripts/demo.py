@@ -49,7 +49,6 @@ from fastapi.testclient import TestClient
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from agent.api import app as agent_app
-from agent.llm import model_from_env
 from evaluation.intake.make_pdfs import render
 from intake.api import COOKIE_NAME
 from scheduling.api import app as scheduling_app
@@ -639,15 +638,18 @@ class DemoWorkspaces:
         await self.app(scope, receive, pin)
 
 
-def describe(prepared: Prepared, host: str, port: int, env: Mapping[str, str]) -> str:
-    """Return the text shown before the demo: URLs, files and assistant status."""
+# Chat runs on the presenter's own key, pasted in the browser; the server
+# holds none, so there is no server-side assistant status to report.
+ASSISTANT_NOTE = (
+    "Assistant: optional. Before the chat step, paste your own Gemini or "
+    "OpenRouter key in Settings → Assistant (everything else needs no key)."
+)
+
+
+def describe(prepared: Prepared, host: str, port: int) -> str:
+    """Return the text shown before the demo: URLs, files and the chat note."""
     base = f"http://{host}:{port}"
     files = prepared.files
-    chat = (
-        "configured (chat works)"
-        if model_from_env(env) is not None
-        else "not configured (everything except chat still works)"
-    )
     return "\n".join(
         [
             f"Demo ready. Dates are relative to {prepared.today.isoformat()} (ET).",
@@ -663,7 +665,7 @@ def describe(prepared: Prepared, host: str, port: int, env: Mapping[str, str]) -
             f"  ambiguous text   {files.ambiguous}",
             f"  overload text    {files.overload}",
             "",
-            f"Assistant: {chat}",
+            ASSISTANT_NOTE,
             "The workspace is a browser cookie, so open one scenario URL at a time:",
             "opening another URL switches every tab of that browser to it.",
             "Stop the server with Ctrl+C. Rerun this command to reset everything.",
@@ -680,7 +682,7 @@ def serve(prepared: Prepared, host: str, port: int) -> None:
     if not (ROOT / "ui" / "dist" / "index.html").exists():
         raise DemoError("Build the UI first: cd ui && npm ci && npm run build")
     seed_workspaces(prepared, datetime.now(UTC))
-    print(describe(prepared, host, port, os.environ), flush=True)
+    print(describe(prepared, host, port), flush=True)
     uvicorn.run(DemoWorkspaces(agent_app), host=host, port=port, log_level="warning")
 
 
@@ -712,7 +714,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"      {check.detail}")
             return 0 if all(check.passed for check in checks) else 1
         else:
-            print(describe(prepared, HOST, args.port, os.environ))
+            print(describe(prepared, HOST, args.port))
     except DemoError as error:
         print(f"demo: {error}", file=sys.stderr)
         return 1

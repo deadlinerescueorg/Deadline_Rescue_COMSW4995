@@ -31,6 +31,7 @@ import {
 } from "./api.js";
 import AddAssignments from "./AddAssignments.jsx";
 import AgentChat from "./AgentChat.jsx";
+import AssistantSettings from "./AssistantSettings.jsx";
 import BusyTimes from "./BusyTimes.jsx";
 import CalendarImport from "./CalendarImport.jsx";
 import Checklist from "./Checklist.jsx";
@@ -120,6 +121,8 @@ export default function App() {
   const [assistantBusy, setAssistantBusy] = useState(false);
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Bumped to open Settings straight at the Assistant section.
+  const [assistantFocus, setAssistantFocus] = useState(0);
   const [addOpen, setAddOpen] = useState(false);
   const [tab, setTab] = useState("plan");
   const [prefill, setPrefill] = useState(null);
@@ -561,6 +564,11 @@ export default function App() {
     setTab("assistant");
   }
 
+  function openAssistantSettings() {
+    setSettingsOpen(true);
+    setAssistantFocus((n) => n + 1);
+  }
+
   function closeSettings() {
     setSettingsOpen(false);
     // Return focus to the opener only if nothing else took it meanwhile;
@@ -825,6 +833,7 @@ export default function App() {
                     onWorkspaceChange={refresh}
                     onBusy={setAssistantBusy}
                     prefill={prefill}
+                    onOpenAssistantSettings={openAssistantSettings}
                   />
                 </ErrorBoundary>
               )}
@@ -862,6 +871,7 @@ export default function App() {
               disabled={busy}
             />
           </section>
+          <AssistantSettings focusNonce={assistantFocus} />
           {ready && (
             <StudyLimits
               key={generation}

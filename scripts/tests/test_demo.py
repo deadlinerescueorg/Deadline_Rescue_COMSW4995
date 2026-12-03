@@ -309,23 +309,17 @@ class CommandTests(Folder):
         self.assertEqual(code, 0)
         self.assertIn("http://127.0.0.1:8123/?demo=missed", out)
         self.assertIn(str(self.folder / "out" / "syllabus.pdf"), out)
-        self.assertIn("not configured", out)
+        self.assertIn("Settings → Assistant", out)
 
-    def test_describe_reports_a_configured_assistant(self) -> None:
-        """A key and model name say chat works, without echoing them."""
+    def test_describe_ignores_server_keys(self) -> None:
+        """Chat uses the presenter's own key, so server keys change nothing."""
         prepared = demo.prepare(self.folder / "out", self.folder / "db")
-        env = {"OPENROUTER_API_KEY": "secret-value", "DEADLINE_AGENT_MODEL": "m"}
-        text = demo.describe(prepared, "127.0.0.1", 8000, env)
-        self.assertIn("configured (chat works)", text)
+        server = {"GEMINI_API_KEY": "secret-value", "OPENROUTER_API_KEY": "other"}
+        with patch.dict(os.environ, server):
+            text = demo.describe(prepared, "127.0.0.1", 8000)
+        self.assertIn("paste your own Gemini or OpenRouter key", text)
         self.assertNotIn("secret-value", text)
-
-    def test_describe_reports_a_configured_gemini_assistant(self) -> None:
-        """A Gemini key alone (default model) also says chat works."""
-        prepared = demo.prepare(self.folder / "out", self.folder / "db")
-        env = {"DEADLINE_AGENT_PROVIDER": "gemini", "GEMINI_API_KEY": "secret-value"}
-        text = demo.describe(prepared, "127.0.0.1", 8000, env)
-        self.assertIn("configured (chat works)", text)
-        self.assertNotIn("secret-value", text)
+        self.assertNotIn("configured", text)
 
     def test_rehearse_reports_pass(self) -> None:
         """A rehearsal prints one PASS line per expectation and exits 0."""
