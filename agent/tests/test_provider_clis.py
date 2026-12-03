@@ -20,7 +20,7 @@ from agent.llm import ChatCompletionsModel, Message, ModelReply
 from agent.providers import GEMINI, OPENROUTER
 from evaluation.agent.run import main as agent_main
 from evaluation.scheduling.cases import evaluation_cases
-from evaluation.scheduling.run import Attempt, openrouter_attempt
+from evaluation.scheduling.run import Attempt, Channel, openrouter_attempt
 from evaluation.scheduling.run import main as scheduling_main
 from evaluation.smoke.run import main as smoke_main
 
@@ -73,7 +73,7 @@ class SchedulingBaselineTests(unittest.TestCase):
             model="gemini-3-flash-preview",
             api_key="k",
             provider=GEMINI,
-            transport=httpx2.MockTransport(handler),
+            channel=Channel(httpx2.MockTransport(handler)),
         )
         self.assertEqual(attempt.status, "infeasible")
         self.assertEqual(attempt.usage, {"prompt_tokens": 9, "completion_tokens": 2})

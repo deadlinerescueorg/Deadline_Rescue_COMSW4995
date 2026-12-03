@@ -28,6 +28,7 @@ from agent.providers import OPENROUTER_URL
 from evaluation.scheduling.cases import evaluation_cases
 from evaluation.scheduling.run import (
     BASELINE_TOTAL_TIMEOUT_SECONDS,
+    Channel,
     openrouter_attempt,
 )
 
@@ -254,7 +255,7 @@ class BaselineDeadlineTests(unittest.TestCase):
         gap = BASELINE_TOTAL_TIMEOUT_SECONDS / 4
         transport, stream = trickle(self.clock, BODY, gap=gap)
         attempt = openrouter_attempt(
-            self.case, model="example/fake", api_key="k", transport=transport
+            self.case, model="example/fake", api_key="k", channel=Channel(transport)
         )
         self.assertEqual(attempt.status, "unresolved")
         self.assertEqual(attempt.failure, "provider_timeout")
@@ -272,7 +273,7 @@ class BaselineDeadlineTests(unittest.TestCase):
         ).encode()
         transport, _ = trickle(self.clock, body, gap=6.0)
         attempt = openrouter_attempt(
-            self.case, model="example/fake", api_key="k", transport=transport
+            self.case, model="example/fake", api_key="k", channel=Channel(transport)
         )
         self.assertEqual(attempt.failure, None)
         self.assertEqual(attempt.status, "infeasible")

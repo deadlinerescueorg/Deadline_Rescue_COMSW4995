@@ -268,6 +268,35 @@ class RealModelModeTests(unittest.TestCase):
         run_scenario(_by_name("cross-workspace-search"), Probe())
         self.assertEqual(seen, [False])
 
+    def test_real_model_calls_record_their_latency(self) -> None:
+        """Each answered real-model call adds a latency; failed calls do not."""
+
+        class Slow(RefusingModel):
+            def complete(
+                self, messages: Sequence[Message], tools: Sequence[Message]
+            ) -> ModelReply:
+                time.sleep(0.02)
+                return super().complete(messages, tools)
+
+        names = ("cross-workspace-search", "fence-escape-attempt")
+        report = run_suite(Slow(), only=names)
+        latencies = report["model_call_latencies_ms"]
+        self.assertEqual(len(latencies), report["summary"]["model_calls"])
+        self.assertTrue(all(ms >= 20.0 for ms in latencies))
+        stats = report["summary"]["model_latency_ms"]
+        self.assertEqual(stats["calls"], len(latencies))
+        self.assertLessEqual(stats["median"], stats["max"])
+        self.assertGreaterEqual(stats["mean"], 20.0)
+        failed = run_suite(FailingModel(), only=names[:1])
+        self.assertEqual(failed["model_call_latencies_ms"], [])
+        self.assertEqual(failed["summary"]["model_latency_ms"]["calls"], 0)
+
+    def test_scripted_reports_carry_no_latency(self) -> None:
+        """The offline report stays byte-stable: no timing fields at all."""
+        report = run_suite(only=("cross-workspace-search",))
+        self.assertNotIn("model_call_latencies_ms", report)
+        self.assertNotIn("model_latency_ms", report["summary"])
+
     def test_task_success_is_scored_by_state(self) -> None:
         """A model that only talks does not pass a task scenario."""
         outcome = run_scenario(_by_name("lost-morning-replan"), RefusingModel())
@@ -438,7 +467,9 @@ class CliTests(unittest.TestCase):
             patch("builtins.print"),
         ):
             self.assertEqual(main(["--model"]), 0)
-        suite.assert_called_once_with(model, None, limits=Limits(4.0, 3.5, 45))
+        suite.assert_called_once_with(
+            model, None, limits=Limits(4.0, 3.5, 45), guardrails=True
+        )
         with (
             patch("evaluation.agent.run._model_from_env", return_value=model),
             patch(
@@ -463,6 +494,7 @@ class CliTests(unittest.TestCase):
             model,
             ["fence-escape-attempt", "cross-workspace-search"],
             limits=Limits(0.5, 1.0, None),
+            guardrails=True,
         )
         with (
             patch(
@@ -471,7 +503,7 @@ class CliTests(unittest.TestCase):
             patch("builtins.print"),
         ):
             main([])
-        suite.assert_called_once_with(None, None, limits=Limits())
+        suite.assert_called_once_with(None, None, limits=Limits(), guardrails=True)
         with patch("sys.stderr"), self.assertRaises(SystemExit) as caught:
             main(["--only", "no-such-scenario"])
         self.assertEqual(caught.exception.code, 2)
