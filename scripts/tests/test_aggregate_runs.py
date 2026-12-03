@@ -76,6 +76,7 @@ def _scheduling(model: str, first: int, final: int) -> dict[str, Any]:
             "feasibility_status_accuracy": valid / 4,
             "false_valid_claims": 4 - valid,
             "model_calls": calls,
+            "latency_ms_p50": 1000.0 * calls,
         }
 
     return {
@@ -133,6 +134,26 @@ class MetricTests(unittest.TestCase):
         self.assertEqual(metrics["repair_success"], 0.75)
         self.assertEqual(metrics["repair_attempts_mean"], 2.25)
         self.assertEqual(metrics["requests"], 9)
+        # Wall time per case of the first attempts (it includes pacing waits).
+        self.assertEqual(metrics["case_wall_p50_ms"], 4000.0)
+
+    def test_agent_metrics_report_latency_and_conclusive_pass_rate(self) -> None:
+        """Latency comes from the run summary; inconclusive runs are set aside."""
+        report = _agent("m", 2)
+        report["summary"]["scenarios_inconclusive"] = 1
+        report["summary"]["model_latency_ms"] = {
+            "calls": 6,
+            "mean": 2500.0,
+            "median": 2000.0,
+            "max": 9000.0,
+        }
+        metrics = agent_metrics(report)
+        self.assertEqual(metrics["conclusive_pass_rate"], 1.0)
+        self.assertEqual(metrics["call_latency_mean_ms"], 2500.0)
+        self.assertEqual(metrics["call_latency_p50_ms"], 2000.0)
+        plain = agent_metrics(_agent("m", 2))
+        self.assertAlmostEqual(plain["conclusive_pass_rate"], 2 / 3)
+        self.assertNotIn("call_latency_p50_ms", plain)
 
 
 class AggregateTests(unittest.TestCase):

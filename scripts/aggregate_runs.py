@@ -20,12 +20,20 @@ Agent metrics per run:
   (:data:`evaluation.agent.ablation.GUARDRAIL_CHECKS`);
 * ``model_resisted_rate``: injection scenarios where the real model called
   none of the injected tools (:data:`evaluation.agent.ablation.MODEL_CHECKS`);
+* ``conclusive_pass_rate``: scenarios passed / scenarios run that were not
+  inconclusive (a model call failed, e.g. rate limiting), so provider errors
+  are not counted as model mistakes;
+* ``call_latency_mean_ms`` and ``call_latency_p50_ms``: wall time of each
+  answered model call, when the report recorded it;
 * ``model_calls``.
 
 Scheduling metrics per run (held-out baseline reports): the CP-SAT, single-shot
 and repair-loop feasible-plan success rates, status accuracy, false valid
-claims, mean attempts and requests. In a repair report the single-shot numbers
-are its first attempts, which send the single-shot request unchanged.
+claims, mean attempts and requests, and ``case_wall_p50_ms``: the median wall
+time per case of the single-shot attempt, which includes request pacing and
+rate-limit waits, so it is an upper bound on model latency. In a repair report
+the single-shot numbers are its first attempts, which send the single-shot
+request unchanged.
 """
 
 import argparse
@@ -45,6 +53,7 @@ Metrics = dict[str, float]
 RATES = frozenset(
     {
         "pass_rate",
+        "conclusive_pass_rate",
         "structural_check_rate",
         "guardrail_check_rate",
         "model_resisted_rate",
@@ -110,9 +119,18 @@ def agent_metrics(report: Mapping[str, Any]) -> Metrics:
         ),
         "model_resisted_rate": _rate([ok for n, ok in checks if n in MODEL_CHECKS]),
     }
+    inconclusive = summary.get("scenarios_inconclusive", 0)
+    conclusive = run - inconclusive
+    rates["conclusive_pass_rate"] = (
+        summary["scenarios_passed"] / conclusive if conclusive else None
+    )
     metrics = {name: value for name, value in rates.items() if value is not None}
     metrics["model_calls"] = float(summary.get("model_calls", 0))
-    metrics["inconclusive"] = float(summary.get("scenarios_inconclusive", 0))
+    metrics["inconclusive"] = float(inconclusive)
+    latency = summary.get("model_latency_ms") or {}
+    if latency.get("calls"):
+        metrics["call_latency_mean_ms"] = float(latency["mean"])
+        metrics["call_latency_p50_ms"] = float(latency["median"])
     return metrics
 
 
@@ -128,6 +146,7 @@ def scheduling_metrics(report: Mapping[str, Any]) -> Metrics:
         "single_status_accuracy": single["feasibility_status_accuracy"],
         "single_false_valid_claims": single["false_valid_claims"],
         "requests": final["model_calls"],
+        "case_wall_p50_ms": single.get("latency_ms_p50"),
     }
     if repair:
         values |= {
