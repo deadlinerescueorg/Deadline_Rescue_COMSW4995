@@ -17,7 +17,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App.jsx";
 
 const START = "2026-11-25";
@@ -186,8 +186,22 @@ async function logTime(title = "Lab report") {
   );
 }
 
+/** Every chat test starts with a saved key; the assistant needs one. */
+beforeEach(() => {
+  sessionStorage.setItem(
+    "deadline-rescue:model-key",
+    JSON.stringify({
+      provider: "gemini",
+      model: "gemini-3-flash-preview",
+      key: "SENTINEL-ui-key-0000",
+    }),
+  );
+});
+
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
+  localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   localStorage.clear();
@@ -694,7 +708,6 @@ describe("page-wide busy lock", () => {
         messages: [],
         actions: [],
         proposals: [],
-        configured: true,
       }),
       "POST /api/agent/chat": () => new Promise((r) => (finish = r)),
     });
@@ -743,7 +756,6 @@ describe("page-wide busy lock", () => {
         messages: [],
         actions: [],
         proposals: [],
-        configured: true,
       }),
       "POST /api/scheduling/preview": () => new Promise((r) => (finish = r)),
     });
@@ -1209,7 +1221,6 @@ describe("calm defaults", () => {
         messages: [],
         actions: [],
         proposals: [],
-        configured: true,
       }),
       [`GET ${CONSTRAINTS}`]: ok({
         daily_max_minutes: 120,

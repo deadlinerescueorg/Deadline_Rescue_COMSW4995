@@ -19,12 +19,14 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
   json,
+  modelHeaders,
   requestCalendar,
   requestJson,
   requestNoContent,
   saveCalendar,
 } from "./api.js";
 import { groupActions } from "./chatLog.js";
+import { useModelKey } from "./modelKey.js";
 import MessageBody from "./MessageBody.jsx";
 
 export const AGENT = "/api/agent";
@@ -63,6 +65,8 @@ const ACTION_NAMES = {
 };
 /** Log entries whose name is a model id are shown under this label. */
 const MODEL_LABEL = "Assistant";
+/** `blocked_step` of a turn whose model key the provider refused. */
+const KEY_REJECTED = "model:key_rejected";
 const STATUS_NAMES = { feasible: "ready", optimal: "ready" };
 /** Starters shown in an empty conversation; a tap puts one in the box. */
 const STARTERS = [
@@ -126,6 +130,8 @@ function sentence(text) {
  * @param {(busy: boolean) => void} [props.onBusy] Report an in-flight request.
  * @param {{text: string, nonce: number}|null} [props.prefill] Text to place in
  *   the message box (for example from "Ask the assistant what to change").
+ * @param {() => void} [props.onOpenAssistantSettings] Open Settings →
+ *   Assistant, where the student adds their own model key.
  */
 export default function AgentChat({
   startDate,
@@ -136,10 +142,11 @@ export default function AgentChat({
   onWorkspaceChange,
   onBusy = () => {},
   prefill = null,
+  onOpenAssistantSettings = () => {},
 }) {
   const titleId = useId();
   const [available, setAvailable] = useState(null);
-  const [configured, setConfigured] = useState(true);
+  const modelKey = useModelKey();
   const [messages, setMessages] = useState([]);
   const [actions, setActions] = useState([]);
   const [proposals, setProposals] = useState([]);
@@ -163,7 +170,6 @@ export default function AgentChat({
         setMessages(messageList(history?.messages));
         setActions(actionList(history?.actions));
         setProposals(proposalList(history?.proposals));
-        setConfigured(history?.configured !== false);
         setAvailable(true);
       },
       (e) => {
@@ -262,7 +268,7 @@ export default function AgentChat({
   function send(event) {
     event.preventDefault();
     const message = text.trim();
-    if (!message || pending) return;
+    if (!message || pending || !modelKey) return;
     const sent = { role: "user", content: message, pending: true };
     setMessages((current) => [...current, sent]);
     setText("");
@@ -274,7 +280,11 @@ export default function AgentChat({
       if (file) body.append("file", file);
       let turn;
       try {
-        turn = await requestJson(`${AGENT}/chat`, { method: "POST", body });
+        turn = await requestJson(`${AGENT}/chat`, {
+          method: "POST",
+          body,
+          headers: modelHeaders(modelKey),
+        });
       } catch (e) {
         setMessages((current) => current.filter((m) => m !== sent));
         setText(message);
@@ -292,6 +302,7 @@ export default function AgentChat({
         outcome: turn.outcome,
         explanation: turn.explanation,
         download: safeDownload(turn.download_url),
+        blockedStep: turn.blocked_step,
       });
       const turnActions = actionList(turn.actions);
       setActions((current) => [...current, ...turnActions]);
@@ -377,13 +388,16 @@ export default function AgentChat({
         hour of the lab report.” It suggests changes; nothing happens until you
         apply or approve it.
       </p>
-      {!configured && (
-        <p className="notice">
-          The assistant is not configured on this server. Everything else on the
-          page still works.
-        </p>
+      {!modelKey && available === true && (
+        <div className="key-prompt">
+          <p>Add your own Gemini or OpenRouter key to use the assistant.</p>
+          <p className="hint">Everything else on the page works without one.</p>
+          <button type="button" onClick={onOpenAssistantSettings}>
+            Add a key
+          </button>
+        </div>
       )}
-      {messages.length === 0 && configured && available === true && (
+      {messages.length === 0 && modelKey && available === true && (
         <div className="starters">
           <p className="hint">Try one of these:</p>
           <div className="chips">
@@ -422,6 +436,15 @@ export default function AgentChat({
               <p>{m.content}</p>
             )}
             {m.explanation && <p className="explanation">{m.explanation}</p>}
+            {m.blockedStep === KEY_REJECTED && (
+              <button
+                type="button"
+                className="link"
+                onClick={onOpenAssistantSettings}
+              >
+                Open Settings
+              </button>
+            )}
             {m.download && (
               <button
                 type="button"
@@ -479,47 +502,49 @@ export default function AgentChat({
           {error}
         </p>
       )}
-      <form onSubmit={send} className="composer">
-        <label>
-          Message
-          <textarea
-            ref={messageBox}
-            required
-            maxLength={4000}
-            value={text}
-            // Read-only rather than disabled keeps keyboard focus in place.
-            readOnly={pending}
-            aria-busy={pending}
-            aria-describedby={hintId}
-            disabled={unavailable}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(e);
-            }}
-            placeholder="I lost Thursday evening to a club event. Replan my week."
-          />
-        </label>
-        <div className="attach">
+      {modelKey && (
+        <form onSubmit={send} className="composer">
           <label>
-            {file ? `Attached: ${file.name}` : "Attach a PDF or .ics"}
-            <span className="visually-hidden">
-              {" "}
-              (optional syllabus PDF or calendar)
-            </span>
-            <input
-              ref={fileInput}
-              type="file"
-              accept=".pdf,.ics"
-              disabled={locked}
-              onChange={(e) => setFile(e.target.files[0] ?? null)}
+            Message
+            <textarea
+              ref={messageBox}
+              required
+              maxLength={4000}
+              value={text}
+              // Read-only rather than disabled keeps keyboard focus in place.
+              readOnly={pending}
+              aria-busy={pending}
+              aria-describedby={hintId}
+              disabled={unavailable}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(e);
+              }}
+              placeholder="I lost Thursday evening to a club event. Replan my week."
             />
           </label>
-          <button disabled={locked || !text.trim()}>Send</button>
-        </div>
-        <p id={hintId} className="hint">
-          Ctrl+Enter (⌘+Enter on a Mac) sends.
-        </p>
-      </form>
+          <div className="attach">
+            <label>
+              {file ? `Attached: ${file.name}` : "Attach a PDF or .ics"}
+              <span className="visually-hidden">
+                {" "}
+                (optional syllabus PDF or calendar)
+              </span>
+              <input
+                ref={fileInput}
+                type="file"
+                accept=".pdf,.ics"
+                disabled={locked}
+                onChange={(e) => setFile(e.target.files[0] ?? null)}
+              />
+            </label>
+            <button disabled={locked || !text.trim()}>Send</button>
+          </div>
+          <p id={hintId} className="hint">
+            Ctrl+Enter (⌘+Enter on a Mac) sends.
+          </p>
+        </form>
+      )}
       <div className="chat-footer">
         <details className="action-log" open={attention || undefined}>
           <summary>Action log ({actions.length})</summary>
