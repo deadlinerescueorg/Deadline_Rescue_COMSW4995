@@ -16,7 +16,7 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import globals from "globals";
 
 export default defineConfig([
-  globalIgnores(["dist"]),
+  globalIgnores(["dist", "test-results", "playwright-report"]),
   {
     files: ["**/*.{js,jsx}"],
     extends: [
@@ -45,7 +45,7 @@ export default defineConfig([
     },
   },
   {
-    files: ["*.config.js", "**/*.test.{js,jsx}"],
+    files: ["*.config.js", "**/*.test.{js,jsx}", "e2e/**/*.js"],
     languageOptions: { globals: { ...globals.node } },
   },
 ]);

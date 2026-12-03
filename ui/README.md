@@ -26,6 +26,19 @@ Fonts are self-hosted from npm (OFL): Newsreader for headings and Lexend for eve
 npm run lint && npm run format:check   # ESLint (incl. JSX accessibility) and Prettier
 npm test                               # API client, helpers and React components (Vitest + Testing Library)
 npm run build                          # production build into dist/
+npm run test:e2e                       # the three demo scenarios in Chromium (Playwright)
 ```
+
+### End-to-end tests
+
+`e2e/` holds one Playwright spec per scenario in [`../docs/demo.md`](../docs/demo.md): a successful plan, recovery after a missed session, and clarify or cannot fit. They click through the real UI against the real API, upload the seeded PDF and `.ics` files through the file inputs and make no chat or model calls. `playwright.config.js` starts the demo server itself (`vite build`, then `python -m scripts.demo --serve` on temporary databases), so no server needs to be running and the port 8000 must be free.
+
+Setup: install the browser once with `npx playwright install chromium` (CI adds `--with-deps`), and activate the repository's Python virtual environment so `python` can import the app (or point `E2E_PYTHON` at its interpreter). Environment variables:
+
+- `PLAYWRIGHT_CHROMIUM_EXECUTABLE`: path to a Chromium binary, for machines where Playwright's bundled headless shell cannot run. Leave it unset otherwise.
+- `E2E_PYTHON`: Python used to start the demo (default `python`).
+- `E2E_DIR`: scratch folder for the seed's databases and input files (default: a new temp folder).
+
+On a failure CI uploads the `playwright-report` artifact (HTML report and traces); locally, `npx playwright show-report` opens it.
 
 Sample files for trying the upload flow are in [`../examples/`](../examples/); the walkthrough is in the [intake README](../intake/README.md#try-the-development-example).
