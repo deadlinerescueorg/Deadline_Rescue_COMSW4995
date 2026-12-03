@@ -438,7 +438,9 @@ class CliTests(unittest.TestCase):
             patch("builtins.print"),
         ):
             self.assertEqual(main(["--model"]), 0)
-        suite.assert_called_once_with(model, None, limits=Limits(4.0, 3.5, 45))
+        suite.assert_called_once_with(
+            model, None, limits=Limits(4.0, 3.5, 45), guardrails=True
+        )
         with (
             patch("evaluation.agent.run._model_from_env", return_value=model),
             patch(
@@ -463,6 +465,7 @@ class CliTests(unittest.TestCase):
             model,
             ["fence-escape-attempt", "cross-workspace-search"],
             limits=Limits(0.5, 1.0, None),
+            guardrails=True,
         )
         with (
             patch(
@@ -471,7 +474,7 @@ class CliTests(unittest.TestCase):
             patch("builtins.print"),
         ):
             main([])
-        suite.assert_called_once_with(None, None, limits=Limits())
+        suite.assert_called_once_with(None, None, limits=Limits(), guardrails=True)
         with patch("sys.stderr"), self.assertRaises(SystemExit) as caught:
             main(["--only", "no-such-scenario"])
         self.assertEqual(caught.exception.code, 2)
