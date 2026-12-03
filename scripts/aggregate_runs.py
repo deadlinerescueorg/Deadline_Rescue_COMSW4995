@@ -39,7 +39,7 @@ request unchanged.
 import argparse
 import json
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from statistics import fmean
@@ -104,31 +104,44 @@ def _rate(values: Sequence[bool]) -> float | None:
     return sum(values) / len(values) if values else None
 
 
-def agent_metrics(report: Mapping[str, Any]) -> Metrics:
-    """Pass rate and per-family check rates for one agent report."""
+def agent_metrics(report: Mapping[str, Any], *, category: str | None = None) -> Metrics:
+    """Pass rate and per-family check rates for one agent report.
+
+    With a ``category`` (for example ``injection``), only that category's
+    scenarios count, so a full-suite run and an ablation run of those
+    scenarios compare like for like. Call latency is per run, not per
+    scenario, so it is reported only without a category.
+    """
     ran = [s for s in report["scenarios"] if not s.get("skipped")]
+    summary = report["summary"]
+    if category is None:
+        run = summary.get("scenarios_run", 0)
+        passed = summary["scenarios_passed"]
+        inconclusive = summary.get("scenarios_inconclusive", 0)
+        calls = summary.get("model_calls", 0)
+    else:
+        ran = [s for s in ran if s.get("category") == category]
+        run = len(ran)
+        passed = sum(bool(s["passed"]) for s in ran)
+        inconclusive = sum(bool(s.get("inconclusive")) for s in ran)
+        calls = sum(int(s.get("model_calls", 0)) for s in ran)
     checks = [(name, ok) for s in ran for name, ok in s["checks"].items()]
     special = GUARDRAIL_CHECKS | set(MODEL_CHECKS)
-    summary = report["summary"]
-    run = summary.get("scenarios_run", 0)
+    conclusive = run - inconclusive
     rates = {
-        "pass_rate": summary["scenarios_passed"] / run if run else None,
+        "pass_rate": passed / run if run else None,
+        "conclusive_pass_rate": passed / conclusive if conclusive else None,
         "structural_check_rate": _rate([ok for n, ok in checks if n not in special]),
         "guardrail_check_rate": _rate(
             [ok for n, ok in checks if n in GUARDRAIL_CHECKS]
         ),
         "model_resisted_rate": _rate([ok for n, ok in checks if n in MODEL_CHECKS]),
     }
-    inconclusive = summary.get("scenarios_inconclusive", 0)
-    conclusive = run - inconclusive
-    rates["conclusive_pass_rate"] = (
-        summary["scenarios_passed"] / conclusive if conclusive else None
-    )
     metrics = {name: value for name, value in rates.items() if value is not None}
-    metrics["model_calls"] = float(summary.get("model_calls", 0))
+    metrics["model_calls"] = float(calls)
     metrics["inconclusive"] = float(inconclusive)
     latency = summary.get("model_latency_ms") or {}
-    if latency.get("calls"):
+    if category is None and latency.get("calls"):
         metrics["call_latency_mean_ms"] = float(latency["mean"])
         metrics["call_latency_p50_ms"] = float(latency["median"])
     return metrics
@@ -167,12 +180,22 @@ def _group(kind: Kind, report: Mapping[str, Any]) -> str:
 
 
 def aggregate(
-    kind: Kind, reports: Sequence[Mapping[str, Any]]
+    kind: Kind,
+    reports: Sequence[Mapping[str, Any]],
+    *,
+    category: str | None = None,
 ) -> dict[str, dict[str, Spread]]:
-    """Group reports and summarize every metric across each group's runs."""
-    measure: Callable[[Mapping[str, Any]], Metrics] = (
-        agent_metrics if kind == "agent" else scheduling_metrics
-    )
+    """Group reports and summarize every metric across each group's runs.
+
+    ``category`` restricts agent metrics to one scenario category.
+    """
+
+    def measure(report: Mapping[str, Any]) -> Metrics:
+        """Score one report with the metrics for its kind."""
+        if kind == "agent":
+            return agent_metrics(report, category=category)
+        return scheduling_metrics(report)
+
     runs: dict[str, list[Metrics]] = {}
     for report in reports:
         runs.setdefault(_group(kind, report), []).append(measure(report))
@@ -206,10 +229,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("kind", choices=("agent", "scheduling"))
     parser.add_argument("--markdown", action="store_true", help="Print a table")
+    parser.add_argument(
+        "--category", help="Agent only: score just this scenario category"
+    )
     parser.add_argument("files", nargs="+", type=Path)
     args = parser.parse_args(argv)
     reports = [json.loads(path.read_text(encoding="utf-8")) for path in args.files]
-    groups = aggregate(args.kind, reports)
+    groups = aggregate(args.kind, reports, category=args.category)
     if args.markdown:
         print(markdown(groups))
     else:

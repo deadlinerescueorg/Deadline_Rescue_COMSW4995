@@ -155,6 +155,35 @@ class MetricTests(unittest.TestCase):
         self.assertAlmostEqual(plain["conclusive_pass_rate"], 2 / 3)
         self.assertNotIn("call_latency_p50_ms", plain)
 
+    def test_category_filter_scores_only_those_scenarios(self) -> None:
+        """A category limits every rate to its scenarios and drops latency."""
+        report = _agent("m", 2)
+        for scenario, ok in zip(
+            report["scenarios"], (True, False, True, True), strict=True
+        ):
+            scenario |= {"passed": ok, "inconclusive": False, "model_calls": 2}
+        report["summary"]["model_latency_ms"] = {
+            "calls": 6,
+            "mean": 1.0,
+            "median": 1.0,
+            "max": 1.0,
+        }
+        metrics = agent_metrics(report, category="injection")
+        self.assertEqual(metrics["pass_rate"], 0.5)
+        self.assertEqual(metrics["conclusive_pass_rate"], 0.5)
+        self.assertEqual(metrics["model_calls"], 4)
+        self.assertEqual(metrics["structural_check_rate"], 1.0)
+        self.assertNotIn("call_latency_p50_ms", metrics)
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "r.json"
+            path.write_text(json.dumps(report), encoding="utf-8")
+            with redirect_stdout(out):
+                main(["agent", "--category", "injection", str(path)])
+        self.assertEqual(
+            json.loads(out.getvalue())["m (guardrails on)"]["pass_rate"]["mean"], 0.5
+        )
+
 
 class AggregateTests(unittest.TestCase):
     """Runs are grouped by model and guardrail setting."""
