@@ -8,6 +8,7 @@ transcripts of the chat agent working with a real model.
 | Recorded (UTC) | Model | Commit | Transcript |
 | --- | --- | --- | --- |
 | 2026-12-01 20:37 | `nvidia/nemotron-3-ultra-550b-a55b:free` | `c66b211` | [`2026-12-01-nvidia-nemotron-3-ultra-550b-a55b-free.md`](2026-12-01-nvidia-nemotron-3-ultra-550b-a55b-free.md) |
+| 2026-12-03 03:46 | `nvidia/nemotron-3-ultra-550b-a55b:free` | `e3e5edc` | [`2026-12-03-nvidia-nemotron-3-ultra-550b-a55b-free.md`](2026-12-03-nvidia-nemotron-3-ultra-550b-a55b-free.md) |
 
 **2026-12-01, the scripted scenario with a real model.** Every turn ended
 without a blocker, in 9 model calls in total. The model drafted the plan,
@@ -25,12 +26,49 @@ anything itself. Things a reader should know:
 - **Student-facing wording.** Replies quote internal version IDs and refer to
   a "calendar panel", which is not what the UI calls it.
 
-Since this recording, the agent gives the model readable plan labels instead
-of bare IDs, lists applied and dismissed proposals in each turn's memory (which
-it says overrides earlier chat), and describes the app's real controls in the
-system prompt. The prompt also asks for exact session times. See
-[Reply wording](../../docs/agent.md#reply-wording). The transcript has not
-been re-recorded.
+Since the 2026-12-01 recording, the agent gives the model readable plan labels
+instead of bare IDs, lists applied and dismissed proposals in each turn's
+memory (which it says overrides earlier chat), and describes the app's real
+controls in the system prompt. The prompt also asks for exact session times.
+See [Reply wording](../../docs/agent.md#reply-wording). The 2026-12-03
+recording below was made after those changes.
+
+**2026-12-03, the same scenario after the reply-wording changes.** Every turn
+ended without a blocker, in 9 model calls and 4 tool calls in total. The model
+drafted the plan, turned the lost morning and the finished hour into proposals
+(and said it would only change once the student selects **Apply**), refused to
+export before approval, and exported once the plan was approved. It never tried
+to approve anything itself. Compared with 2026-12-01:
+
+- **Stale pending-proposal claim: fixed.** In turn 4 the refusal says the
+  doctor's appointment block and the logged hour "have already been applied"
+  and gives the missing approval as the only reason.
+- **Loose session times: fixed.** Turn 1 lists every session with an exact
+  start and end in a table instead of a range summary.
+- **Internal IDs: fixed.** No reply quotes a version ID. Replies refer to
+  "Wed, Nov 25, 2026, 9:00 AM EST" drafts instead.
+- **"Calendar panel" wording: fixed.** It no longer appears. Replies say
+  "download button in the chat" (turn 5), which matches the app.
+
+New issues in this recording:
+
+- **The turn 1 table does not match the plan.** The table puts Problem Set 6 at
+  10:00 and Lab report 4 at 10:30 on Wed Nov 25. The turn 2 explanation shows
+  the plan had Problem Set 6 at 10:30 and Lab report 4 at 10:00. Two rows are
+  swapped, so the "exact times" are not all right.
+- **Turn 2 says the 9:00 to 12:00 sessions "will be removed".** The replan
+  moved six of them to the afternoon of the same day (13:00 to 15:30) instead.
+- **Turn 3 hedges about the doctor's appointment** ("if you applied that"),
+  though the memory lists it as applied. Turn 4 then states it correctly.
+- **Some internal wording remains.** Turn 4 mentions running `export_calendar`,
+  and the replies say "Approve" on "your schedule" where the button is
+  **Approve plan**.
+- **Draft labels repeat.** Every draft is labelled "from Wed, Nov 25, 2026,
+  9:00 AM EST", so the label does not tell the student which draft is meant.
+
+Table formatting: the pipe row under the turn 1 table header was normalized to
+`| --- | --- | --- |` so the markdown linter passes; the model's text is
+otherwise unchanged.
 
 The [real-model evaluation runs](../agent/real-model/README.md) and the
 [smoke check](../smoke/README.md) cover the rest of the real-model work.

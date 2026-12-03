@@ -140,7 +140,7 @@ python -m evaluation.scheduling --output evaluation/scheduling/results.json
 python -m evaluation.scheduling --split stress   # one split, printed
 ```
 
-The harness accepts `--baseline-model PROVIDER/MODEL` with `OPENROUTER_API_KEY` set. `--provider gemini` (with `--baseline-model gemini-3-flash-preview`) and `--api-key-env NAME` select Google AI Studio and a specific key variable; a run records `provider` and never the key. It makes one JSON-mode request per case at temperature 0, records usage and cost when the provider supplies them, and scores the output using the same rules. The model only returns `status` and `sessions`; recorded history is read from the request. Each request has a true total deadline of 180 s (`BASELINE_TOTAL_TIMEOUT_SECONDS`), enforced by streaming the reply through `agent.llm.post_within_deadline` and recorded in the report as `total_timeout_seconds`; a request that has not finished by then is a `provider_timeout`. The httpx phase timeout (`phase_timeout_seconds`, 30 s) only catches a silent connection, because OpenRouter keeps slow connections alive with bytes while the model thinks and each byte restarts the read timer. Automated tests exercise the integration with mocked responses and a trickling reply on a fake clock. [OpenRouter chat completions API](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion)
+The harness accepts `--baseline-model PROVIDER/MODEL` with `OPENROUTER_API_KEY` set. `--provider gemini` (with `--baseline-model gemini-3-flash-preview`) and `--api-key-env NAME` select Google AI Studio and a specific key variable; a run records `provider` and never the key. It makes one JSON-mode request per case at temperature 0, records usage and cost when the provider supplies them, and scores the output using the same rules (`--baseline-mode repair` adds validator feedback and retries; see below). The model only returns `status` and `sessions`; recorded history is read from the request. Each request has a true total deadline of 180 s (`BASELINE_TOTAL_TIMEOUT_SECONDS`), enforced by streaming the reply through `agent.llm.post_within_deadline` and recorded in the report as `total_timeout_seconds`; a request that has not finished by then is a `provider_timeout`. The httpx phase timeout (`phase_timeout_seconds`, 30 s) only catches a silent connection, because OpenRouter keeps slow connections alive with bytes while the model thinks and each byte restarts the read timer. Automated tests exercise the integration with mocked responses and a trickling reply on a fake clock. [OpenRouter chat completions API](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion)
 
 Single-shot baseline on the held-out split. Recorded 2026-12-02 on `main` at `91f7fa0` with `nvidia/nemotron-3-ultra-550b-a55b:free` ([record](../evaluation/scheduling/real-model/README.md)). Caveats: one model, temperature 0, free tier, one run of the held-out split only; the development and stress splits were not run, and the file is not compared by CI. This run predates the total-deadline fix: its recorded `timeout_seconds: 30` was a per-phase limit that was not actually enforced on the whole request, which is why the median request took 56.8 s and p95 113 s. The recorded results are unchanged; a rerun would record `total_timeout_seconds: 180` and could differ.
 
@@ -154,6 +154,21 @@ Single-shot baseline on the held-out split. Recorded 2026-12-02 on `main` at `91
 | Requests / cost | 0 model requests, 40 planner calls | 40 requests, 0 USD (free tier) |
 
 The committed `results.json` still records the baseline as `not_run` because CI reruns it offline.
+
+**Repair loop.** `--baseline-mode repair` gives the LLM a stronger chance. It sends the same single-shot request first. When a plan arrives, the independent validator's findings (or the parser's error) go back to the model verbatim, and it retries up to K=2 times (`REPAIR_RETRIES`). The final answer is scored by the same rules. The report records attempts and requests per case and scores the first attempt separately as `first_attempt`, so one run pairs single shot and repair on the same replies. A reply with no content carries no plan to give feedback on, so it is not retried, and a provider failure during a retry keeps the last plan that arrived. `--min-call-interval SECONDS` spaces requests, and a paced run waits out HTTP 429 (up to 3 retries) before it scores a case. Tests use mocked responses (`scheduling/tests/test_evaluation_repair.py`).
+
+Recorded 2026-12-03 on the held-out split with three free models, one run each ([records and details](../evaluation/scheduling/real-model/README.md)):
+
+| Held-out (40 cases, 24 feasible) | Complete valid plans, single to repair | Correct status, single to repair | Invalid plans claimed valid | Requests (mean attempts) |
+| --- | --- | --- | --- | --- |
+| CP-SAT system | 24/24 | 40/40 | 0 | 0 model requests |
+| `nvidia/nemotron-3-ultra-550b-a55b:free` | 18/24 to 23/24 | 32/40 to 37/40 | 0 | 46 (1.15) |
+| `baidu/ernie-5.5-flash-preview:free` | 21/24 to 22/24 | 37/40 to 38/40 | 0 | 41 (1.03) |
+| `nvidia/nemotron-3.5-lightning:free` | 0/24 to 0/24 | 0/40 to 0/40 | 0 | 40 (1.00) |
+
+Feedback from the validator closes much of the gap for nemotron, but no model matches the solver, and the solver needs no model request. Lightning spent its whole 4,096-token budget on reasoning and returned empty content on every case (confirmed with one diagnostic request), so neither mode had a plan to score. Nemotron's single shot varies between runs: 14/24 on 2026-12-02 and 18/24 here. Median wall time per case was 50.6 s (nemotron), 11.5 s (ernie) and 28.6 s (lightning), including request pacing. Caveats: one run per model, free tier, held-out split only.
+
+The same model, single shot, also ran on the other splits on 2026-12-03. On development it scored 8/12 valid plans and 16/20 status, with 1 invalid plan claimed valid. On stress it scored 0/8 valid plans and 0/12 status. All 12 stress replies were `invalid_response`; the likely cause, a truncated reasoning reply, is unconfirmed for that run.
 
 ## Verification and team integration
 

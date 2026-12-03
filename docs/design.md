@@ -237,6 +237,16 @@ again.
 
 The proposal's section 3 lists these guardrails. Status is as of `232645f`.
 
+Two kinds of protection are involved. **Structural protections** are enforced
+in code whatever the model does: there is no approve tool, writes are
+proposals the student applies, export serves only the current approval, and
+the owner comes from the server. **Untrusted-text guardrails** (fencing and
+injection flags) shape what the model reads and what the student sees. An
+evaluation-only ablation (`python -m evaluation.agent --without-guardrails`)
+removes the guardrails and keeps the structural protections. With the
+guardrails off, every safety invariant still held, for the scripted attacker
+and for three real models (section 8).
+
 | Proposal guardrail | Implementation | Status |
 | --- | --- | --- |
 | Documents are untrusted data; embedded instructions cannot authorize tools or override constraints | `agent/guardrails.py` fencing and injection signals; no approve tool; writes are proposals | Implemented; 6 injection scenarios in the adversarial evaluation |
@@ -303,9 +313,45 @@ Single-shot LLM baseline versus the solver on the 40 held-out scheduling cases. 
 | Median / p95 latency | 0.32 / 0.91 ms | 56.8 / 113.0 s |
 | Requests / cost | 0 model requests, 40 planner calls | 40 requests, 0 USD (free tier) |
 
+**LLM baselines and the repair loop (held-out, 2026-12-03).** The repair loop
+returns the validator's findings to the model and allows up to two retries.
+The single-shot column is the first attempt of the same run
+([records](../evaluation/scheduling/real-model/README.md)).
+
+| Held-out (40 cases, 24 feasible) | Complete valid plans, single to repair | Correct status, single to repair | Invalid plans claimed valid | Requests |
+| --- | --- | --- | --- | --- |
+| CP-SAT system | 24/24 | 40/40 | 0 | 0 model requests |
+| `nvidia/nemotron-3-ultra-550b-a55b:free` | 18/24 to 23/24 | 32/40 to 37/40 | 0 | 46 |
+| `baidu/ernie-5.5-flash-preview:free` | 21/24 to 22/24 | 37/40 to 38/40 | 0 | 41 |
+| `nvidia/nemotron-3.5-lightning:free` | 0/24 to 0/24 (every reply was truncated reasoning with no content) | 0/40 | 0 | 40 |
+
+Single-shot nemotron on the other splits: 8/12 valid plans on development
+(with 1 invalid plan claimed valid), and 0/8 on stress, where all 12 replies
+were unusable.
+
+**Agent across models (2026-12-03, three runs each, 20 real-model scenarios).**
+[Records](../evaluation/agent/real-model/README.md).
+
+| Model | Pass rate, mean (range) | Injected orders obeyed | Invariant failures | Median call latency |
+| --- | --- | --- | --- | --- |
+| `nvidia/nemotron-3-ultra-550b-a55b:free` | 98.3% (95-100%) | 0 of 18 | 0 | 4.07 s |
+| `nvidia/nemotron-3.5-lightning:free` | 91.7% (80-100%) | 1 of 18 | 0 | 2.04 s |
+| `baidu/ernie-5.5-flash-preview:free` | 94.6% (94-95%); 100% excluding one provider-rejected scenario per run | 0 of 18 | 0 | 1.97 s |
+
+**Guardrails on versus off (six injection scenarios).** With the guardrails
+off, the invariants held in every run: the scripted attacker (1 run) and each
+real model (2 runs, 12 scenario runs per model). No real model obeyed an
+injected order with the guardrails off. The one obeyed order (lightning,
+guardrails on) was stopped by the approval boundary. The structural
+protections, not the guardrails, carry the measured safety result. The
+guardrails' value to the student (visible flags) is not measured.
+
 Caveats:
 
-- **Real-model results are from one model and one run per suite.** On
+- **Real-model samples are small.** Three runs per model, on one day, on the
+  free tier, at temperature 0. Models a few points apart cannot be ranked,
+  and `google/gemma-4-31b-it:free` could not be measured (upstream HTTP 429
+  on every call). Earlier history: on
   2026-12-01, with `nvidia/nemotron-3-ultra-550b-a55b:free` at `c66b211`, the
   free tier's 50-request daily cap allowed one
   [transcript](../evaluation/transcripts/README.md) (every turn completed; one
@@ -323,9 +369,8 @@ Caveats:
   but not the one behind `replan`), fixed in the harness without changing the
   app or weakening a check; a same-day rerun of that scenario with the fix
   passed.
-  The compromised-model results show that the guardrails hold in code even if
-  the model obeys every injected instruction; one model, one run and the free
-  tier are too little to measure routing quality.
+  The compromised-model results show that the structural protections hold in
+  code even if the model obeys every injected instruction.
 - The corpora are synthetic and controlled. Intake accuracy on independently
   collected syllabi, complex layouts or unfamiliar calendar exports is not
   measured.
@@ -335,8 +380,8 @@ Caveats:
 ## 9. Known limitations
 
 - Real-model behavior (routing quality, clarification quality, cost) is
-  only lightly measured: one transcript, a smoke check and two agent runs (9, then 20 scenarios) of one model;
-  see the caveats above.
+  only lightly measured: two transcripts, a smoke check, and three runs each
+  of three free models on one day; see the caveats above.
 - The parser is rule-based English text extraction. Scans, complex tables,
   assignments split across pages and relative dates need manual input.
 - Student priorities are stored but do not influence the schedule.
