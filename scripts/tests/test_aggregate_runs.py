@@ -86,6 +86,7 @@ def _scheduling(model: str, first: int, final: int) -> dict[str, Any]:
             "mode": "repair",
             "model": model,
             "overall": block(final, 9),
+            "summary": {"held_out": block(final, 9)},
             "first_attempt": {"overall": block(first, 4)},
             "attempts": {"total": 9, "mean": 2.25},
         },
@@ -198,6 +199,24 @@ class AggregateTests(unittest.TestCase):
         assert mean is not None
         self.assertAlmostEqual(mean, 2 / 3)
 
+    def test_scheduling_groups_by_model_mode_and_split(self) -> None:
+        """Single and repair runs, or different splits, are never pooled."""
+        single = _scheduling("m", 1, 1)
+        single["baseline"]["mode"] = "single"
+        stress = _scheduling("m", 1, 3)
+        stress["baseline"]["summary"] = {"stress": {}}
+        groups = aggregate("scheduling", [_scheduling("m", 1, 3), single, stress])
+        self.assertEqual(
+            sorted(groups),
+            ["m (repair, held_out)", "m (repair, stress)", "m (single, held_out)"],
+        )
+
+    def test_scheduling_report_without_a_baseline_run_is_rejected(self) -> None:
+        """An offline report (baseline not run) is an error, not a crash."""
+        report = {"solver": {}, "baseline": {"status": "not_run"}}
+        with self.assertRaisesRegex(ValueError, "baseline was not run"):
+            scheduling_metrics(report)
+
     def test_cli_prints_json_and_markdown(self) -> None:
         """The command line reads files and prints either format."""
         with tempfile.TemporaryDirectory() as folder:
@@ -212,9 +231,11 @@ class AggregateTests(unittest.TestCase):
             with redirect_stdout(out):
                 self.assertEqual(main(["scheduling", *paths]), 0)
             data = json.loads(out.getvalue())
-            self.assertEqual(data["m"]["repair_success"]["mean"], 0.875)
+            self.assertEqual(
+                data["m (repair, held_out)"]["repair_success"]["mean"], 0.875
+            )
             out = io.StringIO()
             with redirect_stdout(out):
                 main(["scheduling", "--markdown", *paths])
-        self.assertIn("| m |", out.getvalue())
+        self.assertIn("| m (repair, held_out) |", out.getvalue())
         self.assertIn("88% (75-100%, n=2)", out.getvalue())

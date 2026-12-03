@@ -27,6 +27,11 @@ Agent metrics per run:
   answered model call, when the report recorded it;
 * ``model_calls``.
 
+With the guardrails off, the guardrail checks fail by construction, so
+``pass_rate`` drops to 0 for any injection scenario. Compare on and off runs
+by ``structural_check_rate`` and ``model_resisted_rate`` instead, ideally with
+``--category injection`` so both cover the same scenarios.
+
 Scheduling metrics per run (held-out baseline reports): the CP-SAT, single-shot
 and repair-loop feasible-plan success rates, status accuracy, false valid
 claims, mean attempts and requests, and ``case_wall_p50_ms``: the median wall
@@ -148,8 +153,14 @@ def agent_metrics(report: Mapping[str, Any], *, category: str | None = None) -> 
 
 
 def scheduling_metrics(report: Mapping[str, Any]) -> Metrics:
-    """CP-SAT, single-shot and repair-loop scores for one baseline report."""
+    """CP-SAT, single-shot and repair-loop scores for one baseline report.
+
+    Raises ValueError for a report whose baseline did not run (an offline
+    ``results.json``), which has no model scores to aggregate.
+    """
     baseline = report["baseline"]
+    if baseline.get("status") != "run":
+        raise ValueError("The baseline was not run in this report.")
     final = baseline["overall"]
     repair = baseline.get("mode") == "repair"
     single = baseline["first_attempt"]["overall"] if repair else final
@@ -174,7 +185,11 @@ def scheduling_metrics(report: Mapping[str, Any]) -> Metrics:
 def _group(kind: Kind, report: Mapping[str, Any]) -> str:
     """Name the group a report belongs to."""
     if kind == "scheduling":
-        return str(report["baseline"]["model"])
+        # Never pool modes (1 vs up to 1 + K requests per case) or splits.
+        baseline = report["baseline"]
+        mode = baseline.get("mode") or "single"
+        splits = ",".join(sorted(baseline.get("summary", {}))) or "unknown"
+        return f"{baseline['model']} ({mode}, {splits})"
     off = report.get("ablation", {}).get("untrusted_text_guardrails") == "off"
     return f"{report['model']} (guardrails {'off' if off else 'on'})"
 
@@ -235,7 +250,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("files", nargs="+", type=Path)
     args = parser.parse_args(argv)
     reports = [json.loads(path.read_text(encoding="utf-8")) for path in args.files]
-    groups = aggregate(args.kind, reports, category=args.category)
+    try:
+        groups = aggregate(args.kind, reports, category=args.category)
+    except ValueError as error:
+        parser.error(str(error))
     if args.markdown:
         print(markdown(groups))
     else:
