@@ -37,7 +37,7 @@ cookies are fixed and public, so the server only listens on `127.0.0.1`, and
 3. `python -m scripts.demo --rehearse` prints nine `PASS` lines. Anything else,
    stop and read the `FAIL` detail.
 4. Only if you will show chat: `OPENROUTER_API_KEY` and `DEADLINE_AGENT_MODEL`
-   are set (see the README's environment variables; load `.env` with
+   (or `DEADLINE_AGENT_PROVIDER=gemini` and `GEMINI_API_KEY`) are set (see the README's environment variables; load `.env` with
    `set -a; . ./.env; set +a`). The seed prints whether the assistant is
    configured without showing the key.
 5. `python -m scripts.demo --serve`, then open each of the three URLs once

@@ -49,6 +49,7 @@ from fastapi.testclient import TestClient
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from agent.api import app as agent_app
+from agent.llm import model_from_env
 from evaluation.intake.make_pdfs import render
 from intake.api import COOKIE_NAME
 from scheduling.api import app as scheduling_app
@@ -644,7 +645,7 @@ def describe(prepared: Prepared, host: str, port: int, env: Mapping[str, str]) -
     files = prepared.files
     chat = (
         "configured (chat works)"
-        if env.get("OPENROUTER_API_KEY") and env.get("DEADLINE_AGENT_MODEL")
+        if model_from_env(env) is not None
         else "not configured (everything except chat still works)"
     )
     return "\n".join(

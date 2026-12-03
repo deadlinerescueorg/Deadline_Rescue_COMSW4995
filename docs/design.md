@@ -85,7 +85,7 @@ flowchart LR
         DB3[("DEADLINE_AGENT_DB<br/>deadline-agent.sqlite3<br/>chat, actions, decisions,<br/>proposals")]
     end
 
-    LLM["OpenRouter<br/>tool-calling model<br/>(untrusted output)"]
+    LLM["OpenRouter or Gemini<br/>tool-calling model<br/>(untrusted output)"]
     Docs["Course PDFs, pasted text, .ics<br/>(untrusted data)"]
 
     UI -- HTTPS --> Proxy --> Agent
@@ -94,7 +94,7 @@ flowchart LR
     Intake --- DB1
     Sched --- DB2
     Agent --- DB3
-    Agent -- "chat completions,<br/>OPENROUTER_API_KEY" --> LLM
+    Agent -- "chat completions,<br/>provider API key" --> LLM
 ```
 
 ### Trust boundaries
@@ -167,10 +167,14 @@ Retry and failure policy (detail in [Appendix C](agent.md#decision-flow)):
 
 ### Model configuration
 
-The agent talks to any tool-capable model through OpenRouter's
-OpenAI-compatible chat-completions endpoint at temperature 0
-(`agent/llm.py`). The proposal asked for a free-model configuration. The team
-chose:
+The agent talks to any tool-capable model through an OpenAI-compatible
+chat-completions endpoint at temperature 0 (`agent/llm.py`). The provider is
+`DEADLINE_AGENT_PROVIDER`: `openrouter` (the default) or `gemini` (Google AI
+Studio). Endpoints, key variables and defaults live in one allowlist in
+`agent/providers.py`, shared with the scheduling baseline; no URL is taken from
+the environment or from input, which closes off server-side request forgery.
+The proposal asked for a free-model configuration. The team chose, on
+OpenRouter:
 
 | Role | `DEADLINE_AGENT_MODEL` |
 | --- | --- |
@@ -182,6 +186,16 @@ primary model works with this app. It shows that the configuration works; it
 is not an evaluation (see section 8).
 OpenRouter's `:free` models have per-minute and daily request limits, so long
 evaluation runs can hit `model:rate_limited` blockers.
+
+**Gemini.** `DEADLINE_AGENT_PROVIDER=gemini` with `GEMINI_API_KEY` uses
+`gemini-3-flash-preview` unless `DEADLINE_AGENT_MODEL` says otherwise. Gemini 3
+tool calls carry an opaque `extra_content.google.thought_signature` that must
+come back unchanged on the assistant message in later steps, or Google returns
+HTTP 400. The client keeps it on each tool call and the loop echoes it for the
+rest of the turn; it is never shown to the student or stored. Data note: on
+Google's unpaid tier, prompts and responses may be used to improve Google's
+products and read by human reviewers, so do not send sensitive or personal data
+through a free key. See [the agent guide](agent.md#using-gemini).
 
 ### Tools
 
@@ -254,7 +268,7 @@ The proposal's section 3 lists these guardrails. Status is as of `232645f`.
 | Infeasible cases explained; timeouts reported as unresolved | `agent/explain.py`, solver statuses | Implemented with deterministic explanations |
 | React UI: one-sentence summary, guided steps, week time grid (agenda on phones), source-linked deadlines, Markdown chat, grouped action log, highlighted moves, one-click fixes for plans that do not fit, Settings drawer | `ui/src` | Implemented |
 | Solver favors existing sessions and student priorities | `scheduling/replan.py`, `scheduling/solver.py` | Existing sessions: implemented; after keeping them, the objective spreads heavy days and avoids night blocks. Priorities: stored but not yet used by the objective. |
-| Model through OpenRouter with a free-model configuration | `agent/llm.py`, `DEADLINE_AGENT_MODEL` | Implemented; the team's configuration is `nvidia/nemotron-3-ultra-550b-a55b:free` with `google/gemma-4-31b-it:free` as the fallback (section 4). Smoke-checked, one transcript recorded, and a partial real-model evaluation (section 8). |
+| Model through OpenRouter (or Gemini) with a free-model configuration | `agent/llm.py`, `agent/providers.py`, `DEADLINE_AGENT_MODEL` | Implemented; the team's configuration is `nvidia/nemotron-3-ultra-550b-a55b:free` with `google/gemma-4-31b-it:free` as the fallback (section 4). Smoke-checked, one transcript recorded, and a partial real-model evaluation (section 8). |
 | Cached parsing and rate-limited evaluation | Not needed for parsing (deterministic, offline). The scheduling baseline harness makes one request per case. | Not implemented as separate features |
 | 49 annotated document/calendar bundles: 12 development, 12 held out, a 10-bundle stress split and a 15-bundle split of real, openly licensed syllabus excerpts | `evaluation/intake/` | Implemented |
 | 20 development and 40 held-out planning scenarios, plus 12 open-horizon stress cases | `evaluation/scheduling/cases.py` | Implemented |

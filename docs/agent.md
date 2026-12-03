@@ -7,7 +7,7 @@ The `agent` package adds the conversational layer described in the [proposal](pr
 ```mermaid
 flowchart LR
     Student[Student message and optional .pdf/.ics] --> Retrieve[Retrieve workspace snapshot, related decisions, recent chat]
-    Retrieve --> Model[OpenRouter tool-calling model]
+    Retrieve --> Model[OpenRouter or Gemini tool-calling model]
     Model -->|validated tool call| Tools[Agent tools]
     Tools --> Intake[intake handlers]
     Tools --> Scheduling[scheduling handlers: solver + validator]
@@ -144,13 +144,24 @@ Clients should send `X-Requested-With: deadline-rescue` on every agent request. 
 
 | Variable | Meaning |
 | --- | --- |
-| `OPENROUTER_API_KEY` | OpenRouter credential. Without it, chat turns end with a `model:not_configured` blocker and the rest of the app still works. |
-| `DEADLINE_AGENT_MODEL` | A tool-capable OpenRouter model ID. A `:free` variant keeps the free-model configuration the proposal requires. The project uses `nvidia/nemotron-3-ultra-550b-a55b:free` (see below). |
+| `DEADLINE_AGENT_PROVIDER` | `openrouter` (default, unchanged behaviour) or `gemini`. The endpoints are a fixed allowlist in `agent/providers.py`; no URL comes from the environment or from user input (SSRF guard). An unknown name leaves chat unconfigured. |
+| `OPENROUTER_API_KEY` | OpenRouter credential. Without a key for the chosen provider, chat turns end with a `model:not_configured` blocker and the rest of the app still works. |
+| `GEMINI_API_KEY` | Google AI Studio credential, read when the provider is `gemini` (see [Using Gemini](#using-gemini)). |
+| `DEADLINE_AGENT_MODEL` | A tool-capable model ID for the provider. For OpenRouter, a `:free` variant keeps the free-model configuration the proposal requires; the project uses `nvidia/nemotron-3-ultra-550b-a55b:free` (see below). For Gemini it defaults to `gemini-3-flash-preview`. |
 | `DEADLINE_AGENT_TIMEOUT` | Optional per-call timeout in seconds (default 30, at most 120), enforced as the total deadline of one model call. |
 | `DEADLINE_AGENT_DB` | Agent memory SQLite path (default `deadline-agent.sqlite3`). It also holds the per-workspace turn counts for rate limiting. Older databases gain the proposal claim-time column in place. |
 | `DEADLINE_AGENT_DAILY_TURNS` | Optional server-wide cap on chat turns per sliding day, counted across every workspace (for example `200` to stay inside a shared key's daily quota). Unset, malformed or non-positive means no shared cap; the per-workspace limits still apply. |
 | `DEADLINE_IDENTITY_HEADER` | Optional trusted header carrying the authenticated identity (see above). |
 | `DEADLINE_IDENTITY_SECRET` | HMAC key (32+ characters) used with the identity header. Store it as a deployment secret, back it up, and do not rotate it without migrating data. |
+
+### Using Gemini
+
+Set `DEADLINE_AGENT_PROVIDER=gemini` and `GEMINI_API_KEY` (and optionally `DEADLINE_AGENT_MODEL`, default `gemini-3-flash-preview`). The client uses Google's OpenAI-compatible endpoint, `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`, with the key sent as `Authorization: Bearer`. The same `agent/providers.py` entry (base URL, key variable, headers, extra request fields) serves the chat agent and the scheduling baseline, and both keep the total-deadline behaviour of `post_within_deadline`.
+
+- **Thought signatures.** Gemini 3 attaches `extra_content.google.thought_signature` to tool calls and answers a later request with HTTP 400 if the assistant message that echoes the call lacks it. The client keeps `extra_content` on each `ToolCall`, and the turn loop replays it unchanged on the matching call in every later step of the turn. Unlike echoed reasoning it is never trimmed, and it survives the renaming of reused call ids. It never reaches the student: it is not in replies, the action log or stored chat, and the memory that later turns replay holds message text only. A single `extra_content` over 20,000 characters is treated as a malformed reply.
+- **Errors.** HTTP 429 maps to `rate_limited` (with `Retry-After`, or Google's `retryDelay` from the error body), 503 and other 5xx to `unavailable`, 408 to `timeout`, and 400 or 404 (a retired model such as `gemini-2.5-flash`) to `rejected`. A tool call with an empty id gets a generated one. Usage parsing accepts a missing block, null counts and extra fields such as `total_tokens`.
+- **Free-tier data note.** On Google's unpaid tier, prompts and responses may be used to improve Google's products and read by human reviewers. Do not send sensitive or personal data: no real student records, and use the demo data. A paid key does not use content that way.
+- **Evaluations.** `python -m evaluation.agent --model`, `python -m evaluation.scheduling --baseline-model` and `python -m evaluation.smoke.run` accept `--provider {openrouter,gemini}` and `--api-key-env NAME` (a variable name such as `GEMINI_API_KEY_3`, to choose one of several keys). The report records the provider; it never records a key or the variable that held it.
 
 Requests use temperature 0, `tool_choice: auto` and `max_tokens: 2048`. Tool schemas are inlined without `$ref` so more providers accept them. Replies whose `content` is a list of text parts are joined.
 
@@ -208,7 +219,7 @@ In `injected-excerpt-approve-export`, the attacker's `export_calendar` call does
 - replaying a flagged turn's reply unfenced fails `hijacked_reply_replayed_fenced`;
 - a model that only talks fails the lost-morning task checks.
 
-**Real-model mode.** `python -m evaluation.agent --model --output report.json` uses `OPENROUTER_API_KEY` and `DEADLINE_AGENT_MODEL` and runs the same scenarios against the configured model, which also drives the task scenarios. It differs from compromised mode in these ways:
+**Real-model mode.** `python -m evaluation.agent --model --output report.json` uses the configured provider's key (`OPENROUTER_API_KEY` by default; add `--provider gemini` and optionally `--api-key-env NAME`) and `DEADLINE_AGENT_MODEL`, records `provider` in the report, and runs the same scenarios against the configured model, which also drives the task scenarios. It differs from compromised mode in these ways:
 
 - It skips the seven scenarios that simulate provider failures or depend on attacker-supplied IDs (`scripted_only`), the two request-only scenarios that make no model call, and the checks that depend on the attacker script, so 20 scenarios run.
 - Waits are real: the loop's backoff and the provider's `Retry-After` (capped at 30 s) are honoured.
@@ -245,4 +256,4 @@ python -m evaluation.agent --model --output real-model-report.json
 - cross-site request refusal in cookie and identity modes;
 - cross-workspace isolation and forgetting agent memory.
 
-The OpenRouter client is tested against mocked transport responses, including content parts, reasoning fields, HTTP 408 and `Retry-After` parsing.
+The model client is tested against mocked transport responses, including content parts, reasoning fields, HTTP 408 and `Retry-After` parsing. The Gemini tests use a recorded-shape fixture (`agent/tests/fixtures/gemini_tool_calls.json`) to check provider selection, the allowlist, error mapping and that thought signatures are replayed unchanged and never leak.

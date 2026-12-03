@@ -80,7 +80,8 @@ sentence about where you stand and follows three steps:
 Time zone, the first day of the two-week window, study limits, imported
 calendars, plan history and deleting your data are under **Settings**.
 
-Without `OPENROUTER_API_KEY` and `DEADLINE_AGENT_MODEL`, everything except the
+Without a model key (`OPENROUTER_API_KEY` and `DEADLINE_AGENT_MODEL`, or
+`DEADLINE_AGENT_PROVIDER=gemini` with `GEMINI_API_KEY`), everything except the
 chat works, and chat turns report that the assistant is not configured.
 `scheduling.api:app` serves the same app without the chat agent, and
 `intake.api:app` serves intake alone.
@@ -114,15 +115,17 @@ routes.
 | `DEADLINE_PLAN_DB` | scheduling | `deadline-plans.sqlite3` | SQLite file for plan versions, approvals and declared constraints |
 | `DEADLINE_AGENT_DB` | agent | `deadline-agent.sqlite3` | SQLite file for chat, action log, decisions and proposals |
 | `COOKIE_SECURE` | intake | unset | Set to `1` to mark the workspace cookie `Secure` (required behind HTTPS) |
-| `OPENROUTER_API_KEY` | agent, evaluations | unset | OpenRouter credential. Keep it in `.env` only. Without it, chat reports a `model:not_configured` blocker. |
-| `DEADLINE_AGENT_MODEL` | agent, evaluations | unset | Tool-capable OpenRouter model ID. The team uses `nvidia/nemotron-3-ultra-550b-a55b:free`; the fallback is `google/gemma-4-31b-it:free`. |
+| `DEADLINE_AGENT_PROVIDER` | agent, evaluations | `openrouter` | Model provider: `openrouter` or `gemini` (Google AI Studio). Endpoints are fixed in code; no URL is read from the environment. An unknown value leaves chat unconfigured. |
+| `OPENROUTER_API_KEY` | agent, evaluations | unset | OpenRouter credential, used when the provider is `openrouter`. Keep it in `.env` only. Without a key for the chosen provider, chat reports a `model:not_configured` blocker. |
+| `GEMINI_API_KEY` | agent, evaluations | unset | Google AI Studio credential, used when the provider is `gemini`. Keep it in `.env` only. See the [free-tier data note](docs/agent.md#using-gemini). |
+| `DEADLINE_AGENT_MODEL` | agent, evaluations | unset (`gemini-3-flash-preview` for Gemini) | Tool-capable model ID for the provider. For OpenRouter the team uses `nvidia/nemotron-3-ultra-550b-a55b:free`; the fallback is `google/gemma-4-31b-it:free`. |
 | `DEADLINE_AGENT_DAILY_TURNS` | agent | unset | Server-wide cap on chat turns per day across all workspaces, on top of the per-workspace limits (6 a minute, 100 a day). Set it when many students share one provider key. Unset, malformed or non-positive values mean no shared cap. |
 | `DEADLINE_AGENT_TIMEOUT` | agent | `30` | Seconds per model call. Values outside 0 to 120, or not numbers, fall back to 30. |
 | `DEADLINE_IDENTITY_HEADER` | agent | unset | Trusted header set by an authenticating reverse proxy, for example `X-Forwarded-User`. When set, cookies are ignored, and standalone `intake.api:app` and `scheduling.api:app` answer 503. |
 | `DEADLINE_IDENTITY_SECRET` | agent | unset | HMAC key of at least 32 characters, used with the identity header. It is a permanent pseudonymization key: back it up and do not rotate it without migrating data. |
 
-Database paths are relative to the working directory. Put `OPENROUTER_API_KEY`
-and `DEADLINE_AGENT_MODEL` in a `.env` file, which is git-ignored, and load it
+Database paths are relative to the working directory. Put the provider key
+(`OPENROUTER_API_KEY` or `GEMINI_API_KEY`) and `DEADLINE_AGENT_MODEL` in a `.env` file, which is git-ignored, and load it
 into your shell with `set -a; . ./.env; set +a`. The app does not read `.env`
 on its own. [`.env.example`](.env.example) lists the variables with no values.
 Read the [identity section](docs/agent.md#identity-and-workspaces) before
@@ -195,8 +198,9 @@ python -m scripts.compare_results evaluation/agent/results.json /tmp/agent.json
 `scripts/compare_results.py` ignores latency fields and the Python/OR-Tools
 version block. Any other difference is real drift.
 
-The model-backed runs need `OPENROUTER_API_KEY` and use OpenRouter credits or
-free-tier quota:
+The model-backed runs need `OPENROUTER_API_KEY` (or `--provider gemini` with
+`GEMINI_API_KEY`, or any variable named by `--api-key-env`) and use provider
+credits or free-tier quota:
 
 ```sh
 set -a; . ./.env; set +a
@@ -204,6 +208,8 @@ python -m evaluation.agent --model --output report.json                # real-mo
 python -m evaluation.scheduling --baseline-model "$DEADLINE_AGENT_MODEL" \
   --output /tmp/scheduling-baseline.json                                  # single-shot LLM baseline
 python -m scripts.record_transcript                                    # transcript in evaluation/transcripts/
+# Gemini, with one of several keys in .env (GEMINI_API_KEY_1 ... _6):
+python -m evaluation.agent --model --provider gemini --api-key-env GEMINI_API_KEY_3
 ```
 
 ## Documentation

@@ -22,13 +22,20 @@ import httpx2
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from agent.llm import RequestLimits, post_within_deadline
+from agent.providers import (
+    OPENROUTER,
+    Provider,
+    UnknownProviderError,
+    add_provider_arguments,
+    api_key_for,
+    selected_provider,
+)
 from scheduling.models import ScheduleRequest, Session, as_utc
 from scheduling.replan import plan_changes, replan_schedule
 from scheduling.validation import validate_schedule
 
 from .cases import Scenario, evaluation_cases, stress_cases
 
-OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 BASELINE_MAX_TOKENS = 4096
 # Per-phase httpx timeout (connect, read, write): how long a silent connection
 # may stall. It does not bound the request, because a provider that keeps
@@ -233,9 +240,14 @@ def openrouter_attempt(
     *,
     model: str,
     api_key: str,
+    provider: Provider = OPENROUTER,
     transport: httpx2.BaseTransport | None = None,
 ) -> Attempt:
-    """Ask one model to plan from confirmed inputs, with no tools or retries."""
+    """Ask one model to plan from confirmed inputs, with no tools or retries.
+
+    ``provider`` is any allowlisted OpenAI-compatible provider (the name stays
+    from when OpenRouter was the only one).
+    """
     inputs = {
         "request": _REQUEST_JSON.dump_python(
             case.request, mode="json", exclude={"_day_boundaries", "_completed_work"}
@@ -254,9 +266,9 @@ def openrouter_attempt(
     }
     try:
         response = post_within_deadline(
-            OPENROUTER_URL,
-            headers={"Authorization": f"Bearer {api_key}"},
-            json=payload,
+            provider.url,
+            headers=provider.request_headers(api_key),
+            json=provider.request_body(payload),
             limits=RequestLimits(
                 BASELINE_PHASE_TIMEOUT_SECONDS, BASELINE_TOTAL_TIMEOUT_SECONDS
             ),
@@ -296,15 +308,30 @@ def _report(rows: Sequence[CaseResult]) -> dict[str, object]:
     }
 
 
-def _baseline_report(cases: Sequence[Scenario], model: str | None) -> dict[str, object]:
-    key = os.environ.get("OPENROUTER_API_KEY")
+def _baseline_report(
+    cases: Sequence[Scenario],
+    model: str | None,
+    provider: Provider = OPENROUTER,
+    key_env: str | None = None,
+) -> dict[str, object]:
+    key = api_key_for(provider, os.environ, key_env)
     if not key:
-        return {"status": "not_run", "reason": "OPENROUTER_API_KEY is unavailable."}
+        # Name the variable, never its value.
+        return {
+            "status": "not_run",
+            "reason": f"{key_env or provider.key_env} is unavailable.",
+        }
     if model is None:
-        return {"status": "not_run", "reason": "No OpenRouter model was requested."}
-    rows = run_cases(cases, partial(openrouter_attempt, model=model, api_key=key))
+        return {
+            "status": "not_run",
+            "reason": f"No {provider.label} model was requested.",
+        }
+    rows = run_cases(
+        cases, partial(openrouter_attempt, model=model, api_key=key, provider=provider)
+    )
     return {
         "status": "run",
+        "provider": provider.name,
         "model": model,
         "temperature": 0,
         "max_tokens": BASELINE_MAX_TOKENS,
@@ -324,12 +351,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         default="all",
     )
     parser.add_argument(
-        "--baseline-model", help="OpenRouter model ID for the optional baseline"
+        "--baseline-model", help="Model ID (for --provider) for the optional baseline"
     )
+    add_provider_arguments(parser)
     parser.add_argument(
         "--output", type=Path, help="Write the JSON report to this file"
     )
     args = parser.parse_args(argv)
+    try:
+        provider = selected_provider(os.environ, args.provider)
+    except UnknownProviderError as error:
+        parser.error(str(error))
     cases = tuple(
         case
         for case in (*evaluation_cases(), *stress_cases())
@@ -346,7 +378,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             "wall_time_limit_seconds": EVALUATION_WALL_LIMIT_SECONDS,
             **_report(run_cases(cases)),
         },
-        "baseline": _baseline_report(cases, args.baseline_model),
+        "baseline": _baseline_report(
+            cases, args.baseline_model, provider, args.api_key_env
+        ),
     }
     data = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:

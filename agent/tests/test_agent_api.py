@@ -1166,6 +1166,73 @@ class WireFormatTests(AgentHarness):
         self.assertNotIn("reasoning", last[-1])
         self.assertIn("reasoning", last[-2])
 
+    def test_thought_signatures_are_echoed_unchanged(self) -> None:
+        """Gemini 3 needs each call's ``extra_content`` back in later steps."""
+        extra = {"google": {"thought_signature": "c2lnLW9uZQ=="}}
+        reply = ModelReply(
+            "",
+            (
+                ToolCall("a1", "get_workspace", "{}", extra_content=extra),
+                ToolCall("b2", "search_memory", '{"query": "lab"}'),
+            ),
+        )
+        model = self.script(reply, call("get_workspace", call_id="c3"), say("Done."))
+        self.confirm()
+        self.chat("What is due?")
+        for request in model.requests[1:]:
+            echo = next(m for m in request if m["role"] == "assistant")
+            first, second = echo["tool_calls"][:2]
+            self.assertEqual(first["extra_content"], extra)
+            self.assertNotIn("extra_content", second)
+        later_calls = [
+            c for m in model.requests[2] if m.get("tool_calls") for c in m["tool_calls"]
+        ]
+        self.assertEqual([c["id"] for c in later_calls], ["a1", "b2", "c3"])
+        self.assertNotIn("extra_content", later_calls[2])
+
+    def test_thought_signatures_survive_id_namespacing_and_reasoning_bounds(
+        self,
+    ) -> None:
+        """Renamed ids and the reasoning cap never drop a signature."""
+        extra = {"google": {"thought_signature": "keep-me"}}
+
+        def step(size: int) -> ModelReply:
+            return ModelReply(
+                "",
+                (ToolCall("call_0", "get_workspace", "{}", extra_content=extra),),
+                reasoning={"reasoning": "r" * size},
+            )
+
+        model = self.script(step(20_000), step(1), say("Done."))
+        self.chat("Look twice")
+        echoes = [m for m in model.requests[2] if m["role"] == "assistant"]
+        self.assertEqual(len(echoes), 2)
+        self.assertNotEqual(
+            echoes[0]["tool_calls"][0]["id"], echoes[1]["tool_calls"][0]["id"]
+        )
+        self.assertNotIn("reasoning", echoes[0])
+        for echo in echoes:
+            self.assertEqual(echo["tool_calls"][0]["extra_content"], extra)
+
+    def test_thought_signatures_stay_out_of_replies_history_and_later_turns(
+        self,
+    ) -> None:
+        """Signatures live only in the turn's model messages, not user-facing data."""
+        marker = "SIGNATURE-SHOULD-NEVER-SHOW"
+        extra = {"google": {"thought_signature": marker}}
+        self.script(
+            ModelReply("", (ToolCall("a1", "get_workspace", "{}", extra),)),
+            say("Done."),
+        )
+        self.confirm()
+        result = self.chat("What is due?")
+        self.assertNotIn(marker, json.dumps(result))
+        self.assertNotIn(marker, self.client.get("/api/agent/history").text)
+        later = self.script(say("ok"))
+        self.chat("And next?")
+        self.assertNotIn(marker, json.dumps(later.requests))
+        self.assertNotIn("extra_content", json.dumps(later.requests))
+
     def test_malformed_retry_adds_a_nudge_instead_of_repeating(self) -> None:
         """The retry after a malformed reply is not an identical request."""
         malformed = ModelError(ModelErrorKind.MALFORMED, "bad json")

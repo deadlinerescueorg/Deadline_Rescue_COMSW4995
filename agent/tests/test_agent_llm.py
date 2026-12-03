@@ -9,12 +9,12 @@ import httpx2
 
 from agent.llm import (
     MAX_OUTPUT_TOKENS,
-    OPENROUTER_URL,
+    ChatCompletionsModel,
     ModelError,
     ModelErrorKind,
-    OpenRouterModel,
     model_from_env,
 )
+from agent.providers import OPENROUTER_URL
 
 REQUEST = httpx2.Request("POST", OPENROUTER_URL)
 TOOLS = [{"type": "function", "function": {"name": "get_workspace", "parameters": {}}}]
@@ -28,12 +28,12 @@ def completion(message: Mapping[str, object], usage: bool = True) -> httpx2.Resp
     return httpx2.Response(200, request=REQUEST, json=body)
 
 
-class OpenRouterModelTests(unittest.TestCase):
+class ChatCompletionsModelTests(unittest.TestCase):
     """Exercise request construction and response parsing with a mocked transport."""
 
     def setUp(self) -> None:
         """Create a client with a placeholder credential."""
-        self.model = OpenRouterModel(api_key="test-key", model="vendor/model:free")
+        self.model = ChatCompletionsModel(api_key="test-key", model="vendor/model:free")
 
     def test_sends_tools_and_parses_tool_calls(self) -> None:
         """Tool calls come back with raw JSON arguments and usage counts."""
@@ -136,7 +136,7 @@ class ProviderQuirkTests(unittest.TestCase):
 
     def setUp(self) -> None:
         """Create a client with a placeholder credential."""
-        self.model = OpenRouterModel(api_key="test-key", model="vendor/model:free")
+        self.model = ChatCompletionsModel(api_key="test-key", model="vendor/model:free")
 
     def test_requests_bound_the_output_length(self) -> None:
         """Every request carries max_tokens."""
@@ -250,7 +250,7 @@ class NullFieldTests(unittest.TestCase):
                 "usage": {"prompt_tokens": None, "completion_tokens": None},
             },
         )
-        model = OpenRouterModel(api_key="k", model="m")
+        model = ChatCompletionsModel(api_key="k", model="m")
         with patch("agent.llm.post_within_deadline", return_value=response):
             reply = model.complete([], [])
         self.assertEqual((reply.content, reply.tool_calls), ("hi", ()))
