@@ -1,14 +1,22 @@
-"""Run the fixed scheduling benchmark and an optional single-shot baseline.
+"""Run the fixed scheduling benchmark and an optional LLM baseline.
 
 The solver runs with a deterministic CP-SAT budget (one worker) so results
 near the limit reproduce across machines; the wall-clock cap is only a guard.
+
+The optional baseline asks an OpenRouter model to plan from the same confirmed
+inputs. ``--baseline-mode single`` sends one request per case. ``--baseline-mode
+repair`` sends that same first request, then returns the independent
+validator's findings to the model verbatim and lets it retry up to
+:data:`REPAIR_RETRIES` times. Both are scored by the same rules as the solver.
 """
 
 import argparse
 import json
 import os
+import time
+from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import partial
 from importlib.metadata import version
 from math import ceil
@@ -16,7 +24,7 @@ from pathlib import Path
 from platform import python_version
 from statistics import median
 from time import perf_counter
-from typing import Literal
+from typing import Any, Literal
 
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
@@ -51,6 +59,28 @@ remaining estimate up, and respect the planning window, current time, deadlines,
 busy times, study windows, prerequisites, and local daily limits, including
 completed time and logged_work minutes. Keep as many previous future blocks as
 possible after satisfying those requirements."""
+# Repair loop: how many times the model may retry after its first plan, and
+# the messages that carry runtime evidence back to it. Only checks a deployed
+# system could run without an oracle are returned: the validator's findings
+# for a claimed plan and the overlap with recorded completed work. A claimed
+# "infeasible" or "unresolved" has nothing to validate, so it is final.
+REPAIR_RETRIES = 2
+REPAIR_FEEDBACK = (
+    "The independent validator rejected your plan. Fix every finding and "
+    "return the complete corrected JSON object in the same format. Findings:"
+)
+INVALID_FEEDBACK = (
+    "Your reply was not a valid plan object. Return one JSON object in the "
+    "required format. Parser error:"
+)
+# A paced run waits out HTTP 429 up to this many times per request, using the
+# provider's Retry-After (capped) or a default wait, before scoring the 429.
+RATE_LIMIT_RETRIES = 3
+RATE_LIMIT_DEFAULT_WAIT_SECONDS = 20.0
+RATE_LIMIT_MAX_WAIT_SECONDS = 90.0
+TOO_MANY_REQUESTS = 429
+# Parser errors can be long; the model needs the gist, not every line.
+MAX_PARSER_ERROR_CHARS = 2000
 _REQUEST_JSON = TypeAdapter(ScheduleRequest)
 _SESSION_JSON = TypeAdapter(tuple[Session, ...])
 
@@ -65,6 +95,53 @@ class Attempt:
     tool_calls: int = 0
     failure: str | None = None
     usage: dict[str, int | float] | None = None
+    # Repair loop only: requests made for this case, the first attempt (the
+    # single-shot answer) and how long that first request took.
+    attempts: int = 1
+    first: "Attempt | None" = None
+    elapsed_ms: float | None = None
+
+
+class Pacer:
+    """Space model requests so parallel baseline runs respect a rate limit.
+
+    Each :meth:`wait` returns no sooner than ``min_interval`` seconds after the
+    previous one. An interval of zero never waits. :meth:`backoff` waits out
+    an HTTP 429 and counts it in ``rate_limited``.
+    """
+
+    def __init__(
+        self,
+        min_interval: float,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Set the spacing and the clock and sleep to use."""
+        self.min_interval = max(0.0, min_interval)
+        self._sleep = sleep
+        self._clock = clock
+        self._last: float | None = None
+        self.rate_limited = 0
+
+    def backoff(self, retry_after: str | None) -> None:
+        """Wait after a 429, honouring a numeric ``Retry-After`` within a cap."""
+        try:
+            seconds = float(retry_after) if retry_after else None
+        except ValueError:
+            seconds = None
+        if seconds is None or not 0 <= seconds <= RATE_LIMIT_MAX_WAIT_SECONDS:
+            seconds = RATE_LIMIT_DEFAULT_WAIT_SECONDS
+        self.rate_limited += 1
+        self._sleep(seconds)
+
+    def wait(self) -> None:
+        """Block until the next request slot."""
+        if self._last is not None and self.min_interval > 0:
+            remaining = self.min_interval - (self._clock() - self._last)
+            if remaining > 0:
+                self._sleep(remaining)
+        self._last = self._clock()
 
 
 @dataclass(frozen=True)
@@ -159,16 +236,25 @@ def solver_attempt(case: Scenario) -> Attempt:
     )
 
 
+def measure(
+    cases: Sequence[Scenario], planner: Callable[[Scenario], Attempt]
+) -> tuple[tuple[Scenario, Attempt, float], ...]:
+    """Run the planner once per case and time it in milliseconds."""
+    measured = []
+    for case in cases:
+        start = perf_counter()
+        attempt = planner(case)
+        measured.append((case, attempt, (perf_counter() - start) * 1000))
+    return tuple(measured)
+
+
 def run_cases(
     cases: Sequence[Scenario], planner: Callable[[Scenario], Attempt] = solver_attempt
 ) -> tuple[CaseResult, ...]:
     """Measure one planning attempt per case, then score it."""
-    rows = []
-    for case in cases:
-        start = perf_counter()
-        attempt = planner(case)
-        rows.append(assess(case, attempt, (perf_counter() - start) * 1000))
-    return tuple(rows)
+    return tuple(
+        assess(case, attempt, ms) for case, attempt, ms in measure(cases, planner)
+    )
 
 
 def summary(rows: Sequence[CaseResult]) -> dict[str, int | float | None]:
@@ -228,43 +314,76 @@ class _Completion(BaseModel):
     usage: _Usage | None = None
 
 
-def openrouter_attempt(
-    case: Scenario,
-    *,
-    model: str,
-    api_key: str,
-    transport: httpx2.BaseTransport | None = None,
-) -> Attempt:
-    """Ask one model to plan from confirmed inputs, with no tools or retries."""
+@dataclass(frozen=True)
+class _Reply:
+    """A model reply that arrived: its text and the plan, if it parsed.
+
+    ``error`` holds the parser's message when the text was not a plan.
+    """
+
+    content: str
+    output: _ModelOutput | None
+    error: str | None
+    usage: dict[str, int | float] | None
+
+
+def _messages(case: Scenario) -> list[dict[str, str]]:
+    """Build the single-shot request: the prompt and the confirmed inputs."""
     inputs = {
         "request": _REQUEST_JSON.dump_python(
             case.request, mode="json", exclude={"_day_boundaries", "_completed_work"}
         ),
         "previous_sessions": _SESSION_JSON.dump_python(case.previous, mode="json"),
     }
+    return [
+        {"role": "system", "content": BASELINE_PROMPT},
+        {"role": "user", "content": json.dumps(inputs)},
+    ]
+
+
+def _ask(
+    messages: Sequence[dict[str, str]],
+    *,
+    model: str,
+    api_key: str,
+    transport: httpx2.BaseTransport | None,
+    pacer: Pacer | None,
+) -> _Reply | Attempt:
+    """Send one request; return the reply, or a failed attempt if none arrived.
+
+    With a ``pacer``, the request waits for its slot and a 429 is retried up to
+    :data:`RATE_LIMIT_RETRIES` times; retries are counted on the pacer, not as
+    model calls, because no reply was produced.
+    """
     payload = {
         "model": model,
         "temperature": 0,
         "max_tokens": BASELINE_MAX_TOKENS,
         "response_format": {"type": "json_object"},
-        "messages": [
-            {"role": "system", "content": BASELINE_PROMPT},
-            {"role": "user", "content": json.dumps(inputs)},
-        ],
+        "messages": list(messages),
     }
     try:
-        response = post_within_deadline(
-            OPENROUTER_URL,
-            headers={"Authorization": f"Bearer {api_key}"},
-            json=payload,
-            limits=RequestLimits(
-                BASELINE_PHASE_TIMEOUT_SECONDS, BASELINE_TOTAL_TIMEOUT_SECONDS
-            ),
-            transport=transport,
-        )
+        for retry in range(RATE_LIMIT_RETRIES + 1):
+            if pacer is not None:
+                pacer.wait()
+            response = post_within_deadline(
+                OPENROUTER_URL,
+                headers={"Authorization": f"Bearer {api_key}"},
+                json=payload,
+                limits=RequestLimits(
+                    BASELINE_PHASE_TIMEOUT_SECONDS, BASELINE_TOTAL_TIMEOUT_SECONDS
+                ),
+                transport=transport,
+            )
+            if (
+                pacer is None
+                or response.status_code != TOO_MANY_REQUESTS
+                or retry == RATE_LIMIT_RETRIES
+            ):
+                break
+            pacer.backoff(response.headers.get("Retry-After"))
         response.raise_for_status()
         completion = _Completion.model_validate_json(response.content)
-        result = _ModelOutput.model_validate_json(completion.choices[0].message.content)
     except httpx2.TimeoutException:
         return Attempt("unresolved", model_calls=1, failure="provider_timeout")
     except httpx2.HTTPStatusError as error:
@@ -275,14 +394,139 @@ def openrouter_attempt(
         return Attempt("error", model_calls=1, failure="provider_unavailable")
     except ValidationError:
         return Attempt("invalid", model_calls=1, failure="invalid_response")
+    usage = completion.usage.model_dump(exclude_none=True) if completion.usage else None
+    content = completion.choices[0].message.content
+    try:
+        output = _ModelOutput.model_validate_json(content)
+    except ValidationError as error:
+        return _Reply(content, None, str(error), usage)
+    return _Reply(content, output, None, usage)
+
+
+def _attempt_of(reply: _Reply | Attempt) -> Attempt:
+    """Turn one reply into the attempt it represents on its own."""
+    if isinstance(reply, Attempt):
+        return reply
+    if reply.output is None:
+        return Attempt(
+            "invalid", model_calls=1, failure="invalid_response", usage=reply.usage
+        )
     return Attempt(
-        result.status,
-        result.sessions,
-        model_calls=1,
-        usage=completion.usage.model_dump(exclude_none=True)
-        if completion.usage
-        else None,
+        reply.output.status, reply.output.sessions, model_calls=1, usage=reply.usage
     )
+
+
+def openrouter_attempt(
+    case: Scenario,
+    *,
+    model: str,
+    api_key: str,
+    transport: httpx2.BaseTransport | None = None,
+    pacer: Pacer | None = None,
+) -> Attempt:
+    """Ask one model to plan from confirmed inputs, with no tools or retries."""
+    return _attempt_of(
+        _ask(
+            _messages(case),
+            model=model,
+            api_key=api_key,
+            transport=transport,
+            pacer=pacer,
+        )
+    )
+
+
+def _history_findings(
+    history: Sequence[Session], sessions: Sequence[Session]
+) -> list[dict[str, Any]]:
+    """Name each planned block that overlaps recorded completed work."""
+    return [
+        {
+            "code": "completed_session_overlap",
+            "task_id": block.task_id,
+            "day": None,
+            "prerequisite_id": None,
+        }
+        for block in sessions
+        if not _keeps_history(history, (block,))
+    ]
+
+
+def repair_feedback(case: Scenario, reply: _Reply) -> str | None:
+    """Return the runtime evidence against a reply, or None if it stands.
+
+    A claimed plan is checked by the independent validator and against the
+    recorded completed work; every finding is returned as the validator
+    reports it. Unparseable text gets the parser error. A claimed
+    "infeasible" or "unresolved" carries no plan to check, so it stands.
+    """
+    if reply.output is None:
+        error = (reply.error or "")[:MAX_PARSER_ERROR_CHARS]
+        return f"{INVALID_FEEDBACK}\n{error}"
+    if reply.output.status != "feasible":
+        return None
+    sessions = reply.output.sessions
+    findings = [
+        asdict(issue) for issue in validate_schedule(case.request, sessions)
+    ] + _history_findings(case.request.completed_sessions, sessions)
+    if not findings:
+        return None
+    return f"{REPAIR_FEEDBACK}\n{json.dumps(findings, default=str)}"
+
+
+def _add_usage(
+    total: dict[str, int | float], usage: dict[str, int | float] | None
+) -> dict[str, int | float]:
+    """Sum token and cost counters across the requests for one case."""
+    for key, value in (usage or {}).items():
+        total[key] = total.get(key, 0) + value
+    return total
+
+
+def repair_attempt(
+    case: Scenario,
+    *,
+    model: str,
+    api_key: str,
+    transport: httpx2.BaseTransport | None = None,
+    pacer: Pacer | None = None,
+) -> Attempt:
+    """Plan, then return validator findings verbatim and retry up to K times.
+
+    K is :data:`REPAIR_RETRIES`, so a case costs at most ``1 + K`` requests.
+
+    The first request is identical to :func:`openrouter_attempt`'s, so the
+    recorded ``first`` attempt is a paired single-shot answer. A provider
+    failure ends the loop, since it carries no evidence about the plan.
+    """
+    messages = _messages(case)
+    usage: dict[str, int | float] = {}
+    first: Attempt | None = None
+    number = 0
+    while True:
+        number += 1
+        start = perf_counter()
+        reply = _ask(
+            messages, model=model, api_key=api_key, transport=transport, pacer=pacer
+        )
+        attempt = _attempt_of(reply)
+        if first is None:
+            first = replace(attempt, elapsed_ms=(perf_counter() - start) * 1000)
+        usage = _add_usage(usage, attempt.usage)
+        feedback = None if isinstance(reply, Attempt) else repair_feedback(case, reply)
+        if feedback is None or number > REPAIR_RETRIES or isinstance(reply, Attempt):
+            return replace(
+                attempt,
+                model_calls=number,
+                attempts=number,
+                usage=usage or None,
+                first=first,
+            )
+        messages = [
+            *messages,
+            {"role": "assistant", "content": reply.content},
+            {"role": "user", "content": feedback},
+        ]
 
 
 def _report(rows: Sequence[CaseResult]) -> dict[str, object]:
@@ -296,23 +540,86 @@ def _report(rows: Sequence[CaseResult]) -> dict[str, object]:
     }
 
 
-def _baseline_report(cases: Sequence[Scenario], model: str | None) -> dict[str, object]:
+def _repair_fields(
+    measured: Sequence[tuple[Scenario, Attempt, float]],
+) -> dict[str, object]:
+    """Score the paired first attempts and count requests per case."""
+    firsts = [
+        assess(
+            case,
+            attempt.first or attempt,
+            (attempt.first.elapsed_ms if attempt.first else None) or ms,
+        )
+        for case, attempt, ms in measured
+    ]
+    counts = Counter(str(attempt.attempts) for _, attempt, _ in measured)
+    total = sum(attempt.attempts for _, attempt, _ in measured)
+    return {
+        "repair_retries": REPAIR_RETRIES,
+        "repair_feedback_prompt": REPAIR_FEEDBACK,
+        "invalid_feedback_prompt": INVALID_FEEDBACK,
+        "attempts": {
+            "total": total,
+            "mean": total / len(measured) if measured else None,
+            "by_count": dict(sorted(counts.items())),
+        },
+        "first_attempt": {
+            "summary": {
+                split: summary(tuple(row for row in firsts if row.split == split))
+                for split in sorted({row.split for row in firsts})
+            },
+            "overall": summary(firsts),
+        },
+        "first_attempt_cases": [
+            {
+                "case_id": row.case_id,
+                "status": row.status,
+                "complete_valid": row.complete_valid,
+                "correct_status": row.correct_status,
+                "failure": row.failure,
+            }
+            for row in firsts
+        ],
+    }
+
+
+BaselineMode = Literal["single", "repair"]
+
+
+def _baseline_report(
+    cases: Sequence[Scenario],
+    model: str | None,
+    mode: BaselineMode = "single",
+    pacer: Pacer | None = None,
+) -> dict[str, object]:
     key = os.environ.get("OPENROUTER_API_KEY")
     if not key:
         return {"status": "not_run", "reason": "OPENROUTER_API_KEY is unavailable."}
     if model is None:
         return {"status": "not_run", "reason": "No OpenRouter model was requested."}
-    rows = run_cases(cases, partial(openrouter_attempt, model=model, api_key=key))
-    return {
+    attempt = repair_attempt if mode == "repair" else openrouter_attempt
+    measured = measure(cases, partial(attempt, model=model, api_key=key, pacer=pacer))
+    rows = tuple(assess(case, result, ms) for case, result, ms in measured)
+    report: dict[str, object] = {
         "status": "run",
+        "mode": mode,
         "model": model,
         "temperature": 0,
         "max_tokens": BASELINE_MAX_TOKENS,
         "phase_timeout_seconds": BASELINE_PHASE_TIMEOUT_SECONDS,
         "total_timeout_seconds": BASELINE_TOTAL_TIMEOUT_SECONDS,
+        "min_call_interval_seconds": pacer.min_interval if pacer else 0.0,
+        "rate_limited_retries": pacer.rate_limited if pacer else 0,
         "system_prompt": BASELINE_PROMPT,
         **_report(rows),
     }
+    if mode == "repair":
+        report["cases"] = [
+            {**asdict(row), "attempts": result.attempts}
+            for row, (_, result, _) in zip(rows, measured, strict=True)
+        ]
+        report.update(_repair_fields(measured))
+    return report
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -325,6 +632,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--baseline-model", help="OpenRouter model ID for the optional baseline"
+    )
+    parser.add_argument(
+        "--baseline-mode",
+        choices=("single", "repair"),
+        default="single",
+        help="single: one request per case; repair: return validator findings "
+        f"and retry up to {REPAIR_RETRIES} times",
+    )
+    parser.add_argument(
+        "--min-call-interval",
+        type=float,
+        default=0.0,
+        help="Minimum seconds between baseline requests (default 0)",
     )
     parser.add_argument(
         "--output", type=Path, help="Write the JSON report to this file"
@@ -346,7 +666,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             "wall_time_limit_seconds": EVALUATION_WALL_LIMIT_SECONDS,
             **_report(run_cases(cases)),
         },
-        "baseline": _baseline_report(cases, args.baseline_model),
+        "baseline": _baseline_report(
+            cases,
+            args.baseline_model,
+            args.baseline_mode,
+            Pacer(args.min_call_interval),
+        ),
     }
     data = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:
