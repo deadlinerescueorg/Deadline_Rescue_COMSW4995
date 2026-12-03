@@ -9,7 +9,6 @@ import json
 import unittest
 from collections.abc import Sequence
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, ClassVar
@@ -24,7 +23,6 @@ from evaluation.scheduling.cases import evaluation_cases
 from evaluation.scheduling.run import Attempt, openrouter_attempt
 from evaluation.scheduling.run import main as scheduling_main
 from evaluation.smoke.run import main as smoke_main
-from evaluation.smoke.run import run
 
 FAKE_KEY = "AIza-fake-key-value-never-recorded"
 GEMINI_ENV = {
@@ -216,15 +214,36 @@ class SmokeCliTests(unittest.TestCase):
             {"GEMINI_API_KEY_5": ""},
         )
         self.assertEqual(code, 2)
-        self.assertIn("GEMINI_API_KEY_5", err)
+        self.assertIn("GEMINI_API_KEY", err)
+        self.assertIn("--api-key-env", err)
         runner.assert_not_called()
 
-    def test_record_carries_the_provider(self) -> None:
-        """``run`` writes ``provider`` into the record, with no key anywhere."""
-        with patch("evaluation.smoke.run.end_to_end_turn", return_value={}):
-            record = run([EchoModel()], provider="gemini", now=datetime.now(UTC))
-        self.assertEqual(record["provider"], "gemini")
-        self.assertNotIn(FAKE_KEY, json.dumps(record))
+    def test_record_carries_the_provider_and_no_key(self) -> None:
+        """The written record names the provider, never the key or its variable."""
+        probe = {"model": "m", "ok": True}
+        with (
+            TemporaryDirectory() as folder,
+            patch.dict("os.environ", GEMINI_ENV),
+            patch("evaluation.smoke.run.single_tool_call", return_value=probe),
+            patch("evaluation.smoke.run.end_to_end_turn", return_value=probe),
+            redirect_stdout(io.StringIO()),
+        ):
+            path = Path(folder) / "record.json"
+            code = smoke_main(
+                [
+                    "--provider",
+                    "gemini",
+                    "--api-key-env",
+                    "GEMINI_API_KEY_3",
+                    "--output",
+                    str(path),
+                ]
+            )
+            text = path.read_text()
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(text)["provider"], "gemini")
+        self.assertNotIn(FAKE_KEY, text)
+        self.assertNotIn("GEMINI_API_KEY", text)
 
 
 class AgentEvaluationCliTests(unittest.TestCase):

@@ -283,9 +283,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(str(error))
     key = api_key_for(provider, os.environ, args.api_key_env)
     if not key:
-        # Name the variable only; never print or record a key.
+        # Never print or record a key, nor a name taken from the command line:
+        # name the provider's own variable and point at the override.
         print(
-            f"Set {args.api_key_env or provider.key_env} first (see the README).",
+            f"Set {provider.key_env} (or the variable named by --api-key-env) "
+            "first (see the README).",
             file=sys.stderr,
         )
         return 2
