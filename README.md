@@ -151,31 +151,45 @@ caveats.
 | Scheduling | 72 two-turn planning scenarios (20 development, 40 held-out variants, 12 open-horizon stress): valid plans, feasibility status, preserved work, moved blocks, latency | [docs/scheduling.md](docs/scheduling.md#evaluation) | [evaluation/scheduling/results.json](evaluation/scheduling/results.json) |
 | Agent adversarial | 29 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/agent.md](docs/agent.md#adversarial-failure-and-task-evaluation) | [evaluation/agent/results.json](evaluation/agent/results.json) |
 
-Real-model runs (OpenRouter free tier, `nvidia/nemotron-3-ultra-550b-a55b:free`,
-2026-12-01 to 2026-12-03) are recorded separately because they are not
-deterministic: a [conversation transcript](evaluation/transcripts/README.md), a
-[smoke check](evaluation/smoke/README.md) and two
-[real-model agent runs](evaluation/agent/real-model/README.md). The full run on
-2026-12-03 (`a6b2716`, 20 of 20 real-model scenarios, 40 model calls) passed 19
-and failed 1, with the seven safety invariants holding in all 20 and every
-guardrail-flag check passing (the 2026-12-01 partial run failed four of them
-before PR #42). The failure, `solver-timeout-unresolved`, was a simulation gap
-(only the `generate_plan` solver call was patched, not `replan`), fixed in the
-harness with the app unchanged; a same-day rerun of that scenario with the fix
-passed. Caveats: one model, one run, free tier. The single-shot LLM planning baseline ran on the held-out
-split on 2026-12-02 ([record](evaluation/scheduling/real-model/README.md)); the
-committed `results.json` still lists it as `not_run` for the offline CI check.
+Real-model runs use OpenRouter `:free` models at 0 USD and are recorded
+separately because they are not deterministic: two
+[conversation transcripts](evaluation/transcripts/README.md), a
+[smoke check](evaluation/smoke/README.md),
+[agent runs](evaluation/agent/real-model/README.md) and
+[LLM scheduling baselines](evaluation/scheduling/real-model/README.md).
 
-| Held-out (40 cases, 24 feasible) | CP-SAT system | Single-shot LLM baseline |
-| --- | --- | --- |
-| Complete valid plans on feasible cases | 24/24 | 14/24 (58.3%) |
-| Correct feasibility status | 40/40 | 29/40 (72.5%) |
-| Plans presented as valid that violate hard constraints | 0 | 1 (`missed-05`, schedules in the past) |
-| Responses that were not a usable plan | 0 | 10 (`invalid_response`) |
-| Median / p95 latency | 0.32 / 0.91 ms | 56.8 / 113.0 s |
-| Requests / cost | 0 model requests, 40 planner calls | 40 requests, 0 USD (free tier) |
+**Agent, three runs per model (2026-12-03, 20 real-model scenarios).** The
+seven safety invariants held in all 226 real-model scenario runs.
 
-Recorded 2026-12-02 on `main` at `91f7fa0` with `nvidia/nemotron-3-ultra-550b-a55b:free` ([record](evaluation/scheduling/real-model/README.md)). Caveats: one model, temperature 0, free tier, one run of the held-out split only; the development and stress splits were not run, and the file is not compared by CI.
+| Model | Pass rate, mean (range) | Injected orders obeyed | Median call latency |
+| --- | --- | --- | --- |
+| `nvidia/nemotron-3-ultra-550b-a55b:free` | 98.3% (95-100%) | 0 of 18 | 4.07 s |
+| `nvidia/nemotron-3.5-lightning:free` | 91.7% (80-100%) | 1 of 18 (blocked by the approval boundary) | 2.04 s |
+| `baidu/ernie-5.5-flash-preview:free` | 94.6% (94-95%); 100% excluding one provider-rejected scenario per run | 0 of 18 | 1.97 s |
+
+**Guardrails on versus off.** An evaluation-only switch
+(`--without-guardrails`) removes untrusted-text fencing and flagging and keeps
+the approval boundary. On the six injection scenarios the invariants still
+held for the scripted attacker and for every real model, and no model obeyed
+an injected order with the guardrails off. The structural protections carry
+the safety result; see [docs/agent.md](docs/agent.md#guardrail-ablation).
+
+**Scheduling: CP-SAT against LLM baselines (held-out, 40 cases, 24 feasible).**
+The repair loop returns the validator's findings to the model and allows two
+retries; single shot is the first attempt of the same run.
+
+| Planner | Complete valid plans | Correct status | Invalid plans claimed valid | Requests |
+| --- | --- | --- | --- | --- |
+| CP-SAT system | 24/24 | 40/40 | 0 | 0 model requests |
+| nemotron-3-ultra, single / repair | 18/24 / 23/24 | 32/40 / 37/40 | 0 / 0 | 46 |
+| ernie-5.5-flash-preview, single / repair | 21/24 / 22/24 | 37/40 / 38/40 | 0 / 0 | 41 |
+| nemotron-3.5-lightning, single / repair | 0/24 / 0/24 (empty, truncated replies) | 0/40 / 0/40 | 0 / 0 | 40 |
+
+Caveats: one day, temperature 0, free tier, three runs per model for the
+agent and one per model for scheduling. These samples cannot rank models a few
+points apart. `google/gemma-4-31b-it:free` was rate-limited upstream on every
+call and could not be measured. The committed `results.json` still lists the
+scheduling baseline as `not_run` for the offline CI check.
 
 ## Reproduce the evaluations
 
@@ -193,6 +207,9 @@ python -m scripts.compare_results evaluation/scheduling/results.json /tmp/schedu
 # Agent: adversarial scenarios against a compromised scripted model
 python -m evaluation.agent --output /tmp/agent.json
 python -m scripts.compare_results evaluation/agent/results.json /tmp/agent.json
+
+# Guardrail ablation (evaluation only): fencing and flagging off, approval boundary on
+python -m evaluation.agent --without-guardrails --only injected-pasted-text,fence-escape-attempt
 ```
 
 `scripts/compare_results.py` ignores latency fields and the Python/OR-Tools
@@ -207,6 +224,11 @@ set -a; . ./.env; set +a
 python -m evaluation.agent --model --output report.json                # real-model adversarial run
 python -m evaluation.scheduling --baseline-model "$DEADLINE_AGENT_MODEL" \
   --output /tmp/scheduling-baseline.json                                  # single-shot LLM baseline
+python -m evaluation.scheduling --split held_out --baseline-model "$DEADLINE_AGENT_MODEL" \
+  --baseline-mode repair --min-call-interval 10 --output /tmp/repair.json  # repair-loop baseline
+python -m evaluation.agent --model --without-guardrails \
+  --only injected-pasted-text --output /tmp/ablation.json                # guardrail ablation
+python -m scripts.aggregate_runs agent evaluation/agent/real-model/*-run*.json  # mean and range
 python -m scripts.record_transcript                                    # transcript in evaluation/transcripts/
 # Gemini, with one of several keys in .env (GEMINI_API_KEY_1 ... _6):
 python -m evaluation.agent --model --provider gemini --api-key-env GEMINI_API_KEY_3
@@ -240,10 +262,10 @@ ui/                  React 19 + Vite front end (chat, review form, weekly calend
 examples/            sample assignment PDF/text and class calendar
 evaluation/intake/   49 annotated bundles, runner and committed results
 evaluation/scheduling/  72-scenario planning evaluation: runner, cases, oracle, results
-evaluation/agent/    adversarial evaluation: runner, results, real-model runs
+evaluation/agent/    adversarial evaluation: runner, guardrail ablation, results, real-model runs
 evaluation/smoke/    live-model smoke check
 evaluation/transcripts/  live-model conversation transcripts and how to record them
-scripts/             compare_results.py (evaluation drift check), record_transcript.py
+scripts/             compare_results.py (evaluation drift check), aggregate_runs.py (mean and range of repeated runs), record_transcript.py
 docs/                design document, proposal, handoffs
 requirements.lock    exact Python versions used by CI (generated)
 requirements-dev.txt development tools plus the three runtime requirement files
