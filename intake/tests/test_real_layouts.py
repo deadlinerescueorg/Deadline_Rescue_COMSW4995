@@ -8,6 +8,7 @@ sentences, cancelled and review-session rows, and policy prose that mentions an
 assignment noun. Each test uses invented text with the same structure.
 """
 
+import time
 import unittest
 
 from intake.documents import Candidate, extract
@@ -241,3 +242,23 @@ class NotAnAssignmentTests(unittest.TestCase):
         """A modal sentence with a dated due cue is still an assignment."""
         line = "Your report must be handed in; it is due Nov 3, 2026 at 5 PM."
         self.assertEqual(drafts(line)[0]["due"], "2026-11-03T17:00")
+
+
+class LongInputTests(unittest.TestCase):
+    """Title and heading rules stay fast on adversarial whitespace and verbs."""
+
+    def test_repeated_spaces_and_verbs_are_linear(self) -> None:
+        """Long runs of spaces or ``will be`` do not stall extraction."""
+        start = time.monotonic()
+        for text in (
+            "# AB" + " " * 20_000 + "x",
+            "Homework 1" + " :" * 5_000 + " due Nov 3",
+            "Homework 1 " + "will be " * 5_000 + "due Nov 3",
+            "Homework" + " " * 20_000 + "1: " + "word " * 20,
+        ):
+            drafts(text)
+        self.assertLess(time.monotonic() - start, 5.0)
+
+    def test_trailing_verbs_are_all_dropped(self) -> None:
+        """``Midterm will be on`` loses every trailing connector."""
+        self.assertEqual(titles("Midterm 1 will be on Oct 20"), ["Midterm 1"])

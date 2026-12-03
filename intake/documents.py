@@ -66,7 +66,7 @@ MAX_TITLE = 200
 # e.g. "COMS W4111" or "HIST UN2001". Room numbers ("CSB 451") and standards
 # ("ISO 8601") share this shape, so a code only sets the course when it opens a
 # line (see COURSE_LINE).
-COURSE = re.compile(r"\b[A-Z]{2,6}\s*[A-Z]{0,2}\d{3,4}[A-Z]?\b")
+COURSE = re.compile(r"\b[A-Z]{2,6}\s{0,3}[A-Z]{0,2}\d{3,4}[A-Z]?\b")
 COURSE_LINE = re.compile(rf"^{COURSE.pattern}")
 TASK = re.compile(
     r"\b(?:problem set|assignment|homework|lab|essay|report|project|quiz|exam"
@@ -149,10 +149,11 @@ LIST_NUMBER = re.compile(r"^\d+[.)]\s+")
 SENTENCE = re.compile(r"(?<=[A-Za-z]{3})[.?!]\s+(?=[A-Z])")
 # A label that ends in a number is the whole title when six or more words of
 # description follow its colon: a long description is not part of the name.
-LABEL = re.compile(r"^(.*?\d+[A-Za-z]?)\s*:\s+(?=(?:\S+\s+){5}\S)")
+LABEL_END = re.compile(r"\d[A-Za-z]?$")
+MIN_DESCRIPTION_WORDS = 6
 # A title stops where its date starts, and loses a trailing verb or preposition
 # ("Homework 4 is", "Midterm on").
-TRAILING = re.compile(r"(?:\s+(?:is|are|was|were|will\s+be|on|at|by))+$", re.IGNORECASE)
+TRAILING = frozenset({"is", "are", "was", "were", "will", "be", "on", "at", "by"})
 # Imperative instructions such as "Submit your report online" belong to the
 # preceding assignment, even when they repeat its name.
 CONTINUATION = re.compile(
@@ -530,10 +531,25 @@ def title_of(lines: list[str]) -> str:
         title = title[: dated.start()]
     title = COURSE_LINE.sub("", title).strip(JUNK)
     title = LIST_NUMBER.sub("", title)
-    label = LABEL.match(title)
-    title = label[1] if label else SENTENCE.split(title, maxsplit=1)[0]
-    title = title.strip(JUNK)
-    return TRAILING.sub("", title).strip(JUNK)
+    label = numbered_label(title)
+    title = label or SENTENCE.split(title, maxsplit=1)[0]
+    words = title.strip(JUNK).split()
+    while words and words[-1].lower() in TRAILING:
+        words.pop()
+    return " ".join(words).strip(JUNK)
+
+
+def numbered_label(title: str) -> str:
+    """Return ``Homework 1`` from ``Homework 1: Read the syllabus and ...``.
+
+    The label must end in a number and a long description (six or more words)
+    must follow the colon; otherwise ``""`` (a short subtitle is part of the
+    name). Scanning one colon at a time keeps this linear in the title length.
+    """
+    label, colon, description = title.partition(":")
+    ends_in_number = LABEL_END.search(label.rstrip())
+    long = len(description.split()) >= MIN_DESCRIPTION_WORDS
+    return label.strip() if colon and ends_in_number and long else ""
 
 
 def shared_date(line: str, workspace: ZoneInfo | None) -> tuple[str, str] | None:
