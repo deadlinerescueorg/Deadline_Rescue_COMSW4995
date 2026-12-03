@@ -17,7 +17,7 @@
  */
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
 const PORT = 8000;
@@ -25,7 +25,9 @@ const HOST = "127.0.0.1";
 
 // The config is loaded again in every worker; the first load exports the
 // folder so they all agree on where the seed wrote its files.
-process.env.E2E_DIR ??= mkdtempSync(join(tmpdir(), "deadline-rescue-e2e-"));
+process.env.E2E_DIR = resolve(
+  process.env.E2E_DIR || mkdtempSync(join(tmpdir(), "deadline-rescue-e2e-")),
+);
 const dir = process.env.E2E_DIR;
 const python = process.env.E2E_PYTHON ?? "python";
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined;

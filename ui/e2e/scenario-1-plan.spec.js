@@ -47,7 +47,7 @@ test("scenario 1: from an empty workspace to an approved plan", async ({
   // 4. Hero and the plan.
   await expect(
     page.getByRole("heading", {
-      name: /You have 17 hours of work before Fri, Dec \d+\./,
+      name: /You have 17 hours of work before \w{3}, \w{3} \d+\./,
     }),
   ).toBeVisible();
   // The hero and the plan panel both offer it; the hero's comes first.

@@ -39,6 +39,6 @@ Setup: install the browser once with `npx playwright install chromium` (CI adds 
 - `E2E_PYTHON`: Python used to start the demo (default `python`).
 - `E2E_DIR`: scratch folder for the seed's databases and input files (default: a new temp folder).
 
-On a failure CI uploads the `playwright-report` artifact (HTML report and traces); locally, `npx playwright show-report` opens it.
+On a failure CI uploads the `playwright-report` artifact (HTML report and traces). Locally only the list reporter runs; use `npm run test:e2e -- --reporter=html` and then `npx playwright show-report` to open a report.
 
 Sample files for trying the upload flow are in [`../examples/`](../examples/); the walkthrough is in the [intake README](../intake/README.md#try-the-development-example).
