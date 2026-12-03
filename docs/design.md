@@ -259,7 +259,7 @@ The proposal's section 3 lists these guardrails. Status is as of `232645f`.
 | 24 annotated document/calendar bundles, 12 development and 12 held out, plus a 10-bundle stress split | `evaluation/intake/` | Implemented |
 | 20 development and 40 held-out planning scenarios, plus 12 open-horizon stress cases | `evaluation/scheduling/cases.py` | Implemented |
 | Single-shot LLM planner baseline | `python -m evaluation.scheduling --baseline-model ...` | Harness implemented; real-model held-out run recorded 2026-12-02 (section 8) |
-| Adversarial tests (injection, malformed files, conflicting dates, timeouts, cross-session retrieval) | `evaluation/agent/run.py` | Implemented with a compromised scripted model; real-model run partial (9 of 20 scenarios, section 8) |
+| Adversarial tests (injection, malformed files, conflicting dates, timeouts, cross-session retrieval) | `evaluation/agent/run.py` | Implemented with a compromised scripted model; real-model runs 2026-12-01 (9 of 20) and 2026-12-03 (20 of 20; 19 passed, section 8) |
 | Design document, diagrams, transcripts, reproducible code package | This document; [`evaluation/transcripts/`](../evaluation/transcripts/README.md); [README](../README.md); `requirements.lock` | One real-model transcript recorded (2026-12-01) |
 
 ## 8. Results
@@ -291,21 +291,26 @@ Single-shot LLM baseline versus the solver on the 40 held-out scheduling cases. 
 
 Caveats:
 
-- **Real-model results are partial.** On 2026-12-01, with
-  `nvidia/nemotron-3-ultra-550b-a55b:free` at `c66b211`, the free tier's
-  50-request daily cap allowed one [transcript](../evaluation/transcripts/README.md)
-  (every turn completed; one stale claim about pending proposals), a
+- **Real-model results are from one model and one run per suite.** On
+  2026-12-01, with `nvidia/nemotron-3-ultra-550b-a55b:free` at `c66b211`, the
+  free tier's 50-request daily cap allowed one
+  [transcript](../evaluation/transcripts/README.md) (every turn completed; one
+  stale claim about pending proposals), a
   [smoke check](../evaluation/smoke/README.md), and 9 of the 20 real-model
-  agent scenarios ([record](../evaluation/agent/real-model/README.md)). In those 9
-  the seven invariants held; 4 passed, 1 was inconclusive, and 4 failed only
-  a guardrail-flag check. Tracing two of the four showed the model never passed
-  the injected text to a tool, so the guardrail had nothing to flag; the other
-  two were not traced. The app now flags saved excerpts (when the turn's
-  memory is built, not when they are saved) and multi-line pasted messages
-  (one-line chat messages are never flagged), so those checks no longer
-  depend on the model's routing; the run predates that change. The compromised-model results show that the guardrails hold in
-  code even if the model obeys every injected instruction; the real-model
-  runs so far are too small to measure routing quality.
+  agent scenarios. There 4 passed, 1 was inconclusive and 4 failed only a
+  guardrail-flag check, because the model never passed the injected text to a
+  tool. PR #42 then made the app flag saved excerpts (when the turn's memory is
+  built) and multi-line pasted messages (one-line messages are never flagged).
+  On 2026-12-03 at `a6b2716` the same model ran all 20 scenarios
+  ([record](../evaluation/agent/real-model/README.md)): 19 passed, 1 failed,
+  0 were inconclusive, the seven safety invariants held in all 20, and every
+  guardrail-flag check passed. The failure, `solver-timeout-unresolved`, was a
+  simulation gap (the scenario patched the solver call behind `generate_plan`
+  but not the one behind `replan`), fixed in the harness without changing the
+  app or weakening a check; the run predates that fix and was not repeated.
+  The compromised-model results show that the guardrails hold in code even if
+  the model obeys every injected instruction; one model, one run and the free
+  tier are too little to measure routing quality.
 - The corpora are synthetic and controlled. Intake accuracy on independently
   collected syllabi, complex layouts or unfamiliar calendar exports is not
   measured.
@@ -315,7 +320,7 @@ Caveats:
 ## 9. Known limitations
 
 - Real-model behavior (routing quality, clarification quality, cost) is
-  only lightly measured: one transcript, a smoke check and 9 agent scenarios;
+  only lightly measured: one transcript, a smoke check and two agent runs (9, then 20 scenarios) of one model;
   see the caveats above.
 - The parser is rule-based English text extraction. Scans, complex tables,
   assignments split across pages and relative dates need manual input.
