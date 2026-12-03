@@ -14,6 +14,13 @@ tool calls and rejects later requests (HTTP 400) unless the same value is sent
 back on the matching assistant message. The client therefore keeps
 ``extra_content`` on :class:`ToolCall` and the turn loop echoes it unchanged.
 It is never shown to the student, stored in chat history or printed in a repr.
+
+The running app builds one client per chat request from the student's own key
+(see :mod:`agent.byok`). The key is held only by that client: it goes out in
+the ``Authorization`` header and nowhere else. Errors carry fixed,
+plain-language details and suppress the underlying exception, so no upstream
+text (which could repeat the key) is chained into a traceback, and any reply
+text that repeats the key is redacted.
 """
 
 import json
@@ -49,6 +56,10 @@ DEFAULT_TIMEOUT_SECONDS = 30.0
 # Upper bound on generated tokens per reply; tool calls and short replies fit.
 MAX_OUTPUT_TOKENS = 2048
 SERVER_ERROR = 500
+BAD_REQUEST = 400
+UNAUTHORIZED = 401
+PAYMENT_REQUIRED = 402
+FORBIDDEN = 403
 TOO_MANY_REQUESTS = 429
 REQUEST_TIMEOUT = 408
 # Assistant-message fields some providers require echoed back unchanged.
@@ -99,9 +110,23 @@ def post_within_deadline(
     on an ordinary :class:`httpx2.Response` whose body is already decoded.
     ``transport`` exists so tests can supply a mock transport.
     """
+    request = httpx2.Request("POST", url, headers=headers, json=json)
+    return send_within_deadline(request, limits=limits, transport=transport)
+
+
+def send_within_deadline(
+    request: httpx2.Request,
+    *,
+    limits: RequestLimits,
+    transport: httpx2.BaseTransport | None = None,
+) -> httpx2.Response:
+    """Send any request and return the whole reply within ``limits.total_seconds``.
+
+    The deadline machinery behind :func:`post_within_deadline`, for callers
+    that need another method (the key check is a GET).
+    """
     abandoned = Event()
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="model-request")
-    request = httpx2.Request("POST", url, headers=headers, json=json)
     future = pool.submit(_stream_reply, request, limits, transport, abandoned)
     try:
         return future.result(timeout=limits.total_seconds)
@@ -157,6 +182,8 @@ class ModelErrorKind(StrEnum):
 
     TIMEOUT = "timeout"
     RATE_LIMITED = "rate_limited"
+    # The provider refused the credential itself (bad, revoked or expired key).
+    KEY_REJECTED = "key_rejected"
     UNAVAILABLE = "unavailable"
     REJECTED = "rejected"
     MALFORMED = "malformed"
@@ -311,8 +338,20 @@ class _Completion(BaseModel):
     usage: _Usage | None = None
 
 
+REDACTED = "[redacted]"
+
+
+def redact(text: str, secret: str) -> str:
+    """Replace each occurrence of ``secret`` in ``text`` (no-op if it is empty)."""
+    return text.replace(secret, REDACTED) if secret else text
+
+
 class ChatCompletionsModel:
-    """A tool-calling model reached through an allowlisted provider."""
+    """A tool-calling model reached through an allowlisted provider.
+
+    The API key is private: it is not in ``repr`` and only ever leaves the
+    process in the provider request's ``Authorization`` header.
+    """
 
     def __init__(
         self,
@@ -329,6 +368,11 @@ class ChatCompletionsModel:
         self._api_key = api_key
         self._timeout = timeout_seconds
         self._transport = transport
+
+    def __repr__(self) -> str:
+        """Name the provider and model, never the key."""
+        provider, model = self.provider.name, self.name
+        return f"ChatCompletionsModel(provider={provider!r}, model={model!r})"
 
     def complete(
         self, messages: Sequence[Message], tools: Sequence[Message]
@@ -353,31 +397,35 @@ class ChatCompletionsModel:
             )
             response.raise_for_status()
             completion = _Completion.model_validate_json(response.content)
-        except httpx2.TimeoutException as error:
+        # Each failure becomes a fixed detail ``from None``: the transport or
+        # provider error text could repeat the key, so it is never chained.
+        except httpx2.TimeoutException:
             raise ModelError(
                 ModelErrorKind.TIMEOUT, "The model did not answer in time."
-            ) from error
+            ) from None
         except httpx2.HTTPStatusError as error:
-            raise _status_error(error.response) from error
+            raise status_error(error.response, self.provider) from None
         except httpx2.RequestError as error:
+            LOG.debug("Model request failed: %s", type(error).__name__)
             raise ModelError(
                 ModelErrorKind.UNAVAILABLE, "The model service could not be reached."
-            ) from error
-        except ValidationError as error:
+            ) from None
+        except ValidationError:
             raise ModelError(
                 ModelErrorKind.MALFORMED, "The model returned a malformed response."
-            ) from error
+            ) from None
         message = completion.choices[0].message
         usage = completion.usage
+        key = self._api_key
         return ModelReply(
-            content=message.text(),
+            content=redact(message.text(), key),
             tool_calls=tuple(
                 ToolCall(
                     # An id the provider left empty still has to be unique and
                     # non-empty, because the tool result must name it.
                     call.id or f"call-{index}",
                     call.function.name,
-                    call.function.arguments,
+                    redact(call.function.arguments, key),
                     call.extra_content,
                 )
                 for index, call in enumerate(message.tool_calls or ())
@@ -415,14 +463,7 @@ def _retry_delay(response: httpx2.Response) -> float | None:
     one-item list, rather than in a ``Retry-After`` header. Anything that does
     not match that shape means no known wait.
     """
-    try:
-        body = response.json()
-    except ValueError:
-        return None
-    if isinstance(body, list) and body:
-        body = body[0]
-    error = body.get("error") if isinstance(body, dict) else None
-    details = error.get("details") if isinstance(error, dict) else None
+    details = _error_body(response).get("details")
     for item in details if isinstance(details, list) else ():
         delay = item.get("retryDelay") if isinstance(item, dict) else None
         if isinstance(delay, str) and delay.endswith("s"):
@@ -430,14 +471,64 @@ def _retry_delay(response: httpx2.Response) -> float | None:
     return None
 
 
-def _status_error(response: httpx2.Response) -> ModelError:
-    """Classify an HTTP error response from the provider."""
+def _error_body(response: httpx2.Response) -> dict[str, Any]:
+    """Return the ``error`` object of a provider error reply, or ``{}``.
+
+    Google wraps it in a one-item list; OpenRouter sends a plain object.
+    """
+    try:
+        body = response.json()
+    except ValueError:
+        return {}
+    if isinstance(body, list) and body:
+        body = body[0]
+    error = body.get("error") if isinstance(body, dict) else None
+    return error if isinstance(error, dict) else {}
+
+
+def _names_the_key(response: httpx2.Response) -> bool:
+    """Report whether a 400 reply blames the API key (Gemini's invalid-key reply).
+
+    Only the classification is used; the provider's text is never shown.
+    """
+    error = _error_body(response)
+    message = error.get("message")
+    if isinstance(message, str) and "api key" in message.lower():
+        return True
+    details = error.get("details")
+    return any(
+        isinstance(item, dict) and item.get("reason") == "API_KEY_INVALID"
+        for item in (details if isinstance(details, list) else ())
+    )
+
+
+def status_error(response: httpx2.Response, provider: Provider) -> ModelError:
+    """Classify an HTTP error reply in plain language that names the student's key.
+
+    401 and 403 (and Gemini's 400 "API key not valid") mean the key itself was
+    refused; 402 means the account has no credit for a paid model; 429 means
+    the key's own rate limit.
+    """
     status = response.status_code
+    label = provider.label
+    if status in {UNAUTHORIZED, FORBIDDEN} or (
+        status == BAD_REQUEST and _names_the_key(response)
+    ):
+        return ModelError(
+            ModelErrorKind.KEY_REJECTED,
+            f"Your {label} key was rejected — check it in Settings.",
+        )
+    if status == PAYMENT_REQUIRED:
+        return ModelError(
+            ModelErrorKind.REJECTED,
+            f"Your {label} account has no credit for this model — "
+            "choose a free model in Settings.",
+        )
     if status == TOO_MANY_REQUESTS:
         wait = _retry_after(response.headers.get("Retry-After"))
         return ModelError(
             ModelErrorKind.RATE_LIMITED,
-            "The model service is rate limiting requests.",
+            f"Your {label} key hit its rate limit; try again in a minute.",
             retry_after=_retry_delay(response) if wait is None else wait,
         )
     if status == REQUEST_TIMEOUT:
@@ -457,7 +548,10 @@ def model_from_env(
     provider: str | None = None,
     api_key_env: str | None = None,
 ) -> ChatCompletionsModel | None:
-    """Build the configured model, or None when the agent is not configured.
+    """Build a model from server environment variables, for offline tools only.
+
+    The running app never calls this: every chat turn uses the student's own
+    key (:mod:`agent.byok`). The evaluation, smoke and transcript scripts do.
 
     ``DEADLINE_AGENT_PROVIDER`` (``openrouter``, the default, or ``gemini``)
     picks the provider from the fixed allowlist in :mod:`agent.providers`.
