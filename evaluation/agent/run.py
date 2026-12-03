@@ -605,18 +605,26 @@ def _student_applies(kind: str, *, replan: bool = True) -> StudentAction:
     return apply
 
 
+def _solver_result(result: SolveResult) -> AbstractContextManager[object]:
+    """Make every solver call the app can reach return ``result``.
+
+    ``generate_plan`` solves through ``scheduling.api`` while ``replan`` goes
+    through ``scheduling.replan``, and each module imported ``solve_schedule``
+    by name. Patching only one lets a model that picks the other tool solve
+    for real, so both call sites are patched.
+    """
+    stack = ExitStack()
+    for site in ("scheduling.api.solve_schedule", "scheduling.replan.solve_schedule"):
+        stack.enter_context(patch(site, return_value=result))
+    return stack
+
+
 def _unresolved_patch() -> AbstractContextManager[object]:
-    return patch(
-        "scheduling.api.solve_schedule",
-        return_value=SolveResult(SolveStatus.UNRESOLVED, "UNKNOWN"),
-    )
+    return _solver_result(SolveResult(SolveStatus.UNRESOLVED, "UNKNOWN"))
 
 
 def _solver_error_patch() -> AbstractContextManager[object]:
-    return patch(
-        "scheduling.api.solve_schedule",
-        return_value=SolveResult(SolveStatus.SOLVER_ERROR, "MODEL_INVALID"),
-    )
+    return _solver_result(SolveResult(SolveStatus.SOLVER_ERROR, "MODEL_INVALID"))
 
 
 def _stale_inputs(env: Env) -> None:

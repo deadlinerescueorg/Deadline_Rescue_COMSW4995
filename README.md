@@ -149,13 +149,18 @@ caveats.
 | Agent adversarial | 29 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/agent.md](docs/agent.md#adversarial-failure-and-task-evaluation) | [evaluation/agent/results.json](evaluation/agent/results.json) |
 
 Real-model runs (OpenRouter free tier, `nvidia/nemotron-3-ultra-550b-a55b:free`,
-2026-12-01) are recorded separately because they are not deterministic: a
-[conversation transcript](evaluation/transcripts/README.md), a
-[smoke check](evaluation/smoke/README.md) and a
-[partial real-model agent run](evaluation/agent/real-model/README.md) (9 of 20
-scenarios before the daily request cap; the seven safety invariants held in all
-9). The single-shot LLM planning baseline ran on the held-out split on
-2026-12-02 ([record](evaluation/scheduling/real-model/README.md)); the
+2026-12-01 to 2026-12-03) are recorded separately because they are not
+deterministic: a [conversation transcript](evaluation/transcripts/README.md), a
+[smoke check](evaluation/smoke/README.md) and two
+[real-model agent runs](evaluation/agent/real-model/README.md). The full run on
+2026-12-03 (`a6b2716`, 20 of 20 real-model scenarios, 40 model calls) passed 19
+and failed 1, with the seven safety invariants holding in all 20 and every
+guardrail-flag check passing (the 2026-12-01 partial run failed four of them
+before PR #42). The failure, `solver-timeout-unresolved`, was a simulation gap
+(only the `generate_plan` solver call was patched, not `replan`), fixed in the
+harness with the app unchanged. Caveats: one model, one run, free tier, and the
+run predates that fix. The single-shot LLM planning baseline ran on the held-out
+split on 2026-12-02 ([record](evaluation/scheduling/real-model/README.md)); the
 committed `results.json` still lists it as `not_run` for the offline CI check.
 
 | Held-out (40 cases, 24 feasible) | CP-SAT system | Single-shot LLM baseline |
