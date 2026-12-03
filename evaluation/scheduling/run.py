@@ -163,6 +163,10 @@ class Channel:
     pacer: Pacer | None = None
 
 
+# The default channel: the real network, no pacing.
+DIRECT = Channel()
+
+
 @dataclass(frozen=True)
 class CaseResult:
     """Recorded case-level evidence for one planner."""
@@ -442,7 +446,7 @@ def openrouter_attempt(
     model: str,
     api_key: str,
     provider: Provider = OPENROUTER,
-    channel: Channel = Channel(),
+    channel: Channel = DIRECT,
 ) -> Attempt:
     """Ask one model to plan from confirmed inputs, with no tools or retries.
 
@@ -513,7 +517,7 @@ def repair_attempt(
     model: str,
     api_key: str,
     provider: Provider = OPENROUTER,
-    channel: Channel = Channel(),
+    channel: Channel = DIRECT,
 ) -> Attempt:
     """Plan, then return validator findings verbatim and retry up to K times.
 
