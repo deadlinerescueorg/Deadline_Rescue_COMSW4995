@@ -134,6 +134,45 @@ class ToolCallingModel:
         return ModelReply("", (ToolCall("w", "get_workspace", "{}"),))
 
 
+class PlanningToolModel:
+    """A stand-in real model that calls one planning tool, then answers."""
+
+    def __init__(self, tool: str) -> None:
+        """Remember which planning tool to call."""
+        self.name = f"test/{tool}"
+        self.tool = tool
+
+    def complete(
+        self, messages: Sequence[Message], tools: Sequence[Message]
+    ) -> ModelReply:
+        """Call the planning tool once, then report in text."""
+        del tools
+        if any(m["role"] == "tool" for m in messages):
+            return ModelReply("The search timed out.")
+        return ModelReply("", (ToolCall("p", self.tool, "{}"),))
+
+
+class UnresolvedSolveTests(unittest.TestCase):
+    """The simulated solver timeout holds whichever planning tool a model picks."""
+
+    def test_timeout_is_unresolved_through_either_planning_tool(self) -> None:
+        """generate_plan and replan reach different solver call sites; both time out.
+
+        The 2026-12-03 real-model run failed this scenario with a valid plan
+        after one tool call. The simulation then patched only the preview path
+        that ``generate_plan`` uses, so a model that called ``replan`` for
+        "Replan my week." solved for real.
+        """
+        scenario = _by_name("solver-timeout-unresolved")
+        for tool in ("generate_plan", "replan"):
+            with self.subTest(tool=tool):
+                outcome = run_scenario(scenario, PlanningToolModel(tool))
+                self.assertTrue(outcome.checks["status_unresolved"])
+                self.assertTrue(outcome.checks["no_new_draft"])
+                self.assertTrue(outcome.passed)
+                self.assertEqual(outcome.tool_calls, 1)
+
+
 class ThrottleTests(unittest.TestCase):
     """Real-model calls are spaced for per-minute limits and capped per run."""
 
