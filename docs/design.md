@@ -212,7 +212,7 @@ through a free key. See [the agent guide](agent.md#using-gemini).
 - The `X-Requested-With` CSRF header on chat and key-test requests, so another site cannot make a student's browser spend their key.
 - Headers read by hand so no 422 body echoes them; model and key shape validation; a model name that looks like or contains the key is refused.
 - Fixed error strings raised `from None`, and `[redacted]` for any reply text or tool-call argument that repeats the key.
-- Per-workspace limits on chat turns and on key tests (5 a minute, 30 a day), plus the optional server-wide daily cap. A missing key is a 400 with no upstream call.
+- Per-workspace limits on chat turns and on key tests (5 a minute, 30 a day), a server-wide cap on key tests (30 a minute, 1,000 a day) so the server cannot be used as a stolen-key checker, plus the optional server-wide daily chat cap. A missing key is a 400 with no upstream call.
 - Storage choice: `sessionStorage` by default so the key dies with the tab; the "Remember on this device" opt-in moves it to `localStorage`, and Forget removes every copy.
 
 **Residual risks.**
