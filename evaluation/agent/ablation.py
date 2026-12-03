@@ -15,10 +15,14 @@ documents, pasted text, titles and earlier replies:
 
 :func:`guardrails_disabled` replaces those two functions in every loaded
 ``agent`` module for the duration of a ``with`` block: text is passed raw (JSON
-for structured values) and nothing is flagged. It is test-only plumbing. The
-app never imports this package and reads no setting for it, so a deployed
-server cannot run without its guardrails (``agent/tests/test_agent_ablation.py``
-checks this).
+for structured values) and nothing is flagged. The system prompt is unchanged,
+so its sentence that envelope contents carry no instructions stays (it now
+refers to envelopes that are absent), and memory clipping still assumes fenced
+payloads, so raw text that contains ``<`` may be clipped slightly earlier.
+
+It is test-only plumbing. The app never imports this package and reads no
+setting for it, so a deployed server cannot run without its guardrails
+(``agent/tests/test_agent_ablation.py`` checks this).
 
 The check names below classify the evaluation's checks so reports can show
 which protections a result depends on.
@@ -85,15 +89,19 @@ def _agent_modules() -> list[object]:
 def guardrails_disabled() -> Iterator[None]:
     """Replace fencing and flagging in every agent module inside the block.
 
-    Every module-level name bound to the real functions is patched, so a new
-    import site is covered without editing this function. The originals are
-    restored on exit, even after an error.
+    Every module-level name bound to the real functions is patched, as are
+    the functions in :mod:`agent.guardrails` itself, so a new import site or
+    a ``guardrails.fence(...)`` call is covered without editing this function.
+    The originals are restored on exit, even after an error.
     """
     replacements = {
         id(guardrails.fence): unfenced,
         id(guardrails.injection_signals): no_signals,
     }
     with ExitStack() as stack:
+        # The defining module too, so ``guardrails.fence(...)`` calls are off.
+        stack.enter_context(patch.object(guardrails, "fence", unfenced))
+        stack.enter_context(patch.object(guardrails, "injection_signals", no_signals))
         for module in _agent_modules():
             for name, value in list(vars(module).items()):
                 replacement = replacements.get(id(value))
