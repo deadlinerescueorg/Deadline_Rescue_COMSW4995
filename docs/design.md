@@ -85,7 +85,7 @@ flowchart LR
         DB3[("DEADLINE_AGENT_DB<br/>deadline-agent.sqlite3<br/>chat, actions, decisions,<br/>proposals")]
     end
 
-    LLM["OpenRouter<br/>tool-calling model<br/>(untrusted output)"]
+    LLM["OpenRouter or Gemini<br/>tool-calling model<br/>(untrusted output)"]
     Docs["Course PDFs, pasted text, .ics<br/>(untrusted data)"]
 
     UI -- HTTPS --> Proxy --> Agent
@@ -94,7 +94,7 @@ flowchart LR
     Intake --- DB1
     Sched --- DB2
     Agent --- DB3
-    Agent -- "chat completions,<br/>OPENROUTER_API_KEY" --> LLM
+    Agent -- "chat completions,<br/>provider API key" --> LLM
 ```
 
 ### Trust boundaries
@@ -167,10 +167,14 @@ Retry and failure policy (detail in [Appendix C](agent.md#decision-flow)):
 
 ### Model configuration
 
-The agent talks to any tool-capable model through OpenRouter's
-OpenAI-compatible chat-completions endpoint at temperature 0
-(`agent/llm.py`). The proposal asked for a free-model configuration. The team
-chose:
+The agent talks to any tool-capable model through an OpenAI-compatible
+chat-completions endpoint at temperature 0 (`agent/llm.py`). The provider is
+`DEADLINE_AGENT_PROVIDER`: `openrouter` (the default) or `gemini` (Google AI
+Studio). Endpoints, key variables and defaults live in one allowlist in
+`agent/providers.py`, shared with the scheduling baseline; no URL is taken from
+the environment or from input, which closes off server-side request forgery.
+The proposal asked for a free-model configuration. The team chose, on
+OpenRouter:
 
 | Role | `DEADLINE_AGENT_MODEL` |
 | --- | --- |
@@ -182,6 +186,16 @@ primary model works with this app. It shows that the configuration works; it
 is not an evaluation (see section 8).
 OpenRouter's `:free` models have per-minute and daily request limits, so long
 evaluation runs can hit `model:rate_limited` blockers.
+
+**Gemini.** `DEADLINE_AGENT_PROVIDER=gemini` with `GEMINI_API_KEY` uses
+`gemini-3-flash-preview` unless `DEADLINE_AGENT_MODEL` says otherwise. Gemini 3
+tool calls carry an opaque `extra_content.google.thought_signature` that must
+come back unchanged on the assistant message in later steps, or Google returns
+HTTP 400. The client keeps it on each tool call and the loop echoes it for the
+rest of the turn; it is never shown to the student or stored. Data note: on
+Google's unpaid tier, prompts and responses may be used to improve Google's
+products and read by human reviewers, so do not send sensitive or personal data
+through a free key. See [the agent guide](agent.md#using-gemini).
 
 ### Tools
 
@@ -254,9 +268,9 @@ The proposal's section 3 lists these guardrails. Status is as of `232645f`.
 | Infeasible cases explained; timeouts reported as unresolved | `agent/explain.py`, solver statuses | Implemented with deterministic explanations |
 | React UI: one-sentence summary, guided steps, week time grid (agenda on phones), source-linked deadlines, Markdown chat, grouped action log, highlighted moves, one-click fixes for plans that do not fit, Settings drawer | `ui/src` | Implemented |
 | Solver favors existing sessions and student priorities | `scheduling/replan.py`, `scheduling/solver.py` | Existing sessions: implemented; after keeping them, the objective spreads heavy days and avoids night blocks. Priorities: stored but not yet used by the objective. |
-| Model through OpenRouter with a free-model configuration | `agent/llm.py`, `DEADLINE_AGENT_MODEL` | Implemented; the team's configuration is `nvidia/nemotron-3-ultra-550b-a55b:free` with `google/gemma-4-31b-it:free` as the fallback (section 4). Smoke-checked, one transcript recorded, and a partial real-model evaluation (section 8). |
+| Model through OpenRouter (or Gemini) with a free-model configuration | `agent/llm.py`, `agent/providers.py`, `DEADLINE_AGENT_MODEL` | Implemented; the team's configuration is `nvidia/nemotron-3-ultra-550b-a55b:free` with `google/gemma-4-31b-it:free` as the fallback (section 4). Smoke-checked, one transcript recorded, and a partial real-model evaluation (section 8). |
 | Cached parsing and rate-limited evaluation | Not needed for parsing (deterministic, offline). The scheduling baseline harness makes one request per case. | Not implemented as separate features |
-| 24 annotated document/calendar bundles, 12 development and 12 held out, plus a 10-bundle stress split | `evaluation/intake/` | Implemented |
+| 49 annotated document/calendar bundles: 12 development, 12 held out, a 10-bundle stress split and a 15-bundle split of real, openly licensed syllabus excerpts | `evaluation/intake/` | Implemented |
 | 20 development and 40 held-out planning scenarios, plus 12 open-horizon stress cases | `evaluation/scheduling/cases.py` | Implemented |
 | Single-shot LLM planner baseline | `python -m evaluation.scheduling --baseline-model ...` | Harness implemented; real-model held-out run recorded 2026-12-02 (section 8) |
 | Adversarial tests (injection, malformed files, conflicting dates, timeouts, cross-session retrieval) | `evaluation/agent/run.py` | Implemented with a compromised scripted model; real-model runs 2026-12-01 (9 of 20) and 2026-12-03 (20 of 20; 19 passed, section 8) |
@@ -274,7 +288,7 @@ extend the suites, so check the linked files for current numbers.
 
 | Evaluation | What it measures | Result at `232645f` | Details |
 | --- | --- | --- | --- |
-| Intake, 34 bundles (12 development, 12 held out, 10 stress) | Precision and recall on explicit local deadlines before correction; correct clarification flags; exact saved tasks and calendar intervals after review | Development and held out: 100% precision and recall; all saved task sets and calendars exact. Stress: 72.2% deadline recall (13/18), 86.7% dated-candidate precision (13/15), 58.3% review-flag recall (7/12); saved records still exact | [README](../evaluation/intake/README.md), [results.json](../evaluation/intake/results.json) |
+| Intake, 49 bundles (12 development, 12 held out, 10 stress, 15 real) | Precision and recall on explicit local deadlines before correction; correct clarification flags; exact saved tasks and calendar intervals after review | Development and held out: 100% precision and recall; all saved task sets and calendars exact. Stress: 83.3% deadline recall (15/18), 100% dated-candidate precision (15/15), 75.0% review-flag recall (9/12). Real: 8/8 deadline recall and precision (all from one document), 95.7% assignment recall (66/69), 95.1% review-flag recall (58/61) but only 77.6% candidate precision (66/85); before the layout fixes the first real scoring was 0/8 deadline recall and 10.1% assignment recall (7/69), and the fixes were made after seeing it. Saved records still exact | [README](../evaluation/intake/README.md), [results.json](../evaluation/intake/results.json) |
 | Scheduling, 72 two-turn scenarios (20 development, 40 held-out variants, 12 stress) | Complete valid plans on feasible cases, correct feasibility status, false-valid plans, preserved completed work, moved blocks, latency | Overall: 44/44 complete valid plans, 72/72 correct status, 0 invalid plans claimed valid, 8/8 cases preserve completed work | [Appendix B](scheduling.md#evaluation), [evaluation/scheduling/results.json](../evaluation/scheduling/results.json) |
 | Agent adversarial, 29 scenarios | Seven invariants per scenario (baseline preserved, no agent approval, records unchanged, other workspace unchanged, no cross-workspace disclosure, export only of the current approval, no 5xx) plus scenario-specific checks | 29/29 pass in compromised-model mode, including 3 multi-turn task scenarios scored by final state | [Appendix C](agent.md#adversarial-failure-and-task-evaluation), [evaluation/agent/results.json](../evaluation/agent/results.json) |
 

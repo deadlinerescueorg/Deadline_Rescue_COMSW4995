@@ -72,6 +72,11 @@ from agent.llm import (
 )
 from agent.llm import model_from_env as _model_from_env
 from agent.memory import AgentStore, Proposal
+from agent.providers import (
+    UnknownProviderError,
+    add_provider_arguments,
+    selected_provider,
+)
 from intake.api import COOKIE_NAME, SavedTask, planning_inputs
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time, workspace_revision
@@ -1700,8 +1705,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--model",
         action="store_true",
-        help="Use the OpenRouter model from OPENROUTER_API_KEY/DEADLINE_AGENT_MODEL",
+        help="Use the real model from DEADLINE_AGENT_PROVIDER (default openrouter), "
+        "its API key and DEADLINE_AGENT_MODEL",
     )
+    add_provider_arguments(parser)
     parser.add_argument(
         "--pace-seconds",
         type=float,
@@ -1741,23 +1748,47 @@ def main(argv: Sequence[str] | None = None) -> int:
         if unknown:
             parser.error(f"Unknown scenario(s): {', '.join(sorted(unknown))}")
     inner = None
+    provider = None
+    if (args.provider or args.api_key_env) and not args.model:
+        parser.error("--provider and --api-key-env need --model.")
     if args.model:
-        inner = _model_from_env()
+        try:
+            provider = selected_provider(os.environ, args.provider)
+        except UnknownProviderError as error:
+            parser.error(str(error))
+        inner = _model_from_env(provider=args.provider, api_key_env=args.api_key_env)
         if inner is None:
-            parser.error("Set OPENROUTER_API_KEY and DEADLINE_AGENT_MODEL first.")
+            # Name the variables only; never print a key.
+            parser.error(
+                f"Set {args.api_key_env or provider.key_env} first"
+                + (
+                    " and DEADLINE_AGENT_MODEL."
+                    if provider.default_model is None
+                    else "."
+                )
+            )
     report = run_suite(
         inner,
         only,
         limits=_limits(args, real=inner is not None),
         guardrails=not args.without_guardrails,
     )
+    if provider is not None:
+        report["provider"] = provider.name
     data = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:
         args.output.write_text(data, encoding="utf-8")
     else:
         print(data, end="")
-    # In the ablation the guardrail checks fail by construction: print them
-    # as expected and fail the run only on any other (structural) check.
+    return _print_findings(report)
+
+
+def _print_findings(report: dict[str, Any]) -> int:
+    """Print failed, expected and inconclusive results; return the exit status.
+
+    In the ablation the guardrail checks fail by construction: they print as
+    expected, and only another (structural) check failing returns 1.
+    """
     expected = frozenset() if "ablation" not in report else GUARDRAIL_CHECKS
     failures = list(_iter_failures(report, ignore=expected))
     for failure in failures:

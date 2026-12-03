@@ -676,5 +676,883 @@
       }
     ],
     "calendar": "all-day"
+  },
+  {
+    "bundle": 35,
+    "split": "real",
+    "format": "text",
+    "source": {
+      "title": "CS 2130 Semester Schedule (University of Virginia, Spring 2025)",
+      "url": "https://researcher111.github.io/uva-cso1-F23-DG/schedule.html",
+      "license": "CC BY-NC-SA 4.0",
+      "attribution": "Copyright 2023 Daniel Graham, John Hott and Luther Tychonievich; page footer: Released under the CC-BY-NC-SA 4.0 license",
+      "retrieved": "2026-12-02",
+      "kind": "table",
+      "changes": "table rows rendered one per line, cells separated by ' | '; only rows with a due, deadline or exam entry are kept"
+    },
+    "document": "CS 2130\nSemester Schedule\n| Mtg | Date | Topic | Notes\n| LAB 2 | Jan 28 2025 | hex editor | add deadline\n| 9 | Feb 3 2025 | code and circuits Readings: Components - Slides: slides video | Homework 1 due 11:59 pm\n| 12 | Feb 10 2025 | writing machine code Readings: Designing a Processor - Slides: slides video | Homework 2 due 11:59 pm\n| 15 | Feb 17 2025 | Overview from gates to our toy processor Slides: slides video | Homework 3 due 11:59 pm\n| | Feb 24 2025 | Exam 1 - Review | drop deadline\n| | Feb 25 2025 | (CANCELLED) Exam 1 |\n| | Mar 4 2025 | Exam 1 |\n| 22 | Mar 7 2025 | computed Jumps, x86-64 examples Slides: slides video | Homework 4 due 11:59pm\n| 25 | Mar 21 2025 | C introduction Readings: Wikipedia C Reference - Slides: slides video | Homework 5 due 11:59pm\n| 31 | Apr 4 2025 | header files, memory Slides: slides First 2 Pages of Exam video | Homework 6 due 11:59pm\n| | Apr 8 2025 | Exam 2 |\n| 34 | Apr 14 2025 | function Pointers Part I Slides: slides video | Homework 7 due 11:59pm\n| 37 | Apr 21 2025 | Socket Based Chat walk through Slides: slides video | Homework 8 Due 11:59pm\n| | Apr 29 2025 | Exam 3 |\n",
+    "tasks": [
+      {
+        "title": "Homework 1",
+        "course": "CS 2130",
+        "due": "2025-02-03T23:59",
+        "excerpt": "| 9 | Feb 3 2025 | code and circuits Readings: Components - Slides: slides video | Homework 1 due 11:59 pm",
+        "stated": "Feb 3 2025, 11:59 pm",
+        "zone": ""
+      },
+      {
+        "title": "Homework 2",
+        "course": "CS 2130",
+        "due": "2025-02-10T23:59",
+        "excerpt": "| 12 | Feb 10 2025 | writing machine code Readings: Designing a Processor - Slides: slides video | Homework 2 due 11:59 pm",
+        "stated": "Feb 10 2025, 11:59 pm",
+        "zone": ""
+      },
+      {
+        "title": "Homework 3",
+        "course": "CS 2130",
+        "due": "2025-02-17T23:59",
+        "excerpt": "| 15 | Feb 17 2025 | Overview from gates to our toy processor Slides: slides video | Homework 3 due 11:59 pm",
+        "stated": "Feb 17 2025, 11:59 pm",
+        "zone": ""
+      },
+      {
+        "title": "Exam 1",
+        "course": "CS 2130",
+        "due": "",
+        "excerpt": "| | Mar 4 2025 | Exam 1 |",
+        "stated": "Mar 4 2025",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Homework 4",
+        "course": "CS 2130",
+        "due": "2025-03-07T23:59",
+        "excerpt": "| 22 | Mar 7 2025 | computed Jumps, x86-64 examples Slides: slides video | Homework 4 due 11:59pm",
+        "stated": "Mar 7 2025, 11:59 pm",
+        "zone": ""
+      },
+      {
+        "title": "Homework 5",
+        "course": "CS 2130",
+        "due": "2025-03-21T23:59",
+        "excerpt": "| 25 | Mar 21 2025 | C introduction Readings: Wikipedia C Reference - Slides: slides video | Homework 5 due 11:59pm",
+        "stated": "Mar 21 2025, 11:59 pm",
+        "zone": ""
+      },
+      {
+        "title": "Homework 6",
+        "course": "CS 2130",
+        "due": "2025-04-04T23:59",
+        "excerpt": "| 31 | Apr 4 2025 | header files, memory Slides: slides First 2 Pages of Exam video | Homework 6 due 11:59pm",
+        "stated": "Apr 4 2025, 11:59 pm",
+        "zone": ""
+      },
+      {
+        "title": "Exam 2",
+        "course": "CS 2130",
+        "due": "",
+        "excerpt": "| | Apr 8 2025 | Exam 2 |",
+        "stated": "Apr 8 2025",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Homework 7",
+        "course": "CS 2130",
+        "due": "2025-04-14T23:59",
+        "excerpt": "| 34 | Apr 14 2025 | function Pointers Part I Slides: slides video | Homework 7 due 11:59pm",
+        "stated": "Apr 14 2025, 11:59 pm",
+        "zone": ""
+      },
+      {
+        "title": "Homework 8",
+        "course": "CS 2130",
+        "due": "2025-04-21T23:59",
+        "excerpt": "| 37 | Apr 21 2025 | Socket Based Chat walk through Slides: slides video | Homework 8 Due 11:59pm",
+        "stated": "Apr 21 2025, 11:59 pm",
+        "zone": ""
+      },
+      {
+        "title": "Exam 3",
+        "course": "CS 2130",
+        "due": "",
+        "excerpt": "| | Apr 29 2025 | Exam 3 |",
+        "stated": "Apr 29 2025",
+        "zone": "",
+        "review_reason": "no time"
+      }
+    ],
+    "calendar": "weekly"
+  },
+  {
+    "bundle": 36,
+    "split": "real",
+    "format": "text",
+    "source": {
+      "title": "Syllabus, CS50x 2025 (Harvard University)",
+      "url": "https://cs50.harvard.edu/x/2025/syllabus/",
+      "license": "CC BY-NC-SA 4.0 (https://cs50.harvard.edu/x/2025/license/)",
+      "attribution": "CS50, Harvard University",
+      "retrieved": "2026-12-02",
+      "kind": "prose",
+      "changes": "two paragraphs and their headings"
+    },
+    "document": "Syllabus - CS50x 2025\nProblem Sets\nProblem sets are programming assignments. You are welcome to work on and submit them at your own pace. However, please note that the deadline to complete the course is 2025-12-31T23:59:00+00:00. For information about what happens if you miss the deadline, please consult our FAQs.\nFinal Project\nAs with problem sets, you are welcome to work on and submit them at your own pace. However, please note that the deadline to complete the course is 2025-12-31T23:59:00+00:00. For information about what happens if you miss the deadline, please consult our FAQs.\n",
+    "tasks": [
+      {
+        "title": "Complete the course",
+        "course": "",
+        "due": "",
+        "excerpt": "Problem sets are programming assignments. You are welcome to work on and submit them at your own pace. However, please note that the deadline to complete the course is 2025-12-31T23:59:00+00:00. For information about what happens if you miss the deadline, please consult our FAQs.",
+        "stated": "2025-12-31T23:59:00+00:00",
+        "zone": "UTC",
+        "review_reason": "named zone",
+        "title_note": "the text names no assignment; the title is the label author's paraphrase of 'the deadline to complete the course'"
+      }
+    ],
+    "calendar": "exception"
+  },
+  {
+    "bundle": 37,
+    "split": "real",
+    "format": "text",
+    "source": {
+      "title": "COMS 2200A Big Data and Society, Fall 2018 (Carleton University)",
+      "url": "https://github.com/TraceyLauriault/COMS2200_Fall2018",
+      "license": "CC BY-NC-SA 4.0",
+      "attribution": "COMS2200 Syllabus by Tracey P. Lauriault, licensed under CC BY-NC-SA 4.0",
+      "retrieved": "2026-12-02",
+      "kind": "markdown prose",
+      "changes": "heading and eight assignment headings kept as raw Markdown"
+    },
+    "document": "# COMS 2200A Big Data and Society (Fall 2018)\n> Communication Studies, Carleton University\n**Assignment 1 - Data Description (Due @ 8:00AM Sept. 14) (10 %) 2-3 pages:**\n**INFOGRAPHIC A – (Due Week 2 Sept. 14)**\n**INFOGRAPHIC B – (Due Week 3 Sept. 21)**\n**INFOGRAPHIC C – (Due Week 4 Sept. 28)**\n#### Assignment 2 - Remote Sensing (Due Week 6 @ 8AM Oct. 12) (10 %) 3 pages:\n#### INFOGRAPHIC D – (Due Week 5 Oct. 5)\n#### Assignment 3 - Critical review of a data-based news article (Due Week 7 @ 8AM Oct. 19) (10%) 2 pages:\n#### INFOGRAPHIC E – (Due Week 6 Oct. 12)\n",
+    "tasks": [
+      {
+        "title": "Assignment 1 - Data Description",
+        "course": "COMS 2200A",
+        "due": "",
+        "excerpt": "**Assignment 1 - Data Description (Due @ 8:00AM Sept. 14) (10 %) 2-3 pages:**",
+        "stated": "Due @ 8:00AM Sept. 14",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "INFOGRAPHIC A",
+        "course": "COMS 2200A",
+        "due": "",
+        "excerpt": "**INFOGRAPHIC A – (Due Week 2 Sept. 14)**",
+        "stated": "Due Week 2 Sept. 14",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "INFOGRAPHIC B",
+        "course": "COMS 2200A",
+        "due": "",
+        "excerpt": "**INFOGRAPHIC B – (Due Week 3 Sept. 21)**",
+        "stated": "Due Week 3 Sept. 21",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "INFOGRAPHIC C",
+        "course": "COMS 2200A",
+        "due": "",
+        "excerpt": "**INFOGRAPHIC C – (Due Week 4 Sept. 28)**",
+        "stated": "Due Week 4 Sept. 28",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Assignment 2 - Remote Sensing",
+        "course": "COMS 2200A",
+        "due": "",
+        "excerpt": "#### Assignment 2 - Remote Sensing (Due Week 6 @ 8AM Oct. 12) (10 %) 3 pages:",
+        "stated": "Due Week 6 @ 8AM Oct. 12",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "INFOGRAPHIC D",
+        "course": "COMS 2200A",
+        "due": "",
+        "excerpt": "#### INFOGRAPHIC D – (Due Week 5 Oct. 5)",
+        "stated": "Due Week 5 Oct. 5",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Assignment 3 - Critical review of a data-based news article",
+        "course": "COMS 2200A",
+        "due": "",
+        "excerpt": "#### Assignment 3 - Critical review of a data-based news article (Due Week 7 @ 8AM Oct. 19) (10%) 2 pages:",
+        "stated": "Due Week 7 @ 8AM Oct. 19",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "INFOGRAPHIC E",
+        "course": "COMS 2200A",
+        "due": "",
+        "excerpt": "#### INFOGRAPHIC E – (Due Week 6 Oct. 12)",
+        "stated": "Due Week 6 Oct. 12",
+        "zone": "",
+        "review_reason": "no year"
+      }
+    ],
+    "calendar": "overlap"
+  },
+  {
+    "bundle": 38,
+    "split": "real",
+    "format": "text",
+    "source": {
+      "title": "UBC CPSC 330 Applied Machine Learning (2024W1) course homepage",
+      "url": "https://github.com/UBC-CS/cpsc330-2024W1",
+      "license": "CC BY 4.0",
+      "attribution": "Copyright Varada Kolhatkar, Mike Gelbart, Giulia Toti and Firas Moosvi; LICENSE.md: Attribution 4.0 International",
+      "retrieved": "2026-12-02",
+      "kind": "markdown table",
+      "changes": "title, section heading and first two table columns (links columns omitted)"
+    },
+    "document": "# UBC CPSC 330: Applied Machine Learning (2024W1)\n## Deliverable due dates (tentative)\n| Assessment | Due date |\n|---|---|\n| hw1 | Sept 10, 11:59 pm |\n| hw2 | Sept 16, 11:59 pm |\n| Syllabus quiz | Sept 19, 11:59 pm |\n| hw3 | Oct 01, 11:59 pm |\n| hw4 | Oct 07, 11:59 pm |\n| **Midterm 1** | Oct 15 and Oct 16 |\n| hw5 | ~~Oct 28~~ Oct 30th, 11:59 pm |\n| hw6 | ~~November 04~~ Nov 6th, 11:59 pm |\n| **Midterm 2** | Nov 14 and Nov 15 |\n| hw7 | November 18, 11:59 pm |\n| hw8 | November 25, 11:59 pm |\n| hw9 | December 05, 11:59 pm |\n",
+    "tasks": [
+      {
+        "title": "hw1",
+        "course": "CPSC 330",
+        "due": "",
+        "excerpt": "| hw1 | Sept 10, 11:59 pm |",
+        "stated": "Sept 10, 11:59 pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "hw2",
+        "course": "CPSC 330",
+        "due": "",
+        "excerpt": "| hw2 | Sept 16, 11:59 pm |",
+        "stated": "Sept 16, 11:59 pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Syllabus quiz",
+        "course": "CPSC 330",
+        "due": "",
+        "excerpt": "| Syllabus quiz | Sept 19, 11:59 pm |",
+        "stated": "Sept 19, 11:59 pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "hw3",
+        "course": "CPSC 330",
+        "due": "",
+        "excerpt": "| hw3 | Oct 01, 11:59 pm |",
+        "stated": "Oct 01, 11:59 pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "hw4",
+        "course": "CPSC 330",
+        "due": "",
+        "excerpt": "| hw4 | Oct 07, 11:59 pm |",
+        "stated": "Oct 07, 11:59 pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Midterm 1",
+        "course": "CPSC 330",
+        "due": "",
+        "excerpt": "| **Midterm 1** | Oct 15 and Oct 16 |",
+        "stated": "Oct 15 and Oct 16",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "hw5",
+        "course": "CPSC 330",
+        "due": "",
+        "excerpt": "| hw5 | ~~Oct 28~~ Oct 30th, 11:59 pm |",
+        "stated": "Oct 30th, 11:59 pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "hw6",
+        "course": "CPSC 330",
+        "due": "",
+        "excerpt": "| hw6 | ~~November 04~~ Nov 6th, 11:59 pm |",
+        "stated": "Nov 6th, 11:59 pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Midterm 2",
+        "course": "CPSC 330",
+        "due": "",
+        "excerpt": "| **Midterm 2** | Nov 14 and Nov 15 |",
+        "stated": "Nov 14 and Nov 15",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "hw7",
+        "course": "CPSC 330",
+        "due": "",
+        "excerpt": "| hw7 | November 18, 11:59 pm |",
+        "stated": "November 18, 11:59 pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "hw8",
+        "course": "CPSC 330",
+        "due": "",
+        "excerpt": "| hw8 | November 25, 11:59 pm |",
+        "stated": "November 25, 11:59 pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "hw9",
+        "course": "CPSC 330",
+        "due": "",
+        "excerpt": "| hw9 | December 05, 11:59 pm |",
+        "stated": "December 05, 11:59 pm",
+        "zone": "",
+        "review_reason": "no year"
+      }
+    ],
+    "calendar": "mixed"
+  },
+  {
+    "bundle": 39,
+    "split": "real",
+    "format": "text",
+    "source": {
+      "title": "CSC 161 Schedule, Spring 2025 (Grinnell College)",
+      "url": "https://curtsinger.cs.grinnell.edu/teaching/2025S/CSC161/schedule/",
+      "license": "CC BY-NC-SA 4.0",
+      "attribution": "Copyright Charlie Curtsinger, Nicole Eikmeier, Priscilla Jimenez, and Dawn Nye; page footer: licensed under CC BY-NC-SA 4.0",
+      "retrieved": "2026-12-02",
+      "kind": "calendar",
+      "changes": "one weekday/date/topic/due block per dated deadline, rendered one cell per line; non-breaking spaces replaced by spaces"
+    },
+    "document": "CSC 161 - Schedule\nTu\nJan 28\nLoops and Conditionals\nDue\nWeek 1 Lab Report\n(11:59pm)\nTh\nFeb 13\nPause for Breath\nDue\nHomework: Yahtzee\n(11:59pm)\nTh\nFeb 27\nTesting and Debugging\nDue\nHomework: Connect Four\nPostponed\nTu\nMar 4\nExam Review\nDue\nHomework: Connect Four\n(11:59pm)\nTh\nApr 10\nAbstract Datatypes, continued\nDue\nHomework: Lightcycle\n(11:59pm)\nF\nMay 2\nWork Due\nDue\nHomework: Pathfinding\n(11:59pm)\nF\nMay 16\nSection 02 Final Exam (9am–noon)\nDue\nHomework: Final Project\n(5:00pm)\n",
+    "tasks": [
+      {
+        "title": "Week 1 Lab Report",
+        "course": "CSC 161",
+        "due": "",
+        "excerpt": "Tu Jan 28 Loops and Conditionals Due Week 1 Lab Report (11:59pm)",
+        "stated": "Jan 28, 11:59pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Homework: Yahtzee",
+        "course": "CSC 161",
+        "due": "",
+        "excerpt": "Th Feb 13 Pause for Breath Due Homework: Yahtzee (11:59pm)",
+        "stated": "Feb 13, 11:59pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Homework: Connect Four",
+        "course": "CSC 161",
+        "due": "",
+        "excerpt": "Tu Mar 4 Exam Review Due Homework: Connect Four (11:59pm)",
+        "stated": "Mar 4, 11:59pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Homework: Lightcycle",
+        "course": "CSC 161",
+        "due": "",
+        "excerpt": "Th Apr 10 Abstract Datatypes, continued Due Homework: Lightcycle (11:59pm)",
+        "stated": "Apr 10, 11:59pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Homework: Pathfinding",
+        "course": "CSC 161",
+        "due": "",
+        "excerpt": "F May 2 Work Due Due Homework: Pathfinding (11:59pm)",
+        "stated": "May 2, 11:59pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Homework: Final Project",
+        "course": "CSC 161",
+        "due": "",
+        "excerpt": "F May 16 Section 02 Final Exam (9am–noon) Due Homework: Final Project (5:00pm)",
+        "stated": "May 16, 5:00pm",
+        "zone": "",
+        "review_reason": "no year"
+      }
+    ],
+    "calendar": "all-day"
+  },
+  {
+    "bundle": 40,
+    "split": "real",
+    "format": "text",
+    "source": {
+      "title": "MAT 320 Homework, Spring 2020 (Dana C. Ernst, Northern Arizona University)",
+      "url": "http://danaernst.com/teaching/mat320s20/homework/",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Dana C. Ernst; site footer: Unless stated otherwise, content on this site is licensed under a Creative Commons Attribution-Share Alike 4.0 International License",
+      "retrieved": "2026-12-02",
+      "kind": "problem-set list",
+      "changes": "course name from the page navigation, the section heading and Daily Homework 1-12 with their sub-questions"
+    },
+    "document": "MAT320\nDaily Homework\nDaily Homework 1: Read the syllabus and write down 5 important items. Note: All of the exam dates only count as a single item. Turn in on your own paper at the beginning of class. (Due Wednesday, January 15)\nDaily Homework 2: Read the Preface and Introduction. In addition, complete 2.3-2.9 in Chapter 2: Mathematics and Logic. (Due Wednesday, January 15)\nDaily Homework 3: Answer the following questions. (Due Friday, January 17)\nWhat are some words you would use to describe mathematics?\nWhat words would you use to describe a typical mathematician?\nWhat do you think it means to be “good at mathematics”?\nWhat does the phrase “doing mathematics” mean to you?\nWhat do you do when you are struggling with a mathematical problem?\nWhen has most of the mathematics we know been developed?\nWho are some famous mathematicians? Can you name some contemporary mathematicians? I.e. mathematicians from the 20th or 21st century?\nWhat is your major (if you have declared one already)?\nWhat do you think are the goals for this course?\nWhat concerns, if any, do you have about taking this course?\nDaily Homework 4: Complete 2.11-2.19 in Chapter 2: Mathematics and Logic. (Due Friday, January 17)\nDaily Homework 5: Quickly skim Appendix A: Elements of Style for Proofs, Appendix B: Fancy Mathematical Terms, and Appendix C: Definitions in Mathematics. In addition, complete 2.20-2.23 in Chapter 2: Mathematics and Logic. (Due Wednesday, January 22)\nDaily Homework 6: Complete 2.25, 2.27 in Chapter 2: Mathematics and Logic. (Due Friday, January 24)\nDaily Homework 7: Complete 2.29, 2.30, 2.33, 2.34, 2.36-2.38 in Chapter 2: Mathematics and Logic. (Due Monday, January 27)\nDaily Homework 8: Complete 2.40, 2.42, 2.44, 2.45 in Chapter 2: Mathematics and Logic. (Due Wednesday, January 29)\nDaily Homework 9: Complete 2.46, 2.48-2.51 in Chapter 2: Mathematics and Logic. (Due Friday, January 31)\nDaily Homework 10: Complete 2.52-2.55, 2.57, 2.58 in Chapter 2: Mathematics and Logic. (Due Monday, February 3)\nDaily Homework 11: Complete 2.61-2.64, 2.66-2.69 in Chapter 2: Mathematics and Logic. (Due Wednesday, February 5)\nDaily Homework 12: Complete 2.71-2.75 in Chapter 2: Mathematics and Logic. (Due Friday, February 7)\n",
+    "tasks": [
+      {
+        "title": "Daily Homework 1",
+        "course": "MAT320",
+        "due": "",
+        "excerpt": "Daily Homework 1: Read the syllabus and write down 5 important items. Note: All of the exam dates only count as a single item. Turn in on your own paper at the beginning of class. (Due Wednesday, January 15)",
+        "stated": "Wednesday, January 15",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Daily Homework 2",
+        "course": "MAT320",
+        "due": "",
+        "excerpt": "Daily Homework 2: Read the Preface and Introduction. In addition, complete 2.3-2.9 in Chapter 2: Mathematics and Logic. (Due Wednesday, January 15)",
+        "stated": "Wednesday, January 15",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Daily Homework 3",
+        "course": "MAT320",
+        "due": "",
+        "excerpt": "Daily Homework 3: Answer the following questions. (Due Friday, January 17)",
+        "stated": "Friday, January 17",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Daily Homework 4",
+        "course": "MAT320",
+        "due": "",
+        "excerpt": "Daily Homework 4: Complete 2.11-2.19 in Chapter 2: Mathematics and Logic. (Due Friday, January 17)",
+        "stated": "Friday, January 17",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Daily Homework 5",
+        "course": "MAT320",
+        "due": "",
+        "excerpt": "Daily Homework 5: Quickly skim Appendix A: Elements of Style for Proofs, Appendix B: Fancy Mathematical Terms, and Appendix C: Definitions in Mathematics. In addition, complete 2.20-2.23 in Chapter 2: Mathematics and Logic. (Due Wednesday, January 22)",
+        "stated": "Wednesday, January 22",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Daily Homework 6",
+        "course": "MAT320",
+        "due": "",
+        "excerpt": "Daily Homework 6: Complete 2.25, 2.27 in Chapter 2: Mathematics and Logic. (Due Friday, January 24)",
+        "stated": "Friday, January 24",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Daily Homework 7",
+        "course": "MAT320",
+        "due": "",
+        "excerpt": "Daily Homework 7: Complete 2.29, 2.30, 2.33, 2.34, 2.36-2.38 in Chapter 2: Mathematics and Logic. (Due Monday, January 27)",
+        "stated": "Monday, January 27",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Daily Homework 8",
+        "course": "MAT320",
+        "due": "",
+        "excerpt": "Daily Homework 8: Complete 2.40, 2.42, 2.44, 2.45 in Chapter 2: Mathematics and Logic. (Due Wednesday, January 29)",
+        "stated": "Wednesday, January 29",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Daily Homework 9",
+        "course": "MAT320",
+        "due": "",
+        "excerpt": "Daily Homework 9: Complete 2.46, 2.48-2.51 in Chapter 2: Mathematics and Logic. (Due Friday, January 31)",
+        "stated": "Friday, January 31",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Daily Homework 10",
+        "course": "MAT320",
+        "due": "",
+        "excerpt": "Daily Homework 10: Complete 2.52-2.55, 2.57, 2.58 in Chapter 2: Mathematics and Logic. (Due Monday, February 3)",
+        "stated": "Monday, February 3",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Daily Homework 11",
+        "course": "MAT320",
+        "due": "",
+        "excerpt": "Daily Homework 11: Complete 2.61-2.64, 2.66-2.69 in Chapter 2: Mathematics and Logic. (Due Wednesday, February 5)",
+        "stated": "Wednesday, February 5",
+        "zone": "",
+        "review_reason": "no year; no time"
+      },
+      {
+        "title": "Daily Homework 12",
+        "course": "MAT320",
+        "due": "",
+        "excerpt": "Daily Homework 12: Complete 2.71-2.75 in Chapter 2: Mathematics and Logic. (Due Friday, February 7)",
+        "stated": "Friday, February 7",
+        "zone": "",
+        "review_reason": "no year; no time"
+      }
+    ],
+    "calendar": "transparent"
+  },
+  {
+    "bundle": 41,
+    "split": "real",
+    "format": "text",
+    "source": {
+      "title": "BKS 1002H Book History in Practice, Winter 2024 syllabus (University of Toronto)",
+      "url": "https://bhpctoronto.com/wp-content/uploads/2024/04/BKS-1002-syllabus-2024-final.pdf",
+      "license": "CC BY-NC 4.0",
+      "attribution": "Alan Galey; syllabus statement: licensed under a Creative Commons Attribution-NonCommercial 4.0 International License",
+      "retrieved": "2026-12-02",
+      "kind": "prose",
+      "changes": "title lines and two assignment blocks (blank lines removed)"
+    },
+    "document": "BKS 1002H: Book History in Practice\nWinter 2024\nAnnotating reader profile\n2,000-2,500 words, excluding bibliography\nDue Wednesday, February 7 by 5:00 pm\nFinal project\nFor traditional research essays: 4,000-4,500 words, excluding notes and bibliography\nDue Wednesday, March 27 by 5:00 pm\n",
+    "tasks": [
+      {
+        "title": "Annotating reader profile",
+        "course": "BKS 1002H",
+        "due": "",
+        "excerpt": "Annotating reader profile\n2,000-2,500 words, excluding bibliography\nDue Wednesday, February 7 by 5:00 pm",
+        "stated": "Wednesday, February 7 by 5:00 pm",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Final project",
+        "course": "BKS 1002H",
+        "due": "",
+        "excerpt": "Final project\nFor traditional research essays: 4,000-4,500 words, excluding notes and bibliography\nDue Wednesday, March 27 by 5:00 pm",
+        "stated": "Wednesday, March 27 by 5:00 pm",
+        "zone": "",
+        "review_reason": "no year"
+      }
+    ],
+    "calendar": "floating"
+  },
+  {
+    "bundle": 42,
+    "split": "real",
+    "format": "text",
+    "source": {
+      "title": "SI 666 Organization of Information Resources, Fall 2024 syllabus (University of Michigan School of Information)",
+      "url": "https://s3-us-west-1.amazonaws.com/umsi-class/666.pdf",
+      "license": "CC BY-NC-SA 4.0",
+      "attribution": "SI 666 syllabus: licensed under a Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License",
+      "retrieved": "2026-12-02",
+      "kind": "numbered list",
+      "changes": "course heading lines and the four-part project list (line wraps joined, a page-number line removed)"
+    },
+    "document": "SI 666 Organization of Information Resources\nFall 2024\nThe project will consist of the following major parts (due dates to be established by the second week of September, but think of it as about one per month):\n1. Design and define your resource set. Your resource set may contain many items, but be sure it has at least 10 specific resources that you can identify as a set and ultimately describe (in the later parts of the assignment). This first step is largely an essay that defines the type of resources (what is being organized? Be sure to explain some basic “sufficient and necessary” criteria that can present a reasonable way to determine if something is “in” or “out” of the collection), outlines some of the attributes that you will use to describe your resources, and begin to describe how much, when, and why these are being organized. (Due: October 3.)\n2. Creation of a classification system and preliminary descriptive scheme. This will probably be some combination of attributes, including at least one with a controlled vocabulary. It will have some meaningful purpose and way of expressing relationships between the items in the resource set. You will also include at least five examples that illustrate the resources that you would describe, and what sorts of values will be assigned to those attributes. (Due: October 24.)\n3. Crosswalk. A document that explains to others how the elements of your schema might be expressed in other schemas that are more standardized or shared (we will be talking a lot about these other shared schemes, such as Dublin Core, RDA, etc). (Due: November 7.)\n4. Presentation & Reflection. On the last day of class you will be presenting your schemas to your colleagues. I will suggest a few options for the format this may take, but it is likely a description or written presentation (like a conference paper) and a visual communication (like a conference poster). There will be ample time to get to know each other and discuss your work in advance of the final class, so I anticipate that you will have lots of good experiences already with presenting and talking about your ideas; this assignment will be the “icing on the cake” and a chance to show off your work and thought. The plan this fall is to offer a “poster session” on the last day of class, where you will present your posters to your colleagues. (Due: December 5.)\n",
+    "tasks": [
+      {
+        "title": "Design and define your resource set",
+        "course": "SI 666",
+        "due": "",
+        "excerpt": "1. Design and define your resource set. Your resource set may contain many items, but be sure it has at least 10 specific resources that you can identify as a set and ultimately describe (in the later parts of the assignment). This first step is largely an essay that defines the type of resources (what is being organized? Be sure to explain some basic “sufficient and necessary” criteria that can present a reasonable way to determine if something is “in” or “out” of the collection), outlines some of the attributes that you will use to describe your resources, and begin to describe how much, when, and why these are being organized. (Due: October 3.)",
+        "stated": "October 3",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Creation of a classification system and preliminary descriptive scheme",
+        "course": "SI 666",
+        "due": "",
+        "excerpt": "2. Creation of a classification system and preliminary descriptive scheme. This will probably be some combination of attributes, including at least one with a controlled vocabulary. It will have some meaningful purpose and way of expressing relationships between the items in the resource set. You will also include at least five examples that illustrate the resources that you would describe, and what sorts of values will be assigned to those attributes. (Due: October 24.)",
+        "stated": "October 24",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Crosswalk",
+        "course": "SI 666",
+        "due": "",
+        "excerpt": "3. Crosswalk. A document that explains to others how the elements of your schema might be expressed in other schemas that are more standardized or shared (we will be talking a lot about these other shared schemes, such as Dublin Core, RDA, etc). (Due: November 7.)",
+        "stated": "November 7",
+        "zone": "",
+        "review_reason": "no year"
+      },
+      {
+        "title": "Presentation & Reflection",
+        "course": "SI 666",
+        "due": "",
+        "excerpt": "4. Presentation & Reflection. On the last day of class you will be presenting your schemas to your colleagues. I will suggest a few options for the format this may take, but it is likely a description or written presentation (like a conference paper) and a visual communication (like a conference poster). There will be ample time to get to know each other and discuss your work in advance of the final class, so I anticipate that you will have lots of good experiences already with presenting and talking about your ideas; this assignment will be the “icing on the cake” and a chance to show off your work and thought. The plan this fall is to offer a “poster session” on the last day of class, where you will present your posters to your colleagues. (Due: December 5.)",
+        "stated": "December 5",
+        "zone": "",
+        "review_reason": "no year"
+      }
+    ],
+    "calendar": "weekly"
+  },
+  {
+    "bundle": 43,
+    "split": "real",
+    "format": "text",
+    "source": {
+      "title": "CS 377 Ethical Issues in Computing schedule, Fall 2026 (University of Illinois Chicago)",
+      "url": "https://github.com/jackbandy/ethical-issues-in-computing-uic/blob/main/docs/_data/schedule.csv",
+      "license": "CC BY-NC-SA 4.0",
+      "attribution": "Jack Bandy; repository README: By default, the materials here are shared under CC BY-NC-SA 4.0",
+      "retrieved": "2026-12-02",
+      "kind": "CSV table",
+      "changes": "course heading from the syllabus, the header row and the rows whose Due column is non-empty"
+    },
+    "document": "**Course:** CS 377 — Ethical Issues in Computing (3 credit hours)\nUnit,Branch,Week,Date,Station,Due,Notes,Topic\nUnit 1: Ethical Theories,Forest Park Branch,3,2026-09-09,Illinois Medical District,Create your own trolley problem,,Care ethics\nUnit 1: Ethical Theories,Forest Park Branch,4,2026-09-14,Racine,Care ethics reflection,,Review of the four ethical theories\nUnit 1: Ethical Theories,Forest Park Branch,4,2026-09-16,UIC-Halsted,Food in your feed,,Algorithmic feeds and values in ranking\nUnit 2: Stories,Milwaukee–Dearborn Subway,5,2026-09-21,Clinton,Select a book,,\"Ethics through Fiction, Content moderation\"\nUnit 2: Stories,Milwaukee–Dearborn Subway,6,2026-09-28,Jackson,Online account biopsy,,\"Ethics through Fiction, Privacy in data\"\nUnit 2: Stories,Milwaukee–Dearborn Subway,6,2026-09-30,Washington,Dolly reflection (see Canvas),,\"Discuss account biopsy, discuss Dolly, preview next week(s)\"\nUnit 2: Stories,Milwaukee–Dearborn Subway,8,2026-10-12,Chicago,Online account scrap doll; Iron Giant reflection,,\"Ethics through Fiction, Computing and war\"\nUnit 3: Contemporary Issues,Milwaukee–Dearborn Subway,8,2026-10-14,Division,\"\"\"If an Algorithm Can Cast a Shadow\"\" reflection\",,\"Ethics through Fiction, Intro to LLMs\"\nUnit 3: Contemporary Issues,O’Hare Branch,10,2026-10-26,California,Speculative fiction,,Speculative fiction writers room\nUnit 3: Contemporary Issues,O’Hare Branch,11,2026-11-04,Addison,Fairness definition; Book presentation (assigned date),,Book presentations begin and fairness definitions\nUnit 3: Contemporary Issues,O’Hare Branch,15,2026-11-30,Rosemont,Personal ethical commitment,,Synthesis and conclusions\nUnit 3: Contemporary Issues,O’Hare Branch,15,2026-12-02,O'Hare,Un-essay,,Synthesis and conclusions\n",
+    "tasks": [
+      {
+        "title": "Create your own trolley problem",
+        "course": "CS 377",
+        "due": "",
+        "excerpt": "Unit 1: Ethical Theories,Forest Park Branch,3,2026-09-09,Illinois Medical District,Create your own trolley problem,,Care ethics",
+        "stated": "2026-09-09",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Care ethics reflection",
+        "course": "CS 377",
+        "due": "",
+        "excerpt": "Unit 1: Ethical Theories,Forest Park Branch,4,2026-09-14,Racine,Care ethics reflection,,Review of the four ethical theories",
+        "stated": "2026-09-14",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Food in your feed",
+        "course": "CS 377",
+        "due": "",
+        "excerpt": "Unit 1: Ethical Theories,Forest Park Branch,4,2026-09-16,UIC-Halsted,Food in your feed,,Algorithmic feeds and values in ranking",
+        "stated": "2026-09-16",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Select a book",
+        "course": "CS 377",
+        "due": "",
+        "excerpt": "Unit 2: Stories,Milwaukee–Dearborn Subway,5,2026-09-21,Clinton,Select a book,,\"Ethics through Fiction, Content moderation\"",
+        "stated": "2026-09-21",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Online account biopsy",
+        "course": "CS 377",
+        "due": "",
+        "excerpt": "Unit 2: Stories,Milwaukee–Dearborn Subway,6,2026-09-28,Jackson,Online account biopsy,,\"Ethics through Fiction, Privacy in data\"",
+        "stated": "2026-09-28",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Dolly reflection (see Canvas)",
+        "course": "CS 377",
+        "due": "",
+        "excerpt": "Unit 2: Stories,Milwaukee–Dearborn Subway,6,2026-09-30,Washington,Dolly reflection (see Canvas),,\"Discuss account biopsy, discuss Dolly, preview next week(s)\"",
+        "stated": "2026-09-30",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Online account scrap doll",
+        "course": "CS 377",
+        "due": "",
+        "excerpt": "Unit 2: Stories,Milwaukee–Dearborn Subway,8,2026-10-12,Chicago,Online account scrap doll; Iron Giant reflection,,\"Ethics through Fiction, Computing and war\"",
+        "stated": "2026-10-12",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Iron Giant reflection",
+        "course": "CS 377",
+        "due": "",
+        "excerpt": "Unit 2: Stories,Milwaukee–Dearborn Subway,8,2026-10-12,Chicago,Online account scrap doll; Iron Giant reflection,,\"Ethics through Fiction, Computing and war\"",
+        "stated": "2026-10-12",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "\"If an Algorithm Can Cast a Shadow\" reflection",
+        "course": "CS 377",
+        "due": "",
+        "excerpt": "Unit 3: Contemporary Issues,Milwaukee–Dearborn Subway,8,2026-10-14,Division,\"\"\"If an Algorithm Can Cast a Shadow\"\" reflection\",,\"Ethics through Fiction, Intro to LLMs\"",
+        "stated": "2026-10-14",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Speculative fiction",
+        "course": "CS 377",
+        "due": "",
+        "excerpt": "Unit 3: Contemporary Issues,O’Hare Branch,10,2026-10-26,California,Speculative fiction,,Speculative fiction writers room",
+        "stated": "2026-10-26",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Fairness definition",
+        "course": "CS 377",
+        "due": "",
+        "excerpt": "Unit 3: Contemporary Issues,O’Hare Branch,11,2026-11-04,Addison,Fairness definition; Book presentation (assigned date),,Book presentations begin and fairness definitions",
+        "stated": "2026-11-04",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Personal ethical commitment",
+        "course": "CS 377",
+        "due": "",
+        "excerpt": "Unit 3: Contemporary Issues,O’Hare Branch,15,2026-11-30,Rosemont,Personal ethical commitment,,Synthesis and conclusions",
+        "stated": "2026-11-30",
+        "zone": "",
+        "review_reason": "no time"
+      },
+      {
+        "title": "Un-essay",
+        "course": "CS 377",
+        "due": "",
+        "excerpt": "Unit 3: Contemporary Issues,O’Hare Branch,15,2026-12-02,O'Hare,Un-essay,,Synthesis and conclusions",
+        "stated": "2026-12-02",
+        "zone": "",
+        "review_reason": "no time"
+      }
+    ],
+    "calendar": "weekly"
+  },
+  {
+    "bundle": 44,
+    "split": "real",
+    "format": "text",
+    "source": {
+      "license": "CC BY-NC-SA 4.0",
+      "attribution": "6.1810 Operating System Engineering, Fall 2023, MIT OpenCourseWare, https://ocw.mit.edu, license CC BY-NC-SA 4.0 (Massachusetts Institute of Technology)",
+      "retrieved": "2026-12-02",
+      "kind": "prose (precision check: no dated deadline)",
+      "title": "6.1810 Operating System Engineering, Fall 2023, Syllabus",
+      "url": "https://ocw.mit.edu/courses/6-1810-operating-system-engineering-fall-2023/pages/syllabus/",
+      "changes": "heading from the page and three paragraphs"
+    },
+    "document": "6.1810 | Fall 2023 | Undergraduate\nOperating System Engineering\nTo turn in each lab, run “make zipball” in your lab directory and upload the resulting lab.zip file to Gradescope. The submission deadline is 11:59:59 PM on the day that the lab is due. You can turn in as many times as you like before the deadline. The Gradescope autograder uses “make grade” to assign a grade to your submission.\nYou have a total of 72 late hours for the semester. Each hour late in excess of 72 hours will penalize your total lab grade by 1%, up to a maximum of 50%. Late hours are allocated greedily, so they are allocated to earlier labs before later labs. Due to institute regulations, late hours may not be used for the last lab (due in the last full week of classes).\nThe lecture questions / homeworks are intended to make you think about the lecture topic. They are due before the start of lecture (i.e., 1 PM) on the specified due dates. We would appreciate if you submit lecture questions well before 1 PM (e.g., the night before) so that we can prepare to answer your questions during lecture. You can miss a few lecture questions / homeworks over the semester without any penalty.\n",
+    "tasks": [],
+    "calendar": "mixed"
+  },
+  {
+    "bundle": 45,
+    "split": "real",
+    "format": "text",
+    "source": {
+      "license": "CC BY-NC-SA 4.0",
+      "attribution": "18.S191 Introduction to Computational Thinking, Fall 2022, MIT OpenCourseWare, https://ocw.mit.edu, license CC BY-NC-SA 4.0 (Massachusetts Institute of Technology)",
+      "retrieved": "2026-12-02",
+      "kind": "prose (precision check: no dated deadline)",
+      "title": "18.S191 Introduction to Computational Thinking, Fall 2022, Syllabus",
+      "url": "https://ocw.mit.edu/courses/18-s191-introduction-to-computational-thinking-fall-2022/pages/syllabus/",
+      "changes": "heading and the grading-policy section"
+    },
+    "document": "18.S191 | Fall 2022 | Undergraduate\nIntroduction to Computational Thinking\nGrading Policy\nProblem sets are released on Friday and due the following Friday by 11:59pm EST. They have equal weight; your lowest score will be dropped.\nInteractive quick questions are due before Wednesday at 11:59pm, but are best done on Monday, during or right after the lectures. [Note: Not available to OCW users]\n",
+    "tasks": [],
+    "calendar": "override"
+  },
+  {
+    "bundle": 46,
+    "split": "real",
+    "format": "text",
+    "source": {
+      "license": "CC BY-NC-SA 4.0",
+      "attribution": "3.020 Thermodynamics of Materials, Spring 2021, MIT OpenCourseWare, https://ocw.mit.edu, license CC BY-NC-SA 4.0 (Massachusetts Institute of Technology)",
+      "retrieved": "2026-12-02",
+      "kind": "prose (precision check: no dated deadline)",
+      "title": "3.020 Thermodynamics of Materials, Spring 2021, Syllabus",
+      "url": "https://ocw.mit.edu/courses/3-020-thermodynamics-of-materials-spring-2021/pages/syllabus/",
+      "changes": "heading and three paragraphs of the problem-set and exam policy"
+    },
+    "document": "3.020 | Spring 2021 | Undergraduate\nThermodynamics of Materials\nProblem Sets\nProblem sets will be due at 10 a.m. Eastern on the due date.\nExams are written for a 60-minute time period; the total time period allowed will be 75 minutes, to allow 15 minutes to upload your work on the website.\nYou can take the exam at any time within a 24-hour window on the day of the exam; i.e., the window to take the test begins at 12:00:01 am Eastern and ends at 11:59:59 pm Eastern on the test date.\n",
+    "tasks": [],
+    "calendar": "weekly"
+  },
+  {
+    "bundle": 47,
+    "split": "real",
+    "format": "text",
+    "source": {
+      "license": "CC BY-NC-SA 4.0",
+      "attribution": "7.003 Applied Molecular Biology Laboratory, Spring 2022, MIT OpenCourseWare, https://ocw.mit.edu, license CC BY-NC-SA 4.0 (Massachusetts Institute of Technology)",
+      "retrieved": "2026-12-02",
+      "kind": "prose (precision check: no dated deadline)",
+      "title": "7.003 Applied Molecular Biology Laboratory, Spring 2022, Syllabus",
+      "url": "https://ocw.mit.edu/courses/7-003-applied-molecular-biology-lab-spring-2022/pages/syllabus/",
+      "changes": "heading and the lab-notebook and problem-set paragraphs"
+    },
+    "document": "7.003 | Spring 2022 | Undergraduate\nApplied Molecular Biology Lab\nPre-Lab: Submitted via LabArchives by 1:00 PM that lab day:\nPost-Lab: Submitted via LabArchives by 1:00 PM on the following lab day:\nNotebook entries must be submitted by 1:00 PM to receive full credit. Notebook entries submitted late on the same day they are due will be deducted points depending on the assignment and how late it is returned.\nPost-lab notebook entries can be revised and re-submitted for a regrade to earn full credit for the missed points. The deadlines for submitting a regrade for each post-lab notebook entry are listed in the Calendar section.\nThere will be two problem set assignments during the semester. Questions on the problem sets will cover material related to topics and experiments discussed in lecture and lab class. The due dates for these two problem sets are listed in the Calendar.\n",
+    "tasks": [],
+    "calendar": "exception"
+  },
+  {
+    "bundle": 48,
+    "split": "real",
+    "format": "text",
+    "source": {
+      "license": "CC BY-NC-SA 4.0",
+      "attribution": "6.006 Introduction to Algorithms, Spring 2020, MIT OpenCourseWare, https://ocw.mit.edu, license CC BY-NC-SA 4.0 (Massachusetts Institute of Technology)",
+      "retrieved": "2026-12-02",
+      "kind": "table (precision check: sessions, no dates)",
+      "title": "6.006 Introduction to Algorithms, Spring 2020, Calendar",
+      "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/pages/calendar/",
+      "changes": "heading and the first rows of the table, cells separated by ' | '"
+    },
+    "document": "6.006 | Spring 2020 | Undergraduate\nIntroduction to Algorithms\nCalendar\n| Week | Lectures | Recitations | Problem Sessions | Key Dates |\n| 1 | Lecture 1: Introduction Lecture 2: Data Structures | Recitation 1 Recitation 2 | Problem Session 1 | Problem Set 0 Due |\n| 2 | Lecture 3: Sorting Lecture 4: Hashing | Recitation 3 Recitation 4 | Problem Session 2 | Problem Set 1 Due |\n| 3 | Lecture 5: Linear Sorting | Recitation 5 | Problem Session 3 | Problem Set 2 Due |\n| 4 | Lecture 6: Binary Trees, Part 1 Lecture 7: Binary Trees, Part 2: AVL | Recitation 6 Recitation 7 | Problem Session 4 | Problem Set 3 Due |\n| 5 | Lecture 8: Binary Heaps Lecture 9: Breadth-First Search | Recitation 8 Recitation 9 | Quiz 1 Review | Problem Set 4 Due Quiz 1 Review |\n| 6 | Lecture 10: Depth-First Search Lecture 11: Weighted Shortest Paths | Recitation 10 Recitation 11 | Problem Session 5 |  |\n",
+    "tasks": [],
+    "calendar": "overlap"
+  },
+  {
+    "bundle": 49,
+    "split": "real",
+    "format": "text",
+    "source": {
+      "license": "CC BY-NC-SA 4.0",
+      "attribution": "Jack Bandy; repository README: By default, the materials here are shared under CC BY-NC-SA 4.0",
+      "retrieved": "2026-12-02",
+      "kind": "markdown prose (precision check: due dates are in Canvas)",
+      "title": "CS 377 Ethical Issues in Computing, Fall 2026, syllabus source (University of Illinois Chicago)",
+      "url": "https://github.com/jackbandy/ethical-issues-in-computing-uic/blob/main/syllabus_source/syllabus.md",
+      "changes": "heading and the coursework and late-work paragraphs"
+    },
+    "document": "**Course:** CS 377 — Ethical Issues in Computing (3 credit hours)\n**Term:** Fall 2026\n## Student Accountability for Coursework\nDetailed instructions and a rubric for every exercise will be posted on Canvas, usually at least one week before the work is due. If an exercise is still being developed, its Canvas page will say so, and I will announce it in class once it is ready.\n- Out-of-class exercises and pre-class reflections are submitted in Canvas by the posted due date.\n- \"Read a Book\" milestones (selection, report, presentation) each have their own due date, spread across the semester\n## Late Work\nDue dates will be listed in Canvas, and there is an automatic \"sliding scale\" that will deduct points based on how late you submitted the work, down to 50%.\nAnything submitted more than one week after the original due date will only receive 50% credit.\nIf you anticipate any difficulty meeting a due date, contact the instructor as soon as possible. I am often able to adjust due dates, especially if multiple people want/need an extension.\n**There is no final exam in this course**, and no meeting will be scheduled during the university's final examination period. Check Canvas for due dates at the end of the semester.\n",
+    "tasks": [],
+    "calendar": "transparent"
   }
 ]

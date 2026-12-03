@@ -345,7 +345,10 @@ def _assistant_message(reply: ModelReply) -> Message:
     """Echo the model's tool-calling message back in wire format.
 
     Provider reasoning fields are echoed unchanged, since reasoning models may
-    need them to continue the turn.
+    need them to continue the turn. A call's ``extra_content`` (Gemini's thought
+    signature) is echoed on that call unchanged too: Gemini 3 answers a later
+    request with HTTP 400 if it is missing. Unlike reasoning, it is never
+    dropped to save space.
     """
     return {
         **reply.reasoning,
@@ -356,6 +359,11 @@ def _assistant_message(reply: ModelReply) -> Message:
                 "id": call.id,
                 "type": "function",
                 "function": {"name": call.name, "arguments": call.arguments},
+                **(
+                    {}
+                    if call.extra_content is None
+                    else {"extra_content": call.extra_content}
+                ),
             }
             for call in reply.tool_calls
         ],

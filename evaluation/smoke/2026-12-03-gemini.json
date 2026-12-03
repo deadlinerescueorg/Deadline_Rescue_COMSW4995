@@ -1,0 +1,92 @@
+{
+  "run_at_utc": "2026-12-03T03:59:23+00:00",
+  "git_commit": "719bac8",
+  "provider": "gemini",
+  "python": "3.14.8",
+  "ortools": "9.15.6755",
+  "chosen_model": "gemini-3-flash-preview",
+  "single_tool_call": [
+    {
+      "model": "gemini-3-flash-preview",
+      "ok": true,
+      "seconds": 10.9,
+      "tool_calls": [
+        [
+          "get_workspace",
+          "{}"
+        ]
+      ],
+      "usage": {
+        "prompt_tokens": 1273,
+        "completion_tokens": 10
+      }
+    }
+  ],
+  "end_to_end_turn": {
+    "model": "gemini-3-flash-preview",
+    "ok": true,
+    "seconds": 5.2,
+    "seed_task": {
+      "id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01",
+      "title": "Lab report",
+      "course": "CHEM 101",
+      "minutes": 180,
+      "priority": "normal",
+      "source": "lab.pdf",
+      "page": 1,
+      "excerpt": "Submit the lab report.",
+      "due": "2026-12-05T17:00:00"
+    },
+    "window": {
+      "start_date": "2026-12-02",
+      "timezone": "America/New_York"
+    },
+    "message": "Please make me a study plan for this week.",
+    "outcome": "plan",
+    "blocked_step": null,
+    "model_calls": 2,
+    "tool_calls": 1,
+    "actions": [
+      {
+        "kind": "tool",
+        "name": "generate_plan",
+        "status": "ok",
+        "summary": "generate_plan: status: feasible"
+      }
+    ],
+    "plan_status": "feasible",
+    "sessions": [
+      {
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01",
+        "start": "2026-12-03T12:00:00Z",
+        "end": "2026-12-03T12:30:00Z"
+      },
+      {
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01",
+        "start": "2026-12-03T12:30:00Z",
+        "end": "2026-12-03T13:00:00Z"
+      },
+      {
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01",
+        "start": "2026-12-03T13:00:00Z",
+        "end": "2026-12-03T13:30:00Z"
+      },
+      {
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01",
+        "start": "2026-12-03T13:30:00Z",
+        "end": "2026-12-03T14:00:00Z"
+      },
+      {
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01",
+        "start": "2026-12-03T14:00:00Z",
+        "end": "2026-12-03T14:30:00Z"
+      },
+      {
+        "task_id": "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01",
+        "start": "2026-12-03T14:30:00Z",
+        "end": "2026-12-03T15:00:00Z"
+      }
+    ],
+    "reply": "I've created a study plan for your CHEM 101 Lab report, which is due this Saturday. Since it's the only assignment currently on your list, I've scheduled it for tomorrow morning to get it out of the way early.\n\n**Proposed Schedule:**\n*   **Thursday, Dec 3:** 7:00 AM \u2013 10:00 AM (3 hours)\n\nWould you like to approve this plan, or should we adjust the timing? Also, if you have any other assignments or specific times you're busy this week, let me know and I can update the schedule!"
+  }
+}

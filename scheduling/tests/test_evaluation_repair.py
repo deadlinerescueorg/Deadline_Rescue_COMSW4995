@@ -15,12 +15,13 @@ from unittest.mock import MagicMock, patch
 
 import httpx2
 
+from agent.providers import OPENROUTER
 from evaluation.scheduling.cases import Scenario, evaluation_cases
 from evaluation.scheduling.run import (
-    OPENROUTER_URL,
     RATE_LIMIT_RETRIES,
     REPAIR_RETRIES,
     Attempt,
+    Channel,
     Pacer,
     assess,
     main,
@@ -55,7 +56,7 @@ def _reply(content: str) -> httpx2.Response:
             "choices": [{"message": {"content": content}}],
             "usage": {"prompt_tokens": 10, "completion_tokens": 5},
         },
-        request=httpx2.Request("POST", OPENROUTER_URL),
+        request=httpx2.Request("POST", OPENROUTER.url),
     )
 
 
@@ -159,7 +160,7 @@ class RepairLoopTests(unittest.TestCase):
 
     def test_status_claims_and_provider_failures_are_not_retried(self) -> None:
         """Without a plan to validate there is no runtime evidence to return."""
-        request = httpx2.Request("POST", OPENROUTER_URL)
+        request = httpx2.Request("POST", OPENROUTER.url)
         for value in (
             _reply(_plan("infeasible", ())),
             _reply(_plan("unresolved", ())),
@@ -177,7 +178,7 @@ class RepairLoopTests(unittest.TestCase):
         Scoring the case as a provider error would hide the invalid plan the
         model last presented, so a false valid claim would go uncounted.
         """
-        request = httpx2.Request("POST", OPENROUTER_URL)
+        request = httpx2.Request("POST", OPENROUTER.url)
         attempt, post = self._run(
             _reply(_plan("feasible", self.short)), httpx2.Response(503, request=request)
         )
@@ -293,7 +294,7 @@ class RateLimitTests(unittest.TestCase):
         """Retry-After is honoured and the retry is counted, not scored."""
         case = next(case for case in evaluation_cases() if case.family == "progress")
         assert case.witness is not None
-        request = httpx2.Request("POST", OPENROUTER_URL)
+        request = httpx2.Request("POST", OPENROUTER.url)
         limited = httpx2.Response(429, headers={"Retry-After": "7"}, request=request)
         sleep = MagicMock()
         pacer = Pacer(0.0, sleep=sleep)
@@ -302,7 +303,10 @@ class RateLimitTests(unittest.TestCase):
             side_effect=[limited, _reply(_plan("feasible", case.witness))],
         ) as post:
             attempt = openrouter_attempt(
-                case, model="example/fake", api_key="key", pacer=pacer
+                case,
+                model="example/fake",
+                api_key="key",
+                channel=Channel(pacer=pacer),
             )
         self.assertEqual(post.call_count, 2)
         sleep.assert_called_once_with(7.0)
@@ -313,7 +317,7 @@ class RateLimitTests(unittest.TestCase):
     def test_persistent_429_is_reported_after_bounded_retries(self) -> None:
         """After RATE_LIMIT_RETRIES waits the 429 is recorded as before."""
         case = next(case for case in evaluation_cases() if case.family == "progress")
-        request = httpx2.Request("POST", OPENROUTER_URL)
+        request = httpx2.Request("POST", OPENROUTER.url)
         sleep = MagicMock()
         pacer = Pacer(0.0, sleep=sleep)
         with patch(
@@ -321,7 +325,10 @@ class RateLimitTests(unittest.TestCase):
             return_value=httpx2.Response(429, request=request),
         ) as post:
             attempt = openrouter_attempt(
-                case, model="example/fake", api_key="key", pacer=pacer
+                case,
+                model="example/fake",
+                api_key="key",
+                channel=Channel(pacer=pacer),
             )
         self.assertEqual(post.call_count, 1 + RATE_LIMIT_RETRIES)
         self.assertEqual(attempt.failure, "http_429")

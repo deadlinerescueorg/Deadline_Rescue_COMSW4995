@@ -30,13 +30,20 @@ import httpx2
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from agent.llm import RequestLimits, post_within_deadline
+from agent.providers import (
+    OPENROUTER,
+    Provider,
+    UnknownProviderError,
+    add_provider_arguments,
+    api_key_for,
+    selected_provider,
+)
 from scheduling.models import ScheduleRequest, Session, as_utc
 from scheduling.replan import plan_changes, replan_schedule
 from scheduling.validation import validate_schedule
 
 from .cases import Scenario, evaluation_cases, stress_cases
 
-OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 BASELINE_MAX_TOKENS = 4096
 # Per-phase httpx timeout (connect, read, write): how long a silent connection
 # may stall. It does not bound the request, because a provider that keeps
@@ -142,6 +149,18 @@ class Pacer:
             if remaining > 0:
                 self._sleep(remaining)
         self._last = self._clock()
+
+
+@dataclass(frozen=True)
+class Channel:
+    """How baseline requests travel: a test transport and optional pacing.
+
+    ``transport`` replaces the network in tests. With a ``pacer``, requests
+    are spaced and an HTTP 429 is waited out (see :func:`_ask`).
+    """
+
+    transport: httpx2.BaseTransport | None = None
+    pacer: Pacer | None = None
 
 
 @dataclass(frozen=True)
@@ -346,12 +365,12 @@ def _ask(
     *,
     model: str,
     api_key: str,
-    transport: httpx2.BaseTransport | None,
-    pacer: Pacer | None,
+    provider: Provider,
+    channel: Channel,
 ) -> _Reply | Attempt:
     """Send one request; return the reply, or a failed attempt if none arrived.
 
-    With a ``pacer``, the request waits for its slot and a 429 is retried up to
+    With a ``channel.pacer``, the request waits for its slot and a 429 is retried up to
     :data:`RATE_LIMIT_RETRIES` times; retries are counted on the pacer, not as
     model calls, because no reply was produced.
     """
@@ -362,18 +381,19 @@ def _ask(
         "response_format": {"type": "json_object"},
         "messages": list(messages),
     }
+    pacer = channel.pacer
     try:
         for retry in range(RATE_LIMIT_RETRIES + 1):
             if pacer is not None:
                 pacer.wait()
             response = post_within_deadline(
-                OPENROUTER_URL,
-                headers={"Authorization": f"Bearer {api_key}"},
-                json=payload,
+                provider.url,
+                headers=provider.request_headers(api_key),
+                json=provider.request_body(payload),
                 limits=RequestLimits(
                     BASELINE_PHASE_TIMEOUT_SECONDS, BASELINE_TOTAL_TIMEOUT_SECONDS
                 ),
-                transport=transport,
+                transport=channel.transport,
             )
             if (
                 pacer is None
@@ -421,17 +441,21 @@ def openrouter_attempt(
     *,
     model: str,
     api_key: str,
-    transport: httpx2.BaseTransport | None = None,
-    pacer: Pacer | None = None,
+    provider: Provider = OPENROUTER,
+    channel: Channel = Channel(),
 ) -> Attempt:
-    """Ask one model to plan from confirmed inputs, with no tools or retries."""
+    """Ask one model to plan from confirmed inputs, with no tools or retries.
+
+    ``provider`` is any allowlisted OpenAI-compatible provider (the name stays
+    from when OpenRouter was the only one).
+    """
     return _attempt_of(
         _ask(
             _messages(case),
             model=model,
             api_key=api_key,
-            transport=transport,
-            pacer=pacer,
+            provider=provider,
+            channel=channel,
         )
     )
 
@@ -488,8 +512,8 @@ def repair_attempt(
     *,
     model: str,
     api_key: str,
-    transport: httpx2.BaseTransport | None = None,
-    pacer: Pacer | None = None,
+    provider: Provider = OPENROUTER,
+    channel: Channel = Channel(),
 ) -> Attempt:
     """Plan, then return validator findings verbatim and retry up to K times.
 
@@ -511,7 +535,11 @@ def repair_attempt(
         number += 1
         start = perf_counter()
         reply = _ask(
-            messages, model=model, api_key=api_key, transport=transport, pacer=pacer
+            messages,
+            model=model,
+            api_key=api_key,
+            provider=provider,
+            channel=channel,
         )
         attempt = _attempt_of(reply)
         if first is None:
@@ -594,30 +622,58 @@ def _repair_fields(
 BaselineMode = Literal["single", "repair"]
 
 
+@dataclass(frozen=True)
+class BaselineSpec:
+    """Which LLM baseline to run: model, provider and key, mode and pacing."""
+
+    model: str | None
+    provider: Provider = OPENROUTER
+    key_env: str | None = None
+    mode: BaselineMode = "single"
+    min_call_interval: float = 0.0
+
+
 def _baseline_report(
-    cases: Sequence[Scenario],
-    model: str | None,
-    mode: BaselineMode = "single",
-    pacer: Pacer | None = None,
+    cases: Sequence[Scenario], spec: BaselineSpec
 ) -> dict[str, object]:
-    key = os.environ.get("OPENROUTER_API_KEY")
+    """Run the requested baseline over the cases, or say why it did not run."""
+    model, provider, key_env, mode = spec.model, spec.provider, spec.key_env, spec.mode
+    key = api_key_for(provider, os.environ, key_env)
     if not key:
-        return {"status": "not_run", "reason": "OPENROUTER_API_KEY is unavailable."}
+        # Name the variable, never its value.
+        return {
+            "status": "not_run",
+            "reason": f"{key_env or provider.key_env} is unavailable.",
+        }
     if model is None:
-        return {"status": "not_run", "reason": "No OpenRouter model was requested."}
+        return {
+            "status": "not_run",
+            "reason": f"No {provider.label} model was requested.",
+        }
+    pacer = Pacer(spec.min_call_interval)
     attempt = repair_attempt if mode == "repair" else openrouter_attempt
-    measured = measure(cases, partial(attempt, model=model, api_key=key, pacer=pacer))
+    measured = measure(
+        cases,
+        partial(
+            attempt,
+            model=model,
+            api_key=key,
+            provider=provider,
+            channel=Channel(pacer=pacer),
+        ),
+    )
     rows = tuple(assess(case, result, ms) for case, result, ms in measured)
     report: dict[str, object] = {
         "status": "run",
+        "provider": provider.name,
         "mode": mode,
         "model": model,
         "temperature": 0,
         "max_tokens": BASELINE_MAX_TOKENS,
         "phase_timeout_seconds": BASELINE_PHASE_TIMEOUT_SECONDS,
         "total_timeout_seconds": BASELINE_TOTAL_TIMEOUT_SECONDS,
-        "min_call_interval_seconds": pacer.min_interval if pacer else 0.0,
-        "rate_limited_retries": pacer.rate_limited if pacer else 0,
+        "min_call_interval_seconds": pacer.min_interval,
+        "rate_limited_retries": pacer.rate_limited,
         "system_prompt": BASELINE_PROMPT,
         **_report(rows),
     }
@@ -639,8 +695,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         default="all",
     )
     parser.add_argument(
-        "--baseline-model", help="OpenRouter model ID for the optional baseline"
+        "--baseline-model", help="Model ID (for --provider) for the optional baseline"
     )
+    add_provider_arguments(parser)
     parser.add_argument(
         "--baseline-mode",
         choices=("single", "repair"),
@@ -658,6 +715,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--output", type=Path, help="Write the JSON report to this file"
     )
     args = parser.parse_args(argv)
+    try:
+        provider = selected_provider(os.environ, args.provider)
+    except UnknownProviderError as error:
+        parser.error(str(error))
     cases = tuple(
         case
         for case in (*evaluation_cases(), *stress_cases())
@@ -676,9 +737,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         },
         "baseline": _baseline_report(
             cases,
-            args.baseline_model,
-            args.baseline_mode,
-            Pacer(args.min_call_interval),
+            BaselineSpec(
+                args.baseline_model,
+                provider,
+                args.api_key_env,
+                args.baseline_mode,
+                args.min_call_interval,
+            ),
         ),
     }
     data = json.dumps(report, indent=2, sort_keys=True) + "\n"

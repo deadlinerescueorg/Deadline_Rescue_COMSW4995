@@ -1,12 +1,23 @@
-"""OpenRouter chat-completions client with tool calling.
+"""Chat-completions client with tool calling, for OpenRouter or Gemini.
 
-The agent talks to any tool-capable model through OpenRouter's
-OpenAI-compatible endpoint. Messages and tool schemas use that wire format:
-``{"role": ..., "content": ...}`` messages and ``{"type": "function", ...}``
-tools. Every transport or parsing failure becomes a :class:`ModelError` with a
-kind the turn loop can use to decide whether a retry is worthwhile.
+The agent talks to any tool-capable model through an OpenAI-compatible
+endpoint. Which endpoint is decided by :mod:`agent.providers`, a fixed
+allowlist in code (``DEADLINE_AGENT_PROVIDER`` picks one by name; no URL ever
+comes from the environment). Messages and tool schemas use the OpenAI wire
+format: ``{"role": ..., "content": ...}`` messages and
+``{"type": "function", ...}`` tools. Every transport or parsing failure becomes
+a :class:`ModelError` with a kind the turn loop can use to decide whether a
+retry is worthwhile.
+
+Gemini 3 attaches an opaque ``extra_content.google.thought_signature`` to its
+tool calls and rejects later requests (HTTP 400) unless the same value is sent
+back on the matching assistant message. The client therefore keeps
+``extra_content`` on :class:`ToolCall` and the turn loop echoes it unchanged.
+It is never shown to the student, stored in chat history or printed in a repr.
 """
 
+import json
+import logging
 import math
 import os
 from collections.abc import Mapping, Sequence
@@ -22,9 +33,18 @@ from time import monotonic
 from typing import Any, Literal, Protocol
 
 import httpx2
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
-OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+from .providers import (
+    OPENROUTER,
+    Provider,
+    UnknownProviderError,
+    api_key_for,
+    selected_provider,
+)
+
+LOG = logging.getLogger(__name__)
+
 DEFAULT_TIMEOUT_SECONDS = 30.0
 # Upper bound on generated tokens per reply; tool calls and short replies fit.
 MAX_OUTPUT_TOKENS = 2048
@@ -33,6 +53,9 @@ TOO_MANY_REQUESTS = 429
 REQUEST_TIMEOUT = 408
 # Assistant-message fields some providers require echoed back unchanged.
 REASONING_FIELDS = ("reasoning", "reasoning_details")
+# Upper bound on one tool call's ``extra_content`` (a Gemini thought signature
+# is a few KB); it is replayed in every later request, so it must stay bounded.
+MAX_EXTRA_CONTENT_CHARS = 20_000
 
 # A message or tool schema in the OpenAI-compatible JSON format.
 Message = Mapping[str, Any]
@@ -172,11 +195,20 @@ class ModelError(Exception):
 
 @dataclass(frozen=True)
 class ToolCall:
-    """One function call requested by the model. Arguments are raw JSON text."""
+    """One function call requested by the model. Arguments are raw JSON text.
+
+    ``extra_content`` is provider data that must be sent back unchanged on the
+    assistant message that echoes this call; Gemini 3 puts its thought
+    signature there. It is excluded from ``repr`` and hashing so it does not
+    reach logs.
+    """
 
     id: str
     name: str
     arguments: str
+    extra_content: Mapping[str, Any] | None = field(
+        default=None, repr=False, hash=False
+    )
 
 
 @dataclass(frozen=True)
@@ -220,9 +252,19 @@ class _Function(BaseModel):
 
 
 class _ToolCall(BaseModel):
-    id: str = Field(min_length=1, max_length=200)
+    # Gemini may send an empty id; the client then makes one up (see complete).
+    id: str = Field(default="", max_length=200)
     type: Literal["function"] = "function"
     function: _Function
+    extra_content: dict[str, Any] | None = None
+
+    @field_validator("extra_content")
+    @classmethod
+    def _bounded(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Refuse provider data too large to replay on every later request."""
+        if value is not None and len(json.dumps(value)) > MAX_EXTRA_CONTENT_CHARS:
+            raise ValueError("extra_content is too large")
+        return value
 
 
 class _Part(BaseModel):
@@ -269,23 +311,23 @@ class _Completion(BaseModel):
     usage: _Usage | None = None
 
 
-class OpenRouterModel:
-    """A tool-calling model reached through OpenRouter chat completions."""
+class ChatCompletionsModel:
+    """A tool-calling model reached through an allowlisted provider."""
 
     def __init__(
         self,
         *,
         api_key: str,
         model: str,
+        provider: Provider = OPENROUTER,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
-        url: str = OPENROUTER_URL,
         transport: httpx2.BaseTransport | None = None,
     ) -> None:
         """Store the credentials and model ID; no request is made yet."""
         self.name = model
+        self.provider = provider
         self._api_key = api_key
         self._timeout = timeout_seconds
-        self._url = url
         self._transport = transport
 
     def complete(
@@ -303,9 +345,9 @@ class OpenRouterModel:
             payload["tool_choice"] = "auto"
         try:
             response = post_within_deadline(
-                self._url,
-                headers={"Authorization": f"Bearer {self._api_key}"},
-                json=payload,
+                self.provider.url,
+                headers=self.provider.request_headers(self._api_key),
+                json=self.provider.request_body(payload),
                 limits=RequestLimits(self._timeout, self._timeout),
                 transport=self._transport,
             )
@@ -330,8 +372,15 @@ class OpenRouterModel:
         return ModelReply(
             content=message.text(),
             tool_calls=tuple(
-                ToolCall(call.id, call.function.name, call.function.arguments)
-                for call in message.tool_calls or ()
+                ToolCall(
+                    # An id the provider left empty still has to be unique and
+                    # non-empty, because the tool result must name it.
+                    call.id or f"call-{index}",
+                    call.function.name,
+                    call.function.arguments,
+                    call.extra_content,
+                )
+                for index, call in enumerate(message.tool_calls or ())
             ),
             usage=None
             if usage is None
@@ -359,14 +408,37 @@ def _retry_after(value: str | None) -> float | None:
     return seconds if math.isfinite(seconds) and seconds >= 0 else None
 
 
+def _retry_delay(response: httpx2.Response) -> float | None:
+    """Read Google's ``RetryInfo.retryDelay`` (for example ``"34s"``) from a body.
+
+    Gemini sends the wait inside the error JSON, which is either an object or a
+    one-item list, rather than in a ``Retry-After`` header. Anything that does
+    not match that shape means no known wait.
+    """
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    if isinstance(body, list) and body:
+        body = body[0]
+    error = body.get("error") if isinstance(body, dict) else None
+    details = error.get("details") if isinstance(error, dict) else None
+    for item in details if isinstance(details, list) else ():
+        delay = item.get("retryDelay") if isinstance(item, dict) else None
+        if isinstance(delay, str) and delay.endswith("s"):
+            return _retry_after(delay[:-1])
+    return None
+
+
 def _status_error(response: httpx2.Response) -> ModelError:
     """Classify an HTTP error response from the provider."""
     status = response.status_code
     if status == TOO_MANY_REQUESTS:
+        wait = _retry_after(response.headers.get("Retry-After"))
         return ModelError(
             ModelErrorKind.RATE_LIMITED,
             "The model service is rate limiting requests.",
-            retry_after=_retry_after(response.headers.get("Retry-After")),
+            retry_after=_retry_delay(response) if wait is None else wait,
         )
     if status == REQUEST_TIMEOUT:
         return ModelError(ModelErrorKind.TIMEOUT, "The model did not answer in time.")
@@ -379,16 +451,34 @@ def _status_error(response: httpx2.Response) -> ModelError:
     )
 
 
-def model_from_env(environ: Mapping[str, str] | None = None) -> OpenRouterModel | None:
+def model_from_env(
+    environ: Mapping[str, str] | None = None,
+    *,
+    provider: str | None = None,
+    api_key_env: str | None = None,
+) -> ChatCompletionsModel | None:
     """Build the configured model, or None when the agent is not configured.
 
-    ``OPENROUTER_API_KEY`` holds the credential and ``DEADLINE_AGENT_MODEL``
-    the OpenRouter model ID (for example a ``:free`` variant).
+    ``DEADLINE_AGENT_PROVIDER`` (``openrouter``, the default, or ``gemini``)
+    picks the provider from the fixed allowlist in :mod:`agent.providers`.
+    The credential is read from the provider's variable (``OPENROUTER_API_KEY``
+    or ``GEMINI_API_KEY``) and ``DEADLINE_AGENT_MODEL`` names the model; Gemini
+    defaults to ``gemini-3-flash-preview``, OpenRouter has no default.
     ``DEADLINE_AGENT_TIMEOUT`` optionally overrides the per-call timeout.
+
+    ``provider`` and ``api_key_env`` override the first two settings for the
+    evaluation CLIs (``api_key_env`` is a variable *name*, for example
+    ``GEMINI_API_KEY_3``). An unknown provider name leaves the agent
+    unconfigured rather than guessing.
     """
     env = os.environ if environ is None else environ
-    key = env.get("OPENROUTER_API_KEY", "").strip()
-    model = env.get("DEADLINE_AGENT_MODEL", "").strip()
+    try:
+        chosen = selected_provider(env, provider)
+    except UnknownProviderError:
+        LOG.warning("DEADLINE_AGENT_PROVIDER is not a supported provider.")
+        return None
+    key = api_key_for(chosen, env, api_key_env)
+    model = env.get("DEADLINE_AGENT_MODEL", "").strip() or chosen.default_model
     if not key or not model:
         return None
     try:
@@ -397,4 +487,6 @@ def model_from_env(environ: Mapping[str, str] | None = None) -> OpenRouterModel 
         timeout = DEFAULT_TIMEOUT_SECONDS
     if not 0 < timeout <= DEFAULT_TIMEOUT_SECONDS * 4:
         timeout = DEFAULT_TIMEOUT_SECONDS
-    return OpenRouterModel(api_key=key, model=model, timeout_seconds=timeout)
+    return ChatCompletionsModel(
+        api_key=key, model=model, provider=chosen, timeout_seconds=timeout
+    )

@@ -12,9 +12,9 @@ from zoneinfo import ZoneInfo
 
 import httpx2
 
+from agent.providers import OPENROUTER_URL
 from evaluation.scheduling.cases import evaluation_cases
 from evaluation.scheduling.run import (
-    OPENROUTER_URL,
     Attempt,
     assess,
     main,

@@ -223,17 +223,25 @@ class SmokeTests(unittest.TestCase):
     def test_main_requires_a_key_and_writes_output(self) -> None:
         """Without a key it refuses; with one it writes the JSON record."""
         with (
-            patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}),
+            patch.dict(
+                os.environ,
+                {"OPENROUTER_API_KEY": "", "DEADLINE_AGENT_PROVIDER": ""},
+            ),
             patch("sys.stderr"),
         ):
             self.assertEqual(main([]), 2)
         fake = {"chosen_model": "m", "single_tool_call": [], "end_to_end_turn": {}}
         with (
             tempfile.TemporaryDirectory() as folder,
-            patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-key"}),
+            patch.dict(
+                os.environ,
+                {"OPENROUTER_API_KEY": "test-key", "DEADLINE_AGENT_PROVIDER": ""},
+            ),
             patch("evaluation.smoke.run.run", return_value=fake) as runner,
         ):
             path = Path(folder) / "out.json"
             self.assertEqual(main(["--models", "m", "--output", str(path)]), 0)
             self.assertEqual(json.loads(path.read_text()), fake)
-        self.assertEqual(runner.call_args.kwargs, {"commit": None})
+        self.assertEqual(
+            runner.call_args.kwargs, {"commit": None, "provider": "openrouter"}
+        )
