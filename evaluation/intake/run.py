@@ -47,6 +47,7 @@ from intake.api import app
 ROOT = Path(__file__).resolve().parent
 BASE = "/api/intake"
 ZONE = "America/New_York"
+NO_COURSE = "Unspecified"
 WINDOW_START = "2026-11-22"
 # Hand-annotated UTC start/end pairs for the Nov 22-Dec 6 local window.
 FIRST = ("2026-11-24T15:00", "2026-11-24T16:00")
@@ -75,6 +76,11 @@ BUSY: dict[str, list[tuple[str, str]]] = {
 }
 
 
+# Gold-label annotations that describe the source text but are not part of the
+# saved assignment record (see GoldTask).
+ANNOTATIONS = ("stated", "zone", "review_reason", "title_note")
+
+
 class GoldTask(TypedDict):
     """A hand-labelled assignment; ``due`` is ``""`` when review is required."""
 
@@ -83,6 +89,12 @@ class GoldTask(TypedDict):
     due: str
     excerpt: str
     page: NotRequired[int]
+    # Annotations for the ``real`` split only. They record what the text says
+    # independently of the due-date policy and are never scored or confirmed.
+    stated: NotRequired[str]
+    zone: NotRequired[str]
+    review_reason: NotRequired[str]
+    title_note: NotRequired[str]
 
 
 class Bundle(TypedDict):
@@ -95,6 +107,8 @@ class Bundle(TypedDict):
     tasks: list[GoldTask]
     calendar: str
     file: NotRequired[str]
+    source: NotRequired[dict[str, str]]
+    notes: NotRequired[str]
 
 
 class BundleResult(TypedDict):
@@ -271,8 +285,11 @@ def replay(case: Bundle, client: TestClient) -> BundleResult:
 
     reviewed = [
         dict(
-            task,
+            {k: v for k, v in task.items() if k not in ANNOTATIONS},
             id=found["id"] if found else str(uuid4()),
+            # The confirm route requires a course; the real split has gold
+            # tasks whose source names none (scored with course "").
+            course=task["course"] or NO_COURSE,
             due=task["due"] or "2026-12-02T17:00",
             priority="normal",
             minutes=90,
@@ -281,7 +298,8 @@ def replay(case: Bundle, client: TestClient) -> BundleResult:
         )
         for task, found in zip(case["tasks"], candidates, strict=True)
     ]
-    call("/confirm", {"timezone": ZONE, "tasks": reviewed})
+    if reviewed:  # precision-check bundles have no gold tasks to confirm
+        call("/confirm", {"timezone": ZONE, "tasks": reviewed})
     calendar = case["calendar"]
     fname = calendar + ".ics"
     call(
