@@ -19,12 +19,22 @@ converted to the workspace zone when the caller passes one (see
 ambiguous for that date, the student converts it. An effort estimate stated in
 the source (``Expect about 4 hours``, ``should take 2-3 hours``) pre-fills
 ``minutes``; see :func:`effort`.
+
+Real syllabi add layouts the templated inputs lack, handled by :class:`Scanner`
+and :mod:`intake.layout`: Markdown markup around titles and course headings;
+schedule tables with one assignment per row (the title is the cell that names
+the work, and a row's date cell combines with a ``due 11:59 pm`` note in the
+same row); tables whose header names a work and a date column; a lone ``Due``
+line that names the work on the next line; and lines that mention an
+assignment without assigning one (cancelled rows, exam review sessions, policy
+sentences with ``must`` or ``no``). Ambiguity still leaves ``due`` blank.
 """
 
 import re
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from io import BytesIO
+from typing import NamedTuple
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -36,6 +46,7 @@ from pypdf import PdfReader
 from typing_extensions import TypedDict
 
 from .calendars import CalendarError, zone
+from .layout import Table, cells, header, is_separator, plain, row
 from .sandbox import Budget, bounded
 
 MAX_TEXT = 80_000
@@ -59,7 +70,7 @@ COURSE = re.compile(r"\b[A-Z]{2,6}\s*[A-Z]{0,2}\d{3,4}[A-Z]?\b")
 COURSE_LINE = re.compile(rf"^{COURSE.pattern}")
 TASK = re.compile(
     r"\b(?:problem set|assignment|homework|lab|essay|report|project|quiz|exam"
-    r"|draft|worksheet|presentation|reflection|paper|pset|hw)\b",
+    r"|draft|worksheet|presentation|reflection|paper|midterm|pset|hw)\d*\b",
     re.IGNORECASE,
 )
 DUE = re.compile(
@@ -108,6 +119,40 @@ RELATIVE = re.compile(
     re.IGNORECASE,
 )
 HEADING = re.compile(r"Course:\s*(.+)", re.IGNORECASE)
+LEAD_HASH = re.compile(r"\s*#{1,6}\s")
+# A line that is only a due cue ("Due"): the work is named on the next line.
+BARE_DUE = re.compile(r"(?:due|deadline)s?\s*[:–-]?", re.IGNORECASE)
+# Exam review sessions and cancelled meetings are not assignments. "Peer
+# review" and "critical review" are, so review needs an exam word before it.
+REVIEW = re.compile(
+    r"\b(?:exam|midterm|quiz|test|final)\b[^.|]{0,12}\breview\b"
+    r"|\breview\s+sessions?\b",
+    re.IGNORECASE,
+)
+CANCELLED = re.compile(r"\bcancell?ed\b", re.IGNORECASE)
+# Rules and negations ("must", "there will be", "no final exam") describe
+# policy rather than name an assignment.
+POLICY = re.compile(
+    r"\b(?:must|shall|should|cannot|can't|won't|never|not|required)\b"
+    r"|\bno\b(?!\.)"
+    r"|\b(?:there|you|your|each|every|students?)\b.*\b(?:will|can|may)\b",
+    re.IGNORECASE,
+)
+# An assignment noun must be among the first words of a line, or the line has
+# a dated due cue, to start a candidate.
+EARLY_WORDS = 4
+# Characters trimmed from both ends of a title.
+JUNK = " #•|:–—-\t(*["
+LIST_NUMBER = re.compile(r"^\d+[.)]\s+")
+# A sentence ends at a period after a word of three or more letters, so "no."
+# and "Dr." do not end a title.
+SENTENCE = re.compile(r"(?<=[A-Za-z]{3})[.?!]\s+(?=[A-Z])")
+# A label that ends in a number is the whole title when six or more words of
+# description follow its colon: a long description is not part of the name.
+LABEL = re.compile(r"^(.*?\d+[A-Za-z]?)\s*:\s+(?=(?:\S+\s+){5}\S)")
+# A title stops where its date starts, and loses a trailing verb or preposition
+# ("Homework 4 is", "Midterm on").
+TRAILING = re.compile(r"(?:\s+(?:is|are|was|were|will\s+be|on|at|by))+$", re.IGNORECASE)
 # Imperative instructions such as "Submit your report online" belong to the
 # preceding assignment, even when they repeat its name.
 CONTINUATION = re.compile(
@@ -171,6 +216,14 @@ NOTE_MIDNIGHT = (
 )
 NOTE_VERIFY = "Verify the deadline in the selected time zone."
 NOTE_EFFORT = "Effort estimate taken from the source. Check it before confirming."
+
+
+class Origin(NamedTuple):
+    """Where a candidate was found: its course, source label and page."""
+
+    course: str
+    source: str
+    page: int
 
 
 class DocumentError(ValueError):
@@ -453,35 +506,119 @@ def effort(text: str) -> int | None:
     return found.pop() if len(found) == 1 else None
 
 
-def candidate(
-    lines: list[str],
-    course: str,
-    source: str,
-    page: int,
-    workspace: ZoneInfo | None = None,
+def title_of(lines: list[str]) -> str:
+    """Name the assignment described by ``lines``.
+
+    The title is the text before the due cue, without Markdown markup, a list
+    number, a trailing open bracket or anything after the first sentence. In a
+    table row it is the cell that names the work. A label ending in a number
+    keeps only the label when a long description follows its colon
+    (``Homework 1: Read the syllabus and ...``).
+    """
+    first = next((ln for ln in lines if not BARE_DUE.fullmatch(plain(ln))), lines[0])
+    cells = row(first)
+    if cells:
+        # The cell with the due cue names the work; failing that, the first
+        # cell with an assignment noun.
+        first = next(
+            (c for c in cells if DUE.search(c) and TASK.search(c)),
+            next((c for c in cells if TASK.search(c) and not REVIEW.search(c)), first),
+        )
+    title = DUE.split(plain(first), maxsplit=1)[0]
+    dated = DATE.search(title)
+    if dated and dated.start() > 0:
+        title = title[: dated.start()]
+    title = COURSE_LINE.sub("", title).strip(JUNK)
+    title = LIST_NUMBER.sub("", title)
+    label = LABEL.match(title)
+    title = label[1] if label else SENTENCE.split(title, maxsplit=1)[0]
+    title = title.strip(JUNK)
+    return TRAILING.sub("", title).strip(JUNK)
+
+
+def shared_date(line: str, workspace: ZoneInfo | None) -> tuple[str, str] | None:
+    """Combine a table row's date cell with a ``due 11:59 pm`` note in the row.
+
+    ``| 9 | Feb 3 2025 | Circuits | Homework 1 due 11:59 pm`` states the date in
+    one cell and the time after the cue. Prose is never combined this way,
+    since a date earlier in a sentence usually belongs to something else.
+
+    Returns:
+        The :func:`deadline` result, or ``None`` when ``line`` is not a row
+        with a cue, exactly one date before it and none after it.
+    """
+    cue = DUE.search(line)
+    if not cue or not row(line):
+        return None
+    dates = list(DATE.finditer(line[: cue.start()]))
+    tail = line[cue.end() :]
+    if len(dates) != 1 or DATE.search(tail):
+        return None
+    return deadline(f"{dates[0][0]} {tail}", workspace)
+
+
+def build(
+    title: str,
+    excerpt: str,
+    deadline_result: tuple[str, str],
+    origin: Origin,
 ) -> Candidate:
-    """Build a reviewable candidate from the lines describing one assignment."""
-    excerpt = "\n".join(lines)
-    due = DUE.search(excerpt)
-    when, note = deadline(excerpt[due.end() :] if due else excerpt, workspace)
+    """Assemble a candidate from its parts; effort comes from the excerpt."""
+    when, note = deadline_result
     minutes = effort(excerpt)
     if minutes is not None:
         note = f"{note} {NOTE_EFFORT}"
-    title = DUE.split(lines[0], maxsplit=1)[0]
-    title = COURSE_LINE.sub("", title).strip(" #•|:–—-\t")
     return {
         "id": str(uuid4()),
         "title": title[:MAX_TITLE],
-        "course": course,
+        "course": origin.course,
         "due": when,
         "minutes": minutes,
         "priority": "normal",
-        "source": source,
-        "page": page,
+        "source": origin.source,
+        "page": origin.page,
         "excerpt": excerpt,
         "note": note,
         "needs_date_review": not bool(when),
     }
+
+
+def candidate(
+    lines: list[str], origin: Origin, workspace: ZoneInfo | None = None
+) -> Candidate | None:
+    """Build a reviewable candidate from the lines describing one assignment.
+
+    Returns:
+        The candidate, or ``None`` when its first line says it was cancelled.
+    """
+    if CANCELLED.search(lines[0]):
+        return None
+    excerpt = "\n".join(lines)
+    due = DUE.search(excerpt)
+    result = shared_date(lines[0], workspace)
+    if result is None:
+        result = deadline(excerpt[due.end() :] if due else excerpt, workspace)
+    return build(title_of(lines), excerpt, result, origin)
+
+
+def table_candidates(
+    cells: list[str],
+    line: str,
+    table: Table,
+    origin: Origin,
+    workspace: ZoneInfo | None,
+) -> list[Candidate]:
+    """Read one assignment per ``;``-separated title in a table row.
+
+    The deadline comes from the row's date cell only, so the other cells (a
+    topic, a room, a second date) cannot change it. A row with an empty work
+    cell lists no assignment.
+    """
+    if max(table.work, table.date) >= len(cells):
+        return []
+    names = [n.strip(JUNK) for n in plain(cells[table.work]).split(";")]
+    result = deadline(cells[table.date], workspace)
+    return [build(name, line, result, origin) for name in names if name]
 
 
 def workspace_zone(name: str | None) -> ZoneInfo | None:
@@ -496,6 +633,166 @@ def workspace_zone(name: str | None) -> ZoneInfo | None:
         return zone(name)
     except CalendarError as exc:
         raise DocumentError(str(exc)) from exc
+
+
+class Scanner:
+    """Group the lines of a document into assignment candidates.
+
+    Feed lines with :meth:`feed`, then call :meth:`finish` at the end of each
+    page. The scanner remembers the current course across pages.
+    """
+
+    def __init__(self, source: str, workspace: ZoneInfo | None) -> None:
+        """Start with no course, no pending lines and no table."""
+        self.source = source
+        self.workspace = workspace
+        self.result: list[Candidate] = []
+        self.course = ""
+        self.page = 1
+        self.pending: list[str] = []
+        self.previous = ""
+        self.table: Table | None = None
+        # A bare "Due" line was just seen; the next line names the work.
+        self.lead = ""
+
+    def origin(self) -> Origin:
+        """Return where the current line is: course, source label and page."""
+        return Origin(self.course, self.source, self.page)
+
+    def close(self) -> None:
+        """Turn the pending lines into a candidate."""
+        if self.pending:
+            found = candidate(self.pending, self.origin(), self.workspace)
+            if found:
+                self.result.append(found)
+        self.pending = []
+
+    def finish(self) -> None:
+        """Close the last candidate of a page and forget its table."""
+        self.close()
+        self.table = None
+        self.lead = ""
+        self.previous = ""
+
+    @staticmethod
+    def course_of(line: str, text: str, starts: bool) -> str | None:
+        """Return the course a line names, or ``None`` if it is not a heading.
+
+        A line that opens with a course code names it. So does ``Course: ...``
+        (the code alone when one follows) and a Markdown heading containing a
+        code after an institution prefix (``# UBC CPSC 330: Machine Learning``).
+        """
+        match = COURSE_LINE.search(text)
+        heading = HEADING.fullmatch(text)
+        if match:
+            return match[0]
+        if heading:
+            named = COURSE_LINE.match(heading[1])
+            return named[0] if named else heading[1].strip()
+        found = None if starts or not LEAD_HASH.match(line) else COURSE.search(text)
+        return found[0] if found else None
+
+    def table_row(self, line: str, text: str) -> bool:
+        """Consume ``line`` if it is a row of the current table or its header."""
+        if self.table is None:
+            header_table = header(text)
+            if header_table:
+                self.close()
+                self.table = header_table
+                return True
+            return False
+        if is_separator(text):
+            return True
+        parsed = cells(text, self.table)
+        if parsed is None:
+            self.table = None
+            return False
+        self.result.extend(
+            table_candidates(parsed, line, self.table, self.origin(), self.workspace)
+        )
+        return True
+
+    def feed(self, raw: str) -> None:
+        """Process one line of the page."""
+        line = raw.strip()
+        if not line:
+            return
+        text = plain(line)
+        if self.table_row(line, text):
+            return
+        cue = DUE.search(text)
+        continuation = self.pending and CONTINUATION.match(text)
+        # A due cue inside a sentence ("Late work is due within 48 hours") only
+        # starts an assignment when an absolute date follows it or a relative
+        # one ("next Friday") immediately follows the cue.
+        dated_cue = bool(
+            cue
+            and cue.start() > 0
+            and (DATE.search(text, cue.end()) or RELATIVE.match(text, cue.end()))
+        )
+        review = bool(REVIEW.search(text)) and not dated_cue
+        starts = not continuation and not review and names_work(text, dated_cue)
+        # A new assignment, review session or course heading closes the pending
+        # candidate.
+        named = self.course_of(line, text, starts)
+        is_course = named is not None
+        if self.pending and (starts or review or is_course):
+            self.close()
+        if named is not None:
+            self.course = named
+        bare = BARE_DUE.fullmatch(text)
+        if starts:
+            self.pending = [self.lead, line] if self.lead else [line]
+        elif bare and not self.pending:
+            # A lone "Due" names the work on the next line, not the line above.
+            self.lead = line
+            self.previous = line
+            return
+        elif (
+            cue and cue.start() == 0 and not self.pending and states_deadline(text, cue)
+        ):
+            # A "Due ..." line takes its title from the line above, unless that
+            # line is a course heading.
+            titled = self.previous and not (
+                COURSE_LINE.match(self.previous) or HEADING.fullmatch(self.previous)
+            )
+            self.pending = [self.previous, line] if titled else [line]
+        elif self.lead and not is_course and not review:
+            self.pending = [self.lead, line]
+        elif self.pending and not review:
+            self.pending.append(line)
+        self.lead = ""
+        self.previous = line
+
+
+def states_deadline(text: str, cue: re.Match[str]) -> bool:
+    """Return whether a line opening with a due cue gives a date or time.
+
+    ``Due Nov 3`` and ``Due 5 PM Friday`` extend the line above; a sentence such
+    as ``Due dates will be listed in Canvas`` does not.
+    """
+    rest = text[cue.end() :]
+    return bool(DATE.search(rest) or CLOCK.match(rest) or RELATIVE.match(rest))
+
+
+def names_work(text: str, dated_cue: bool) -> bool:
+    """Return whether ``text`` looks like the name of an assignment.
+
+    A dated due cue is enough, and a table row qualifies when one of its cells
+    does. Otherwise the line needs an assignment noun in
+    its first few words and no rule or negation (``must``, ``no``, ``there
+    will``), so policy prose such as "To turn in each lab, run ..." or "There
+    is no final exam" is not drafted.
+    """
+    if dated_cue:
+        return True
+    cells = row(text)
+    if cells:
+        return any(names_work(cell, dated_cue) for cell in cells)
+    task = TASK.search(text)
+    if not task or POLICY.search(text):
+        return False
+    return len(text[: task.start()].split()) < EARLY_WORDS
 
 
 def extract(
@@ -515,53 +812,14 @@ def extract(
     """
     if sum(map(len, pages)) > MAX_TEXT:
         raise DocumentError("Inputs are limited to 80,000 characters.")
-    workspace = workspace_zone(timezone)
-    result = []
-    course = ""
+    scanner = Scanner(source, workspace_zone(timezone))
     for number, page in enumerate(pages, 1):
-        pending: list[str] = []
-        previous = ""
+        scanner.page = number
         for raw in page.splitlines():
-            line = raw.strip()
-            if not line:
-                continue
-            match = COURSE_LINE.search(line)
-            heading = HEADING.fullmatch(line)
-            cue = DUE.search(line)
-            continuation = pending and CONTINUATION.match(line)
-            # A due cue inside a sentence ("Late work is due within 48 hours")
-            # only starts an assignment when an absolute date follows it or a
-            # relative one ("next Friday") immediately follows the cue.
-            dated_cue = (
-                cue
-                and cue.start() > 0
-                and (DATE.search(line, cue.end()) or RELATIVE.match(line, cue.end()))
-            )
-            starts = not continuation and (TASK.search(line) or dated_cue)
-            # A new assignment or course heading closes the pending candidate.
-            if pending and (starts or match or heading):
-                result.append(candidate(pending, course, source, number, workspace))
-                pending = []
-            if match:
-                course = match[0]
-            elif heading:
-                course = heading[1].strip()
-            if starts:
-                pending = [line]
-            elif cue and cue.start() == 0 and not pending:
-                # A bare "Due ..." line takes its title from the line above,
-                # unless that line is a course heading.
-                titled = previous and not (
-                    COURSE_LINE.match(previous) or HEADING.fullmatch(previous)
-                )
-                pending = [previous, line] if titled else [line]
-            elif pending:
-                pending.append(line)
-            previous = line
-        if pending:
-            result.append(candidate(pending, course, source, number, workspace))
-    if len(result) > MAX_CANDIDATES:
+            scanner.feed(raw)
+        scanner.finish()
+    if len(scanner.result) > MAX_CANDIDATES:
         raise DocumentError(
             f"More than {MAX_CANDIDATES} candidates. Upload one section at a time."
         )
-    return result
+    return scanner.result
