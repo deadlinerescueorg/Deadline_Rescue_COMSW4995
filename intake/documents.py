@@ -130,6 +130,26 @@ REVIEW = re.compile(
     re.IGNORECASE,
 )
 CANCELLED = re.compile(r"\bcancell?ed\b", re.IGNORECASE)
+# Registrar deadlines ("add deadline", "last day to drop") are not coursework,
+# even beside a date.
+ADMIN = re.compile(
+    r"\b(?:add|drop|withdraw(?:al)?|registration|enrol(?:l)?ment)\b[^.|]{0,20}"
+    r"\bdeadline\b",
+    re.IGNORECASE,
+)
+# "by 1:00 PM that lab day" and "on the following lab day" repeat every week
+# and name no single assignment.
+RECURRING = re.compile(
+    r"\b(?:that|the\s+same|the\s+following|each)\s+(?:lab\s+|class\s+|lecture\s+)?day\b",
+    re.IGNORECASE,
+)
+# A clock time at the start of a line: "11:59pm", "5 PM", "17:00", "noon".
+WHEN = re.compile(r"\d{1,2}:\d{2}|\d{1,2}\s?[ap]\.?m\b|noon", re.IGNORECASE)
+# Verbs that make the start of a line a descriptive sentence ("Problem sets are
+# programming assignments", "Entries can be revised") rather than a name.
+DESCRIBING = frozenset({"are", "can", "will", "may"})
+# A leading size requirement ("2,000-2,500 words") is not an assignment name.
+LENGTH_UNITS = frozenset({"word", "words", "page", "pages", "slide", "slides"})
 # Rules and negations ("must", "there will be", "no final exam") describe
 # policy rather than name an assignment.
 POLICY = re.compile(
@@ -148,9 +168,11 @@ LIST_NUMBER = re.compile(r"^\d+[.)]\s+")
 # and "Dr." do not end a title.
 SENTENCE = re.compile(r"(?<=[A-Za-z]{3})[.?!]\s+(?=[A-Z])")
 # A label that ends in a number is the whole title when six or more words of
-# description follow its colon: a long description is not part of the name.
+# description follow its colon, or three or more that end in a full stop: a
+# long description or an instruction is not part of the name.
 LABEL_END = re.compile(r"\d[A-Za-z]?$")
 MIN_DESCRIPTION_WORDS = 6
+MIN_INSTRUCTION_WORDS = 3
 # A title stops where its date starts, and loses a trailing verb or preposition
 # ("Homework 4 is", "Midterm on").
 TRAILING = frozenset({"is", "are", "was", "were", "will", "be", "on", "at", "by"})
@@ -543,12 +565,17 @@ def numbered_label(title: str) -> str:
     """Return ``Homework 1`` from ``Homework 1: Read the syllabus and ...``.
 
     The label must end in a number and a long description (six or more words)
-    must follow the colon; otherwise ``""`` (a short subtitle is part of the
+    or a sentence of three or more words must follow the colon; otherwise
+    ``""`` (a short subtitle such as ``Project 2: Linked Lists`` is part of the
     name). Scanning one colon at a time keeps this linear in the title length.
     """
     label, colon, description = title.partition(":")
     ends_in_number = LABEL_END.search(label.rstrip())
-    long = len(description.split()) >= MIN_DESCRIPTION_WORDS
+    words = len(description.split())
+    sentence = words >= MIN_INSTRUCTION_WORDS and description.rstrip().endswith(
+        (".", "?")
+    )
+    long = words >= MIN_DESCRIPTION_WORDS or sentence
     return label.strip() if colon and ends_in_number and long else ""
 
 
@@ -599,6 +626,28 @@ def build(
     }
 
 
+def is_heading(lines: list[str]) -> bool:
+    """Return whether ``lines`` is a bare section heading such as ``Final Project``.
+
+    A heading has no number, no due cue and no later line that opens with a due
+    cue, a date or a clock time (``Final Project`` followed by ``Due Friday`` or
+    ``(11:59pm)`` is an assignment). The student would have nothing to check
+    against the document, and a heading is far more often a section title than
+    the name of one assignment.
+    """
+    first = plain(lines[0])
+    if any(ch.isdigit() for ch in first) or DUE.search(first):
+        return False
+    return not any(opens_with_when(plain(rest)) for rest in lines[1:])
+
+
+def opens_with_when(text: str) -> bool:
+    """Return whether a line opens with a due cue, a date or a clock time."""
+    lead = text.lstrip("(@[ ")
+    cue = DUE.match(lead)
+    return bool(cue or DATE.match(lead) or WHEN.match(lead))
+
+
 def candidate(
     lines: list[str], origin: Origin, workspace: ZoneInfo | None = None
 ) -> Candidate | None:
@@ -610,6 +659,8 @@ def candidate(
     if CANCELLED.search(lines[0]):
         return None
     excerpt = "\n".join(lines)
+    if is_heading(lines) or (RECURRING.search(excerpt) and not DATE.search(excerpt)):
+        return None
     due = DUE.search(excerpt)
     result = shared_date(lines[0], workspace)
     if result is None:
@@ -633,7 +684,7 @@ def table_candidates(
     if max(table.work, table.date) >= len(cells):
         return []
     work = cells[table.work]
-    if CANCELLED.search(work) or REVIEW.search(work):
+    if CANCELLED.search(work) or REVIEW.search(work) or ADMIN.search(work):
         return []
     names = [n.strip(JUNK) for n in plain(work).split(";")]
     result = deadline(cells[table.date], workspace)
@@ -674,6 +725,8 @@ class Scanner:
         self.page = 1
         self.pending: list[str] = []
         self.previous = ""
+        # The line before ``previous``, for a name above a length requirement.
+        self.earlier = ""
         self.table: Table | None = None
         # A bare "Due" line was just seen; the next line names the work.
         self.lead = ""
@@ -698,6 +751,7 @@ class Scanner:
         self.table = None
         self.lead = ""
         self.previous = ""
+        self.earlier = ""
         self.heading = False
 
     @staticmethod
@@ -760,7 +814,9 @@ class Scanner:
             and cue.start() > 0
             and (DATE.search(text, cue.end()) or RELATIVE.match(text, cue.end()))
         )
-        review = bool(REVIEW.search(text)) and not dated_cue
+        review = bool(ADMIN.search(text)) or (
+            bool(REVIEW.search(text)) and not dated_cue
+        )
         starts = not continuation and not review and names_work(text, dated_cue)
         # A new assignment, review session or course heading closes the pending
         # candidate.
@@ -776,6 +832,7 @@ class Scanner:
         elif bare and not self.pending:
             # A lone "Due" names the work on the next line, not the line above.
             self.lead = line
+            self.earlier = ""
             self.previous = line
             self.heading = False
             return
@@ -785,14 +842,58 @@ class Scanner:
             # A "Due ..." line takes its title from the line above, unless that
             # line is a course heading.
             titled = self.previous and not self.heading
-            self.pending = [self.previous, line] if titled else [line]
+            if titled and is_length_line(self.previous):
+                # "2,000 words" is a requirement: the name is the line above it.
+                self.pending = (
+                    [self.earlier, self.previous, line] if self.earlier else [line]
+                )
+            else:
+                self.pending = [self.previous, line] if titled else [line]
         elif self.lead and not is_course and not review:
             self.pending = [self.lead, line]
         elif self.pending and not review:
             self.pending.append(line)
         self.lead = ""
+        self.earlier = "" if self.heading else self.previous
         self.previous = line
         self.heading = is_course
+
+
+def is_length_line(line: str) -> bool:
+    """Return whether ``line`` opens with a size requirement like ``2,000 words``.
+
+    Reads the leading number and its unit without a backtracking pattern.
+    """
+    text = plain(line)
+    rest = text.lstrip("0123456789,.-–— ")
+    if rest == text or not text[:1].isdigit():
+        return False
+    unit = rest.split(maxsplit=1)[0].strip(",.;:").lower() if rest else ""
+    return unit in LENGTH_UNITS
+
+
+def is_sentence(text: str, dated_cue: bool) -> bool:
+    """Return whether ``text`` starts with a descriptive sentence, not a name.
+
+    ``Problem sets are programming assignments`` and ``Entries can be revised
+    ...`` have a verb such as ``are``, ``can``, ``will`` or ``may`` before any
+    due cue, and no date that would make them a dated statement
+    (``Quizzes will be held on Oct 5``). A trailing ``is``, ``will be`` or ``on``
+    belongs to a title like ``Homework 4 is due`` and does not count. A dated
+    due cue in the first sentence (``Essay 2 will be graded, due Oct 5``) keeps
+    the line an assignment.
+    """
+    first = SENTENCE.split(text, maxsplit=1)[0]
+    cue = DUE.search(first)
+    if cue and dated_cue:
+        return False
+    head = first[: cue.start()] if cue else first
+    if DATE.search(head):
+        return False
+    words = head.split()
+    while words and words[-1].lower().strip(JUNK) in TRAILING:
+        words.pop()
+    return any(word.lower().strip(JUNK) in DESCRIBING for word in words)
 
 
 def states_deadline(text: str, cue: re.Match[str]) -> bool:
@@ -814,9 +915,11 @@ def names_work(text: str, dated_cue: bool) -> bool:
     will``), so policy prose such as "To turn in each lab, run ..." or "There
     is no final exam" is not drafted.
     """
+    cells = row(text)
+    if not cells and is_sentence(text, dated_cue):
+        return False
     if dated_cue:
         return True
-    cells = row(text)
     if cells:
         return any(names_work(cell, dated_cue) for cell in cells)
     task = TASK.search(text)

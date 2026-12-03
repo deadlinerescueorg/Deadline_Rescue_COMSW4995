@@ -89,8 +89,9 @@ class GoldTask(TypedDict):
     due: str
     excerpt: str
     page: NotRequired[int]
-    # Annotations for the ``real_dev`` and ``real_heldout`` splits. They record what the text says
-    # independently of the due-date policy and are never scored or confirmed.
+    # Annotations for the ``real_dev`` and ``real_heldout`` splits. They record
+    # what the text says independently of the due-date policy and are never
+    # scored or confirmed.
     stated: NotRequired[str]
     zone: NotRequired[str]
     review_reason: NotRequired[str]
