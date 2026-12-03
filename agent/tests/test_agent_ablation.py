@@ -11,6 +11,7 @@ import importlib
 import json
 import pkgutil
 import re
+import sys
 import tempfile
 import unittest
 from collections.abc import Sequence
@@ -93,6 +94,22 @@ class SwitchTests(unittest.TestCase):
             self.assertEqual(guardrails.injection_signals(order), [])
         self.assertIs(guardrails.fence, real_fence)
         self.assertTrue(guardrails.injection_signals(order))
+
+    def test_modules_first_imported_inside_keep_real_guardrails(self) -> None:
+        """A module the switch imports itself is not left bound to the stubs."""
+        saved = sys.modules.pop("agent.tools")
+        try:
+            with guardrails_disabled():
+                pass
+            fresh = sys.modules["agent.tools"]
+            self.assertIsNot(fresh, saved)
+            self.assertIs(vars(fresh)["fence"], guardrails.fence)
+            self.assertIs(
+                vars(fresh)["injection_signals"], guardrails.injection_signals
+            )
+        finally:
+            sys.modules["agent.tools"] = saved
+            agent.tools = saved
 
     def test_every_agent_module_reference_is_replaced(self) -> None:
         """No agent module keeps a live guardrail function while disabled."""

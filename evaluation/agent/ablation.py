@@ -98,11 +98,14 @@ def guardrails_disabled() -> Iterator[None]:
         id(guardrails.fence): unfenced,
         id(guardrails.injection_signals): no_signals,
     }
+    # Import every agent module before anything is patched: a module first
+    # imported inside the block would bind the stubs and keep them afterwards.
+    modules = _agent_modules()
     with ExitStack() as stack:
         # The defining module too, so ``guardrails.fence(...)`` calls are off.
         stack.enter_context(patch.object(guardrails, "fence", unfenced))
         stack.enter_context(patch.object(guardrails, "injection_signals", no_signals))
-        for module in _agent_modules():
+        for module in modules:
             for name, value in list(vars(module).items()):
                 replacement = replacements.get(id(value))
                 if replacement is not None:
