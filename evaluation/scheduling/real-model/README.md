@@ -104,3 +104,47 @@ No stress reply parsed as a completion with content, and no usage was
 recorded, so the harness kept no direct evidence of the cause. The likeliest
 cause is the one confirmed for lightning above: the 4,096-token cap spent on
 reasoning over 25 to 30 tasks. That is unconfirmed for these runs.
+
+## 2026-12-03: token budget fix, reruns and Gemini
+
+The rows above ran with `max_tokens` 4,096. A diagnostic request confirmed
+that this measured a cap, not planning: `nemotron-3-ultra` on the first stress
+case returned `finish_reason: length`, empty content and
+`reasoning_tokens: 4096`, exactly as lightning had on held-out. The old
+records cannot show it, because a null `content` failed response parsing and
+was filed as `invalid_response` with no usage.
+
+- Fix (code: branch `fix/baseline-token-budget`): every model gets
+  `max_tokens` 32,768 (every OpenRouter `:free` model here allows at least
+  65,536) and, on OpenRouter, `reasoning: {"max_tokens": 8192}`, so the answer
+  has room. `reasoning: {"effort": "low"}` was tried and did not stop
+  exhaustion; capping reasoning tokens did. Gemini's endpoint gets no
+  `reasoning` field. Both settings are recorded in each report
+  (`max_tokens`, `reasoning`). A reply with `finish_reason: length` is now its
+  own failure, `token_limit`.
+- Repair records pair single shot (`first_attempt`) and repair, so only repair
+  was rerun (one run covers both). Records:
+  `2026-12-03-repair-heldout-lightning-32k.json`,
+  `2026-12-03-repair-heldout-ernie-32k.json`,
+  `2026-12-03-repair-stress-nemotron-32k.json`,
+  `2026-12-03-repair-heldout-gemini.json` (key 5),
+  `2026-12-03-repair-heldout-gemini-key6.json` (key 6).
+
+| Case | Before (4,096) | After (32,768 + reasoning cap), single to repair |
+| --- | --- | --- |
+| lightning, held-out | 0/24 plans, 0/40 status, 40 `invalid_response` | single 10/24 plans, 25/40 status, 6 invalid plans claimed valid; repair 14/24, 30/40, 0 claimed valid; 47 requests |
+| ernie, held-out (2 `invalid_response` before) | single 21/24, 37/40; repair 22/24, 38/40 | single 23/24, 38/40 (2 claimed valid); repair 24/24, 40/40; 43 requests |
+| nemotron-ultra, stress | 0/8 plans, 0/12 status, 12 `invalid_response` | 0/8 plans, 2/12 status; 4 replies arrived, 8 `provider_timeout` at the 180 s total deadline; 12 requests |
+| nemotron-ultra, held-out and development | 2 to 10 `invalid_response` per run, likely the same cause | not rerun: the rerun hit the 2-hour wall cap and was stopped without a record |
+
+Stress is now limited by the 180 s request deadline (answers need roughly
+8,000 or more tokens), which is a separate, documented cap, not a token cap.
+The 14 held-out `invalid_response` rows for ultra and ernie are probably token
+exhaustion too but cannot be proved from the old files.
+
+Gemini (`gemini-3-flash-preview`, Google AI Studio free tier, repair mode,
+held-out, 40 cases): both keys gave 0/24 valid plans and 3/40 correct status
+(single shot equals repair). Key 5 (13 s pacing): 3 replies, 10 `http_429`,
+4 `http_503`, 23 `provider_timeout`. Key 6 (20 s pacing): 3 replies, 9
+`http_429`, 6 `http_503`, 22 `provider_timeout`. Only 3 of 40 cases got a
+reply, so these numbers measure free-tier availability, not planning.

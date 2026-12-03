@@ -164,11 +164,21 @@ Recorded 2026-12-03 on the held-out split with three free models, one run each (
 | CP-SAT system | 24/24 | 40/40 | 0 | 0 model requests |
 | `nvidia/nemotron-3-ultra-550b-a55b:free` | 18/24 to 23/24 | 32/40 to 37/40 | 0 | 46 (1.15) |
 | `baidu/ernie-5.5-flash-preview:free` | 21/24 to 22/24 | 37/40 to 38/40 | 0 | 41 (1.03) |
-| `nvidia/nemotron-3.5-lightning:free` | 0/24 to 0/24 | 0/40 to 0/40 | 0 | 40 (1.00) |
+| `nvidia/nemotron-3.5-lightning:free` (4,096 tokens) | 0/24 to 0/24 | 0/40 to 0/40 | 0 | 40 (1.00) |
 
 Feedback from the validator closes much of the gap for nemotron, but no model matches the solver, and the solver needs no model request. Lightning spent its whole 4,096-token budget on reasoning and returned empty content on every case (confirmed with one diagnostic request), so neither mode had a plan to score. Nemotron's single shot varies between runs: 14/24 on 2026-12-02 and 18/24 here. Median wall time per case was 50.6 s (nemotron), 11.5 s (ernie) and 28.6 s (lightning), including request pacing. Caveats: one run per model, free tier, held-out split only.
 
-The same model, single shot, also ran on the other splits on 2026-12-03. On development it scored 8/12 valid plans and 16/20 status, with 1 invalid plan claimed valid. On stress it scored 0/8 valid plans and 0/12 status. All 12 stress replies were `invalid_response`; the likely cause, a truncated reasoning reply, is unconfirmed for that run.
+**Token budget fix (2026-12-03).** The 4,096-token rows above measured a cap: reasoning models spent the whole `max_tokens` thinking and returned empty content (`finish_reason: length`, confirmed for lightning and for nemotron-ultra). Every baseline request now sets `max_tokens` 32,768 and, on OpenRouter, `reasoning: {"max_tokens": 8192}` (`BASELINE_MAX_TOKENS`, `BASELINE_REASONING`); both are recorded in the report, and a length stop is its own `token_limit` failure. Gemini gets the same `max_tokens` and no `reasoning` field. Reruns (details in the [records](../evaluation/scheduling/real-model/README.md)):
+
+| Held-out (40 cases, 24 feasible) | Complete valid plans, single to repair | Correct status, single to repair | Invalid plans claimed valid | Requests |
+| --- | --- | --- | --- | --- |
+| `nvidia/nemotron-3.5-lightning:free` | 10/24 to 14/24 (was 0 to 0) | 25/40 to 30/40 (was 0) | 6 to 0 | 47 |
+| `baidu/ernie-5.5-flash-preview:free` | 23/24 to 24/24 (was 21 to 22) | 38/40 to 40/40 (was 37 to 38) | 2 to 0 | 43 |
+| `gemini-3-flash-preview` (AI Studio free tier) | 0/24 to 0/24 | 3/40 to 3/40 | 0 | 40 per key |
+
+Gemini got a reply on only 3 of 40 cases with either key (`http_429`, `http_503` and 180 s `provider_timeout` for the rest), so its row measures free-tier availability, not planning. On the stress split, nemotron-ultra went from 0/12 to 2/12 correct status with 0/8 valid plans: 8 of 12 requests now hit the 180 s total deadline instead. The nemotron-ultra held-out rerun was stopped at the wall-time cap and has no record, so its 4,096-token row stands and is probably understated.
+
+The same model, single shot, also ran on the other splits on 2026-12-03. On development it scored 8/12 valid plans and 16/20 status, with 1 invalid plan claimed valid. On stress it scored 0/8 valid plans and 0/12 status. All 12 stress replies were `invalid_response`; a later diagnostic request confirmed the cause was the 4,096-token cap (see above).
 
 ## Verification and team integration
 

@@ -44,7 +44,19 @@ from scheduling.validation import validate_schedule
 
 from .cases import Scenario, evaluation_cases, stress_cases
 
-BASELINE_MAX_TOKENS = 4096
+# Completion budget for every model and provider. Reasoning models count their
+# hidden reasoning against ``max_tokens``; at 4,096 two free models spent it all
+# thinking and returned no answer, so the comparison measured the cap. The
+# largest answer (a stress-split plan) needs roughly 10,000 tokens, and every
+# OpenRouter ``:free`` model allows at least 65,536. A reply that still stops
+# for length is recorded as the ``token_limit`` failure.
+BASELINE_MAX_TOKENS = 32768
+# OpenRouter's documented ``reasoning`` request parameter: cap the reasoning
+# tokens so the rest of ``max_tokens`` is left for the answer. ``effort`` did
+# not stop a model from exhausting the budget; ``max_tokens`` did. Sent only to
+# OpenRouter (Gemini's OpenAI endpoint has no such field) and recorded in the
+# report as ``reasoning``.
+BASELINE_REASONING: dict[str, int] = {"max_tokens": 8192}
 # Per-phase httpx timeout (connect, read, write): how long a silent connection
 # may stall. It does not bound the request, because a provider that keeps
 # sending bytes while the model thinks resets the read timer.
@@ -319,11 +331,13 @@ class _ModelOutput(BaseModel):
 
 
 class _Message(BaseModel):
-    content: str
+    # Null when a reasoning model spent its whole budget before answering.
+    content: str | None = None
 
 
 class _Choice(BaseModel):
     message: _Message
+    finish_reason: str | None = None
 
 
 class _Usage(BaseModel):
@@ -385,6 +399,8 @@ def _ask(
         "response_format": {"type": "json_object"},
         "messages": list(messages),
     }
+    if provider.name == OPENROUTER.name:
+        payload["reasoning"] = dict(BASELINE_REASONING)
     pacer = channel.pacer
     try:
         for retry in range(RATE_LIMIT_RETRIES + 1):
@@ -418,8 +434,22 @@ def _ask(
         return Attempt("error", model_calls=1, failure="provider_unavailable")
     except ValidationError:
         return Attempt("invalid", model_calls=1, failure="invalid_response")
+    return _read(completion)
+
+
+def _read(completion: _Completion) -> _Reply | Attempt:
+    """Turn a received completion into a reply, or a named failed attempt."""
     usage = completion.usage.model_dump(exclude_none=True) if completion.usage else None
-    content = completion.choices[0].message.content
+    choice = completion.choices[0]
+    if choice.finish_reason == "length":
+        # The budget ran out (possibly on reasoning alone): no usable plan, and
+        # a cap is not a planning failure, so name it instead of invalid_response.
+        return Attempt("invalid", model_calls=1, failure="token_limit", usage=usage)
+    content = choice.message.content
+    if content is None:
+        return Attempt(
+            "invalid", model_calls=1, failure="invalid_response", usage=usage
+        )
     try:
         output = _ModelOutput.model_validate_json(content)
     except ValidationError as error:
@@ -674,6 +704,7 @@ def _baseline_report(
         "model": model,
         "temperature": 0,
         "max_tokens": BASELINE_MAX_TOKENS,
+        "reasoning": BASELINE_REASONING if provider.name == OPENROUTER.name else None,
         "phase_timeout_seconds": BASELINE_PHASE_TIMEOUT_SECONDS,
         "total_timeout_seconds": BASELINE_TOTAL_TIMEOUT_SECONDS,
         "min_call_interval_seconds": pacer.min_interval,
