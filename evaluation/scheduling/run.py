@@ -497,11 +497,15 @@ def repair_attempt(
 
     The first request is identical to :func:`openrouter_attempt`'s, so the
     recorded ``first`` attempt is a paired single-shot answer. A provider
-    failure ends the loop, since it carries no evidence about the plan.
+    failure ends the loop, since it carries no evidence about the plan. On a
+    retry, the case keeps the last plan that did arrive (the one the model
+    last presented), with ``failure`` set to ``retry_<failure>``, so an invalid
+    plan is still scored as a false valid claim.
     """
     messages = _messages(case)
     usage: dict[str, int | float] = {}
     first: Attempt | None = None
+    last: Attempt | None = None
     number = 0
     while True:
         number += 1
@@ -513,6 +517,10 @@ def repair_attempt(
         if first is None:
             first = replace(attempt, elapsed_ms=(perf_counter() - start) * 1000)
         usage = _add_usage(usage, attempt.usage)
+        if isinstance(reply, Attempt) and last is not None:
+            attempt = replace(last, failure=f"retry_{reply.failure}")
+        else:
+            last = attempt
         feedback = None if isinstance(reply, Attempt) else repair_feedback(case, reply)
         if feedback is None or number > REPAIR_RETRIES or isinstance(reply, Attempt):
             return replace(

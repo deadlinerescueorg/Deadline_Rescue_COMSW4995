@@ -171,6 +171,27 @@ class RepairLoopTests(unittest.TestCase):
                 self.assertEqual(post.call_count, 1)
                 self.assertEqual(attempt.attempts, 1)
 
+    def test_provider_failure_on_a_retry_scores_the_last_reply(self) -> None:
+        """A failed retry keeps the last plan that arrived, and says so.
+
+        Scoring the case as a provider error would hide the invalid plan the
+        model last presented, so a false valid claim would go uncounted.
+        """
+        request = httpx2.Request("POST", OPENROUTER_URL)
+        attempt, post = self._run(
+            _reply(_plan("feasible", self.short)), httpx2.Response(503, request=request)
+        )
+        self.assertEqual(post.call_count, 2)
+        self.assertEqual(attempt.attempts, 2)
+        self.assertEqual(attempt.model_calls, 2)
+        self.assertEqual(attempt.status, "feasible")
+        self.assertEqual(attempt.sessions, tuple(self.short))
+        self.assertEqual(attempt.failure, "retry_http_503")
+        self.assertEqual(attempt.usage, {"prompt_tokens": 10, "completion_tokens": 5})
+        scored = assess(self.case, attempt, 1)
+        self.assertTrue(scored.false_valid_claim)
+        self.assertFalse(scored.complete_valid)
+
     def test_cli_repair_mode_reports_first_attempt_and_request_counts(self) -> None:
         """The repair report pairs single-shot (first attempt) and final scores."""
         output = io.StringIO()
