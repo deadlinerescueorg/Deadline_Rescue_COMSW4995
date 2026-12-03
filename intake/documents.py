@@ -133,7 +133,7 @@ CANCELLED = re.compile(r"\bcancell?ed\b", re.IGNORECASE)
 # Registrar deadlines ("add deadline", "last day to drop") are not coursework,
 # even beside a date.
 ADMIN = re.compile(
-    r"\b(?:add|drop|withdraw(?:al)?|registration|enrol(?:l)?ment)\b[^.|]{0,20}"
+    r"\b(?:add|drop|withdraw(?:al)?|registration)\b[^.|]{0,20}"
     r"\bdeadline\b",
     re.IGNORECASE,
 )
