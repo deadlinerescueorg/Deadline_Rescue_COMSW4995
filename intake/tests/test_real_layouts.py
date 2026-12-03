@@ -1,6 +1,6 @@
 """Tests for layouts found in real syllabi but absent from the templated splits.
 
-The first scoring of the ``real`` evaluation split exposed general gaps rather
+The first scoring of the ``real_dev`` evaluation split exposed general gaps rather
 than document-specific ones: Markdown markup in titles and headings, schedule
 tables with one assignment per row, a bare ``Due`` line that names the work on
 the line below it, descriptions after a numbered label, numbered lists of

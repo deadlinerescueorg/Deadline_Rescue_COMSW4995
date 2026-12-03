@@ -1,6 +1,6 @@
 # Real split: source selection and labeling notes
 
-These notes were written while the `real` split (bundles 35-49) was assembled, **before the extractor was run on any of it**. The labels in [bundles.json](bundles.json) were committed first. Nothing here was adjusted after seeing parser output.
+These notes were written while the `real_dev` split (bundles 35-49) was assembled, **before the extractor was run on any of it**. The labels in [bundles.json](bundles.json) were committed first. Nothing here was adjusted after seeing parser output.
 
 ## Selection
 

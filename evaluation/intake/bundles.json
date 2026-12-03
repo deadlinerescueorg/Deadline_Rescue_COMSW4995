@@ -679,7 +679,7 @@
   },
   {
     "bundle": 35,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "CS 2130 Semester Schedule (University of Virginia, Spring 2025)",
@@ -788,7 +788,7 @@
   },
   {
     "bundle": 36,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "Syllabus, CS50x 2025 (Harvard University)",
@@ -816,7 +816,7 @@
   },
   {
     "bundle": 37,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "COMS 2200A Big Data and Society, Fall 2018 (Carleton University)",
@@ -906,7 +906,7 @@
   },
   {
     "bundle": 38,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "UBC CPSC 330 Applied Machine Learning (2024W1) course homepage",
@@ -1032,7 +1032,7 @@
   },
   {
     "bundle": 39,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "CSC 161 Schedule, Spring 2025 (Grinnell College)",
@@ -1104,7 +1104,7 @@
   },
   {
     "bundle": 40,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "MAT 320 Homework, Spring 2020 (Dana C. Ernst, Northern Arizona University)",
@@ -1230,7 +1230,7 @@
   },
   {
     "bundle": 41,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "BKS 1002H Book History in Practice, Winter 2024 syllabus (University of Toronto)",
@@ -1266,7 +1266,7 @@
   },
   {
     "bundle": 42,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "SI 666 Organization of Information Resources, Fall 2024 syllabus (University of Michigan School of Information)",
@@ -1320,7 +1320,7 @@
   },
   {
     "bundle": 43,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "title": "CS 377 Ethical Issues in Computing schedule, Fall 2026 (University of Illinois Chicago)",
@@ -1455,7 +1455,7 @@
   },
   {
     "bundle": 44,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "license": "CC BY-NC-SA 4.0",
@@ -1472,7 +1472,7 @@
   },
   {
     "bundle": 45,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "license": "CC BY-NC-SA 4.0",
@@ -1489,7 +1489,7 @@
   },
   {
     "bundle": 46,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "license": "CC BY-NC-SA 4.0",
@@ -1506,7 +1506,7 @@
   },
   {
     "bundle": 47,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "license": "CC BY-NC-SA 4.0",
@@ -1523,7 +1523,7 @@
   },
   {
     "bundle": 48,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "license": "CC BY-NC-SA 4.0",
@@ -1540,7 +1540,7 @@
   },
   {
     "bundle": 49,
-    "split": "real",
+    "split": "real_dev",
     "format": "text",
     "source": {
       "license": "CC BY-NC-SA 4.0",
