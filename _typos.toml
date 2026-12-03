@@ -8,6 +8,9 @@ extend-ignore-re = [
 [default.extend-words]
 # Time zone abbreviation (India Standard Time) in timezone tests.
 IST = "IST"
+# Quoted verbatim from an openly licensed syllabus in the real evaluation split
+# (MIT 6.1810: "lecture questions / homeworks").
+homeworks = "homeworks"
 
 [files]
 extend-exclude = [
