@@ -270,7 +270,8 @@ request. It runs these jobs:
 - lint and strict type checking;
 - tests on Python 3.11 to 3.14;
 - the three evaluations, compared against the committed results;
-- the UI's lint, tests and build.
+- the UI's lint, tests and build;
+- end-to-end browser tests of the three demo scenarios (Playwright).
 
 Run the same checks locally before pushing:
 
@@ -296,6 +297,8 @@ python -m scripts.compare_results evaluation/agent/results.json /tmp/agent.json
 cd ui
 npm run lint && npm run format:check      # ESLint (incl. JSX accessibility) and Prettier
 npm test && npm run build                 # Vitest and the production build
+npx playwright install chromium           # once: the browser for the end-to-end tests
+npm run test:e2e                          # the three demo scenarios in a real browser
 cd ..                                     # back to the repository root
 ```
 
@@ -306,6 +309,7 @@ The pre-commit hooks (`.pre-commit-config.yaml`) are the linters. CI runs them i
 | Linter | Checks | Settings |
 | --- | --- | --- |
 | [ruff](https://docs.astral.sh/ruff/) | Python lint (38 rule families, including security, docstrings, annotations and pytest style) and formatting | `pyproject.toml` |
+| [gitleaks](https://github.com/gitleaks/gitleaks) | Secrets (API keys, tokens) in staged and tracked files | `.gitleaks.toml` (only if needed) |
 | [mypy](https://mypy.readthedocs.io/) `--strict` | Python types (run separately, not a hook) | `pyproject.toml` |
 | [ESLint](https://eslint.org/) + [jsx-a11y-x](https://github.com/es-tooling/eslint-plugin-jsx-a11y-x) | UI JavaScript, React Hooks and strict JSX accessibility rules | `ui/eslint.config.js` |
 | [Prettier](https://prettier.io/) | UI formatting | `ui/.prettierrc.json` |
