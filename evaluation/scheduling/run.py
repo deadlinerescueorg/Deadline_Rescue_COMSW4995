@@ -457,7 +457,7 @@ def repair_feedback(case: Scenario, reply: _Reply) -> str | None:
 
     A claimed plan is checked by the independent validator and against the
     recorded completed work; every finding is returned as the validator
-    reports it. Unparseable text gets the parser error. A claimed
+    reports it. Unparsable text gets the parser error. A claimed
     "infeasible" or "unresolved" carries no plan to check, so it stands.
     """
     if reply.output is None:
