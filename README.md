@@ -144,7 +144,7 @@ caveats.
 
 | Evaluation | What it covers | Write-up | Committed results |
 | --- | --- | --- | --- |
-| Intake extraction | 34 annotated document and calendar bundles (12 development, 12 held out, 10 stress): deadline precision and recall, clarification flags, exact saved records | [evaluation/intake/README.md](evaluation/intake/README.md) | [results.json](evaluation/intake/results.json) |
+| Intake extraction | 49 annotated document and calendar bundles (12 development, 12 held out, 10 stress, 15 real syllabus excerpts under open licenses): deadline precision and recall, clarification flags, exact saved records. Real split: 8/8 deadline recall, 95.7% assignment recall, 77.6% draft precision (below the 90% target) | [evaluation/intake/README.md](evaluation/intake/README.md) | [results.json](evaluation/intake/results.json) |
 | Scheduling | 72 two-turn planning scenarios (20 development, 40 held-out variants, 12 open-horizon stress): valid plans, feasibility status, preserved work, moved blocks, latency | [docs/scheduling.md](docs/scheduling.md#evaluation) | [evaluation/scheduling/results.json](evaluation/scheduling/results.json) |
 | Agent adversarial | 29 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/agent.md](docs/agent.md#adversarial-failure-and-task-evaluation) | [evaluation/agent/results.json](evaluation/agent/results.json) |
 
@@ -179,7 +179,7 @@ Recorded 2026-12-02 on `main` at `91f7fa0` with `nvidia/nemotron-3-ultra-550b-a5
 From the repository root, with the quickstart environment active:
 
 ```sh
-# Intake: 34 bundles through the real HTTP routes (prints JSON)
+# Intake: 49 bundles through the real HTTP routes (prints JSON)
 python -m evaluation.intake.run > /tmp/intake-results.json
 python -m scripts.compare_results evaluation/intake/results.json /tmp/intake-results.json
 
@@ -232,7 +232,7 @@ intake/              PDF/text and .ics parsing, confirmation, SQLite memory, sea
   api.py             intake.api:app (serves the built UI)
 ui/                  React 19 + Vite front end (chat, review form, weekly calendar)
 examples/            sample assignment PDF/text and class calendar
-evaluation/intake/   34 annotated bundles, runner and committed results
+evaluation/intake/   49 annotated bundles, runner and committed results
 evaluation/scheduling/  72-scenario planning evaluation: runner, cases, oracle, results
 evaluation/agent/    adversarial evaluation: runner, results, real-model runs
 evaluation/smoke/    live-model smoke check
