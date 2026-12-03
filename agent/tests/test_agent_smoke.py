@@ -236,4 +236,6 @@ class SmokeTests(unittest.TestCase):
             path = Path(folder) / "out.json"
             self.assertEqual(main(["--models", "m", "--output", str(path)]), 0)
             self.assertEqual(json.loads(path.read_text()), fake)
-        self.assertEqual(runner.call_args.kwargs, {"commit": None})
+        self.assertEqual(
+            runner.call_args.kwargs, {"commit": None, "provider": "openrouter"}
+        )

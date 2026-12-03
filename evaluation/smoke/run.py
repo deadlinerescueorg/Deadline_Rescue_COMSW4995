@@ -1,6 +1,7 @@
 """Real-model smoke check for the Deadline Rescue agent.
 
-Two checks, both against live OpenRouter models:
+Two checks, both against live models (OpenRouter, or Gemini with
+``--provider gemini``):
 
 1. **Single tool call.** Each candidate model gets one system + user message
    and the full tool list. It passes if its only tool call is
@@ -15,10 +16,12 @@ server clock is live by default, so sessions depend on when it ran (tests pass
 a fixed ``now``). The adversarial
 evaluation (``python -m evaluation.agent``) is the systematic test.
 
-Run from the repository root with ``OPENROUTER_API_KEY`` set (for example from
-a git-ignored ``.env`` loaded with ``set -a; . ./.env; set +a``). The README
-gives the full command; it passes the commit with ``--commit`` and writes the
-record with ``--output evaluation/smoke/<date>-openrouter.json``.
+Run from the repository root with the provider's key set (``OPENROUTER_API_KEY``
+or ``GEMINI_API_KEY``, or any variable named by ``--api-key-env``), for example
+from a git-ignored ``.env`` loaded with ``set -a; . ./.env; set +a``. The
+README gives the full command; it passes the commit with ``--commit`` and
+writes the record with ``--output evaluation/smoke/<date>-<provider>.json``.
+The record names the provider and model, never the key or its variable.
 """
 
 import argparse
@@ -43,7 +46,14 @@ import httpx2
 from fastapi.testclient import TestClient
 
 from agent.api import app, chat_model
-from agent.llm import ChatModel, ModelError, OpenRouterModel
+from agent.llm import ChatCompletionsModel, ChatModel, ModelError
+from agent.providers import (
+    PROVIDERS,
+    UnknownProviderError,
+    add_provider_arguments,
+    api_key_for,
+    selected_provider,
+)
 from agent.tools import tool_schemas
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time
@@ -54,6 +64,8 @@ CANDIDATES = (
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "google/gemma-4-31b-it:free",
 )
+# The first model also runs the end-to-end turn. Gemini has one default.
+GEMINI_CANDIDATES = (PROVIDERS["gemini"].default_model or "",)
 ZONE = "America/New_York"
 DAYS_TO_DEADLINE = 3
 TASK = {
@@ -233,14 +245,17 @@ def run(
     *,
     commit: str | None = None,
     now: datetime | None = None,
+    provider: str = "openrouter",
 ) -> dict[str, Any]:
     """Probe every model, then run the end-to-end turn with the first one.
 
     ``now`` freezes the planning clock for the end-to-end turn (tests only).
+    ``provider`` is the provider's name, recorded as is.
     """
     return {
         "run_at_utc": datetime.now(UTC).isoformat(timespec="seconds"),
         "git_commit": commit,
+        "provider": provider,
         "python": platform.python_version(),
         "ortools": version("ortools"),
         "chosen_model": models[0].name,
@@ -255,18 +270,34 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--models",
         nargs="+",
-        default=list(CANDIDATES),
-        help="OpenRouter model IDs; the first one also runs the end-to-end turn.",
+        help="Model IDs for the provider; the first one also runs the "
+        "end-to-end turn (default: the provider's candidates).",
     )
+    add_provider_arguments(parser)
     parser.add_argument("--output", type=Path, help="Write the JSON record here")
     parser.add_argument("--commit", help="Commit being tested, for the record")
     args = parser.parse_args(argv)
-    key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    try:
+        provider = selected_provider(os.environ, args.provider)
+    except UnknownProviderError as error:
+        parser.error(str(error))
+    key = api_key_for(provider, os.environ, args.api_key_env)
     if not key:
-        print("Set OPENROUTER_API_KEY first (see the README).", file=sys.stderr)
+        # Name the variable only; never print or record a key.
+        print(
+            f"Set {args.api_key_env or provider.key_env} first (see the README).",
+            file=sys.stderr,
+        )
         return 2
-    models = [OpenRouterModel(api_key=key, model=name) for name in args.models]
-    data = json.dumps(run(models, commit=args.commit), indent=2) + "\n"
+    names = args.models or list(
+        GEMINI_CANDIDATES if provider.name == "gemini" else CANDIDATES
+    )
+    models = [
+        ChatCompletionsModel(api_key=key, model=name, provider=provider)
+        for name in names
+    ]
+    record = run(models, commit=args.commit, provider=provider.name)
+    data = json.dumps(record, indent=2) + "\n"
     if args.output:
         args.output.write_text(data, encoding="utf-8")
     else:
