@@ -74,6 +74,10 @@
             "integration_id": 15368
           },
           {
+            "context": "E2E (demo scenarios)",
+            "integration_id": 15368
+          },
+          {
             "context": "Analyze (python)",
             "integration_id": 15368
           },
