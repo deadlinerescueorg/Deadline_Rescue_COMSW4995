@@ -323,11 +323,23 @@ The single-shot column is the first attempt of the same run
 | CP-SAT system | 24/24 | 40/40 | 0 | 0 model requests |
 | `nvidia/nemotron-3-ultra-550b-a55b:free` | 18/24 to 23/24 | 32/40 to 37/40 | 0 | 46 |
 | `baidu/ernie-5.5-flash-preview:free` | 21/24 to 22/24 | 37/40 to 38/40 | 0 | 41 |
-| `nvidia/nemotron-3.5-lightning:free` | 0/24 to 0/24 (every reply was truncated reasoning with no content) | 0/40 | 0 | 40 |
+| `nvidia/nemotron-3.5-lightning:free` (4,096 tokens; every reply was truncated reasoning) | 0/24 to 0/24 | 0/40 | 0 | 40 |
+| `nvidia/nemotron-3.5-lightning:free` (32,768 tokens, reasoning capped at 8,192) | 10/24 to 14/24 | 25/40 to 30/40 | 6 to 0 | 47 |
+| `baidu/ernie-5.5-flash-preview:free` (32,768 tokens, reasoning capped) | 23/24 to 24/24 | 38/40 to 40/40 | 2 to 0 | 43 |
+| `gemini-3-flash-preview` (free tier; 3 of 40 cases got a reply) | 0/24 to 0/24 | 3/40 to 3/40 | 0 | 40 |
+
+The 4,096-token rows measured a token cap: reasoning models spent the budget
+thinking and returned empty content. All baselines now share one explicit
+budget (`BASELINE_MAX_TOKENS` 32,768; OpenRouter `reasoning.max_tokens`
+8,192), recorded in the report JSON, and a length stop is the `token_limit`
+failure. Gemini's results reflect HTTP 429/503 and 180 s timeouts, not
+planning. Nemotron-ultra's stress rerun went from 0/12 to 2/12 correct status,
+with 8 of 12 requests now ending at the 180 s deadline; its held-out rerun was
+not completed.
 
 Single-shot nemotron on the other splits: 8/12 valid plans on development
 (with 1 invalid plan claimed valid), and 0/8 on stress, where all 12 replies
-were unusable.
+were unusable (token cap, confirmed by a later diagnostic).
 
 **Agent across models (2026-12-03, three runs each, 20 real-model scenarios).**
 [Records](../evaluation/agent/real-model/README.md).

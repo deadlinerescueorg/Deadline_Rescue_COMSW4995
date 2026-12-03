@@ -184,7 +184,13 @@ retries; single shot is the first attempt of the same run.
 | CP-SAT system | 24/24 | 40/40 | 0 | 0 model requests |
 | nemotron-3-ultra, single / repair | 18/24 / 23/24 | 32/40 / 37/40 | 0 / 0 | 46 |
 | ernie-5.5-flash-preview, single / repair | 21/24 / 22/24 | 37/40 / 38/40 | 0 / 0 | 41 |
-| nemotron-3.5-lightning, single / repair | 0/24 / 0/24 (empty, truncated replies) | 0/40 / 0/40 | 0 / 0 | 40 |
+| nemotron-3.5-lightning, single / repair (4,096 tokens: 0/24, empty replies) | 10/24 / 14/24 | 25/40 / 30/40 | 6 / 0 | 47 |
+| gemini-3-flash-preview, single / repair (3 of 40 cases got a reply: 429, 503, timeouts) | 0/24 / 0/24 | 3/40 / 3/40 | 0 / 0 | 40 |
+
+The ernie row is from the 4,096-token run; with the 32,768-token budget it
+rises to 23/24 / 24/24 plans and 38/40 / 40/40 status (43 requests). Lightning
+and ernie use the new budget (`max_tokens` 32,768, OpenRouter
+`reasoning.max_tokens` 8,192); nemotron-ultra's row predates it.
 
 Caveats: one day, temperature 0, free tier, three runs per model for the
 agent and one per model for scheduling. These samples cannot rank models a few
