@@ -309,7 +309,7 @@ The pre-commit hooks (`.pre-commit-config.yaml`) are the linters. CI runs them i
 | Linter | Checks | Settings |
 | --- | --- | --- |
 | [ruff](https://docs.astral.sh/ruff/) | Python lint (38 rule families, including security, docstrings, annotations and pytest style) and formatting | `pyproject.toml` |
-| [gitleaks](https://github.com/gitleaks/gitleaks) | Secrets (API keys, tokens) in staged and tracked files | `.gitleaks.toml` (only if needed) |
+| [gitleaks](https://github.com/gitleaks/gitleaks) | Secrets (API keys, tokens) in staged and tracked files; history scanned in CI | `.gitleaks.toml` (only if needed) |
 | [mypy](https://mypy.readthedocs.io/) `--strict` | Python types (run separately, not a hook) | `pyproject.toml` |
 | [ESLint](https://eslint.org/) + [jsx-a11y-x](https://github.com/es-tooling/eslint-plugin-jsx-a11y-x) | UI JavaScript, React Hooks and strict JSX accessibility rules | `ui/eslint.config.js` |
 | [Prettier](https://prettier.io/) | UI formatting | `ui/.prettierrc.json` |
