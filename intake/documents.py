@@ -119,7 +119,7 @@ RELATIVE = re.compile(
     re.IGNORECASE,
 )
 HEADING = re.compile(r"Course:\s*(.+)", re.IGNORECASE)
-LEAD_HASH = re.compile(r"\s*#{1,6}\s")
+LEAD_HASH = re.compile(r"#{1,6}\s")
 # A line that is only a due cue ("Due"): the work is named on the next line.
 BARE_DUE = re.compile(r"(?:due|deadline)s?\s*[:–-]?", re.IGNORECASE)
 # Exam review sessions and cancelled meetings are not assignments. "Peer
@@ -705,7 +705,11 @@ class Scanner:
         if heading:
             named = COURSE_LINE.match(heading[1])
             return named[0] if named else heading[1].strip()
-        found = None if starts or not LEAD_HASH.match(line) else COURSE.search(text)
+        found = (
+            None
+            if starts or not LEAD_HASH.match(line.lstrip())
+            else COURSE.search(text)
+        )
         return found[0] if found else None
 
     def table_row(self, line: str, text: str) -> bool:
