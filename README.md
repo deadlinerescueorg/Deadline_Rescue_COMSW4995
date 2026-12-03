@@ -264,7 +264,8 @@ request. It runs these jobs:
 - lint and strict type checking;
 - tests on Python 3.11 to 3.14;
 - the three evaluations, compared against the committed results;
-- the UI's lint, tests and build.
+- the UI's lint, tests and build;
+- end-to-end browser tests of the three demo scenarios (Playwright).
 
 Run the same checks locally before pushing:
 
@@ -290,6 +291,8 @@ python -m scripts.compare_results evaluation/agent/results.json /tmp/agent.json
 cd ui
 npm run lint && npm run format:check      # ESLint (incl. JSX accessibility) and Prettier
 npm test && npm run build                 # Vitest and the production build
+npx playwright install chromium           # once: the browser for the end-to-end tests
+npm run test:e2e                          # the three demo scenarios in a real browser
 cd ..                                     # back to the repository root
 ```
 
