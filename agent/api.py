@@ -61,10 +61,12 @@ from scheduling.plan_store import PlanStore
 
 from . import identity
 from .byok import (
+    KEY_HEADER,
     KeyCheck,
     MissingKeyError,
     UserModelError,
     check_key,
+    redact,
     user_model_settings,
 )
 from .byok import UserModelSettings as UserModel
@@ -139,6 +141,15 @@ KEY_CHECKS_PER_DAY = 30
 KEY_CHECK_LIMITS = (
     (timedelta(minutes=1), KEY_CHECKS_PER_MINUTE),
     (timedelta(days=1), KEY_CHECKS_PER_DAY),
+)
+# Key tests across every workspace together. A client that drops its cookie
+# gets a fresh per-workspace allowance, so this stops anyone using the server
+# as an unlimited checker for a list of stolen keys.
+SHARED_KEY_CHECKS_PER_MINUTE = 30
+SHARED_KEY_CHECKS_PER_DAY = 1000
+SHARED_KEY_CHECK_LIMITS = (
+    (timedelta(minutes=1), SHARED_KEY_CHECKS_PER_MINUTE),
+    (timedelta(days=1), SHARED_KEY_CHECKS_PER_DAY),
 )
 TOO_MANY_REQUESTS = 429
 
@@ -273,11 +284,25 @@ def planning_window(
     return PreviewRequest(start_date=start_date, timezone=_timezone(timezone))
 
 
+def chat_message(
+    request: Request,
+    message: Annotated[str, Form(min_length=1, max_length=MAX_MESSAGE_CHARS)],
+) -> str:
+    """Read the student's message, with their key redacted if they pasted it.
+
+    A pasted key is never stored in chat history or sent on to the model. The
+    key header itself is validated by :func:`user_model`.
+    """
+    if not message.strip():
+        raise HTTPException(422, "Write a message for the assistant.")
+    return redact(message, request.headers.get(KEY_HEADER, "").strip())
+
+
 @router.post("/chat")
 def chat(
     ws: Workspace,
     model: Model,
-    message: Annotated[str, Form(min_length=1, max_length=MAX_MESSAGE_CHARS)],
+    message: Annotated[str, Depends(chat_message)],
     window: Annotated[PreviewRequest, Depends(planning_window)],
     file: Annotated[UploadFile | None, File()] = None,
 ) -> TurnResult:
@@ -288,8 +313,6 @@ def chat(
     (``TURN_LIMITS``) and optionally server-wide (``shared_turn_limits``); a
     refused turn is a 429 with ``Retry-After`` and changes nothing.
     """
-    if not message.strip():
-        raise HTTPException(422, "Write a message for the assistant.")
     ctx = ToolContext(
         owner=ws.owner,
         turn=uuid4().hex,
@@ -357,15 +380,22 @@ def check_student_key(
     """Check the student's key with one cheap provider call (no tokens spent).
 
     Answers 200 with ``ok``, ``rejected``, ``rate_limited`` or ``unavailable``
-    and a plain-language message. Each workspace may test ``KEY_CHECK_LIMITS``
-    times; past that the answer is 429 with ``Retry-After`` and no call.
+    and a plain-language message. Tests are limited per workspace
+    (``KEY_CHECK_LIMITS``) and across the server (``SHARED_KEY_CHECK_LIMITS``);
+    past either the answer is 429 with ``Retry-After`` and no call.
     """
-    refused = memory.admit_key_check(owner, clock, KEY_CHECK_LIMITS)
+    refused = memory.admit_key_check(
+        owner, clock, KEY_CHECK_LIMITS, global_limits=SHARED_KEY_CHECK_LIMITS
+    )
     if refused is not None:
+        reason = (
+            "Key testing is busy right now."
+            if refused.shared
+            else "That's a lot of key tests."
+        )
         raise HTTPException(
             TOO_MANY_REQUESTS,
-            f"That's a lot of key tests. Please wait {refused.wait} seconds "
-            "and try again.",
+            f"{reason} Please wait {refused.wait} seconds and try again.",
             headers={"Retry-After": str(refused.wait)},
         )
     return check_key(settings, transport)

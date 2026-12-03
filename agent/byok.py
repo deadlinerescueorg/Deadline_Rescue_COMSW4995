@@ -63,9 +63,13 @@ KEY_HEADER = "X-Model-Key"
 # start with a letter or digit, then letters, digits, ``. _ : / -``, at most
 # 100 characters, and no ``..`` path segment.
 MODEL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}")
-# Prefixes of real keys (Google ``AIza``, OpenRouter and OpenAI ``sk-``): a key
-# pasted into the model field must not be sent as, or logged as, a model name.
-KEY_LIKE_MODEL = re.compile(r"(?i)(AIza|sk-)")
+# Prefixes of real keys (Google ``AIza``, OpenRouter and OpenAI ``sk-``) at the
+# start of any model-name segment: a key pasted into the model field must not
+# be sent as, or logged as, a model name.
+KEY_LIKE_MODEL = re.compile(r"(?i)(?:^|[/:._-])(?:AIza|sk-)")
+# A model name sharing this many consecutive characters with the key is
+# refused, so no recognisable part of the key reaches the server log.
+KEY_OVERLAP = 12
 # A key is 16 to 512 visible ASCII characters with no spaces.
 KEY_PATTERN = re.compile(r"[\x21-\x7e]{16,512}")
 
@@ -151,11 +155,17 @@ def user_model_settings(headers: Mapping[str, str]) -> UserModelSettings:
     if (
         not MODEL_PATTERN.fullmatch(model)
         or ".." in model
-        or KEY_LIKE_MODEL.match(model)
-        or key in model
+        or KEY_LIKE_MODEL.search(model)
+        or _shares_part_of(model, key)
     ):
         raise UserModelError(BAD_MODEL)
     return UserModelSettings(provider, model, key)
+
+
+def _shares_part_of(model: str, key: str) -> bool:
+    """Report whether ``model`` contains ``KEY_OVERLAP`` consecutive key characters."""
+    span = min(KEY_OVERLAP, len(key))
+    return any(key[i : i + span] in model for i in range(len(key) - span + 1))
 
 
 class KeyCheckStatus(StrEnum):

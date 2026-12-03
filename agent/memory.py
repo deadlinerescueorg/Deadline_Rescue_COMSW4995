@@ -46,6 +46,7 @@ CREATE INDEX IF NOT EXISTS turns_by_owner ON agent_turns(owner, at);
 CREATE INDEX IF NOT EXISTS turns_by_time ON agent_turns(at);
 CREATE TABLE IF NOT EXISTS agent_key_checks (owner TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS key_checks_by_owner ON agent_key_checks(owner, at);
+CREATE INDEX IF NOT EXISTS key_checks_by_time ON agent_key_checks(at);
 CREATE TABLE IF NOT EXISTS agent_seen_findings (
     owner TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY (owner, digest));
 """
@@ -71,12 +72,12 @@ class _RateTable(NamedTuple):
 
 
 _TURNS = _RateTable(
-    "DELETE FROM agent_turns WHERE owner=? AND at<=?",
+    "DELETE FROM agent_turns WHERE at<=?",
     "SELECT at FROM agent_turns WHERE at>?",
     "INSERT INTO agent_turns VALUES (?,?)",
 )
 _KEY_CHECKS = _RateTable(
-    "DELETE FROM agent_key_checks WHERE owner=? AND at<=?",
+    "DELETE FROM agent_key_checks WHERE at<=?",
     "SELECT at FROM agent_key_checks WHERE at>?",
     "INSERT INTO agent_key_checks VALUES (?,?)",
 )
@@ -476,14 +477,21 @@ class AgentStore:
         return self._admit(_TURNS, owner, now, limits, global_limits)
 
     def admit_key_check(
-        self, owner: str, now: datetime, limits: Sequence[tuple[timedelta, int]]
+        self,
+        owner: str,
+        now: datetime,
+        limits: Sequence[tuple[timedelta, int]],
+        *,
+        global_limits: Sequence[tuple[timedelta, int]] = (),
     ) -> Refusal | None:
-        """Record a key test if the owner's ``(window, limit)`` pairs allow it.
+        """Record a key test if every ``(window, limit)`` allows it.
 
         Key tests are counted apart from chat turns (``agent_key_checks``), so
-        testing a key never uses up the chat allowance.
+        testing a key never uses up the chat allowance. ``global_limits`` count
+        every owner's tests together, so a client that drops its cookie still
+        cannot use the server as an unlimited key checker.
         """
-        return self._admit(_KEY_CHECKS, owner, now, limits, ())
+        return self._admit(_KEY_CHECKS, owner, now, limits, global_limits)
 
     def _admit(
         self,
@@ -511,7 +519,9 @@ class AgentStore:
         shared = False
         with self._database() as database:
             database.execute("BEGIN IMMEDIATE")
-            database.execute(sql.prune, (owner, stamp - longest))
+            # No window looks further back than ``longest``, so every owner's
+            # older rows are pruned; rotating cookies cannot grow the table.
+            database.execute(sql.prune, (stamp - longest,))
             for window, limit, own in windows:
                 seconds = window.total_seconds()
                 query = sql.select

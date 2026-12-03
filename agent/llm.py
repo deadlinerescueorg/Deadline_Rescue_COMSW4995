@@ -374,6 +374,31 @@ class ChatCompletionsModel:
         provider, model = self.provider.name, self.name
         return f"ChatCompletionsModel(provider={provider!r}, model={model!r})"
 
+    def _send(self, payload: Mapping[str, Any]) -> _Completion | ModelError:
+        """POST one request; return the parsed completion or a fixed-text failure."""
+        try:
+            response = post_within_deadline(
+                self.provider.url,
+                headers=self.provider.request_headers(self._api_key),
+                json=self.provider.request_body(payload),
+                limits=RequestLimits(self._timeout, self._timeout),
+                transport=self._transport,
+            )
+            response.raise_for_status()
+            return _Completion.model_validate_json(response.content)
+        except httpx2.TimeoutException:
+            kind, detail = ModelErrorKind.TIMEOUT, "The model did not answer in time."
+        except httpx2.HTTPStatusError as error:
+            return status_error(error.response, self.provider)
+        except httpx2.RequestError as error:
+            LOG.debug("Model request failed: %s", type(error).__name__)
+            kind = ModelErrorKind.UNAVAILABLE
+            detail = "The model service could not be reached."
+        except ValidationError:
+            kind = ModelErrorKind.MALFORMED
+            detail = "The model returned a malformed response."
+        return ModelError(kind, detail)
+
     def complete(
         self, messages: Sequence[Message], tools: Sequence[Message]
     ) -> ModelReply:
@@ -387,33 +412,12 @@ class ChatCompletionsModel:
         if tools:
             payload["tools"] = list(tools)
             payload["tool_choice"] = "auto"
-        try:
-            response = post_within_deadline(
-                self.provider.url,
-                headers=self.provider.request_headers(self._api_key),
-                json=self.provider.request_body(payload),
-                limits=RequestLimits(self._timeout, self._timeout),
-                transport=self._transport,
-            )
-            response.raise_for_status()
-            completion = _Completion.model_validate_json(response.content)
-        # Each failure becomes a fixed detail ``from None``: the transport or
-        # provider error text could repeat the key, so it is never chained.
-        except httpx2.TimeoutException:
-            raise ModelError(
-                ModelErrorKind.TIMEOUT, "The model did not answer in time."
-            ) from None
-        except httpx2.HTTPStatusError as error:
-            raise status_error(error.response, self.provider) from None
-        except httpx2.RequestError as error:
-            LOG.debug("Model request failed: %s", type(error).__name__)
-            raise ModelError(
-                ModelErrorKind.UNAVAILABLE, "The model service could not be reached."
-            ) from None
-        except ValidationError:
-            raise ModelError(
-                ModelErrorKind.MALFORMED, "The model returned a malformed response."
-            ) from None
+        completion = self._send(payload)
+        if isinstance(completion, ModelError):
+            # Raised outside the ``except`` blocks so neither ``__cause__`` nor
+            # ``__context__`` holds the transport error, whose request carries
+            # the key in its headers and whose text could repeat it.
+            raise completion
         message = completion.choices[0].message
         usage = completion.usage
         key = self._api_key
@@ -424,7 +428,7 @@ class ChatCompletionsModel:
                     # An id the provider left empty still has to be unique and
                     # non-empty, because the tool result must name it.
                     call.id or f"call-{index}",
-                    call.function.name,
+                    redact(call.function.name, key),
                     redact(call.function.arguments, key),
                     call.extra_content,
                 )
@@ -505,14 +509,16 @@ def _names_the_key(response: httpx2.Response) -> bool:
 def status_error(response: httpx2.Response, provider: Provider) -> ModelError:
     """Classify an HTTP error reply in plain language that names the student's key.
 
-    401 and 403 (and Gemini's 400 "API key not valid") mean the key itself was
-    refused; 402 means the account has no credit for a paid model; 429 means
+    401, and a 400 or 403 whose error names the API key (Gemini's "API key not
+    valid"), mean the key itself was refused. Other 403s (OpenRouter's
+    moderation flag, a region or API that is not enabled) are not blamed on
+    the key. 402 means the account has no credit for a paid model; 429 means
     the key's own rate limit.
     """
     status = response.status_code
     label = provider.label
-    if status in {UNAUTHORIZED, FORBIDDEN} or (
-        status == BAD_REQUEST and _names_the_key(response)
+    if status == UNAUTHORIZED or (
+        status in {BAD_REQUEST, FORBIDDEN} and _names_the_key(response)
     ):
         return ModelError(
             ModelErrorKind.KEY_REJECTED,

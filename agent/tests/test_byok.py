@@ -237,6 +237,9 @@ class ChatKeyTests(ByokHarness):
             SENTINEL,
             "sk-or-v1-0123456789",
             "AIzaSyExampleExample",
+            "vendor/sk-or-v1-0123456789",
+            "m" + SENTINEL[:20],
+            "vendor/" + SENTINEL[5:25] + ":free",
         )
         for model in bad_models:
             response = self.chat({**GEMINI_HEADERS, MODEL_HEADER: model})
@@ -270,9 +273,10 @@ class ChatKeyTests(ByokHarness):
         self.assertEqual(self.provider.requests, [])
 
     def test_a_rejected_key_is_named_in_plain_language(self) -> None:
-        """401, 403 and Gemini's 400 invalid-key reply all mean a bad key."""
+        """401, and a 400 or 403 that names the API key, mean a bad key."""
         invalid = [{"error": {"code": 400, "message": f"API key {SENTINEL} invalid"}}]
-        for handler in (status(401), status(403), status(400, invalid)):
+        not_for_api = {"error": {"message": "API key not valid for this API."}}
+        for handler in (status(401), status(403, not_for_api), status(400, invalid)):
             self.provider.handler = handler
             self.provider.requests.clear()
             result = self.chat().json()
@@ -289,6 +293,23 @@ class ChatKeyTests(ByokHarness):
         result = self.chat().json()
         self.assertEqual(result["blocked_step"], "model:rate_limited")
         self.assertIn("Your Gemini key hit its rate limit", result["reply"])
+        self.assert_never_leaked()
+
+    def test_other_403s_are_not_blamed_on_the_key(self) -> None:
+        """A moderation flag or a disabled API is a refusal, not a bad key."""
+        flagged = {"error": {"message": "Input was flagged by moderation."}}
+        self.provider.handler = status(403, flagged)
+        result = self.chat().json()
+        self.assertEqual(result["blocked_step"], "model:rejected")
+        self.assertNotIn("key", result["reply"].split(".")[0])
+
+    def test_a_key_pasted_into_the_chat_is_redacted_before_storage(self) -> None:
+        """The model and the stored history see ``[redacted]``, not the key."""
+        self.chat(message=f"my key is {SENTINEL}")
+        sent = json.loads(self.provider.requests[0].content)["messages"]
+        self.assertNotIn(SENTINEL, json.dumps(sent))
+        history = self.client.get("/api/agent/history").json()["messages"]
+        self.assertIn("my key is [redacted]", [m["content"] for m in history])
         self.assert_never_leaked()
 
     def test_upstream_errors_that_echo_the_key_are_redacted(self) -> None:
@@ -377,6 +398,26 @@ class KeyTestEndpointTests(ByokHarness):
         # Key checks do not use up chat turns.
         self.assertEqual(self.chat().status_code, 200)
 
+    def test_the_key_test_has_a_server_wide_cap(self) -> None:
+        """Dropping the cookie for a fresh allowance still hits the shared cap."""
+        self.provider.handler = status(200, {"data": []})
+        shared = ((timedelta(minutes=1), 3),)
+        with patch("agent.api.SHARED_KEY_CHECK_LIMITS", shared):
+            for _ in range(3):
+                # A new client per call: no cookie, so a new workspace each time.
+                fresh = TestClient(app)
+                self.addCleanup(fresh.close)
+                ok = fresh.post(
+                    "/api/agent/key/test", headers={**CSRF, **GEMINI_HEADERS}
+                )
+                self.assertEqual(ok.status_code, 200)
+            refused = TestClient(app).post(
+                "/api/agent/key/test", headers={**CSRF, **GEMINI_HEADERS}
+            )
+        self.assertEqual(refused.status_code, 429)
+        self.assertIn("busy", refused.json()["detail"])
+        self.assertEqual(len(self.provider.requests), 3)
+
 
 class UnitTests(unittest.TestCase):
     """The parsing, redaction and repr guarantees on their own."""
@@ -429,7 +470,28 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(error.kind, ModelErrorKind.UNAVAILABLE)
         self.assertNotIn(SENTINEL, str(error))
         self.assertIsNone(error.__cause__)
-        self.assertTrue(error.__suppress_context__)
+        self.assertIsNone(error.__context__, "the request (with its key) is dropped")
+
+    def test_tool_names_and_arguments_that_repeat_the_key_are_redacted(self) -> None:
+        """A reply echoing the key in a tool call carries ``[redacted]`` instead."""
+        call = {
+            "id": "c1",
+            "type": "function",
+            "function": {"name": f"x{SENTINEL}", "arguments": f'{{"k": "{SENTINEL}"}}'},
+        }
+        reply = {"choices": [{"message": {"content": "", "tool_calls": [call]}}]}
+        model = ChatCompletionsModel(
+            api_key=SENTINEL,
+            model="gemini-3-flash-preview",
+            provider=GEMINI,
+            transport=httpx2.MockTransport(
+                lambda _request: httpx2.Response(200, json=reply)
+            ),
+        )
+        (tool_call,) = model.complete(
+            [{"role": "user", "content": "hi"}], []
+        ).tool_calls
+        self.assertNotIn(SENTINEL, tool_call.name + tool_call.arguments)
 
 
 if __name__ == "__main__":
