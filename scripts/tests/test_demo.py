@@ -319,6 +319,14 @@ class CommandTests(Folder):
         self.assertIn("configured (chat works)", text)
         self.assertNotIn("secret-value", text)
 
+    def test_describe_reports_a_configured_gemini_assistant(self) -> None:
+        """A Gemini key alone (default model) also says chat works."""
+        prepared = demo.prepare(self.folder / "out", self.folder / "db")
+        env = {"DEADLINE_AGENT_PROVIDER": "gemini", "GEMINI_API_KEY": "secret-value"}
+        text = demo.describe(prepared, "127.0.0.1", 8000, env)
+        self.assertIn("configured (chat works)", text)
+        self.assertNotIn("secret-value", text)
+
     def test_rehearse_reports_pass(self) -> None:
         """A rehearsal prints one PASS line per expectation and exits 0."""
         code, out, _ = self.run_main("--rehearse")

@@ -18,13 +18,13 @@ from unittest.mock import patch
 import httpx2
 
 from agent.llm import (
-    OPENROUTER_URL,
+    ChatCompletionsModel,
     ModelError,
     ModelErrorKind,
-    OpenRouterModel,
     RequestLimits,
     post_within_deadline,
 )
+from agent.providers import OPENROUTER_URL
 from evaluation.scheduling.cases import evaluation_cases
 from evaluation.scheduling.run import (
     BASELINE_TOTAL_TIMEOUT_SECONDS,
@@ -202,7 +202,7 @@ class StalledReadTests(unittest.TestCase):
 
 
 class AgentDeadlineTests(unittest.TestCase):
-    """``OpenRouterModel.complete`` maps an exhausted deadline to TIMEOUT."""
+    """``ChatCompletionsModel.complete`` maps an exhausted deadline to TIMEOUT."""
 
     def setUp(self) -> None:
         """Install a fake monotonic clock for the helper."""
@@ -211,9 +211,9 @@ class AgentDeadlineTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def model(self, transport: httpx2.MockTransport) -> OpenRouterModel:
+    def model(self, transport: httpx2.MockTransport) -> ChatCompletionsModel:
         """Build a 30 s model client over the mock transport."""
-        return OpenRouterModel(
+        return ChatCompletionsModel(
             api_key="k", model="vendor/m", timeout_seconds=30.0, transport=transport
         )
 

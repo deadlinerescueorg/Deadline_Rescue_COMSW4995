@@ -470,7 +470,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if model is None:
         print(
             "error: set OPENROUTER_API_KEY and DEADLINE_AGENT_MODEL (a tool-capable "
-            "OpenRouter model ID) to record a real transcript, or pass --dry-run.",
+            "OpenRouter model ID), or DEADLINE_AGENT_PROVIDER=gemini and "
+            "GEMINI_API_KEY, to record a real transcript, or pass --dry-run.",
             file=sys.stderr,
         )
         return 2
