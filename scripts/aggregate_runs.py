@@ -213,7 +213,9 @@ def aggregate(
 
     runs: dict[str, list[Metrics]] = {}
     for report in reports:
-        runs.setdefault(_group(kind, report), []).append(measure(report))
+        # Measure first: it rejects reports that cannot be grouped or scored.
+        metrics = measure(report)
+        runs.setdefault(_group(kind, report), []).append(metrics)
     return {
         group: {
             name: Spread.of([m[name] for m in metrics if name in m])

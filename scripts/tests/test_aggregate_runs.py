@@ -4,7 +4,7 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
 
@@ -216,6 +216,20 @@ class AggregateTests(unittest.TestCase):
         report = {"solver": {}, "baseline": {"status": "not_run"}}
         with self.assertRaisesRegex(ValueError, "baseline was not run"):
             scheduling_metrics(report)
+
+    def test_cli_rejects_an_offline_scheduling_report(self) -> None:
+        """An offline report (no baseline model) exits with a usage error."""
+        report = {"solver": {}, "baseline": {"status": "not_run"}}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "offline.json"
+            path.write_text(json.dumps(report), encoding="utf-8")
+            with (
+                redirect_stderr(io.StringIO()) as err,
+                self.assertRaises(SystemExit) as caught,
+            ):
+                main(["scheduling", str(path)])
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("baseline was not run", err.getvalue())
 
     def test_cli_prints_json_and_markdown(self) -> None:
         """The command line reads files and prints either format."""
