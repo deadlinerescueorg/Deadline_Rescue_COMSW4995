@@ -49,6 +49,34 @@ const FIELD_NAMES = {
 // Collections whose items are numbered for the student ("task 2").
 const ITEM_NAMES = { tasks: "task", blocked: "blocked period" };
 
+/**
+ * Request headers that carry the student's own model key to the agent.
+ * They are the only place the key travels: never the URL or the form body.
+ *
+ * @param {{provider: string, model: string, key: string}} config
+ * @returns {Record<string, string>}
+ */
+export function modelHeaders({ provider, model, key }) {
+  return {
+    "X-Model-Provider": provider,
+    "X-Model-Name": model,
+    "X-Model-Key": key,
+  };
+}
+
+/**
+ * Ask the server to try a key with one tiny request.
+ *
+ * @param {{provider: string, model: string, key: string}} config
+ * @returns {Promise<{status: string, message: string}>}
+ */
+export function testModelKey(config) {
+  return requestJson("/api/agent/key/test", {
+    method: "POST",
+    headers: modelHeaders(config),
+  });
+}
+
 /** Fetch an endpoint under the intake API. */
 export function api(path, options) {
   return requestJson(BASE + path, options);
