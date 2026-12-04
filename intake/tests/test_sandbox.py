@@ -206,10 +206,11 @@ class ChildTests(unittest.TestCase):
         with self.assertLogs("intake.sandbox", "WARNING") as logs:
             self.assertEqual(self.receive(leak, "SECRET-PHRASE"), ("failed", ""))
         (record,) = logs.records
-        self.assertIsNone(record.exc_info)
+        assert record.exc_info is not None
+        self.assertIsNone(record.exc_info[2])
         self.assertNotIn("SECRET-PHRASE", record.getMessage())
         self.assertNotIn("SECRET-PHRASE", logs.output[0])
-        self.assertIn("KeyError", record.getMessage())
+        self.assertIn("KeyError", logs.output[0])
 
     def test_child_applies_the_memory_cap_first(self) -> None:
         """With a cap, the child limits itself before running the work."""

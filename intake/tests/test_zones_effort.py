@@ -250,6 +250,7 @@ class ParseApiTests(unittest.TestCase):
                 "text": "Lab 1 due Nov 29, 2026 at 5 PM ET",
                 "timezone": "America/Chicago",
             },
+            headers={"X-Requested-With": "deadline-rescue"},
         )
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()[0]["due"], "2026-11-29T16:00")
@@ -260,6 +261,7 @@ class ParseApiTests(unittest.TestCase):
             "/api/intake/parse/pdf",
             files={"file": ("syllabus.pdf", render(SYLLABUS))},
             data={"timezone": NEW_YORK},
+            headers={"X-Requested-With": "deadline-rescue"},
         )
         self.assertEqual(res.status_code, 200)
         rows = res.json()
@@ -271,7 +273,9 @@ class ParseApiTests(unittest.TestCase):
     def test_without_a_zone_the_endpoints_keep_the_review_note(self) -> None:
         """Older clients that send no zone see the previous behaviour."""
         res = self.client.post(
-            "/api/intake/parse/text", json={"text": "Lab 1 due Nov 29, 2026 at 5 PM ET"}
+            "/api/intake/parse/text",
+            json={"text": "Lab 1 due Nov 29, 2026 at 5 PM ET"},
+            headers={"X-Requested-With": "deadline-rescue"},
         )
         self.assertEqual(res.json()[0]["note"], NOTE_ZONED)
 
@@ -280,6 +284,7 @@ class ParseApiTests(unittest.TestCase):
         res = self.client.post(
             "/api/intake/parse/text",
             json={"text": "Lab 1 due Nov 29, 2026 at 5 PM ET", "timezone": "Mars/Base"},
+            headers={"X-Requested-With": "deadline-rescue"},
         )
         self.assertEqual(res.status_code, 422)
 
@@ -289,6 +294,7 @@ class ParseApiTests(unittest.TestCase):
             "/api/intake/parse/pdf",
             files={"file": ("syllabus.pdf", b"not a pdf")},
             data={"timezone": "Mars/Base"},
+            headers={"X-Requested-With": "deadline-rescue"},
         )
         self.assertEqual(res.status_code, 422)
         self.assertIn("IANA", res.json()["detail"])

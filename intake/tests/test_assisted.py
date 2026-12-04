@@ -620,7 +620,8 @@ class EndpointTests(unittest.TestCase):
         return self.client.post(
             "/api/intake/parse/text",
             json={"text": text, "timezone": "America/New_York"},
-            headers=HEADERS if headers is None else headers,
+            headers={"X-Requested-With": "deadline-rescue"}
+            | dict(HEADERS if headers is None else headers),
         )
 
     def test_openrouter_reasoning_is_capped(self) -> None:
@@ -676,7 +677,7 @@ class EndpointTests(unittest.TestCase):
             "/api/intake/parse/pdf",
             files={"file": ("syllabus.pdf", render(DOC))},
             data={"timezone": "America/New_York"},
-            headers=HEADERS,
+            headers={"X-Requested-With": "deadline-rescue"} | dict(HEADERS),
         )
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.headers["X-Intake-Reader"], "assistant")

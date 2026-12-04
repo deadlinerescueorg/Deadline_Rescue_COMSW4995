@@ -1213,7 +1213,7 @@ def update_task(task_id: UUID, body: TaskUpdate, owner: Owner) -> TaskLinks:
 
     Both are part of the planning fingerprint, so drafts made before the
     change can no longer be approved until the student replans. The task's
-    revision goes up by one however much changed.
+    revision changes once however much changed.
 
     Raises:
         HTTPException: 404 when the task is not in this workspace, 409

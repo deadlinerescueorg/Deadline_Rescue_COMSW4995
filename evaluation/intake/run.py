@@ -548,7 +548,9 @@ def replay(
             timezone=ZONE,
             estimated_minutes=90,
             completed_minutes=0,
-            revision=1,
+            # Revisions are unique per write; only their presence is checked.
+            revision=saved.get(task["id"], {}).get("revision"),
+            document=task.get("document"),
             prerequisites=[],
             parent=None,
             stage=None,

@@ -133,9 +133,9 @@ def purge_expired(db: sqlite3.Connection, now: datetime) -> None:
     :func:`keep`, so it happens whenever any workspace uploads or confirms.
     """
     cutoff = (now - timedelta(hours=PENDING_HOURS)).isoformat()
-    expired = "SELECT owner,id FROM intake_documents WHERE saved=0 AND created<?"
     db.execute(
-        "DELETE FROM intake_document_chunks WHERE (owner,document) IN (" + expired + ")",
+        "DELETE FROM intake_document_chunks WHERE (owner,document) IN"
+        " (SELECT owner,id FROM intake_documents WHERE saved=0 AND created<?)",
         (cutoff,),
     )
     db.execute(

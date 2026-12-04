@@ -46,6 +46,16 @@ if "forkserver" in multiprocessing.get_all_start_methods():
 else:  # Windows has no fork server.
     _CONTEXT = multiprocessing.get_context("spawn")
 LOG = logging.getLogger(__name__)
+
+
+class ParserError(Exception):
+    """Log-safe stand-in for a parser error: carries only its type name.
+
+    The real exception may echo file contents in its message or frames, so it
+    is never logged; this never-raised copy has no traceback.
+    """
+
+
 # Seconds to wait for a killed child to exit before giving up on it.
 _REAP_SECONDS = 5
 # Address space each child may add past its starting size. Parsing a typical
@@ -124,7 +134,10 @@ def child(
         # Parser internals can echo file contents in their message or in the
         # frames' locals, so neither the message nor a traceback is logged:
         # only the exception type, which is enough to spot a parser bug.
-        LOG.warning("Parsing failed in the sandbox child: %s", type(exc).__name__)
+        LOG.warning(
+            "Parsing failed in the sandbox child",
+            exc_info=ParserError(type(exc).__name__),
+        )
         conn.send(("failed", ""))
     finally:
         conn.close()

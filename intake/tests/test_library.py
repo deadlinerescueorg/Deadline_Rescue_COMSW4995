@@ -62,7 +62,9 @@ class LibraryCase(unittest.TestCase):
     ) -> list[dict[str, Any]]:
         """Parse pasted text and return the drafts."""
         res = (client or self.client).post(
-            BASE + "/parse/text", json={"text": text, "timezone": "UTC"}
+            BASE + "/parse/text",
+            json={"text": text, "timezone": "UTC"},
+            headers={"X-Requested-With": "deadline-rescue"},
         )
         res.raise_for_status()
         drafts: list[dict[str, Any]] = res.json()
@@ -143,7 +145,9 @@ class KeepOnConfirmTests(LibraryCase):
             "COMS W4111 Databases\nLab 1 due Dec 10, 2026 at 5 PM\fLate work: zero."
         )
         res = self.client.post(
-            BASE + "/parse/pdf", files={"file": ("syllabus.pdf", data)}
+            BASE + "/parse/pdf",
+            files={"file": ("syllabus.pdf", data)},
+            headers={"X-Requested-With": "deadline-rescue"},
         )
         self.confirm(res.json())
         pages = {p.page: p.source for p in document_pieces(self.owner())}
@@ -237,6 +241,13 @@ class PendingStagingTests(LibraryCase):
         self.now += timedelta(hours=2)
         self.confirm(drafts, other)
         self.assertEqual(self.pending(), 1)
+
+    def test_parse_routes_require_the_csrf_header(self) -> None:
+        """Parsing stages documents, so a write without the header is a 403."""
+        text = self.client.post(BASE + "/parse/text", json={"text": SYLLABUS})
+        pdf = self.client.post(BASE + "/parse/pdf", files={"file": ("a.pdf", b"x")})
+        self.assertEqual((text.status_code, pdf.status_code), (403, 403))
+        self.assertEqual(self.rows("intake_documents"), 0)
 
     def test_stage_takes_the_write_lock_first(self) -> None:
         """The pending count is read under ``BEGIN IMMEDIATE``."""
@@ -395,7 +406,11 @@ class FallbackTests(LibraryCase):
         data = render(
             "COMS W4111 Databases\nLab 1 due Dec 10, 2026 at 5 PM\fLate work: zero."
         )
-        res = self.client.post(BASE + "/parse/pdf", files={"file": ("s.pdf", data)})
+        res = self.client.post(
+            BASE + "/parse/pdf",
+            files={"file": ("s.pdf", data)},
+            headers={"X-Requested-With": "deadline-rescue"},
+        )
         self.confirm(res.json())
         (piece, *_) = document_pieces(self.owner())
         self.assertEqual([p for p, _ in piece.page_texts], [1, 2])
