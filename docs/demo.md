@@ -77,6 +77,10 @@ Open `http://127.0.0.1:8000/?demo=fresh`. Heading: **Let’s get you a plan.**
    track.**
 6. Select **Download calendar (.ics)**; `deadline-rescue.ics` downloads with
    one event per session.
+   Optional: **Settings → Calendar → Subscribe in your calendar app** makes a
+   private subscription link instead, so later approvals reach the calendar
+   without another download. Say: "Anyone with the link can see session titles
+   and times; **Get a new link** or **Turn off** ends it."
 
 ## Scenario 2: recovery after a missed work session
 

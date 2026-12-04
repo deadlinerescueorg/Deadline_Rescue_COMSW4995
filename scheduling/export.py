@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import NAMESPACE_URL, uuid5
 
 from icalendar import Calendar, Event
@@ -11,6 +11,10 @@ from .models import ScheduleRequest, Session, as_utc
 from .validation import validate_schedule
 
 _SUMMARY_CONTROLS = dict.fromkeys((*range(32), 127), " ")
+_PRODID = "-//Deadline Rescue//Study Schedule//EN"
+# How often a subscribed calendar app is asked to poll the feed. Apps treat it
+# as a hint (Google Calendar ignores it and polls on its own, slower schedule).
+FEED_REFRESH = timedelta(hours=1)
 
 
 @dataclass(frozen=True)
@@ -53,12 +57,48 @@ def export_plan_ics(plan: StoredPlanVersion, *, owner: str, version_id: str) -> 
         raise ValueError("The approved plan failed independent validation.")
     if not plan.sessions:
         raise ValueError("The approved plan has no study sessions.")
+    return _calendar_bytes(plan, owner)
 
+
+def export_feed_ics(plan: StoredPlanVersion | None, *, owner: str) -> bytes:
+    """Return the calendar a subscription serves for ``owner``'s latest approval.
+
+    The events and their stable UIDs are exactly those of
+    :func:`export_plan_ics`. With no approved plan, or one with no sessions,
+    the feed is a valid empty calendar, so a student can subscribe before the
+    first approval and events appear once a plan is approved. The feed also
+    advertises an hourly refresh (``REFRESH-INTERVAL`` and the older
+    ``X-PUBLISHED-TTL``) and a calendar name. It carries no other data. Only
+    the titles and times of ``plan`` are used, never drafts.
+
+    Raises:
+        ValueError: The approved plan no longer passes independent validation;
+            the caller should answer with an error so subscribers keep what they
+            already have rather than receive an empty calendar.
+    """
+    if plan is not None:
+        if plan.owner != owner or plan.approved_at is None:
+            raise PermissionError("Only an approved plan of this owner can be served.")
+        if validate_schedule(plan.request, plan.sessions, partial=plan.triage):
+            raise ValueError("The approved plan failed independent validation.")
+    return _calendar_bytes(plan, owner, feed=True)
+
+
+def _calendar_bytes(
+    plan: StoredPlanVersion | None, owner: str, *, feed: bool = False
+) -> bytes:
+    """Render ``plan``'s blocks (none when ``plan`` is None) as iCalendar."""
+    calendar = Calendar()
+    calendar.add("prodid", _PRODID)
+    calendar.add("version", "2.0")
+    if feed:
+        calendar.add("x-wr-calname", "Deadline Rescue study plan")
+        calendar.add("refresh-interval", FEED_REFRESH, parameters={"VALUE": "DURATION"})
+        calendar.add("x-published-ttl", "PT1H")
+    if plan is None or plan.approved_at is None:
+        return bytes(calendar.to_ical())
     approval_time = as_utc(plan.approved_at)
     titles = dict(plan.titles)
-    calendar = Calendar()
-    calendar.add("prodid", "-//Deadline Rescue//Study Schedule//EN")
-    calendar.add("version", "2.0")
     for session in sorted(plan.sessions, key=lambda item: as_utc(item.start)):
         start = as_utc(session.start)
         event = Event()
