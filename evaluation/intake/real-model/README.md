@@ -113,3 +113,31 @@ What the held-out failures are (read after the run; nothing was changed):
 
 No model-written date reached a draft: every deadline was computed by the
 built-in parser from text that grounding found in the document.
+
+## Frozen prompt, second model (`nvidia/nemotron-3-ultra-550b-a55b:free`)
+
+Record: [`2026-12-04-nemotron-realheldout.json`](2026-12-04-nemotron-realheldout.json)
+and its [replies](2026-12-04-nemotron-realheldout.replies.json). The same
+frozen prompt and code, run once on `real_heldout` only (the request budget
+did not cover the other splits), with `DEADLINE_EXTRACT_TIMEOUT=240` because
+this large reasoning model answers slowly, and no retries: 18 requests, no
+fallbacks, no dropped items, 0 USD. The prompt was not tuned for this model.
+
+| `real_heldout` | Deadline recall | Dated-candidate precision | Candidate precision | Assignment recall | Review-flag recall | False review flags | Spurious drafts |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rules | 1/39 (2.6%) | 1/33 (3.0%) | 32/139 (23.0%) | 32/162 (19.8%) | 31/123 (25.2%) | 0 | 107 |
+| ERNIE 5.5 Flash | 29/39 (74.4%) | 29/30 (96.7%) | 130/172 (75.6%) | 130/162 (80.2%) | 97/123 (78.9%) | 4 | 42 |
+| Nemotron 3 Ultra | 33/39 (84.6%) | 33/34 (97.1%) | 127/180 (70.6%) | 127/162 (78.4%) | 90/123 (73.2%) | 4 | 53 |
+
+## Changes after the frozen runs
+
+An independent code review after the runs found grounding gaps that the runs
+did not exercise, and they were fixed: the date is parsed from the document's
+own text at the due phrase, keeping a time zone that follows it; a due phrase
+cut from inside a number gives no date; a quote must lie within one page; the
+table-row rule reads the document's own line, not the model's quote (which
+could add tab "cells" or join two rows); an estimate must lie between its
+item's quote and the next item's; a title that is not part of its quote gets a
+note asking the student to check it; and a replay serves exactly the recorded
+attempts. The prompt did not change. Re-scoring all three records from their
+saved replies with the final code reproduces every number above exactly.

@@ -22,4 +22,6 @@ extend-exclude = [
   # Lock files are generated and full of hashes.
   "*.lock",
   "package-lock.json",
+  # Verbatim provider replies (random response IDs, quoted syllabus text).
+  "evaluation/intake/real-model/*.replies.json",
 ]

@@ -232,7 +232,7 @@ When the parse request carries a usable BYOK key, `intake/assisted.py` asks the 
 
 **Threats and controls.**
 
-- *Fabrication.* A model can invent an assignment or a date. Every item must quote the document (`source_quote`, after Unicode, dash, quote and whitespace normalization) and its `due_text` must lie inside the quote; others are dropped and counted. The deadline is computed by the built-in date parser from `due_text`, so a date that is not written in the document cannot reach a draft, and a missing year, AM/PM or unambiguous order leaves the draft blank for review. In a table row, the time can only come from the same work's own "due" cell.
+- *Fabrication.* A model can invent an assignment or a date. Every item must quote one page of the document (`source_quote`, after Unicode, dash, quote and whitespace normalization) and its `due_text` must lie inside the quote on whole tokens; others are dropped and counted. The deadline is computed by the built-in date parser from the document's own text at `due_text`, plus a time zone that follows it, so a date that is not written in the document cannot reach a draft, leaving out a zone cannot make a deadline local, and a missing year, AM/PM or unambiguous order leaves the draft blank for review. In a table row (read from the document's own line), the time can only come from the same work's own "due" cell. Estimates must lie between the item's quote and the next item's. Titles are the model's wording: one that is not part of its quote carries a note asking the student to check it.
 - *Prompt injection in the document.* The document is JSON-encoded in the escaped `<untrusted_data>` envelope, the system prompt says to extract only and ignore instructions, and the model has no tools. Even a fully obedient model can only return items: the parse routes write nothing, and drafts are saved only when the student confirms them. A document can still make the model extract an injected but quoted line (for example a fake "assignment"); it is shown as a draft with its quote and the guardrail flag note, like any other draft the student checks.
 - *Resource abuse.* Items, quote and due-phrase lengths are capped; one request per parse with a 60-second deadline (`DEADLINE_EXTRACT_TIMEOUT`), a 16,384-token output cap and, on OpenRouter, a 4,096-token reasoning budget.
 - *Key exposure.* Same controls as chat (above): the headers are parsed by `agent/byok.py`, unusable settings fall back without any request or echo, reply text that repeats the key is redacted, and no log line, response, header or database row contains it. The parse routes never use the server's environment keys.
@@ -354,6 +354,8 @@ Rule-based versus grounded model extraction ([record](../evaluation/intake/real-
 | Stress | Rules / grounded model | 15/18 / 17/18 | 89.7% / 82.8% | 86.7% / 80.0% | 75.0% / 58.3% |
 | **`real_heldout`** | **Rules / grounded model** | **1/39 / 29/39** | **23.0% / 75.6%** | **19.8% / 80.2%** | **25.2% / 78.9%** |
 
+With the same frozen prompt, `nvidia/nemotron-3-ultra-550b-a55b:free` on `real_heldout` only: 33/39 deadlines, 70.6% candidate precision, 78.4% assignment recall, 73.2% review-flag recall.
+
 Single-shot LLM baseline versus the solver on the 40 held-out scheduling cases. Recorded 2026-12-02 on `main` at `91f7fa0` with `nvidia/nemotron-3-ultra-550b-a55b:free` ([record](../evaluation/scheduling/real-model/README.md)). Caveats: one model, temperature 0, free tier, one run of the held-out split only; the development and stress splits were not run, and the file is not compared by CI.
 
 | Held-out (40 cases, 24 feasible) | CP-SAT system | Single-shot LLM baseline |
@@ -450,8 +452,9 @@ Caveats:
   of three free models on one day; see the caveats above.
 - Without a model key, intake uses rule-based English text extraction, which
   reads few unfamiliar syllabi well (`real_heldout`). With a key, grounded
-  model extraction reaches about 80% there but still misses titles written
-  differently from the document. Scans and relative dates need manual input
+  model extraction reaches 80.2% assignment recall and 75.6% candidate
+  precision there but still misses titles written differently from the
+  labels. Scans and relative dates need manual input
   either way.
 - Student priorities are stored but do not influence the schedule.
   Prerequisites work in the solver but cannot be entered in the UI.
