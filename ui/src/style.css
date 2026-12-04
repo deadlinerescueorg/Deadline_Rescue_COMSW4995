@@ -1476,6 +1476,51 @@ summary {
   align-items: center;
 }
 
+/* Settings -> Calendar: the secret subscription link and how to use it. */
+.calendar-feed input[readonly] {
+  width: 100%;
+  margin: 0.25rem 0 0.75rem;
+  font-family: var(--mono, monospace);
+  font-size: 0.85rem;
+}
+
+.calendar-feed .button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+/* A link that looks like the primary button (it opens the calendar app). */
+.calendar-feed .button-link {
+  display: inline-block;
+  background: var(--pine);
+  color: var(--on-pine);
+  padding: 0.65rem 1.1rem;
+  border-radius: var(--radius-small);
+  font: 600 0.95rem var(--sans);
+  line-height: 1.2;
+  text-decoration: none;
+}
+
+.calendar-feed .button-link:hover {
+  background: var(--pine-strong);
+}
+
+.feed-steps details {
+  margin: 0.4rem 0;
+}
+
+.feed-steps summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.feed-steps ol {
+  margin: 0.4rem 0 0.6rem;
+  padding-left: 1.25rem;
+}
+
 /* Triage: the plan's trade-off stated up front, and per-assignment marks. */
 .triage-summary {
   margin: 0.75rem 0;
@@ -1581,4 +1626,55 @@ summary {
 .tag--ask:hover,
 .tag--ask:focus-visible {
   background: var(--lichen);
+}
+
+/* ---------- Extension email dialog ---------- */
+
+.email-dialog {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: min(40rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  background: var(--paper);
+  border-radius: var(--radius-small);
+  padding: 1.25rem clamp(1rem, 3vw, 1.75rem) 1.5rem;
+  box-shadow: 0 12px 40px rgb(0 0 0 / 22%);
+  z-index: 21;
+}
+
+.email-dialog textarea {
+  min-height: 15rem;
+}
+
+.email-dialog .actions {
+  margin-top: 0.9rem;
+}
+
+/* A link that looks like the secondary button next to it. */
+a.button {
+  display: inline-block;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-small);
+  padding: 0.65rem 1.1rem;
+  font: 600 0.95rem var(--sans);
+  line-height: 1.2;
+  color: var(--pine);
+  text-decoration: none;
+}
+
+a.button:hover {
+  background: var(--lichen);
+}
+
+.shortfall-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.9rem;
+  align-items: center;
+}
+
+.shortfall-row .shortfall {
+  margin: 0;
 }

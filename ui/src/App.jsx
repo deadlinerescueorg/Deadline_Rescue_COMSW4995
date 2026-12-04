@@ -33,6 +33,7 @@ import AddAssignments from "./AddAssignments.jsx";
 import AgentChat from "./AgentChat.jsx";
 import AssistantSettings from "./AssistantSettings.jsx";
 import BusyTimes from "./BusyTimes.jsx";
+import CalendarFeed from "./CalendarFeed.jsx";
 import CalendarImport from "./CalendarImport.jsx";
 import Checklist from "./Checklist.jsx";
 import DeleteAllData from "./DeleteAllData.jsx";
@@ -863,6 +864,8 @@ export default function App() {
                     onRemove={removable.task ? removeTask : null}
                     onPriority={setPriority}
                     shortfalls={planState.shortfalls ?? []}
+                    startDate={start}
+                    versionId={planState.version ?? null}
                     feedback={feedback}
                     headingRef={headings.checklist}
                   />
@@ -939,6 +942,7 @@ export default function App() {
             feedback={feedback}
             headingRef={headings.busy}
           />
+          <CalendarFeed key={generation} />
           <section aria-labelledby="history-title" className="panel">
             <h2 id="history-title">Plan history</h2>
             {saved.plans.length ? (

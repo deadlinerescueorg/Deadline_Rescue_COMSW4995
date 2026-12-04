@@ -78,7 +78,20 @@ sentence about where you stand and follows three steps:
    then **Approve this plan** and **Download calendar (.ics)**.
 
 Time zone, the first day of the two-week window, study limits, imported
-calendars, plan history and deleting your data are under **Settings**.
+calendars, plan history, the calendar subscription and deleting your data are
+under **Settings**.
+
+**Subscribe instead of downloading.** Under **Settings → Calendar**, select
+**Subscribe in your calendar app** to get a private link for Google, Apple or
+Outlook Calendar. Every plan you approve then appears there by itself (apps
+refresh on their own schedule, often within a few hours). The link is a
+secret: anyone who has it can see your study-session titles and times. **Get a
+new link** replaces it, **Turn off** stops it, and **Delete all my data** also
+removes it. Details: [calendar feed](docs/scheduling.md#calendar-subscription-feed).
+Calendar services such as Google Calendar and Outlook fetch the link from
+their own servers, so they can only follow it when the app is served at a
+public HTTPS address; a link to `127.0.0.1` will not update them. No new
+environment variables are involved.
 
 The server needs no model key to run. The chat assistant is bring-your-own-key:
 each student pastes their own Gemini or OpenRouter key under **Settings →
@@ -119,6 +132,16 @@ plans the most important work first, using each assignment's priority (set in
 Check details or on the checklist), never breaks a deadline or limit, and says
 plainly which assignments get less time or are skipped and why. Change a
 priority and make the plan again to see a different trade-off.
+
+When an assignment gets less time than it needs (or the whole plan does not
+fit), **Draft an email asking for more time** opens a calm dialog with an
+editable subject and email to the instructor. The server works out every fact
+itself (title, due date and time zone, remaining work, the real conflict, and
+the earliest later deadline at which the solver can give the assignment all its
+time). With a model key the assistant phrases the email; without one, or if its
+wording disagrees with those facts, a fixed template is used. **Copy** it or
+**Open in email app**; Deadline Rescue never sends email, so you review and send
+it yourself.
 
 ### Chat assistant
 
