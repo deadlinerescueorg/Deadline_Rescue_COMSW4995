@@ -197,6 +197,20 @@ class ChildTests(unittest.TestCase):
         self.assertEqual(self.receive(explode, "shown"), ("error", "shown"))
         self.assertEqual(self.receive(math.sqrt, -1.0), ("failed", ""))
 
+    def test_failure_log_never_carries_the_message_or_traceback(self) -> None:
+        """A parser error that echoes file text is logged by type only."""
+
+        def leak(secret: str) -> object:
+            raise KeyError(f"page text: {secret}")
+
+        with self.assertLogs("intake.sandbox", "WARNING") as logs:
+            self.assertEqual(self.receive(leak, "SECRET-PHRASE"), ("failed", ""))
+        (record,) = logs.records
+        self.assertIsNone(record.exc_info)
+        self.assertNotIn("SECRET-PHRASE", record.getMessage())
+        self.assertNotIn("SECRET-PHRASE", logs.output[0])
+        self.assertIn("KeyError", record.getMessage())
+
     def test_child_applies_the_memory_cap_first(self) -> None:
         """With a cap, the child limits itself before running the work."""
         with patch.object(sandbox, "limit_memory") as limit:

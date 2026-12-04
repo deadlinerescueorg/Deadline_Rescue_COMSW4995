@@ -243,12 +243,16 @@ def is_free(item: Component, owner: str = "") -> bool:
     the student declined.
 
     ``owner`` is the address of the calendar's owner (Google exports it as
-    ``X-WR-CALNAME``). When it is known, the student's own reply decides: an
-    event the student organised stays busy however many guests decline it,
-    and only the student's own ``DECLINED`` frees it. Without it, an export
-    does not say which attendee is the student, so ``PARTSTAT=DECLINED``
-    counts only when every guest other than the organizer declined; a mixed
-    reply stays busy, the safe side.
+    ``X-WR-CALNAME``; Outlook and Apple put a display name there, which is
+    ignored). When it is known, the student's own reply decides: an event the
+    student organised stays busy however many guests decline it, and only the
+    student's own ``DECLINED`` frees it.
+
+    When no attendee can be identified as the student, a file with an
+    ``ORGANIZER`` cannot say whether the student organised the event (guests
+    declining it) or was invited to it. The event stays busy, the safe side,
+    unless the organizer's own ``PARTSTAT`` is ``DECLINED``. An event with no
+    organizer is a declined invitation only when every guest declined.
     """
     if (
         str(item.get("STATUS", "")).upper() == "CANCELLED"
@@ -260,20 +264,26 @@ def is_free(item: Component, owner: str = "") -> bool:
     guests = item.get("ATTENDEE", [])
     if not isinstance(guests, list):
         guests = [guests]
-    if owner:
+
+    def declined(attendees: list[Any]) -> bool:
+        """Whether any of these attendees replied ``DECLINED``."""
+        return any(
+            str(g.params.get("PARTSTAT", "")).upper() == "DECLINED" for g in attendees
+        )
+
+    if "@" in owner:
         # The student's own reply decides; the organizer who is not listed as a
         # guest has no reply and is attending their own event.
         mine = [g for g in guests if _address(g) == owner]
         if mine or owner == organizer:
-            return any(
-                str(g.params.get("PARTSTAT", "")).upper() == "DECLINED" for g in mine
-            )
-    replies = [
-        str(guest.params.get("PARTSTAT", "")).upper()
-        for guest in guests
-        if _address(guest) != organizer
-    ]
-    return bool(replies) and all(reply == "DECLINED" for reply in replies)
+            return declined(mine)
+    if organizer:
+        # Nobody is known to be the student, so the guests' replies say nothing
+        # about the student; only the organizer's own reply can free the event.
+        return declined([g for g in guests if _address(g) == organizer])
+    return bool(guests) and all(
+        str(g.params.get("PARTSTAT", "")).upper() == "DECLINED" for g in guests
+    )
 
 
 def expand(job: tuple[bytes | str, date, str]) -> list[BusyInterval]:

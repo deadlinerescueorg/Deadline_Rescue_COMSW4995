@@ -84,6 +84,8 @@ from intake.assisted import (
 
 ROOT = Path(__file__).resolve().parent
 BASE = "/api/intake"
+# The parse routes refuse writes without the app's own CSRF header.
+CSRF = {"X-Requested-With": "deadline-rescue"}
 ZONE = "America/New_York"
 NO_COURSE = "Unspecified"
 WINDOW_START = "2026-11-22"
@@ -463,13 +465,13 @@ def parse_drafts(
             response = client.post(
                 BASE + "/parse/pdf",
                 files={"file": (source, (ROOT / source).read_bytes())},
-                headers=dict(extractor.headers),
+                headers=CSRF | dict(extractor.headers),
             )
         else:
             response = client.post(
                 BASE + "/parse/text",
                 json={"text": case["document"]},
-                headers=dict(extractor.headers),
+                headers=CSRF | dict(extractor.headers),
             )
         response.raise_for_status()
         requests += int(response.headers.get("X-Intake-Model-Requests", "0"))

@@ -99,6 +99,7 @@ def _update_task(owner: str, proposal: Proposal) -> None:
             "source": saved["source"],
             "page": saved["page"],
             "excerpt": saved["excerpt"],
+            "document": saved["document"],
             # Legacy proposals without a revision still close the read-write gap.
             "revision": payload.revision or saved["revision"],
         }

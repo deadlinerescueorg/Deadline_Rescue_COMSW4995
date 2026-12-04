@@ -120,10 +120,11 @@ def child(
         conn.send(("ok", func(arg)))
     except safe as exc:
         conn.send(("error", str(exc)))
-    except Exception:
-        # Parser internals: never echo their messages to the student, but
-        # keep the traceback in the server log so parser bugs stay visible.
-        LOG.warning("Parsing failed in the sandbox child", exc_info=True)
+    except Exception as exc:
+        # Parser internals can echo file contents in their message or in the
+        # frames' locals, so neither the message nor a traceback is logged:
+        # only the exception type, which is enough to spot a parser bug.
+        LOG.warning("Parsing failed in the sandbox child: %s", type(exc).__name__)
         conn.send(("failed", ""))
     finally:
         conn.close()

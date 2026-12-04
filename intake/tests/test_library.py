@@ -5,6 +5,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -198,6 +199,77 @@ class KeepOnConfirmTests(LibraryCase):
             (len(drafts), 0, 1),
         )
         self.assertEqual(self.documents(), [])
+
+
+class PendingStagingTests(LibraryCase):
+    """Pending text is purged for every owner, and staging is serialised."""
+
+    def pending(self) -> int:
+        """Count pending documents of every owner."""
+        with closing(sqlite3.connect(self.path)) as db:
+            return int(
+                db.execute(
+                    "SELECT COUNT(*) FROM intake_documents WHERE saved=0"
+                ).fetchone()[0]
+            )
+
+    def test_another_owners_upload_purges_expired_pending_text(self) -> None:
+        """A student who never returns does not keep unconfirmed text forever."""
+        self.parse()
+        other = self.browser()
+        self.now += timedelta(hours=library.PENDING_HOURS, minutes=1)
+        self.parse(SYLLABUS + "\nSecond", client=other)
+        self.assertEqual(self.pending(), 1)
+        self.assertEqual(self.rows("intake_documents"), 1)
+        with closing(sqlite3.connect(self.path)) as db:
+            (owners,) = db.execute(
+                "SELECT COUNT(DISTINCT owner) FROM intake_document_chunks"
+            ).fetchone()
+        self.assertEqual(owners, 1)
+
+    def test_a_confirmation_purges_expired_pending_text_too(self) -> None:
+        """Confirming (not only uploading) clears other owners' expired text."""
+        self.parse()
+        other = self.browser()
+        drafts = self.parse(SYLLABUS + "\nSecond", client=other)
+        self.now += timedelta(hours=library.PENDING_HOURS - 1)
+        self.parse(SYLLABUS + "\nThird", client=other)
+        self.now += timedelta(hours=2)
+        self.confirm(drafts, other)
+        self.assertEqual(self.pending(), 1)
+
+    def test_stage_takes_the_write_lock_first(self) -> None:
+        """The pending count is read under ``BEGIN IMMEDIATE``."""
+        statements: list[str] = []
+        with closing(sqlite3.connect(self.path)) as db:
+            api.migrate(db)
+            db.set_trace_callback(statements.append)
+            library.stage(db, "o", "a", ["text"], NOW)
+            db.commit()
+        self.assertEqual(statements[0], "BEGIN IMMEDIATE")
+
+    def test_concurrent_stages_keep_the_pending_cap_and_every_id(self) -> None:
+        """Parallel uploads never exceed the cap; a duplicate gets the same id."""
+        with closing(sqlite3.connect(self.path)) as db:
+            api.migrate(db)
+        texts = [f"document {n % 8}" for n in range(16)]
+
+        def stage(text: str) -> str | None:
+            with closing(sqlite3.connect(self.path, timeout=20)) as db, db:
+                return library.stage(db, "o", "n", [text], NOW)
+
+        with ThreadPoolExecutor(8) as pool:
+            ids = list(pool.map(stage, texts))
+        self.assertEqual(ids, [library.digest([t]) for t in texts])
+        self.assertEqual(self.pending(), library.MAX_PENDING)
+
+    def test_listing_reports_characters_not_bytes(self) -> None:
+        """A multi-byte document is counted in characters."""
+        text = SYLLABUS + "Café, évaluation finale: naïve résumé.\n"
+        self.confirm(self.parse(text))
+        (saved,) = self.documents()
+        self.assertEqual(saved["characters"], len(text))
+        self.assertGreater(len(text.encode()), len(text))
 
 
 class LimitTests(LibraryCase):
