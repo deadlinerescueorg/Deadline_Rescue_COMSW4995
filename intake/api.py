@@ -486,10 +486,10 @@ def search_tasks(owner: str, query: str, course: str = "") -> list[str]:
         return []
     with database() as db:
         db.execute(
-            "CREATE VIRTUAL TABLE temp.lookup USING fts5(id UNINDEXED,title,excerpt)"
+            "CREATE VIRTUAL TABLE temp.lookup USING fts5(id UNINDEXED,title,course,excerpt)"
         )
         db.execute(
-            "INSERT INTO lookup SELECT id,title,excerpt FROM intake_tasks"
+            "INSERT INTO lookup SELECT id,title,course,excerpt FROM intake_tasks"
             " WHERE owner=? AND (?='' OR course=?)",
             (owner, course, course),
         )
