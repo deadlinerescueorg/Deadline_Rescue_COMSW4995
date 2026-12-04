@@ -31,7 +31,6 @@ More screenshots are under [Screenshots](#screenshots).
 | Trisha Raji Srikanth ([@TrishaSrikanth-459](https://github.com/TrishaSrikanth-459)) | Person 1: intake and memory | Document and calendar parsing, review and confirmation, SQLite memory, search, intake evaluation | [docs/intake.md](docs/intake.md) |
 | Yicheng Liu ([@TIMETSS](https://github.com/TIMETSS)) | Person 2: scheduling | CP-SAT solver, independent validator, replanning, plan versions, approval and `.ics` export, planning evaluation | [docs/scheduling.md](docs/scheduling.md) |
 | Kaitlyn Bassford ([@dpologdvinity](https://github.com/dpologdvinity)) | Person 3: agent and UI | Chat agent, tools, guardrails, identity, integrated React UI, adversarial evaluation | [docs/agent.md](docs/agent.md) |
-| [docs/contributions.md](docs/contributions.md) | Who built what, with commit counts |
 
 ## Quickstart
 
@@ -326,6 +325,7 @@ python -m evaluation.agent --model --provider gemini --api-key-env GEMINI_API_KE
 | [evaluation/intake/README.md](evaluation/intake/README.md) | Intake evaluation protocol and results |
 | [docs/scheduling.md](docs/scheduling.md) | Scheduling handoff: solver, API, replanning walkthrough, evaluation |
 | [docs/agent.md](docs/agent.md) | Agent handoff: decision flow, tools, guardrails, identity, adversarial evaluation |
+| [docs/contributions.md](docs/contributions.md) | Who built what, with commit counts |
 | [evaluation/transcripts/README.md](evaluation/transcripts/README.md) | How conversation transcripts are recorded |
 
 ## Repository map
