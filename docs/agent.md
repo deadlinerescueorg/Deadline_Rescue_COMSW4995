@@ -293,7 +293,7 @@ python -m scripts.aggregate_runs agent --category injection evaluation/agent/rea
 
 ## Retrieval evaluation
 
-`python -m evaluation.retrieval` measures how well `search_memory` (which wraps `intake.api.search_tasks` and `AgentStore.search_decisions`) finds the right records when students phrase things differently. 74 queries, written and committed before any run, are scored on five seeded workspaces. Recall@5 by type: exact 1.00, paraphrase 0.23, course-only 0.00, typo 0.00, abbreviation 0.00, decision 0.64; negative queries returned nothing (false-positive rate 0.00). Search fails closed: it misses rather than returning the wrong item. See [the write-up](../evaluation/retrieval/README.md) for causes. CI reruns it and compares with the committed `results.json`.
+`python -m evaluation.retrieval` measures how well `search_memory` (which wraps `intake.api.search_tasks` and `AgentStore.search_decisions`) finds the right records when students phrase things differently. 74 queries, written and committed before any run, are scored on five seeded workspaces. Recall@5 by type: exact 1.00, paraphrase 0.23, course-only 0.00, typo 0.00, abbreviation 0.00, decision 0.64; negative queries returned nothing (false-positive rate 0.00). Failures are mostly empty results, occasionally a wrong record. See [the write-up](../evaluation/retrieval/README.md) for causes. CI reruns it and compares with the committed `results.json`.
 
 ## Tests
 

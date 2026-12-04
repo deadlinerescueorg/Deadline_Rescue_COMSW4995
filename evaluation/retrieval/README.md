@@ -55,10 +55,12 @@ Per-query returns are in [results.json](results.json).
 Keyword search is reliable only when the student uses the title's own words
 (`exact`: recall@5 1.00). Everything else mostly fails
 silently: paraphrases 0.23, course-only requests,
-typos and abbreviations all 0.00, and decision lookups 0.64. Negative queries
-never produced a false positive, so the failure mode is "finds nothing", not
-"finds the wrong thing"; the model is told nothing matched and must fall back to
-the full workspace listing.
+typos and abbreviations all 0.00, and decision lookups 0.64. The six negative queries
+returned nothing, so no false positives; most failures are likewise empty
+results. A few positive queries do return a wrong record ("how long should work
+sessions be" returns the Friday-job decision), so the search does not fail
+purely closed. When it finds nothing the model gets an empty list and must fall
+back to the full workspace listing.
 
 Where it fails, and why:
 

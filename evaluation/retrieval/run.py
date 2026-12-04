@@ -75,12 +75,16 @@ def seed(store: AgentStore, workspace: Workspace) -> None:
         )
 
 
+# Task id (as stored) back to its fixture key; built once so that the timed
+# search measures retrieval only.
+KEY_BY_ID = {str(task_id(a.key)): a.key for w in WORKSPACES for a in w.assignments}
+
+
 def retrieve(query: Query, owner: str, store: AgentStore) -> tuple[str, ...]:
     """Return the ranked record keys for ``query``, top ``TOP_K`` only."""
     if query.surface == "decisions":
         return tuple(d.turn for d in store.search_decisions(owner, query.text, TOP_K))
-    by_id = {str(task_id(a.key)): a.key for w in WORKSPACES for a in w.assignments}
-    return tuple(by_id[i] for i in search_tasks(owner, query.text)[:TOP_K])
+    return tuple(KEY_BY_ID[i] for i in search_tasks(owner, query.text)[:TOP_K])
 
 
 def evaluate() -> dict[str, Any]:
@@ -90,7 +94,13 @@ def evaluate() -> dict[str, Any]:
     scored: list[tuple[Query, Scored]] = []
     with (
         tempfile.TemporaryDirectory() as directory,
-        patch.dict("os.environ", DEADLINE_DB=str(Path(directory) / "eval.db")),
+        # Blank the identity header so seeding uses the workspace cookie even
+        # when the caller's environment enables sign-in.
+        patch.dict(
+            "os.environ",
+            DEADLINE_DB=str(Path(directory) / "eval.db"),
+            DEADLINE_IDENTITY_HEADER="",
+        ),
     ):
         store = AgentStore(Path(directory) / "agent.db")
         for workspace in WORKSPACES:

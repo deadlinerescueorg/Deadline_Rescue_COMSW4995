@@ -74,7 +74,7 @@ convention = "google"
 "scheduling/tests/**" = ["PT009", "PT027", "PLR2004", "S101"]
 "agent/tests/**" = ["PT009", "PT027", "PLR2004", "S101"]
 "scripts/tests/**" = ["PT009", "PT027", "PLR2004", "S101"]
-"evaluation/retrieval/tests/**" = ["PLR2004", "S101"]
+"evaluation/retrieval/tests/**" = ["PT009", "PT027", "PLR2004", "S101"]
 
 [tool.ruff.format]
 docstring-code-format = true
