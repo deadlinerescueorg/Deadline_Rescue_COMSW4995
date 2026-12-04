@@ -119,6 +119,19 @@ class QuotedAnswerTests(AgentHarness):
         )
         self.assertIn("10%", result["reply"])
 
+    def test_citations_survive_a_history_reload(self) -> None:
+        """Reloading the page returns the quotes with the assistant message."""
+        good = "lose 10% per day, up to three days"
+        self.ask(
+            call("search_documents", {"query": "late policy"}),
+            call("cite_quotes", {"quotes": [{"passage": "p1", "quote": good}]}),
+            say("Late work loses 10% a day."),
+        )
+        user, assistant = self.client.get("/api/agent/history").json()["messages"]
+        self.assertEqual(user["citations"], [])
+        self.assertEqual([c["quote"] for c in assistant["citations"]], [good])
+        self.assertEqual(assistant["citations"][0]["source"], "lab.pdf")
+
     def test_nothing_found_says_so_without_guessing(self) -> None:
         """No passage: the fixed not-found reply replaces any model guess."""
         self.confirm(assignment(excerpt=POLICY))

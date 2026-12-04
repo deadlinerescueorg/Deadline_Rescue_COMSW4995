@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from agent.memory import ActionEntry, ActionKind, AgentStore, Proposal, Refusal
+from agent.sources import Citation
 
 NOW = datetime(2026, 11, 25, 14, tzinfo=UTC)
 
@@ -35,6 +36,28 @@ class AgentStoreTests(unittest.TestCase):
         recent = self.store.messages("alice", limit=2)
         self.assertEqual([m.content for m in recent], ["m2", "m3"])
         self.assertEqual([m.content for m in self.store.messages("bob")], ["secret"])
+
+    def test_assistant_citations_round_trip_and_default_empty(self) -> None:
+        """Validated quotes come back with their message, per owner."""
+        cited = Citation(source="s.pdf", page=2, course="COMS 4995", quote="10% per day")
+        self.store.add_message("alice", "t", "user", "late?", NOW)
+        self.store.add_message("alice", "t", "assistant", "Yes.", NOW, [cited])
+        user, assistant = self.store.messages("alice")
+        self.assertEqual((user.citations, assistant.citations), ([], [cited]))
+
+    def test_old_database_without_citations_column_is_upgraded(self) -> None:
+        """A database made before citations were stored keeps its messages."""
+        with closing(sqlite3.connect(self.store.path)) as old, old:
+            old.execute(
+                "CREATE TABLE agent_messages (owner TEXT NOT NULL, turn TEXT NOT NULL,"
+                " role TEXT NOT NULL, content TEXT NOT NULL, created TEXT NOT NULL)"
+            )
+            old.execute(
+                "INSERT INTO agent_messages VALUES ('alice','t','user','hi',?)",
+                (NOW.isoformat(),),
+            )
+        self.store.add_message("alice", "t", "assistant", "ok", NOW)
+        self.assertEqual([m.content for m in self.store.messages("alice")], ["hi", "ok"])
 
     def test_actions_round_trip(self) -> None:
         """Action-log entries keep their fields."""
