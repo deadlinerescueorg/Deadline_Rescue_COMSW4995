@@ -120,8 +120,10 @@ Fields of each item:
 - course: the course code as written (for example "CS 2130") when the
   document gives one, otherwise the course name, otherwise "".
 - source_quote: copy the shortest exact passage, usually one line or table
-  row, that names this work and its due date. Copy characters exactly; do not
-  fix spelling, expand abbreviations or add anything.
+  row, that names this work and its due date. It must be one contiguous
+  passage: never skip or join lines that are not next to each other. Copy
+  characters exactly; do not fix spelling, expand abbreviations or add
+  anything.
 - due_text: copy, exactly, the part of source_quote that says when it is due,
   as written (for example "Friday, Feb 6, 2025, 11:59 PM"). Use "" when no
   date is given. Never compute, convert, complete or reformat a date.
