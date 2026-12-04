@@ -103,6 +103,30 @@ describe("PaceSuggestions", () => {
     expect(screen.getByText("Lab report")).toBeTruthy();
   });
 
+  it("moves focus to the next suggestion after Not now", async () => {
+    show();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Not now for Problem set 4" }),
+    );
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Use for Lab report" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Not now for Lab report" }),
+    );
+    expect(document.activeElement?.textContent).toMatch(/estimates stay/);
+  });
+
+  it("falls back to the previous suggestion when the last is dismissed", async () => {
+    show();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Not now for Lab report" }),
+    );
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Use for Problem set 4" }),
+    );
+  });
+
   it("dismisses everything and then disappears", async () => {
     show();
     await userEvent.click(screen.getByRole("button", { name: "Not now" }));

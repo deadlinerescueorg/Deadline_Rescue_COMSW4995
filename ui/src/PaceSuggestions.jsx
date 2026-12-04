@@ -7,7 +7,10 @@
  * or all at once, and "Not now" hides a suggestion. A dismissal is remembered
  * in this browser against the exact change (task, estimate seen, estimate
  * offered), so a different suggestion later is shown again. The wording stays
- * about the estimate, never the student.
+ * about the estimate, never the student. The button the student pressed
+ * disappears with its row, so focus moves on: to the next suggestion's "Use
+ * this" button, else the card heading, else (nothing left) a short
+ * acknowledgement, never back to the page body.
  *
  * Each item carries the task revision the student saw; the server answers 409
  * if the task changed since, and the page then refreshes and re-offers.
@@ -15,7 +18,7 @@
  * Accepting is the page's job (`onApply`): it edits estimates through the
  * server and replans through the normal path.
  */
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { cleanTitle, durationShort } from "./plan.js";
 import SectionStatus from "./SectionStatus.jsx";
 
@@ -71,7 +74,36 @@ export default function PaceSuggestions({
     (s) => !dismissed.includes(keyOf(s)),
   );
 
+  // Where focus goes after the next dismissal re-renders: "item:<key>" or "".
+  const focusAfter = useRef("");
+  const headingRef = useRef(null);
+  // True once the student has put every suggestion aside in this visit.
+  const [settled, setSettled] = useState(false);
+  const doneRef = useRef(null);
+
+  useEffect(() => {
+    const wanted = focusAfter.current;
+    if (!wanted) return;
+    focusAfter.current = "";
+    const target = wanted.startsWith("item:")
+      ? document.querySelector(
+          `[data-pace-use="${CSS.escape(wanted.slice(5))}"]`,
+        )
+      : null;
+    (target ?? headingRef.current ?? doneRef.current)?.focus();
+  }, [dismissed]);
+
   function dismiss(items) {
+    const gone = new Set(items.map(keyOf));
+    const at = shown.findIndex((s) => gone.has(keyOf(s)));
+    const after = shown.slice(at + 1).find((s) => !gone.has(keyOf(s)));
+    const prev = shown
+      .slice(0, at)
+      .reverse()
+      .find((s) => !gone.has(keyOf(s)));
+    const heir = after ?? prev;
+    focusAfter.current = heir ? `item:${keyOf(heir)}` : "done";
+    setSettled(!heir);
     const next = [...dismissed, ...items.map(keyOf)];
     setDismissed(next);
     saveDismissed(next);
@@ -88,7 +120,16 @@ export default function PaceSuggestions({
     );
 
   if (!shown.length)
-    return <SectionStatus section="pace" feedback={feedback} />;
+    return (
+      <>
+        {settled && (
+          <p className="notice" tabIndex={-1} ref={doneRef}>
+            Okay, your estimates stay as they are.
+          </p>
+        )}
+        <SectionStatus section="pace" feedback={feedback} />
+      </>
+    );
   const messages = new Set(shown.map((s) => s.message));
   const lead =
     messages.size === 1
@@ -96,7 +137,9 @@ export default function PaceSuggestions({
       : "Your pace in some courses suggests giving a few estimates a little more room. Plan with that?";
   return (
     <section className="pace" aria-labelledby={headingId}>
-      <h3 id={headingId}>Plan with a little more room?</h3>
+      <h3 id={headingId} tabIndex={-1} ref={headingRef}>
+        Plan with a little more room?
+      </h3>
       <p>{lead}</p>
       <ul className="pace__list">
         {shown.map((s) => (
@@ -111,6 +154,7 @@ export default function PaceSuggestions({
               <button
                 type="button"
                 disabled={disabled}
+                data-pace-use={keyOf(s)}
                 aria-label={`Use for ${cleanTitle(s.title)}`}
                 onClick={() => apply([s])}
               >
