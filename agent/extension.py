@@ -268,27 +268,46 @@ _DATE_LIKE = re.compile(
     r"\b(?:Mon|Tues?|Wed(?:nes)?|Thu(?:rs)?|Fri|Sat(?:ur)?|Sun)(?:day)?\b|"
     r"\b(?:19|20)\d{2}\b|\b\d{1,2}(?:st|nd|rd|th)\b"
 )
-_NUMBER_WORDS = {
-    word: str(value)
-    for value, word in enumerate(
-        [
-            "zero",
-            "one",
-            "two",
-            "three",
-            "four",
-            "five",
-            "six",
-            "seven",
-            "eight",
-            "nine",
-            "ten",
-            "eleven",
-            "twelve",
-        ]
-    )
+_UNIT_WORDS = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+]
+_TENS_WORDS = [
+    "twenty",
+    "thirty",
+    "forty",
+    "fifty",
+    "sixty",
+    "seventy",
+    "eighty",
+    "ninety",
+]
+_NUMBER_WORDS = {word: value for value, word in enumerate(_UNIT_WORDS)} | {
+    word: 20 + 10 * index for index, word in enumerate(_TENS_WORDS)
 }
-_NUMBER = r"\d+(?:\.\d+)?|" + "|".join(_NUMBER_WORDS)
+_COMPOUND = rf"(?:{'|'.join(_TENS_WORDS)})[\s-]+(?:{'|'.join(_UNIT_WORDS[1:10])})"
+# Compound words ("twenty-one") come first so a suffix is never read alone.
+_NUMBER = rf"\d+(?:\.\d+)?|{_COMPOUND}|" + "|".join(
+    sorted(_NUMBER_WORDS, key=len, reverse=True)
+)
 # A count of hours or minutes ("10 hours", "ten hours", "90 min") and a count
 # of days, weeks or months ("two weeks", "3 days"), in digits or words.
 _QUANTITY = re.compile(
@@ -438,8 +457,11 @@ def allowed_days(facts: Facts) -> set[str]:
 
 
 def _digits(figure: str) -> str:
-    """A number written as a word becomes digits; digits stay as written."""
-    return _NUMBER_WORDS.get(figure.lower(), figure)
+    """A number written in words (up to ninety-nine) becomes digits."""
+    parts = re.split(r"[\s-]+", figure.lower())
+    if all(part in _NUMBER_WORDS for part in parts):
+        return str(sum(_NUMBER_WORDS[part] for part in parts))
+    return figure
 
 
 def _agrees_with(paragraph: str, facts: Facts) -> bool:
