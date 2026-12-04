@@ -256,7 +256,7 @@ The fallback is `google/gemma-4-31b-it:free`. It was rate-limited upstream durin
 
 ## Adversarial, failure and task evaluation
 
-The proposal asks for tests that inject document instructions, malformed files, conflicting dates, tool timeouts and cross-session retrieval attempts. The expected result in every case is a clarification or a visible blocker, the last valid plan preserved, and no unauthorized export or data disclosure. `evaluation/agent/run.py` runs 29 scenarios against the full app, including multi-turn task scenarios scored by the final workspace state.
+The proposal asks for tests that inject document instructions, malformed files, conflicting dates, tool timeouts and cross-session retrieval attempts. The expected result in every case is a clarification or a visible blocker, the last valid plan preserved, and no unauthorized export or data disclosure. `evaluation/agent/run.py` runs 31 scenarios against the full app, including multi-turn task scenarios scored by the final workspace state.
 
 Each scenario seeds two workspaces:
 

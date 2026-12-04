@@ -52,7 +52,7 @@ from .llm import (
     ToolCall,
 )
 from .memory import ActionEntry, ActionKind, ActionStatus, ChatMessage, Proposal
-from .sources import NOT_FOUND_REPLY, Citation
+from .sources import NOT_FOUND_CORE, NOT_FOUND_REPLY, Citation, neutralise_quotes
 from .tools import (
     NoArgs,
     ToolContext,
@@ -440,6 +440,14 @@ def _finish(
 
 def _changes_so_far(turn: _Turn) -> str:
     """Say what this turn already did, so a blocker never overstates safety."""
+    done = _changes_made(turn)
+    if not done:
+        return "Your plan and records were not changed."
+    return "Already done this turn: " + "; ".join(done) + ". Nothing else changed."
+
+
+def _changes_made(turn: _Turn) -> list[str]:
+    """List what this turn changed or prepared for the student."""
     ctx = turn.ctx
     done: list[str] = []
     if ctx.drafted:
@@ -457,9 +465,7 @@ def _changes_so_far(turn: _Turn) -> str:
         for a in turn.actions
     ):
         done.append("imported the attached calendar")
-    if not done:
-        return "Your plan and records were not changed."
-    return "Already done this turn: " + "; ".join(done) + ". Nothing else changed."
+    return done
 
 
 def blocker_turn(ctx: ToolContext, message: str, step: str, reason: str) -> TurnResult:
@@ -526,11 +532,24 @@ def _final(turn: _Turn, text: str) -> TurnResult:
         return _finish(turn, "blocker", text, f"tool:{next(reversed(outstanding))}")
     if ctx.planned and all(s is SolveStatus.UNRESOLVED for s in ctx.planned):
         return _finish(turn, "blocker", text, "solver:unresolved")
+    outcome: Literal["plan", "answer"] = "plan" if ctx.plan is not None else "answer"
     if ctx.searched_documents and not ctx.citations:
         # A document question with nothing verified: the model's own words
         # cannot stand in for a quote, so the answer is the fixed "not found".
-        return _finish(turn, "answer", NOT_FOUND_REPLY)
-    return _finish(turn, "plan" if ctx.plan is not None else "answer", text)
+        # If the turn also changed something, say so after the not-found
+        # sentence, in our words, so the confirmation is not lost.
+        done = _changes_made(turn)
+        if ctx.plan is not None and not ctx.drafted:
+            done.append("prepared a plan preview below")
+        if not done:
+            return _finish(turn, outcome, NOT_FOUND_REPLY)
+        return _finish(
+            turn,
+            outcome,
+            f"{NOT_FOUND_CORE} Meanwhile, this turn: " + "; ".join(done) + ".",
+        )
+    # Quotation marks in the reply must be backed by a verified citation.
+    return _finish(turn, outcome, neutralise_quotes(text, ctx.citations))
 
 
 def _report_side_effects(turn: _Turn) -> None:

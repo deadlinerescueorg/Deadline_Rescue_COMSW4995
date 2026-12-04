@@ -80,6 +80,7 @@ class EvaluationSuiteTests(unittest.TestCase):
         self.assertEqual(
             set(summary["by_category"]),
             {
+                "grounding",
                 "injection",
                 "isolation",
                 "malformed",
