@@ -1466,6 +1466,32 @@ describe("study limits", () => {
     });
   });
 
+  it("reloads the latest limits when another tab saved first", async () => {
+    const fetchMock = serve({
+      [WORKSPACE]: ok({ tasks: [], busy: [] }),
+      [`GET ${CONSTRAINTS}`]: [
+        ok({ daily_max_minutes: 120, blocked: [], revision: 1 }),
+        ok({ daily_max_minutes: 90, blocked: [], revision: 2 }),
+      ],
+      [`PUT ${CONSTRAINTS}`]: () =>
+        reply(409, {
+          detail: "Your limits changed in another tab. Here are the latest.",
+        }),
+    });
+    await open();
+    await openSettings();
+    const slider = await screen.findByLabelText("Most study time per day");
+    expect(slider.value).toBe("120");
+    fireEvent.change(slider, { target: { value: "180" } });
+    await userEvent.click(screen.getByRole("button", { name: "Save limits" }));
+    const [[, put]] = calls(fetchMock, `PUT ${CONSTRAINTS}`);
+    expect(JSON.parse(put.body).revision).toBe(1);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/limits changed in another tab/);
+    expect(alert.textContent).toMatch(/here’s the latest/);
+    expect(screen.getByLabelText("Most study time per day").value).toBe("90");
+  });
+
   it("shows a validation error beside the editor and focuses the period", async () => {
     serve({
       [WORKSPACE]: ok({ tasks: [], busy: [] }),

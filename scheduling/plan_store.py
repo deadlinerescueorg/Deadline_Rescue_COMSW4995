@@ -29,11 +29,12 @@ from .validation import validate_schedule
 
 MAX_UNAPPROVED_DRAFTS = 50
 # PRAGMA user_version 1 added plan_versions.approval_seq; 2 added session_checkins;
-# 3 added pace_tasks.
+# 3 added pace_tasks; 4 added workspace_constraints.revision.
 _APPROVAL_SEQUENCE_VERSION = 1
 _CHECKINS_VERSION = 2
 _PACE_VERSION = 3
-_SCHEMA_VERSION = _PACE_VERSION
+_CONSTRAINT_REVISION_VERSION = 4
+_SCHEMA_VERSION = _CONSTRAINT_REVISION_VERSION
 _PACE_TABLE = (
     "CREATE TABLE IF NOT EXISTS pace_tasks ("
     " owner TEXT NOT NULL, task TEXT NOT NULL, course TEXT NOT NULL,"
@@ -79,6 +80,10 @@ class PaceTask:
     course: str
     estimated: int
     logged: int
+
+
+class StaleConstraintsError(Exception):
+    """The limits changed after the revision the caller saw (another tab saved)."""
 
 
 class UnreadableVersionError(ValueError):
@@ -432,19 +437,72 @@ class PlanStore:
             ).fetchone()
         return None if row is None else StudentConstraints.model_validate_json(row[0])
 
-    def save_constraints(
-        self, owner: str, constraints: StudentConstraints
-    ) -> StudentConstraints:
-        """Replace the owner's declared constraints as one unit."""
+    def constraints_state(self, owner: str) -> tuple[StudentConstraints, int]:
+        """Read the owner's limits (empty if none) with their revision (0 if none)."""
+        with self._database() as database:
+            row = database.execute(
+                "SELECT data, revision FROM workspace_constraints WHERE owner = ?",
+                (owner,),
+            ).fetchone()
+        if row is None:
+            return StudentConstraints(), 0
+        return StudentConstraints.model_validate_json(row[0]), int(row[1])
+
+    def constraints_revision(self, owner: str) -> int:
+        """Count the writes to the owner's limits; 0 if never saved."""
+        return self.constraints_state(owner)[1]
+
+    def update_constraints(
+        self,
+        owner: str,
+        change: Callable[[StudentConstraints], StudentConstraints],
+        *,
+        expected_revision: int | None = None,
+    ) -> tuple[StudentConstraints, int]:
+        """Read, change and write the owner's limits in one transaction.
+
+        ``change`` receives the saved limits (empty if none) and returns the new
+        ones, so two writers can never both start from the same stale read.
+        With ``expected_revision`` the write is refused (``StaleConstraintsError``)
+        unless the limits are still at the revision the caller saw. Returns the
+        saved limits and their new revision.
+        """
         if not owner.strip():
             raise ValueError("A workspace is required before saving constraints.")
         with self._database() as database:
+            database.execute("BEGIN IMMEDIATE")
+            row = database.execute(
+                "SELECT data, revision FROM workspace_constraints WHERE owner = ?",
+                (owner,),
+            ).fetchone()
+            revision = 0 if row is None else int(row[1])
+            if expected_revision is not None and expected_revision != revision:
+                raise StaleConstraintsError
+            current = (
+                StudentConstraints()
+                if row is None
+                else StudentConstraints.model_validate_json(row[0])
+            )
+            updated = change(current)
             database.execute(
                 "INSERT INTO workspace_constraints (owner, data) VALUES (?, ?)"
-                " ON CONFLICT(owner) DO UPDATE SET data = excluded.data",
-                (owner, constraints.model_dump_json()),
+                " ON CONFLICT(owner) DO UPDATE SET data = excluded.data,"
+                " revision = workspace_constraints.revision + 1",
+                (owner, updated.model_dump_json()),
             )
-        return constraints
+        return updated, revision + 1
+
+    def save_constraints(
+        self,
+        owner: str,
+        constraints: StudentConstraints,
+        *,
+        expected_revision: int | None = None,
+    ) -> StudentConstraints:
+        """Replace the owner's declared constraints as one unit."""
+        return self.update_constraints(
+            owner, lambda _: constraints, expected_revision=expected_revision
+        )[0]
 
 
 def _migrate(database: sqlite3.Connection) -> None:
@@ -467,7 +525,21 @@ def _migrate(database: sqlite3.Connection) -> None:
             database.execute(_CHECKINS_TABLE)
         if version < _PACE_VERSION:
             database.execute(_PACE_TABLE)
+        if version < _CONSTRAINT_REVISION_VERSION:
+            _add_constraint_revision(database)
         database.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+
+
+def _add_constraint_revision(database: sqlite3.Connection) -> None:
+    """Migration 4: count writes to each workspace's limits (saved ones start at 1)."""
+    columns = {
+        row[1] for row in database.execute("PRAGMA table_info(workspace_constraints)")
+    }
+    if "revision" not in columns:
+        database.execute(
+            "ALTER TABLE workspace_constraints"
+            " ADD COLUMN revision INTEGER NOT NULL DEFAULT 1"
+        )
 
 
 def _add_approval_sequence(database: sqlite3.Connection) -> None:

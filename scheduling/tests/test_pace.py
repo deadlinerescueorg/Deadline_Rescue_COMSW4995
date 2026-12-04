@@ -16,7 +16,8 @@ from uuid import NAMESPACE_URL, uuid5
 
 from fastapi.testclient import TestClient
 
-from intake.api import Confirmation, Confirmed, confirm
+from intake.api import PlanningInputs, planning_inputs
+from scheduling import pace_report
 from scheduling.api import app
 from scheduling.pace import (
     MAX_RATIO,
@@ -27,6 +28,7 @@ from scheduling.pace import (
     ratio_for,
     scaled_total,
 )
+from scheduling.pace_report import PaceReport
 from scheduling.plan_store import PaceTask, PlanStore
 
 ZONE = "America/New_York"
@@ -384,20 +386,61 @@ class PaceApiTests(unittest.TestCase):
     def test_apply_rejects_an_edit_landing_while_it_applies(self) -> None:
         """An edit between reading the task and writing it is not overwritten."""
         offer = self._offer()
-
-        def edit_then_confirm(body: Confirmation, owner: str) -> Confirmed:
-            """Let another tab edit the task just before the write lands."""
-            self.confirm(task(IDS[5], 100) | {"due": "2026-12-22T23:00:00"})
-            return confirm(body, owner)
-
-        with patch("scheduling.pace_report.confirm", edit_then_confirm):
-            result = self.client.post(
-                "/api/scheduling/pace/apply",
-                json=self._accept(offer),
-                headers=HEADERS,
-            )
+        self._edit_after_check(IDS[5])
+        result = self.client.post(
+            "/api/scheduling/pace/apply", json=self._accept(offer), headers=HEADERS
+        )
         self.assertEqual(result.status_code, 409, result.text)
         self.assertEqual(self._due(), "2026-12-23T04:00:00+00:00")
+
+    def test_apply_is_all_or_nothing_when_a_later_item_goes_stale(self) -> None:
+        """An edit landing on the second task leaves the first one unchanged."""
+        for n in range(3):
+            self.finish(IDS[n], 60, 90)
+        self.confirm(task(IDS[5], 100))
+        self.confirm(task(IDS[6], 100))
+        offers = self.pace()["suggestions"]
+        self.assertEqual(len(offers), 2)
+        body = {"tasks": [self._accept(o)["tasks"][0] for o in offers]}
+        self._edit_after_check(body["tasks"][-1]["task_id"])
+        result = self.client.post(
+            "/api/scheduling/pace/apply", json=body, headers=HEADERS
+        )
+        self.assertEqual(result.status_code, 409, result.text)
+        estimates = {
+            t["id"]: t["estimated_minutes"]
+            for t in self.client.get("/api/intake/workspace").json()["tasks"]
+        }
+        self.assertEqual(estimates[IDS[5]], 100)
+        self.assertEqual(estimates[IDS[6]], 100)
+
+    def _edit_after_check(self, task_id: str) -> None:
+        """Make another tab edit ``task_id`` right after apply's staleness check.
+
+        Deterministic: the report build arms a one-shot hook, and the next read
+        of the saved tasks (apply's own) returns its snapshot and then edits.
+        """
+        armed = [False]
+        real_report, real_inputs = pace_report.build_report, planning_inputs
+
+        def report(owner: str, store: PlanStore) -> PaceReport:
+            """Arm the hook once the suggestions have been read."""
+            result = real_report(owner, store)
+            armed[0] = True
+            return result
+
+        def inputs(owner: str) -> PlanningInputs:
+            """Return the snapshot, then land the edit behind it."""
+            snapshot = real_inputs(owner)
+            if armed[0]:
+                armed[0] = False
+                self.confirm(task(task_id, 100) | {"due": "2026-12-22T23:00:00"})
+            return snapshot
+
+        for name, fake in (("build_report", report), ("planning_inputs", inputs)):
+            patcher = patch.object(pace_report, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_apply_needs_the_csrf_header(self) -> None:
         """A bare cross-site style write is refused."""

@@ -115,21 +115,22 @@ def _set_constraints(owner: str, proposal: Proposal, plans: PlanStore) -> None:
     as study hours, are kept.
     """
     payload = ConstraintPayload.model_validate(proposal.payload)
-    current = plans.constraints(owner) or StudentConstraints()
-    daily = current.daily_max_minutes
-    if payload.clear_daily_max:
-        daily = None
-    elif payload.daily_max_minutes is not None:
-        daily = payload.daily_max_minutes
-    blocked = () if payload.clear_blocked else current.blocked
-    # BlockedTime is frozen and hashable; dict keys keep the first of each.
-    merged = tuple(dict.fromkeys((*blocked, *payload.add_blocked)))
-    plans.save_constraints(
-        owner,
-        StudentConstraints.model_validate(
+
+    def merge(current: StudentConstraints) -> StudentConstraints:
+        """Merge into the limits read inside the store's write transaction."""
+        daily = current.daily_max_minutes
+        if payload.clear_daily_max:
+            daily = None
+        elif payload.daily_max_minutes is not None:
+            daily = payload.daily_max_minutes
+        blocked = () if payload.clear_blocked else current.blocked
+        # BlockedTime is frozen and hashable; dict keys keep the first of each.
+        merged = tuple(dict.fromkeys((*blocked, *payload.add_blocked)))
+        return StudentConstraints.model_validate(
             current.model_dump() | {"daily_max_minutes": daily, "blocked": merged}
-        ),
-    )
+        )
+
+    plans.update_constraints(owner, merge)
 
 
 def apply_proposal(owner: str, proposal: Proposal, plans: PlanStore) -> None:

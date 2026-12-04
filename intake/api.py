@@ -28,7 +28,7 @@ import os
 import re
 import secrets
 import sqlite3
-from collections.abc import Callable, Coroutine, Generator
+from collections.abc import Callable, Coroutine, Generator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -827,14 +827,29 @@ def confirm(body: Confirmation, owner: Owner) -> Confirmed:
     Raises:
         HTTPException: 422 for an invalid zone, an offset-qualified,
             DST-ambiguous or out-of-range deadline, or exceeding the
-            workspace task limit.
+            workspace task limit; 409 (``StaleTask``) when a task carrying a
+            ``revision`` changed since.
     """
-    try:
-        tz = zone(body.timezone)
-    except CalendarError as exc:
-        raise HTTPException(422, str(exc)) from exc
+    return save_tasks(owner, [(task, body.timezone) for task in body.tasks])
+
+
+def save_tasks(owner: str, items: Sequence[tuple[Task, str]]) -> Confirmed:
+    """Upsert tasks, each in its own time zone, in one all-or-nothing transaction.
+
+    Every task's ``revision`` (when given) is checked inside the same
+    ``BEGIN IMMEDIATE`` transaction that writes the batch, so one stale or
+    refused item rolls back all of them. ``confirm`` is the one-zone case;
+    pace apply calls this directly because its tasks can differ in zone.
+
+    Raises:
+        HTTPException: as for :func:`confirm`.
+    """
     records = []
-    for task in body.tasks:
+    for task, timezone in items:
+        try:
+            tz = zone(timezone)
+        except CalendarError as exc:
+            raise HTTPException(422, str(exc)) from exc
         local = task.due
         if local.tzinfo is not None:
             raise HTTPException(
@@ -862,7 +877,7 @@ def confirm(body: Confirmation, owner: Owner) -> Confirmed:
                 task.title,
                 task.course,
                 due,
-                body.timezone,
+                timezone,
                 task.minutes,
                 task.priority,
                 task.source,
@@ -881,7 +896,7 @@ def confirm(body: Confirmation, owner: Owner) -> Confirmed:
         )
         if any(
             t.revision is not None and stored_revisions.get(str(t.id)) != t.revision
-            for t in body.tasks
+            for t, _ in items
         ):
             raise StaleTask
         completed = dict(
@@ -931,7 +946,7 @@ def confirm(body: Confirmation, owner: Owner) -> Confirmed:
         # Keep the text of each document a confirmed draft came from, once.
         # A document that does not fit never fails the confirmation.
         courses: dict[str, str] = {}
-        for task in body.tasks:
+        for task, _ in items:
             if task.document:
                 courses.setdefault(task.document, task.course)
         kept = sum(library.keep(db, owner, d, c, utc_now()) for d, c in courses.items())
