@@ -890,7 +890,7 @@ def confirm(body: Confirmation, owner: Owner) -> Confirmed:
         for task in body.tasks:
             if task.document:
                 courses.setdefault(task.document, task.course)
-        kept = sum(library.keep(db, owner, d, c) for d, c in courses.items())
+        kept = sum(library.keep(db, owner, d, c, utc_now()) for d, c in courses.items())
     return {
         "confirmed": len(records),
         "documents_kept": kept,

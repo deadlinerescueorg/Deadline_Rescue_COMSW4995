@@ -33,7 +33,8 @@ import sqlite3
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TypedDict
+
+from typing_extensions import TypedDict
 
 from . import lexical
 from .documents import MAX_TEXT
@@ -66,6 +67,9 @@ class Piece:
     course: str
     document: str
     text: str
+    # (page, text) for each page of ``document``, so a quote can be attributed
+    # to the page it is actually on, not just the page of the chunk found.
+    page_texts: tuple[tuple[int | None, str], ...] = ()
 
 
 class SavedDocument(TypedDict):
@@ -191,21 +195,28 @@ def stage(
     return document
 
 
-def keep(db: sqlite3.Connection, owner: str, document: str, course: str) -> bool:
+def keep(
+    db: sqlite3.Connection, owner: str, document: str, course: str, now: datetime
+) -> bool:
     """Save a staged document for ``owner``; report whether it is now kept.
 
-    ``course`` is recorded the first time the document is saved, so Q&A can be
-    limited to one course. Returns ``False`` (and drops the staged text) when
-    the document is unknown, expired, or would exceed the owner's limits.
+    ``course`` is recorded the first time the document is saved; Q&A also
+    matches a document by the course of any assignment that cites it. Returns
+    ``False`` (and drops the staged text) when the document is unknown, was
+    staged more than :data:`PENDING_HOURS` ago, or would exceed the owner's
+    limits.
     """
     row = db.execute(
-        "SELECT saved,size FROM intake_documents WHERE owner=? AND id=?",
+        "SELECT saved,size,created FROM intake_documents WHERE owner=? AND id=?",
         (owner, document),
     ).fetchone()
     if row is None:
         return False
     if row[0]:
         return True
+    if row[2] < (now - timedelta(hours=PENDING_HOURS)).isoformat():
+        _forget(db, owner, [document])
+        return False
     count, used = db.execute(
         "SELECT COUNT(*),COALESCE(SUM(size),0) FROM intake_documents"
         " WHERE owner=? AND saved=1",
@@ -250,7 +261,9 @@ def pieces(db: sqlite3.Connection, owner: str, course: str = "") -> list[Piece]:
     """Return the searchable chunks of the owner's saved documents.
 
     Only ``owner``'s rows are read. ``course`` limits the result to documents
-    saved for that course (see :func:`intake.lexical.same_course`).
+    saved for that course or cited by an assignment of that course (see
+    :func:`intake.lexical.same_course`), so a file covering two courses is
+    found under both.
     """
     found: list[Piece] = []
     documents = db.execute(
@@ -259,7 +272,12 @@ def pieces(db: sqlite3.Connection, owner: str, course: str = "") -> list[Piece]:
         (owner,),
     ).fetchall()
     for document, name, doc_course in documents:
-        if not lexical.same_course(course, doc_course):
+        cited = db.execute(
+            "SELECT DISTINCT course FROM intake_tasks WHERE owner=? AND document=?",
+            (owner, document),
+        )
+        courses = [doc_course, *(row[0] for row in cited)]
+        if not any(lexical.same_course(course, c) for c in courses):
             continue
         chunks = db.execute(
             "SELECT page,text FROM intake_document_chunks WHERE owner=? AND document=?"
@@ -267,7 +285,14 @@ def pieces(db: sqlite3.Connection, owner: str, course: str = "") -> list[Piece]:
             (owner, document),
         ).fetchall()
         whole = "\n".join(text for _, text in chunks)
-        found += [Piece(name, page, doc_course, whole, text) for page, text in chunks]
+        by_page: dict[int | None, list[str]] = {}
+        for page, text in chunks:
+            by_page.setdefault(page, []).append(text)
+        page_texts = tuple((p, "\n".join(t)) for p, t in by_page.items())
+        found += [
+            Piece(name, page, doc_course, whole, text, page_texts)
+            for page, text in chunks
+        ]
     return found
 
 
@@ -305,7 +330,7 @@ def excerpt_pieces(
         source = str(task.get("source") or "document")
         found.setdefault((source, page, text), task_course)
     return [
-        Piece(source, page, task_course, excerpt, chunk)
+        Piece(source, page, task_course, excerpt, chunk, ((page, excerpt),))
         for (source, page, excerpt), task_course in found.items()
         for chunk in cut(excerpt)
     ]

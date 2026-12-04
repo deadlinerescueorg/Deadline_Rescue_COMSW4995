@@ -5,7 +5,13 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from agent.sources import NOT_FOUND_REPLY, Passage, search_passages, validate_quote
+from agent.sources import (
+    NOT_FOUND_REPLY,
+    Passage,
+    quote_page,
+    search_passages,
+    validate_quote,
+)
 from agent.tests.test_agent_api import (
     INJECTION,
     AgentHarness,
@@ -193,9 +199,41 @@ class FullDocumentTests(AgentHarness):
         self.upload()
         (saved,) = self.client.get("/api/intake/documents").json()
         self.client.delete(f"/api/intake/documents/{saved['id']}").raise_for_status()
-        self.script(call("search_documents", {"query": "late policy"}), say("Nothing."))
+        model = self.script(
+            call("search_documents", {"query": "late policy"}), say("Nothing.")
+        )
         result = self.chat("What is the late policy?")
+        self.assertNotIn("ten percent", model.tool_results()[0])
+        self.assertEqual(result["reply"], NOT_FOUND_REPLY)
         self.assertEqual(result["citations"], [])
+
+
+class QuotePageTests(unittest.TestCase):
+    """A citation names the page the quote is on, not the page of the passage."""
+
+    passage = Passage(
+        "p1",
+        "s.pdf",
+        1,
+        "C",
+        "Page one text.",
+        "Page one text.\nLate work loses ten percent per day.",
+        ((1, "Page one text."), (2, "Late work loses ten percent per day.")),
+    )
+
+    def test_quote_in_passage_keeps_its_page(self) -> None:
+        """A quote inside the cited passage is on the passage's page."""
+        self.assertEqual(quote_page(self.passage, "Page one text."), 1)
+
+    def test_quote_from_another_page_gets_that_page(self) -> None:
+        """A valid quote cited through the wrong passage is attributed correctly."""
+        self.assertEqual(quote_page(self.passage, "loses ten percent per day"), 2)
+
+    def test_quote_across_a_page_break_uses_where_it_starts(self) -> None:
+        """A quote spanning pages is attributed to the page it begins on."""
+        self.assertEqual(
+            quote_page(self.passage, "Page one text. Late work loses ten percent"), 1
+        )
 
 
 class QuotedAnswerTests(AgentHarness):

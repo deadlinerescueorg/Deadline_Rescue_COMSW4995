@@ -61,6 +61,7 @@ class Passage:
     course: str
     text: str
     document: str
+    page_texts: tuple[tuple[int | None, str], ...] = ()
 
 
 def search_passages(
@@ -98,6 +99,7 @@ def search_passages(
             course=pieces[rowid - 1].course,
             text=pieces[rowid - 1].text,
             document=pieces[rowid - 1].document,
+            page_texts=pieces[rowid - 1].page_texts,
         )
         for rank, rowid in enumerate(ranked, first_id)
     ]
@@ -116,3 +118,26 @@ def validate_quote(passage: Passage, quote: str) -> bool:
     if not MIN_QUOTE_CHARS <= len(wanted) <= MAX_QUOTE_CHARS:
         return False
     return wanted in normalize(passage.document)
+
+
+def quote_page(passage: Passage, quote: str) -> int | None:
+    """Return the page a validated ``quote`` is actually on.
+
+    The model cites a passage, but a valid quote may come from elsewhere in the
+    same document, so the page of the passage can be wrong. The passage's own
+    page wins when the quote is in it; otherwise the first page whose text
+    contains the quote; otherwise (a quote spanning a page break) the page
+    where its first words appear, and last the passage's page.
+    """
+    wanted = normalize(quote)
+    if wanted in normalize(passage.text):
+        return passage.page
+    pages = [(page, normalize(text)) for page, text in passage.page_texts]
+    for page, text in pages:
+        if wanted in text:
+            return page
+    head = wanted[: MIN_QUOTE_CHARS * 2]
+    for page, text in pages:
+        if head in text:
+            return page
+    return passage.page

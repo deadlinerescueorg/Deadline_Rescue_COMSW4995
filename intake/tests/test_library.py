@@ -172,6 +172,17 @@ class KeepOnConfirmTests(LibraryCase):
         self.assertEqual(self.rows("intake_documents"), 1)
         self.assertEqual(self.rows("intake_document_chunks"), 2 - 1)
 
+    def test_confirming_an_expired_upload_does_not_keep_it(self) -> None:
+        """Pending text past its window is dropped even if nothing purged it."""
+        drafts = self.parse()
+        self.now = NOW + timedelta(hours=library.PENDING_HOURS + 1)
+        result = self.confirm(drafts)
+        self.assertEqual(
+            (result["documents_kept"], result["documents_skipped"]), (0, 1)
+        )
+        self.assertEqual(self.documents(), [])
+        self.assertEqual(self.rows("intake_document_chunks"), 0)
+
     def test_expired_staging_keeps_the_assignments(self) -> None:
         """Confirming after the pending window saves tasks, not the text."""
         drafts = self.parse()
@@ -297,6 +308,25 @@ class FallbackTests(LibraryCase):
         ).raise_for_status()
         (piece,) = document_pieces(self.owner())
         self.assertEqual((piece.source, piece.page), ("old.pdf", 3))
+
+    def test_document_covering_two_courses_is_found_under_both(self) -> None:
+        """Assignments from one file in different courses all see its text."""
+        first, second = self.parse(SYLLABUS + "Lab 2 due Dec 11, 2026 at 5 PM\n")[:2]
+        self.assertTrue(first["document"] == second["document"])
+        self.confirm([first, {**second, "course": "MATH UN1101"}])
+        for course in ("COMS W4111", "MATH 1101"):
+            text = " ".join(p.text for p in document_pieces(self.owner(), course))
+            self.assertIn("loses ten percent", text, course)
+
+    def test_pieces_know_the_page_of_each_part(self) -> None:
+        """Every piece carries the text of each page for quote attribution."""
+        data = render(
+            "COMS W4111 Databases\nLab 1 due Dec 10, 2026 at 5 PM\fLate work: zero."
+        )
+        res = self.client.post(BASE + "/parse/pdf", files={"file": ("s.pdf", data)})
+        self.confirm(res.json())
+        (piece, *_) = document_pieces(self.owner())
+        self.assertEqual([p for p, _ in piece.page_texts], [1, 2])
 
     def test_saved_document_replaces_its_excerpts(self) -> None:
         """A task whose document is saved does not also add its excerpt."""

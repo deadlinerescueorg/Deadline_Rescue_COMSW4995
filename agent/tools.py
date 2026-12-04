@@ -67,6 +67,7 @@ from .memory import AgentStore, Proposal
 from .sources import (
     Citation,
     Passage,
+    quote_page,
     search_passages,
     validate_quote,
 )
@@ -582,7 +583,7 @@ def cite_quotes(ctx: ToolContext, args: CiteArgs) -> str:
             continue
         citation = Citation(
             source=passage.source,
-            page=passage.page,
+            page=quote_page(passage, item.quote),
             course=passage.course,
             quote=" ".join(item.quote.split()),
         )
