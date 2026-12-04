@@ -564,7 +564,14 @@ def record_work(task_id: UUID, body: WorkEntry, owner: Owner) -> dict[str, int]:
     return {"logged_minutes": body.minutes}
 
 
-def log_work_capped(owner: str, task_id: str, entry_id: str, minutes: int) -> int:
+def log_work_capped(
+    owner: str,
+    task_id: str,
+    entry_id: str,
+    minutes: int,
+    recorded: datetime | None = None,
+    within: tuple[datetime, datetime] | None = None,
+) -> int:
     """Log up to ``minutes`` of work, never beyond the assignment's estimate.
 
     Used by session check-ins, where the student's answer must not fail just
@@ -572,7 +579,19 @@ def log_work_capped(owner: str, task_id: str, entry_id: str, minutes: int) -> in
     the call idempotent: when that entry already exists its minutes are
     returned unchanged. Returns the minutes logged, which is 0 when nothing is
     left or the assignment was deleted.
+
+    ``recorded`` is the timezone-aware instant stamped on the entry, which
+    decides the local day whose daily limit the work uses; it defaults to now.
+    Callers that derive it (a check-in stamps its session) also pass
+    ``within``, the server-known (start, end) it must lie inside, so a
+    backdated stamp cannot slip through. Raises ValueError for a naive or
+    out-of-window ``recorded``.
     """
+    stamp = datetime.now(UTC) if recorded is None else recorded
+    if stamp.utcoffset() is None:
+        raise ValueError("recorded must be timezone-aware.")
+    if within is not None and not within[0] <= stamp <= within[1]:
+        raise ValueError("recorded must lie within the session.")
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         entry = db.execute(
@@ -596,7 +615,7 @@ def log_work_capped(owner: str, task_id: str, entry_id: str, minutes: int) -> in
             db.execute(
                 "INSERT INTO intake_work(owner,entry,task,minutes,recorded)"
                 " VALUES (?,?,?,?,?)",
-                (owner, entry_id, task_id, logged, datetime.now(UTC).isoformat()),
+                (owner, entry_id, task_id, logged, stamp.astimezone(UTC).isoformat()),
             )
         return logged
 

@@ -576,7 +576,10 @@ def check_in_session(
     plan = _owned_version(owner, version_id, store)
     if plan.approved_at is None:
         raise HTTPException(409, "Approve this plan before checking in on it.")
-    start = as_utc(body.start)
+    try:
+        start = as_utc(body.start)
+    except (ValueError, OverflowError) as error:
+        raise HTTPException(422, "That session start is not a valid time.") from error
     block = next(
         (
             b
@@ -606,7 +609,18 @@ def check_in_session(
             version_id,
             checkin,
             log_work=lambda: (
-                log_work_capped(owner, block.task_id, entry_id, planned or 0)
+                # Stamp the session's start, not the tap: the work belongs to
+                # the local day it was planned on, and daily-limit capacity is
+                # charged by start (an end at midnight would land on the next
+                # day). The block comes from the stored plan, never the client.
+                log_work_capped(
+                    owner,
+                    block.task_id,
+                    entry_id,
+                    planned or 0,
+                    recorded=block.start,
+                    within=(block.start, block.end),
+                )
                 if planned
                 else 0
             ),
