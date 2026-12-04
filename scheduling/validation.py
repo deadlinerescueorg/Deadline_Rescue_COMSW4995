@@ -1,4 +1,9 @@
-"""Verify candidate plans independently of the scheduling solver."""
+"""Verify candidate plans independently of the scheduling solver.
+
+A complete plan gives every task exactly its remaining blocks. A triage
+(``partial``) plan may give a task fewer, never more; every other hard rule
+still applies, and ``task_shortfalls`` lists what it leaves unplanned.
+"""
 
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
@@ -8,7 +13,9 @@ from enum import StrEnum
 
 from .models import (
     BLOCK,
+    BLOCK_MINUTES,
     SECOND,
+    Importance,
     ScheduleRequest,
     Session,
     Task,
@@ -43,11 +50,29 @@ class Violation:
     prerequisite_id: str | None = None
 
 
-def validate_schedule(
-    request: ScheduleRequest, sessions: Sequence[Session]
-) -> tuple[Violation, ...]:
-    """Return violations found in a complete candidate plan, or an empty tuple."""
-    issues: list[Violation] = []
+@dataclass(frozen=True)
+class TaskShortfall:
+    """Remaining work a triage plan leaves unplanned for one task.
+
+    ``planned_minutes`` is the planned blocks' time, capped at the remaining
+    work (a 45-minute task fills two blocks), so ``missing_minutes`` is zero
+    exactly when every required block is planned.
+    """
+
+    task_id: str
+    importance: Importance
+    remaining_minutes: int
+    planned_minutes: int
+    missing_blocks: int
+
+    @property
+    def missing_minutes(self) -> int:
+        """Return the remaining minutes the plan does not cover."""
+        return self.remaining_minutes - self.planned_minutes
+
+
+def _normalized(sessions: Sequence[Session], issues: list[Violation]) -> list[Session]:
+    """Return positive UTC sessions, recording unreadable ones as issues."""
     normalized: list[Session] = []
     for session in sessions:
         try:
@@ -59,6 +84,59 @@ def validate_schedule(
             issues.append(Violation(ViolationCode.INVALID_SESSION, session.task_id))
             continue
         normalized.append(Session(session.task_id, start, end))
+    return normalized
+
+
+def _planned_blocks(sessions: Sequence[Session]) -> Counter[str]:
+    """Count each task's whole 30-minute blocks."""
+    return Counter(
+        session.task_id for session in sessions if session.end - session.start == BLOCK
+    )
+
+
+def task_shortfalls(
+    request: ScheduleRequest, sessions: Sequence[Session]
+) -> tuple[TaskShortfall, ...]:
+    """List the tasks a plan gives fewer blocks than they need, in task order.
+
+    Unreadable sessions count for nothing here; ``validate_schedule`` reports
+    them.
+    """
+    blocks = _planned_blocks(_normalized(sessions, []))
+    return tuple(
+        TaskShortfall(
+            task.id,
+            task.importance,
+            task.remaining_minutes,
+            min(task.remaining_minutes, blocks[task.id] * BLOCK_MINUTES),
+            task.required_blocks - blocks[task.id],
+        )
+        for task in request.tasks
+        if blocks[task.id] < task.required_blocks
+    )
+
+
+def weighted_shortfall(request: ScheduleRequest, sessions: Sequence[Session]) -> int:
+    """Return the importance-weighted count of unplanned blocks (triage's cost)."""
+    weights = {task.id: task.weight for task in request.tasks}
+    return sum(
+        weights[item.task_id] * item.missing_blocks
+        for item in task_shortfalls(request, sessions)
+    )
+
+
+def validate_schedule(
+    request: ScheduleRequest, sessions: Sequence[Session], *, partial: bool = False
+) -> tuple[Violation, ...]:
+    """Return violations found in a candidate plan, or an empty tuple.
+
+    A complete plan (the default) must give every task exactly its remaining
+    blocks. With ``partial`` (a triage plan) a task may get fewer but never
+    more, and a dependent may not start before any planned block of its
+    prerequisite ends; all other hard rules are the same.
+    """
+    issues: list[Violation] = []
+    normalized = _normalized(sessions, issues)
 
     tasks = {task.id: task for task in request.tasks}
     last_end: datetime | None = None
@@ -68,17 +146,14 @@ def validate_schedule(
         last_end = session.end if last_end is None else max(last_end, session.end)
         issues.extend(_session_violations(request, session, tasks.get(session.task_id)))
 
-    blocks = Counter(
-        session.task_id
-        for session in normalized
-        if session.end - session.start == BLOCK
-    )
+    blocks = _planned_blocks(normalized)
     issues.extend(
         Violation(ViolationCode.EFFORT, task.id)
         for task in request.tasks
-        if blocks[task.id] != task.required_blocks
+        if blocks[task.id] > task.required_blocks
+        or (not partial and blocks[task.id] < task.required_blocks)
     )
-    issues.extend(_prerequisite_violations(tasks, normalized, blocks))
+    issues.extend(_prerequisite_violations(tasks, normalized, blocks, partial=partial))
     issues.extend(_daily_violations(request, normalized))
     return tuple(issues)
 
@@ -127,9 +202,17 @@ def _daily_violations(
 
 
 def _prerequisite_violations(
-    tasks: dict[str, Task], sessions: Sequence[Session], blocks: Counter[str]
+    tasks: dict[str, Task],
+    sessions: Sequence[Session],
+    blocks: Counter[str],
+    *,
+    partial: bool,
 ) -> Iterator[Violation]:
-    """Verify complete prerequisite work before the first dependent session."""
+    """Verify prerequisite work before the first dependent session.
+
+    A complete plan needs all of the prerequisite's remaining work first; a
+    partial plan needs whatever of it is planned to end first.
+    """
     by_task: dict[str, list[Session]] = defaultdict(list)
     for session in sessions:
         by_task[session.task_id].append(session)
@@ -141,7 +224,8 @@ def _prerequisite_violations(
             required = tasks[prerequisite_id].required_blocks
             if required == 0:
                 continue
-            if blocks[prerequisite_id] < required or any(
+            incomplete = not partial and blocks[prerequisite_id] < required
+            if incomplete or any(
                 session.end > first_start for session in by_task[prerequisite_id]
             ):
                 yield Violation(

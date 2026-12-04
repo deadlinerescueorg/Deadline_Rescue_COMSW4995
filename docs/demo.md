@@ -147,6 +147,19 @@ saved; **Your assignments** lists four).
    The plan is remade automatically: **Here’s your plan**. Say: "One click and
    the limit is saved in Settings under **Study limits**."
 
+**Part B, alternative: when it cannot all fit.** Repeat steps 1-2, then instead
+of step 3:
+
+1. Select **Make the best plan anyway** (hint: "Plan what fits, most important
+   first. You’ll see exactly what gets less time."). Expected: hero **Here’s the
+   best plan that fits.**, a calm summary of what gets less time, and a mark
+   such as **Gets ... of 13 h in this plan** on the assignment under **Your
+   assignments**. Say: "It never says everything is covered; it says what was
+   cut and why."
+2. Change **Priority for ...** on an assignment, then **Make the best plan
+   again** to see the trade-off move. **Approve this plan** and **Download
+   calendar (.ics)** work as usual. No model key needed.
+
 If you did part A's date entry, the extra Peer Review is a small assignment
 and the plan still fits at 6 hours.
 
@@ -167,5 +180,5 @@ holds an approved plan, so you can still approve, replan and download from it.
 * Wrong or empty workspace: another tab switched the cookie, or the server was
   reset. Reopen the scenario URL.
 * A scenario's numbers differ from this runbook: they depend on the time of
-  day; the structure (flagged date, infeasible then feasible, moves explained)
-  is what the rehearsal guarantees at any hour.
+  day; the structure (flagged date, infeasible then feasible or best-effort, moves
+  explained) is what the rehearsal guarantees at any hour.

@@ -1476,6 +1476,31 @@ summary {
   align-items: center;
 }
 
+/* Triage: the plan's trade-off stated up front, and per-assignment marks. */
+.triage-summary {
+  margin: 0.75rem 0;
+  padding: 0.7rem 0.95rem;
+  border-radius: var(--radius-small);
+  background: var(--daybreak-soft);
+  color: var(--daybreak-ink);
+}
+
+.triage-summary .explanation {
+  margin-top: 0;
+}
+
+.shortfall {
+  color: var(--daybreak-ink);
+  font-weight: 600;
+}
+
+.priority-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.25rem 0;
+}
+
 /* ---------- Session check-ins ---------- */
 
 .checkins {

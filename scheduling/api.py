@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, cast
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -29,24 +29,31 @@ from intake.api import delete_owner_data as delete_intake_data
 
 from .checkins import CheckIn, Outcome, session_blocks, session_id_for
 from .constraints import StudentConstraints, apply_constraints
-from .explain import STATUS_TEXT, explain_changes, explain_infeasible
+from .explain import STATUS_TEXT, explain_changes, explain_infeasible, explain_triage
 from .export import StoredPlanVersion, export_plan_ics
 from .intake_adapter import IntakeScheduleRequest, request_from_intake
 from .models import ScheduleRequest, Session, as_utc
 from .plan_store import MAX_UNAPPROVED_DRAFTS, PlanStore, UnreadableVersionError
 from .replan import PlanDiff, ReplanResult, replan_schedule
 from .solver import SolveResult, SolveStatus, solve_schedule
-from .validation import validate_schedule
+from .validation import TaskShortfall, task_shortfalls, validate_schedule
 
 router = APIRouter(prefix="/api/scheduling")
 
 
 class PreviewRequest(BaseModel):
-    """Calendar anchor and time zone selected for the draft."""
+    """Calendar anchor and time zone selected for the draft.
+
+    ``triage`` asks for the best plan anyway when the work cannot all fit:
+    the result is then ``triage`` with per-task shortfalls instead of
+    ``infeasible`` (see ``solver.solve_schedule``). Work that fits still gets
+    an ordinary complete plan.
+    """
 
     model_config = ConfigDict(extra="forbid")
     start_date: date
     timezone: Short
+    triage: bool = False
 
 
 @dataclass(frozen=True)
@@ -62,6 +69,8 @@ class SchedulePreview:
     * ``feasible``/``optimal`` replans with changes: one line per moved,
       added or removed future block, joined with newlines. None when the
       replan changed nothing and for first drafts.
+    * ``triage``: a calm summary of what fits, each task cut short or
+      skipped (``result.shortfalls``) and why, followed by any change lines.
     * ``unresolved``, ``solver_error``, ``invalid_plan``: the status text,
       which says the search is not proof that the work cannot fit and that
       nothing was changed.
@@ -87,7 +96,11 @@ class ApprovalReceipt:
 
 @dataclass(frozen=True)
 class ApprovedSchedule:
-    """An approved snapshot and its freshness against the current workspace."""
+    """An approved snapshot and its freshness against the current workspace.
+
+    A triage snapshot also carries its shortfalls and their explanation, so
+    a restored plan is never shown as covering everything.
+    """
 
     version_id: str
     approved_at: datetime
@@ -96,6 +109,8 @@ class ApprovedSchedule:
     sessions: tuple[Session, ...]
     titles: dict[str, str]
     inputs_changed: bool
+    shortfalls: tuple[TaskShortfall, ...] = ()
+    explanation: str | None = None
     checkins: tuple[CheckIn, ...] = ()
 
 
@@ -332,8 +347,10 @@ def _explanation(
     status = result.status
     if status == SolveStatus.INFEASIBLE:
         return explain_infeasible(request, titles)
-    if status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL):
+    if status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL, SolveStatus.TRIAGE):
         lines = explain_changes(changes, request, titles) if changes else []
+        if status == SolveStatus.TRIAGE:
+            lines.insert(0, explain_triage(request, result.shortfalls, titles))
         return "\n".join(lines) or None
     return STATUS_TEXT[status]
 
@@ -366,13 +383,18 @@ def _draft_response(
     if (result.sessions or changes is not None) and result.status in (
         SolveStatus.FEASIBLE,
         SolveStatus.OPTIMAL,
+        SolveStatus.TRIAGE,
     ):
-        stored = store.create_draft(
-            owner,
-            adapted.request,
-            result.sessions,
-            titles=titles,
-            input_revision=solved.revision,
+        stored = store.save_draft(
+            StoredPlanVersion(
+                owner,
+                uuid4().hex,
+                adapted.request,
+                result.sessions,
+                tuple(sorted(titles.items())),
+                input_revision=solved.revision,
+                triage=result.status == SolveStatus.TRIAGE,
+            )
         )
         version_id = stored.version_id
         entry = _history_entry(stored)
@@ -396,12 +418,13 @@ def preview_schedule(
     inputs = planning_inputs(owner)
     constraints = store.constraints(owner)
     adapted = _adapt_workspace(inputs, body, now, constraints, logged_work(owner))
+    result = (
+        solve_schedule(adapted.request, triage=True)
+        if body.triage
+        else solve_schedule(adapted.request)
+    )
     return _draft_response(
-        adapted,
-        SolvedInputs(inputs, constraints),
-        owner,
-        store,
-        solve_schedule(adapted.request),
+        adapted, SolvedInputs(inputs, constraints), owner, store, result
     )
 
 
@@ -473,7 +496,9 @@ def replan_version(
     plan = replan_request(owner, version_id, body, now, store)
     try:
         outcome = replan_schedule(
-            plan.adapted.request, previous_sessions=plan.previous.sessions
+            plan.adapted.request,
+            previous_sessions=plan.previous.sessions,
+            triage=body.triage,
         )
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
@@ -611,8 +636,10 @@ def restore_approval(
     plan = store.latest_approved(owner)
     if plan is None:
         return LatestApproval(None)
-    if validate_schedule(plan.request, plan.sessions):
+    if validate_schedule(plan.request, plan.sessions, partial=plan.triage):
         raise HTTPException(409, "The approved plan failed independent validation.")
+    titles = dict(plan.titles)
+    shortfalls = task_shortfalls(plan.request, plan.sessions) if plan.triage else ()
     return LatestApproval(
         ApprovedSchedule(
             version_id=plan.version_id,
@@ -620,9 +647,13 @@ def restore_approval(
             start_date=plan.request.start_date,
             timezone=plan.request.timezone,
             sessions=plan.sessions,
-            titles=dict(plan.titles),
+            titles=titles,
             inputs_changed=plan.input_revision != _plan_revision(owner, plan, store),
             checkins=tuple(store.checkins(owner, plan.version_id)),
+            shortfalls=shortfalls,
+            explanation=(
+                explain_triage(plan.request, shortfalls, titles) if shortfalls else None
+            ),
         )
     )
 

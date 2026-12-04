@@ -8,6 +8,10 @@ inputs. ``--baseline-mode single`` sends one request per case. ``--baseline-mode
 repair`` sends that same first request, then returns the independent
 validator's findings to the model verbatim and lets it retry up to
 :data:`REPAIR_RETRIES` times. Both are scored by the same rules as the solver.
+
+The separate ``triage`` block (``--split triage``, included in ``all``)
+scores triage plans for overloaded requests against an exhaustive optimum
+(see :mod:`evaluation.scheduling.triage`); the baseline does not take part.
 """
 
 import argparse
@@ -43,6 +47,7 @@ from scheduling.replan import plan_changes, replan_schedule
 from scheduling.validation import validate_schedule
 
 from .cases import Scenario, evaluation_cases, stress_cases
+from .triage import run_triage, triage_cases, triage_summary
 
 # Completion budget for every model and provider. Reasoning models count their
 # hidden reasoning against ``max_tokens``; at 4,096 two free models spent it all
@@ -726,7 +731,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--split",
-        choices=("all", "development", "held_out", "stress"),
+        choices=("all", "development", "held_out", "stress", "triage"),
         default="all",
     )
     parser.add_argument(
@@ -781,6 +786,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             ),
         ),
     }
+    if args.split in ("all", "triage"):
+        triage = run_triage(
+            triage_cases(),
+            time_limit_seconds=EVALUATION_WALL_LIMIT_SECONDS,
+            deterministic_limit=EVALUATION_DETERMINISTIC_LIMIT,
+        )
+        report["triage"] = {
+            "summary": triage_summary(triage),
+            "cases": [asdict(row) for row in triage],
+        }
     data = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:
         args.output.write_text(data, encoding="utf-8")

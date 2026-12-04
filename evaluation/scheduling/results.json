@@ -1451,5 +1451,331 @@
       }
     },
     "wall_time_limit_seconds": 120.0
+  },
+  "triage": {
+    "cases": [
+      {
+        "case_id": "triage-importance_over_deadline-01",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 2,
+        "shortfalls": [
+          [
+            "early",
+            0,
+            60
+          ]
+        ],
+        "solver_weighted_shortfall": 2,
+        "status": "triage",
+        "valid": true
+      },
+      {
+        "case_id": "triage-three_levels-01",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 3,
+        "shortfalls": [
+          [
+            "low",
+            0,
+            90
+          ]
+        ],
+        "solver_weighted_shortfall": 3,
+        "status": "triage",
+        "valid": true
+      },
+      {
+        "case_id": "triage-rounding-01",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 5,
+        "shortfalls": [
+          [
+            "a",
+            30,
+            45
+          ],
+          [
+            "c",
+            0,
+            50
+          ]
+        ],
+        "solver_weighted_shortfall": 5,
+        "status": "triage",
+        "valid": true
+      },
+      {
+        "case_id": "triage-daily_limit-01",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 11,
+        "shortfalls": [
+          [
+            "today",
+            0,
+            90
+          ],
+          [
+            "extra",
+            0,
+            60
+          ]
+        ],
+        "solver_weighted_shortfall": 11,
+        "status": "triage",
+        "valid": true
+      },
+      {
+        "case_id": "triage-busy_time-01",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 5,
+        "shortfalls": [
+          [
+            "essay",
+            90,
+            120
+          ],
+          [
+            "quiz",
+            0,
+            60
+          ]
+        ],
+        "solver_weighted_shortfall": 5,
+        "status": "triage",
+        "valid": true
+      },
+      {
+        "case_id": "triage-prerequisite-01",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 2,
+        "shortfalls": [
+          [
+            "read",
+            30,
+            90
+          ]
+        ],
+        "solver_weighted_shortfall": 2,
+        "status": "triage",
+        "valid": true
+      },
+      {
+        "case_id": "triage-chain-01",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 5,
+        "shortfalls": [
+          [
+            "outline",
+            30,
+            60
+          ],
+          [
+            "polish",
+            0,
+            60
+          ]
+        ],
+        "solver_weighted_shortfall": 5,
+        "status": "triage",
+        "valid": true
+      },
+      {
+        "case_id": "triage-dependent_due_first-01",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 9,
+        "shortfalls": [
+          [
+            "prep",
+            0,
+            90
+          ]
+        ],
+        "solver_weighted_shortfall": 9,
+        "status": "triage",
+        "valid": true
+      },
+      {
+        "case_id": "triage-completed_work-01",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 9,
+        "shortfalls": [
+          [
+            "b",
+            0,
+            90
+          ]
+        ],
+        "solver_weighted_shortfall": 9,
+        "status": "triage",
+        "valid": true
+      },
+      {
+        "case_id": "triage-importance_over_deadline-02",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 2,
+        "shortfalls": [
+          [
+            "early",
+            0,
+            60
+          ]
+        ],
+        "solver_weighted_shortfall": 2,
+        "status": "triage",
+        "valid": true
+      },
+      {
+        "case_id": "triage-three_levels-02",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 6,
+        "shortfalls": [
+          [
+            "low",
+            0,
+            90
+          ],
+          [
+            "normal",
+            60,
+            90
+          ]
+        ],
+        "solver_weighted_shortfall": 6,
+        "status": "triage",
+        "valid": true
+      },
+      {
+        "case_id": "triage-rounding-02",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 2,
+        "shortfalls": [
+          [
+            "c",
+            0,
+            50
+          ]
+        ],
+        "solver_weighted_shortfall": 2,
+        "status": "triage",
+        "valid": true
+      },
+      {
+        "case_id": "triage-daily_limit-02",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 5,
+        "shortfalls": [
+          [
+            "today",
+            60,
+            90
+          ],
+          [
+            "extra",
+            0,
+            60
+          ]
+        ],
+        "solver_weighted_shortfall": 5,
+        "status": "triage",
+        "valid": true
+      },
+      {
+        "case_id": "triage-busy_time-02",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 5,
+        "shortfalls": [
+          [
+            "essay",
+            90,
+            120
+          ],
+          [
+            "quiz",
+            0,
+            60
+          ]
+        ],
+        "solver_weighted_shortfall": 5,
+        "status": "triage",
+        "valid": true
+      },
+      {
+        "case_id": "triage-prerequisite-02",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 3,
+        "shortfalls": [
+          [
+            "read",
+            0,
+            90
+          ]
+        ],
+        "solver_weighted_shortfall": 3,
+        "status": "triage",
+        "valid": true
+      },
+      {
+        "case_id": "triage-chain-02",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 5,
+        "shortfalls": [
+          [
+            "outline",
+            30,
+            60
+          ],
+          [
+            "polish",
+            0,
+            60
+          ]
+        ],
+        "solver_weighted_shortfall": 5,
+        "status": "triage",
+        "valid": true
+      },
+      {
+        "case_id": "triage-dependent_due_first-02",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 6,
+        "shortfalls": [
+          [
+            "prep",
+            30,
+            90
+          ]
+        ],
+        "solver_weighted_shortfall": 6,
+        "status": "triage",
+        "valid": true
+      },
+      {
+        "case_id": "triage-completed_work-02",
+        "matches_oracle": true,
+        "oracle_weighted_shortfall": 18,
+        "shortfalls": [
+          [
+            "a",
+            60,
+            90
+          ],
+          [
+            "b",
+            0,
+            90
+          ]
+        ],
+        "solver_weighted_shortfall": 18,
+        "status": "triage",
+        "valid": true
+      }
+    ],
+    "summary": {
+      "cases": 18,
+      "matches_oracle": 18,
+      "oracle_weighted_shortfall": 103,
+      "solver_weighted_shortfall": 103,
+      "valid_triage_plans": 18
+    }
   }
 }

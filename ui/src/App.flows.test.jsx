@@ -37,6 +37,8 @@ const TASK = {
   source: "Manual entry",
   excerpt: "",
 };
+/** A task still open in the real clock, for the page summary. */
+const LATER = { ...TASK, due: "2099-01-06T16:00:00Z" };
 const DRAFT = {
   start_date: START,
   timezone: ZONE,
@@ -1352,6 +1354,196 @@ describe("calm defaults", () => {
     });
     expect(options.headers).toMatchObject(CSRF);
     expect(calls(fetchMock, "POST /api/scheduling/preview")).toHaveLength(2);
+  });
+
+  it("makes the best plan anyway and never claims full coverage", async () => {
+    const infeasible = {
+      ...DRAFT,
+      version_id: null,
+      explanation: "Lab report needs 60 minutes but only 30 are free.",
+      result: { status: "infeasible", sessions: [], violations: [] },
+    };
+    const triage = {
+      ...DRAFT,
+      version_id: "triage-a",
+      explanation:
+        "Everything important fits. Lab report gets 30 min of its 1 h. Here’s why: time ran out.",
+      result: {
+        ...DRAFT.result,
+        status: "triage",
+        sessions: [
+          {
+            task_id: "lab",
+            start: "2099-01-05T15:30:00Z",
+            end: "2099-01-05T16:00:00Z",
+          },
+        ],
+        shortfalls: [
+          {
+            task_id: "lab",
+            importance: "normal",
+            remaining_minutes: 60,
+            planned_minutes: 30,
+            missing_blocks: 1,
+          },
+        ],
+      },
+    };
+    const fetchMock = serve({
+      [WORKSPACE]: ok({ tasks: [LATER], busy: [] }),
+      [`GET ${CONSTRAINTS}`]: ok({
+        daily_max_minutes: 120,
+        blocked: [],
+        study_start: "09:00",
+        study_end: "17:00",
+      }),
+      "POST /api/scheduling/preview": [ok(infeasible), ok(triage)],
+      "POST /api/scheduling/versions/triage-a/approve": ok({
+        version_id: "triage-a",
+        approved_at: "2026-11-25T12:00:00Z",
+      }),
+    });
+    await open();
+    await selectPlanningWindow();
+    await makePlan();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Make the best plan anyway" }),
+    );
+    await screen.findByRole("region", { name: "Weekly schedule" });
+    const [first, second] = calls(fetchMock, "POST /api/scheduling/preview");
+    expect(JSON.parse(first[1].body).triage).toBeUndefined();
+    expect(JSON.parse(second[1].body)).toEqual({
+      start_date: START,
+      timezone: ZONE,
+      triage: true,
+    });
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+      "Here’s the best plan that fits.",
+    );
+    expect(plan().getByText(/Lab report gets 30 min of its 1 h/)).toBeTruthy();
+    expect(screen.getByText("Gets 30 min of 1 h in this plan")).toBeTruthy();
+    expect(screen.queryByText(/Every deadline/)).toBeNull();
+
+    await userEvent.click(
+      plan().getByRole("button", { name: "Approve this plan" }),
+    );
+    await screen.findByText(/Plan approved: .*most important work comes first/);
+    expect(screen.queryByText(/Every deadline/)).toBeNull();
+  });
+
+  it("saves a priority from the checklist and asks for triage again", async () => {
+    const triage = {
+      ...DRAFT,
+      version_id: "triage-a",
+      explanation: "Everything important fits. Lab report is skipped.",
+      result: {
+        ...DRAFT.result,
+        status: "triage",
+        shortfalls: [
+          {
+            task_id: "lab",
+            importance: "normal",
+            remaining_minutes: 60,
+            planned_minutes: 0,
+            missing_blocks: 2,
+          },
+        ],
+      },
+    };
+    const fetchMock = serve({
+      [WORKSPACE]: [
+        ok({ tasks: [LATER], busy: [] }),
+        ok({ tasks: [{ ...LATER, priority: "high" }], busy: [] }),
+      ],
+      "PATCH /api/intake/tasks/lab": ok({ priority: "high" }),
+      "POST /api/scheduling/preview": ok(triage),
+      "POST /api/scheduling/versions/triage-a/replan": ok(triage),
+    });
+    await open();
+    await selectPlanningWindow();
+    await makePlan();
+    await screen.findByText("Not in this plan");
+
+    await userEvent.selectOptions(
+      screen.getByLabelText("Priority for Lab report"),
+      "high",
+    );
+    const [[, patch]] = calls(fetchMock, "PATCH /api/intake/tasks/lab");
+    expect(JSON.parse(patch.body)).toEqual({ priority: "high" });
+    expect(patch.headers).toMatchObject(CSRF);
+    await screen.findByText("Priority saved. Make the plan again to use it.");
+    expect(screen.queryByText("Not in this plan")).toBeNull();
+    expect(screen.getByLabelText("Priority for Lab report").value).toBe("high");
+
+    await userEvent.click(
+      plan().getByRole("button", { name: "Replan, keeping what I can" }),
+    );
+    await waitFor(() =>
+      expect(
+        calls(fetchMock, "POST /api/scheduling/versions/triage-a/replan"),
+      ).toHaveLength(1),
+    );
+    const sent = calls(
+      fetchMock,
+      "POST /api/scheduling/versions/triage-a/replan",
+    ).map(([, o]) => JSON.parse(o.body));
+    expect(sent.at(-1).triage).toBe(true);
+  });
+
+  it("keeps asking for triage after a restored triage plan and a priority edit", async () => {
+    const restored = {
+      version_id: "triage-a",
+      approved_at: "2026-11-25T15:00:00Z",
+      start_date: START,
+      timezone: ZONE,
+      sessions: [],
+      titles: { lab: "Lab report" },
+      shortfalls: [
+        {
+          task_id: "lab",
+          importance: "normal",
+          remaining_minutes: 60,
+          planned_minutes: 0,
+          missing_blocks: 2,
+        },
+      ],
+      explanation: "Everything important fits. Lab report is skipped.",
+    };
+    const fetchMock = serve({
+      [WORKSPACE]: [
+        ok({ tasks: [LATER], busy: [] }),
+        ok({ tasks: [{ ...LATER, priority: "high" }], busy: [] }),
+      ],
+      "GET /api/scheduling/versions/latest-approved": [
+        ok({ plan: { ...restored, inputs_changed: false } }),
+        ok({ plan: { ...restored, inputs_changed: true } }),
+      ],
+      "PATCH /api/intake/tasks/lab": ok({ priority: "high" }),
+      "POST /api/scheduling/versions/triage-a/replan": ok({
+        ...DRAFT,
+        version_id: "triage-b",
+      }),
+    });
+    await open();
+    await screen.findByText("Not in this plan");
+    await userEvent.selectOptions(
+      screen.getByLabelText("Priority for Lab report"),
+      "high",
+    );
+    await screen.findByText("Priority saved. Make the plan again to use it.");
+    await userEvent.click(
+      await plan().findByRole("button", { name: "Replan, keeping what I can" }),
+    );
+    await waitFor(() =>
+      expect(
+        calls(fetchMock, "POST /api/scheduling/versions/triage-a/replan"),
+      ).toHaveLength(1),
+    );
+    const [[, options]] = calls(
+      fetchMock,
+      "POST /api/scheduling/versions/triage-a/replan",
+    );
+    expect(JSON.parse(options.body).triage).toBe(true);
   });
 
   it("clears the saved-assignments status once a plan exists", async () => {

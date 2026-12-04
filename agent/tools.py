@@ -601,11 +601,14 @@ def _plan_report(
     explanation: list[str] = []
     sessions: list[dict[str, str]] = []
     saved_as = "no draft was saved"
-    if status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL):
+    if status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL, SolveStatus.TRIAGE):
         stored = (
             ctx.plans.get(ctx.owner, preview.version_id) if preview.version_id else None
         )
-        if preview.changes is not None and stored is not None:
+        if status == SolveStatus.TRIAGE:
+            # The API's summary of what fits, what is cut short and why.
+            explanation = (preview.explanation or "").splitlines()
+        elif preview.changes is not None and stored is not None:
             explanation = explain_changes(preview.changes, stored.request, titles)
         if stored is not None:
             saved_as = f"saved as {version_label(stored, ctx.timezone)}"
@@ -614,6 +617,8 @@ def _plan_report(
                 "approved: the student reviews the schedule and selects Approve.",
                 f"(version_id, for tool calls only: {stored.version_id})",
             ]
+        elif status == SolveStatus.TRIAGE:
+            lines.append("No study time is free for this work in this window.")
         else:
             lines.append("No study sessions are needed in this window.")
         sessions = [
@@ -664,6 +669,17 @@ def generate_plan(ctx: ToolContext, _: NoArgs) -> str:
     _no_pending_change(ctx)
     try:
         preview = preview_schedule(ctx.window, ctx.owner, ctx.now, ctx.plans)
+    except HTTPException as error:
+        raise _http_failure(error) from error
+    return _plan_report(ctx, preview)
+
+
+def generate_triage_plan(ctx: ToolContext, _: NoArgs) -> str:
+    """Make the best plan anyway: most important work first, shortfalls named."""
+    _no_pending_change(ctx)
+    window = ctx.window.model_copy(update={"triage": True})
+    try:
+        preview = preview_schedule(window, ctx.owner, ctx.now, ctx.plans)
     except HTTPException as error:
         raise _http_failure(error) from error
     return _plan_report(ctx, preview)
@@ -725,13 +741,14 @@ def validate_plan(ctx: ToolContext, args: VersionArgs) -> str:
         raise ToolError(
             "That plan version is unavailable.", retryable=False, refusal=True
         )
-    violations = validate_schedule(plan.request, plan.sessions)
+    violations = validate_schedule(plan.request, plan.sessions, partial=plan.triage)
     current = plan.input_revision == workspace_revision(ctx.owner, ctx.plans)
     return json.dumps(
         {
             "label": version_label(plan, ctx.timezone),
             "version_id": version_id,
             "valid": not violations,
+            "leaves_work_unplanned": plan.triage,
             "violations": [v.code.value for v in violations],
             "matches_current_inputs": current,
             "approved": plan.approved_at is not None,
@@ -755,7 +772,7 @@ def export_calendar(ctx: ToolContext, _: NoArgs) -> str:
             retryable=False,
             refusal=True,
         )
-    if validate_schedule(approved.request, approved.sessions):
+    if validate_schedule(approved.request, approved.sessions, partial=approved.triage):
         raise ToolError("The approved plan failed validation.", retryable=False)
     if not approved.sessions:
         raise ToolError(
@@ -1052,6 +1069,14 @@ TOOLS: dict[str, Tool] = {
             "independently. Use when there is no earlier plan to revise.",
             NoArgs,
             generate_plan,
+        ),
+        Tool(
+            "generate_triage_plan",
+            "Only after a plan came back infeasible and the student wants the best "
+            "plan anyway: plan as much as fits, highest priority first, and name "
+            "what gets less time or is skipped. Never describe it as complete.",
+            NoArgs,
+            generate_triage_plan,
         ),
         Tool(
             "replan",

@@ -18,7 +18,12 @@ from scheduling.models import (
     Task,
     TimeInterval,
 )
-from scheduling.solver import SolveStatus, is_night, solve_schedule
+from scheduling.solver import (
+    DEFAULT_TIME_LIMIT_SECONDS,
+    SolveStatus,
+    is_night,
+    solve_schedule,
+)
 from scheduling.validation import Violation, ViolationCode, validate_schedule
 
 
@@ -147,9 +152,14 @@ class SolverTests(unittest.TestCase):
     def test_zero_time_limit_returns_a_complete_valid_hint(self) -> None:
         """A validated plan already in hand is returned when CP-SAT runs out."""
         request, previous = conflicting_replan()
-        for limits in ({"time_limit_seconds": 0}, {"deterministic_time_limit": 0}):
-            with self.subTest(**limits):
-                result = solve_schedule(request, preferred_sessions=previous, **limits)
+        for wall, work in ((0.0, None), (DEFAULT_TIME_LIMIT_SECONDS, 0.0)):
+            with self.subTest(wall=wall, work=work):
+                result = solve_schedule(
+                    request,
+                    preferred_sessions=previous,
+                    time_limit_seconds=wall,
+                    deterministic_time_limit=work,
+                )
                 self.assertEqual(result.status, SolveStatus.FEASIBLE)
                 self.assertEqual(result.solver_status, "UNKNOWN")
                 self.assertEqual(len(result.sessions), 2)

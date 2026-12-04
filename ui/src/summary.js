@@ -87,6 +87,21 @@ export function summary({ ready, tasks, drafts, planState, timeZone, now }) {
       detail: `${hours} of work, due by ${last}.`,
     };
   }
+  if (phase === "triage") {
+    const line = String(planState?.explanation ?? "")
+      .split("\n")[0]
+      .trim();
+    const approved = Boolean(planState?.approved);
+    return {
+      title: approved
+        ? "Your best plan is approved."
+        : "Here’s the best plan that fits.",
+      detail:
+        (line ||
+          "The most important work comes first, and some work gets less time.") +
+        (approved ? "" : " Look it over, then approve it."),
+    };
+  }
   const planned = plannedMinutes(sessions, now);
   const days = studyDays(sessions, timeZone, now);
   const spread = `${durationWords(planned)} over ${days} day${days === 1 ? "" : "s"}`;
