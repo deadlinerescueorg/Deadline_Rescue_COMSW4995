@@ -143,7 +143,7 @@ This walkthrough was verified in Chrome against the combined app and in its HTTP
 | Turn | Action | Observed result |
 | --- | --- | --- |
 | 1 | Confirm a 90-minute lab report due at 11:30, generate a draft, approve it, and download the calendar. Reload the page. | The approval and planning window return. Both downloads contain the same two events, 09:00–10:00 and 10:30–11:00 (the first merges two back-to-back blocks). |
-| 2 | Import a calendar event at 09:00–09:30, reload, and select **Replan, keeping what I can**. | The earlier approval is available as a baseline. The result is `optimal`. The conflicting block moves to 09:30. The UI highlights the move. The other blocks stay in place. |
+| 2 | Import a calendar event at 09:00–09:30, reload, and select **Replan, keeping what I can**. | The earlier approval is available as a baseline. The result is `optimal`. The conflicting block moves to 10:00. The UI highlights the move. The other blocks stay in place. |
 | 3 | Try downloading the new draft before approval. | HTTP 409 requests approval. The original snapshot remains stored, and its download also returns HTTP 409 because the calendar changed. |
 | 4 | Approve the new draft and select **Download calendar (.ics)**. | HTTP 200 returns one event, 09:30–11:00. Its start differs from every earlier event, so it has a new calendar ID and replaces them. |
 | 5 | Move the due date outside the window and replan, approve, and reload again. | The new approved version has zero study sessions. It returns after reload and has no download action. |
