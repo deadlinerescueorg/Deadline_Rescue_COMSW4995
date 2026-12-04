@@ -1,9 +1,11 @@
 """The pace report students and the chat agent read, and applying it.
 
 Reading a report is free of side effects on estimates: it only records what
-intake currently holds (so the first estimate of every task is remembered) and
-computes optional suggestions. Applying a suggestion re-confirms the task
-through the intake handler, which keeps its own checks. Every suggestion
+intake currently holds and computes optional suggestions (first estimates are
+remembered when a task is saved, see ``scheduling.api``, and again here for
+tasks saved some other way). Applying a suggestion re-confirms the task
+through the intake handler, which keeps its own checks, after flagging it in
+the plan store so a crash between the two writes errs on the safe side. Every suggestion
 carries the task's revision; applying is refused with 409 (``StaleTask``) when
 the task, or the suggestion for it, has moved since the student saw it.
 """
@@ -191,11 +193,19 @@ def apply_suggestions(
             }
         )
         items.append((task, row["timezone"]))
+    applied = list(wanted)
+    # Flag first: the flag and the estimate live in different databases, and
+    # a crash between the two writes must never leave a scaled estimate
+    # unflagged (it would be offered again and counted as its own sample).
+    # A crash after flagging only loses one suggestion and one sample.
+    store.mark_pace_adjusted(owner, applied)
     try:
         save_tasks(owner, items)
-    except StaleTask:
-        raise StaleTask(STALE_SUGGESTION) from None
-    applied = list(wanted)
-    for task_id in applied:
-        store.mark_pace_adjusted(owner, task_id)
+    except BaseException as error:
+        # Nothing was written, so the tasks are offered again as before (none
+        # was flagged: tasks already set from the pace get no suggestion).
+        store.mark_pace_adjusted(owner, applied, adjusted=False)
+        if isinstance(error, StaleTask):
+            raise StaleTask(STALE_SUGGESTION) from None
+        raise
     return applied

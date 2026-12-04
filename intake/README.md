@@ -43,6 +43,7 @@ Person 2 can read `planning_inputs(owner)` with the trusted identifier supplied 
 | DELETE /documents/{document_id} | 64-hex document id | 204 after deleting that document's text (assignments stay); 404 if it is not saved in this workspace |
 | POST /calendar | Multipart file, start (YYYY-MM-DD), timezone | `{count, source, replaced}`. Replaces the same filename's busy intervals after successful parsing; `replaced` is true when a calendar with that filename already existed |
 | POST /tasks/{task_id}/work | JSON with entry_id (retry UUID) and minutes | Log partial or completed work |
+| POST /tasks/{task_id}/finish | JSON with optional `revision` | `{estimated_minutes, completed_minutes}`. "Done early": lowers the estimate to the minutes logged, so the task is finished. 422 with no logged work, 409 for an old `revision`; a task already finished answers unchanged |
 | GET /workspace | Workspace cookie | Tasks with remaining effort (and `prerequisites`, `parent`, `stage`), busy intervals, calendar windows and plan versions |
 | PATCH /tasks/{task_id} | JSON with `priority` and/or `prerequisites` (task ids; `[]` clears), optional `revision` | `{priority, prerequisites}`; 404 unknown task, 409 stale revision, 422 for a prerequisite outside the workspace or a cycle |
 | POST /tasks/{task_id}/stages | JSON with `title`, `minutes`, optional local `due` and the assignment's `revision` | 201 `{id, moved_minutes, parent_minutes}`: a stage after the last one (see [staged subtasks](../docs/intake.md#staged-subtasks)) |

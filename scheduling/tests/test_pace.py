@@ -7,6 +7,7 @@ though logged work is capped at the estimate.
 """
 
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -89,6 +90,15 @@ class EstimatorTests(unittest.TestCase):
         self.assertEqual((basis_a, basis_b), ("course", "course"))
         self.assertGreater(a, b)
 
+    def test_quicker_and_slower_work_move_the_ratio_both_ways(self) -> None:
+        """Tasks done early pull the ratio below 1; overruns push it above."""
+        quick = estimate_pace(samples("A", (60, 40), (60, 45), (90, 60)))
+        slow = estimate_pace(samples("A", (60, 90), (60, 75), (90, 120)))
+        assert quick.ratio is not None and slow.ratio is not None
+        self.assertLess(quick.ratio, 1.0)
+        self.assertGreater(slow.ratio, 1.0)
+        self.assertAlmostEqual(quick.ratio, (40 / 60 + 45 / 60 + 60 / 90 + 3) / 6)
+
     def test_scaled_total_keeps_logged_work_and_rounds(self) -> None:
         """Only the remaining time is scaled, in 5-minute steps."""
         self.assertEqual(scaled_total(completed=30, remaining=60, ratio=1.2), 100)
@@ -138,10 +148,16 @@ class StoreTests(unittest.TestCase):
         )
         self.assertEqual(self.store.pace_samples("o"), [PaceSample("A", 60, 60)])
 
+    def test_finished_early_is_a_faster_sample(self) -> None:
+        """A lowered estimate the logged work reached reads as quicker work."""
+        self.store.sync_pace("o", [PaceTask("t", "A", 60, 40)])
+        self.store.sync_pace("o", [PaceTask("t", "A", 40, 40)])
+        self.assertEqual(self.store.pace_samples("o"), [PaceSample("A", 60, 40)])
+
     def test_adjusted_tasks_are_excluded(self) -> None:
         """A task whose estimate was set from the pace says nothing about it."""
         self.store.sync_pace("o", [PaceTask("t", "A", 60, 0)])
-        self.store.mark_pace_adjusted("o", "t")
+        self.store.mark_pace_adjusted("o", ["t"])
         self.store.sync_pace("o", [PaceTask("t", "A", 72, 72)])
         self.assertEqual(self.store.pace_samples("o"), [])
 
@@ -457,6 +473,126 @@ class PaceApiTests(unittest.TestCase):
         self.assertEqual(
             self.client.post("/api/scheduling/pace/apply", json=body).status_code, 403
         )
+
+    def store(self) -> PlanStore:
+        """Open this test's plan store directly."""
+        return PlanStore(Path(os.environ["DEADLINE_PLAN_DB"]))
+
+    def owner(self) -> str:
+        """Return this client's workspace id, from its cookie."""
+        self.client.get("/api/intake/workspace")
+        return str(self.client.cookies.get("dr_workspace"))
+
+    def test_first_estimate_is_remembered_when_saved(self) -> None:
+        """An edit made before any read does not become the first estimate."""
+        self.confirm(task(IDS[0], 60))
+        self.confirm(task(IDS[0], 90))
+        self.client.post(
+            f"/api/intake/tasks/{IDS[0]}/work",
+            json={"entry_id": str(uuid5(NAMESPACE_URL, "w0")), "minutes": 90},
+        ).raise_for_status()
+        self.pace()
+        self.assertEqual(
+            self.store().pace_samples(self.owner()), [PaceSample("CHEM 101", 60, 90)]
+        )
+
+    def test_apply_flags_the_task_before_its_estimate_changes(self) -> None:
+        """A crash after the new estimate is saved can never leave it unflagged."""
+        offer = self._offer()
+        store, seen = self.store(), []
+        real = pace_report.save_tasks
+
+        def save(owner: str, items: Any) -> Any:
+            """Record the flags as the estimate is written."""
+            seen.append(store.pace_adjusted(owner))
+            return real(owner, items)
+
+        with patch.object(pace_report, "save_tasks", save):
+            result = self.client.post(
+                "/api/scheduling/pace/apply", json=self._accept(offer), headers=HEADERS
+            )
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(seen, [{IDS[5]}])
+
+    def test_failed_apply_leaves_the_task_unflagged(self) -> None:
+        """When the write fails, the task is offered again as before."""
+        offer = self._offer()
+
+        def fail(owner: str, items: Any) -> Any:
+            """Stand in for a database error inside the intake write."""
+            raise sqlite3.OperationalError("disk I/O error")
+
+        with (
+            patch.object(pace_report, "save_tasks", fail),
+            self.assertRaises(sqlite3.OperationalError),
+        ):
+            self.client.post(
+                "/api/scheduling/pace/apply", json=self._accept(offer), headers=HEADERS
+            )
+        self.assertEqual(self.store().pace_adjusted(self.owner()), set())
+        self.assertEqual(self.pace()["suggestions"], [offer])
+
+    def done_early(self, task_id: str, first: int, logged: int) -> Any:
+        """Save a task at ``first`` minutes, log ``logged`` and mark it done."""
+        self.confirm(task(task_id, first))
+        self.client.post(
+            f"/api/intake/tasks/{task_id}/work",
+            json={"entry_id": str(uuid5(NAMESPACE_URL, task_id)), "minutes": logged},
+        ).raise_for_status()
+        return self.client.post(
+            f"/api/intake/tasks/{task_id}/finish", json={"revision": 1}
+        )
+
+    def test_done_early_lowers_the_estimate_to_the_logged_work(self) -> None:
+        """The task is finished at the minutes it really took."""
+        result = self.done_early(IDS[0], 60, 40)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(
+            result.json(), {"estimated_minutes": 40, "completed_minutes": 40}
+        )
+        (saved,) = self.client.get("/api/intake/workspace").json()["tasks"]
+        self.assertEqual((saved["estimated_minutes"], saved["minutes"]), (40, 0))
+        self.assertEqual(saved["revision"], 2)
+
+    def test_tasks_done_early_teach_a_quicker_pace(self) -> None:
+        """Three early finishes suggest less time, even once cleared."""
+        for n in range(3):
+            self.done_early(IDS[n], 60, 40).raise_for_status()
+        self.client.post("/api/intake/tasks/clear-finished", headers=HEADERS)
+        self.confirm(task(IDS[5], 100))
+        report = self.pace()
+        self.assertEqual(report["finished_tasks"], 3)
+        self.assertLess(report["ratio"], 1.0)
+        (suggestion,) = report["suggestions"]
+        self.assertLess(suggestion["to_minutes"], 100)
+        self.assertIn("less time", suggestion["message"])
+
+    def test_done_early_is_refused_calmly(self) -> None:
+        """No logged work, an old revision or an unknown task change nothing."""
+        self.confirm(task(IDS[0], 60))
+        url = f"/api/intake/tasks/{IDS[0]}/finish"
+        empty = self.client.post(url, json={"revision": 1})
+        self.assertEqual(empty.status_code, 422)
+        self.assertIn("Log the time you spent first", empty.json()["detail"])
+        self.client.post(
+            f"/api/intake/tasks/{IDS[0]}/work",
+            json={"entry_id": str(uuid5(NAMESPACE_URL, "w")), "minutes": 20},
+        ).raise_for_status()
+        self.confirm(task(IDS[0], 70))  # Another tab edits it: revision 2.
+        self.assertEqual(self.client.post(url, json={"revision": 1}).status_code, 409)
+        missing = f"/api/intake/tasks/{IDS[7]}/finish"
+        self.assertEqual(self.client.post(missing, json={}).status_code, 404)
+        (saved,) = self.client.get("/api/intake/workspace").json()["tasks"]
+        self.assertEqual(saved["estimated_minutes"], 70)
+
+    def test_done_early_retry_is_not_refused(self) -> None:
+        """Repeating a request that succeeded answers the same, unchanged."""
+        first = self.done_early(IDS[0], 60, 40)
+        again = self.client.post(
+            f"/api/intake/tasks/{IDS[0]}/finish", json={"revision": 1}
+        )
+        self.assertEqual(again.status_code, 200)
+        self.assertEqual(again.json(), first.json())
 
     def test_workspace_delete_forgets_pace(self) -> None:
         """Deleting all data removes the learned samples."""

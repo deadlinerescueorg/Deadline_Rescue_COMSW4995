@@ -530,6 +530,21 @@ class WorkEntry(BaseModel):
     minutes: int = Field(gt=0, le=20160)
 
 
+class FinishRequest(BaseModel):
+    """Mark a task done early (``POST /tasks/{id}/finish``)."""
+
+    model_config = ConfigDict(extra="forbid")
+    # Revision the student saw; when given, a newer edit makes this a 409.
+    revision: int | None = Field(default=None, ge=1)
+
+
+class Finished(TypedDict):
+    """Result of finishing a task: its estimate now equals its logged work."""
+
+    estimated_minutes: int
+    completed_minutes: int
+
+
 class CalendarWindow(TypedDict):
     """The local date and zone used when expanding an imported calendar."""
 
@@ -930,6 +945,57 @@ def log_work_capped(
         if logged:
             append_work(db, owner, WorkRow(entry_id, task_id, logged, stamp))
         return logged
+
+
+EMPTY_FINISH = "Log the time you spent first, then mark it done."
+
+
+def finish_task(owner: str, task_id: str, revision: int | None) -> Finished:
+    """Mark a task done early by lowering its estimate to the work logged.
+
+    The task then counts as finished everywhere (the plan, "Clear finished"
+    and pace learning, where it is a sample that took less than its first
+    estimate). A task already finished is returned unchanged, so a retry of
+    a request that succeeded is not refused for its old ``revision``.
+
+    Raises:
+        HTTPException: 404 when the task is not in this workspace, 409
+            (``StaleTask``) for an old ``revision``, and 422
+            (:data:`EMPTY_FINISH`) when no work is logged on it yet.
+    """
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT minutes,revision FROM intake_tasks WHERE owner=? AND id=?",
+            (owner, task_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Assignment not found.")
+        done = int(
+            db.execute(
+                "SELECT COALESCE(SUM(minutes),0) FROM intake_work"
+                " WHERE owner=? AND task=?",
+                (owner, task_id),
+            ).fetchone()[0]
+        )
+        if done >= row["minutes"]:
+            return {"estimated_minutes": int(row["minutes"]), "completed_minutes": done}
+        if revision is not None and revision != row["revision"]:
+            raise StaleTask
+        if done == 0:
+            raise HTTPException(422, EMPTY_FINISH)
+        db.execute(
+            "UPDATE intake_tasks SET minutes=?,revision=revision+1"
+            " WHERE owner=? AND id=?",
+            (done, owner, task_id),
+        )
+    return {"estimated_minutes": done, "completed_minutes": done}
+
+
+@router.post("/tasks/{task_id}/finish")
+def finish(task_id: UUID, body: FinishRequest, owner: Owner) -> Finished:
+    """Mark a task done early (see :func:`finish_task`)."""
+    return finish_task(owner, str(task_id), body.revision)
 
 
 @router.get("/workspace")

@@ -10,22 +10,29 @@ from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, cast
-from uuid import NAMESPACE_URL, uuid4, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import PlainTextResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from intake.api import (
+    BodyLimitRoute,
+    Confirmation,
+    Confirmed,
+    Finished,
+    FinishRequest,
     Owner,
     PlanningInputs,
     PlanVersion,
     Short,
     check_recorded,
     expire_workspace_cookie,
+    finish_task,
     log_work_capped,
     planning_inputs,
 )
+from intake.api import confirm as intake_confirm
 from intake.api import Session as HistorySession
 from intake.api import app as intake_app
 from intake.api import database as intake_database
@@ -1052,6 +1059,53 @@ def apply_pace(
 
 
 app.include_router(router)
+
+# Intake writes that pace learning must see as they happen. They are served
+# under /api/intake ahead of the mounted intake app, through intake's own
+# body-limited route class, and call the same intake functions.
+intake_hooks = APIRouter(prefix="/api/intake", route_class=BodyLimitRoute)
+
+
+def _remember_pace(owner: str, store: PlanStore) -> None:
+    """Record what intake holds now: new tasks' first estimates, others' totals."""
+    store.sync_pace(owner, _pace_tasks(planning_inputs(owner)))
+
+
+@intake_hooks.post("/confirm")
+def confirm_remembering_estimates(
+    body: Confirmation, owner: Owner, store: PlanStorage
+) -> Confirmed:
+    """Save reviewed tasks through intake, remembering their first estimates.
+
+    Pace learning compares each task's first estimate with the time it took.
+    Saved tasks are recorded before the write (so an edit cannot become a
+    task's first estimate) and new ones right after it, instead of waiting
+    for the next read of the workspace or pace. If the process stops between
+    the write and the record, the next read records them as before.
+    """
+    _remember_pace(owner, store)
+    confirmed = intake_confirm(body, owner)
+    _remember_pace(owner, store)
+    return confirmed
+
+
+@intake_hooks.post("/tasks/{task_id}/finish")
+def finish_early(
+    task_id: UUID, body: FinishRequest, owner: Owner, store: PlanStorage
+) -> Finished:
+    """Mark a task done early and record it for pace learning at once.
+
+    The estimate drops to the minutes logged (see ``intake.api.finish_task``),
+    so the task is a finished sample that took less than its first estimate,
+    and it stays one if the student clears it before the next read.
+    """
+    _remember_pace(owner, store)
+    finished = finish_task(owner, str(task_id), body.revision)
+    _remember_pace(owner, store)
+    return finished
+
+
+app.include_router(intake_hooks)
 
 
 @app.get("/api/intake/workspace")
