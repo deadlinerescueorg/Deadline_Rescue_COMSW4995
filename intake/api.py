@@ -43,7 +43,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from starlette.types import Message
 
 # Pydantic needs typing_extensions.TypedDict on Python < 3.12 to build
@@ -262,6 +262,16 @@ class Instructions(BaseModel):
     timezone: Short | None = None
 
 
+Priority = Literal["low", "normal", "high"]
+
+
+class PriorityUpdate(BaseModel):
+    """A new priority for one confirmed task (``PATCH /tasks/{id}``)."""
+
+    model_config = ConfigDict(extra="forbid")
+    priority: Priority
+
+
 class Task(BaseModel):
     """A reviewed assignment. ``due`` is a naive local time in the batch zone."""
 
@@ -270,7 +280,7 @@ class Task(BaseModel):
     course: Short
     due: datetime
     minutes: int = Field(gt=0, le=20160)
-    priority: Literal["low", "normal", "high"]
+    priority: Priority
     source: Short
     page: int = Field(ge=1, le=50)
     excerpt: str = Field(max_length=80_000)
@@ -718,6 +728,29 @@ def import_calendar(
             [(owner, source, s["start"], s["end"]) for s in spans],
         )
     return {"count": len(spans), "source": source, "replaced": replaced}
+
+
+@router.patch("/tasks/{task_id}")
+def update_priority(
+    task_id: UUID, body: PriorityUpdate, owner: Owner
+) -> dict[str, Priority]:
+    """Change one confirmed task's priority, which triage plans weigh.
+
+    The priority is part of the planning fingerprint, so drafts made before
+    the change can no longer be approved until the student replans.
+
+    Raises:
+        HTTPException: 404 when the task is not in this workspace.
+    """
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        updated = db.execute(
+            "UPDATE intake_tasks SET priority=? WHERE owner=? AND id=?",
+            (body.priority, owner, str(task_id)),
+        ).rowcount
+        if not updated:
+            raise HTTPException(404, "Assignment not found.")
+    return {"priority": body.priority}
 
 
 @router.delete("/tasks/{task_id}", status_code=204)

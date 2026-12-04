@@ -1,12 +1,17 @@
 """Triage plans: the best valid plan when not all of the work can fit."""
 
+import tempfile
 import unittest
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import product
+from pathlib import Path
 from typing import cast
 from unittest.mock import patch
+from uuid import uuid4
 
+from scheduling.explain import explain_triage
+from scheduling.export import StoredPlanVersion
 from scheduling.models import (
     BLOCK,
     IMPORTANCE_WEIGHTS,
@@ -17,6 +22,7 @@ from scheduling.models import (
     Task,
     TimeInterval,
 )
+from scheduling.plan_store import PlanStore
 from scheduling.replan import replan_schedule
 from scheduling.solver import SolveStatus, solve_schedule
 from scheduling.validation import (
@@ -358,3 +364,98 @@ class TriageReplanTests(unittest.TestCase):
         self.assertEqual(outcome.schedule.status, SolveStatus.TRIAGE)
         self.assertEqual(set(outcome.schedule.sessions), set(previous))
         self.assertIsNotNone(outcome.changes)
+
+
+class TriageExplanationTests(unittest.TestCase):
+    """The triage summary is calm, specific and deterministic."""
+
+    def setUp(self) -> None:
+        """Reading 9 and Quiz prep lose out to a high-importance essay."""
+        self.request = window(
+            4,
+            Task("essay", instant(16), 60, importance=HIGH),
+            Task("reading", instant(16), 120),
+            Task("quiz", instant(16), 60, importance=LOW),
+        )
+        self.titles = {"essay": "Essay", "reading": "Reading 9", "quiz": "Quiz prep"}
+
+    def test_names_each_shortfall_and_the_reason(self) -> None:
+        """High work fits; partial and skipped work and the cause are named."""
+        shortfalls = (
+            TaskShortfall("reading", Importance.NORMAL, 120, 60, 2),
+            TaskShortfall("quiz", LOW, 60, 0, 2),
+        )
+        self.assertEqual(
+            explain_triage(self.request, shortfalls, self.titles),
+            "Everything marked high priority fits. Reading 9 gets 1 h of its "
+            "2 h, and Quiz prep is skipped. Here's why: the work due by Wed Nov "
+            "25 11:00 needs 4 h, but only 2 h of study time is free before "
+            "then. You can change an assignment's priority and make the plan "
+            "again.",
+        )
+
+    def test_only_low_priority_shortfalls_mean_everything_important_fits(
+        self,
+    ) -> None:
+        """When only low-priority work is cut, the lead says so plainly."""
+        shortfalls = (TaskShortfall("quiz", LOW, 60, 30, 1),)
+        text = explain_triage(self.request, shortfalls, self.titles)
+        self.assertTrue(text.startswith("Everything important fits. Quiz prep "))
+        self.assertIn("gets 30 min of its 1 h.", text)
+
+    def test_high_priority_shortfall_does_not_claim_a_fit(self) -> None:
+        """A cut high-priority task gets a neutral lead and a combined reason."""
+        request = replace(
+            self.request,
+            tasks=(
+                Task("read", instant(16), 60, importance=HIGH),
+                Task("essay", instant(16), 30, ("read",), importance=HIGH),
+            ),
+        )
+        shortfalls = (
+            TaskShortfall("read", HIGH, 60, 30, 1),
+            TaskShortfall("essay", HIGH, 30, 0, 1),
+            TaskShortfall("quiz", LOW, 90, 60, 1),
+        )
+        text = explain_triage(request, shortfalls, {"read": "Read"})
+        self.assertTrue(text.startswith("Not everything fits, so this plan "))
+        self.assertIn(
+            "Read gets 30 min of its 1 h, an assignment is skipped, and an "
+            "assignment gets 1 h of its 1 h 30 min.",
+            text,
+        )
+        self.assertNotIn("Everything", text)
+
+
+class TriageStoreTests(unittest.TestCase):
+    """Stored triage versions are validated as partial plans, others as complete."""
+
+    def setUp(self) -> None:
+        """Use a fresh plan database and a half-planned request."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.store = PlanStore(Path(folder.name) / "plans.sqlite3")
+        self.request = window(2, Task("a", instant(16), 90))
+        self.sessions = blocks("a", instant(14), instant(14, 30))
+
+    def version(self, *, triage: bool) -> StoredPlanVersion:
+        """Build an unsaved version of the half-planned request."""
+        return StoredPlanVersion(
+            "owner", uuid4().hex, self.request, self.sessions, triage=triage
+        )
+
+    def test_triage_versions_round_trip_and_approve(self) -> None:
+        """A partial plan saves, reads back labelled, and approves."""
+        saved = self.store.save_draft(self.version(triage=True))
+        self.assertEqual(self.store.get("owner", saved.version_id), saved)
+        approved = self.store.approve("owner", saved.version_id, instant(14))
+        self.assertTrue(approved.triage)
+
+    def test_unlabelled_partial_plans_and_approved_drafts_are_refused(self) -> None:
+        """Only an explicit triage label permits missing work."""
+        with self.assertRaisesRegex(ValueError, "validation"):
+            self.store.save_draft(self.version(triage=False))
+        with self.assertRaisesRegex(ValueError, "approved"):
+            self.store.save_draft(
+                replace(self.version(triage=True), approved_at=instant(14))
+            )

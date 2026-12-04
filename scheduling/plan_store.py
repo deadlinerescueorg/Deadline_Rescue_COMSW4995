@@ -73,18 +73,30 @@ class PlanStore:
         titles: Mapping[str, str],
         input_revision: str | None = None,
     ) -> StoredPlanVersion:
-        """Save a new independently validated version for the trusted owner."""
-        if not owner.strip():
-            raise ValueError("A workspace is required before saving a draft.")
-        plan = StoredPlanVersion(
-            owner,
-            uuid4().hex,
-            request,
-            tuple(sessions),
-            tuple(sorted(titles.items())),
-            input_revision=input_revision,
+        """Save a new independently validated complete plan for the trusted owner."""
+        return self.save_draft(
+            StoredPlanVersion(
+                owner,
+                uuid4().hex,
+                request,
+                tuple(sessions),
+                tuple(sorted(titles.items())),
+                input_revision=input_revision,
+            )
         )
-        if validate_schedule(plan.request, plan.sessions):
+
+    def save_draft(self, plan: StoredPlanVersion) -> StoredPlanVersion:
+        """Save a caller-built, unapproved version after validating it.
+
+        Use a fresh ``version_id``. A ``triage`` version may leave work
+        unplanned and is validated as a partial plan, now and whenever it is
+        read back for approval or export; any other version must be complete.
+        """
+        if not plan.owner.strip():
+            raise ValueError("A workspace is required before saving a draft.")
+        if plan.approved_at is not None:
+            raise ValueError("A new draft cannot already be approved.")
+        if validate_schedule(plan.request, plan.sessions, partial=plan.triage):
             raise ValueError("The draft failed independent validation.")
         snapshot = _PLAN_TYPE.dump_json(
             plan,
@@ -102,13 +114,13 @@ class PlanStore:
             database.execute(
                 "INSERT INTO plan_versions (owner, version_id, snapshot)"
                 " VALUES (?, ?, ?)",
-                (owner, plan.version_id, snapshot),
+                (plan.owner, plan.version_id, snapshot),
             )
             database.execute(
                 "DELETE FROM plan_versions WHERE owner = ? AND approved_at IS NULL"
                 " AND rowid NOT IN (SELECT rowid FROM plan_versions WHERE owner = ?"
                 " AND approved_at IS NULL ORDER BY rowid DESC LIMIT ?)",
-                (owner, owner, MAX_UNAPPROVED_DRAFTS),
+                (plan.owner, plan.owner, MAX_UNAPPROVED_DRAFTS),
             )
         return plan
 
@@ -168,7 +180,7 @@ class PlanStore:
             plan = _read_version(database, owner, version_id)
             if plan is None:
                 raise LookupError("The requested plan version is unavailable.")
-            if validate_schedule(plan.request, plan.sessions):
+            if validate_schedule(plan.request, plan.sessions, partial=plan.triage):
                 raise ValueError("The requested plan failed independent validation.")
             latest = database.execute(
                 "SELECT version_id FROM plan_versions"
