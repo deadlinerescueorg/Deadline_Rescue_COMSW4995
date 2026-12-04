@@ -1071,6 +1071,40 @@ summary {
   background: var(--paper);
 }
 
+/* Quoted sources: quiet, readable, clearly the document's words. */
+.citations {
+  margin-top: 0.6rem;
+}
+
+.citations-title {
+  margin: 0 0 0.3rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.citation {
+  margin: 0 0 0.5rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--paper);
+  border-left: 3px solid var(--pine);
+  border-radius: 0 var(--radius-small) var(--radius-small) 0;
+}
+
+.citation blockquote {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.citation figcaption {
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--ink-soft);
+}
+
 .badge {
   margin-left: 0.4rem;
   font-size: 0.75rem;

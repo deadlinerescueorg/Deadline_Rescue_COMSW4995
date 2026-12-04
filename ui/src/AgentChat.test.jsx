@@ -268,6 +268,37 @@ describe("AgentChat", () => {
     expect(screen.getByText("Action log (1)")).toBeTruthy();
   });
 
+  it("shows verified quotes with their source under an answer", async () => {
+    stub(
+      EMPTY_HISTORY,
+      reply(
+        200,
+        turn({
+          reply: "Late work loses 10% a day.",
+          citations: [
+            {
+              quote: "lose 10% per day, up to three days",
+              source: "syllabus.pdf",
+              page: 2,
+              course: "COMS 4995",
+            },
+            { quote: 5, source: "bad" },
+          ],
+        }),
+      ),
+    );
+    renderChat();
+    await sendMessage("late policy?");
+    const quote = await within(transcript()).findByText(
+      "lose 10% per day, up to three days",
+    );
+    expect(quote.tagName).toBe("BLOCKQUOTE");
+    expect(
+      within(transcript()).getByText("syllabus.pdf · page 2 · COMS 4995"),
+    ).toBeTruthy();
+    expect(within(transcript()).getAllByRole("figure")).toHaveLength(1);
+  });
+
   it("sends with Ctrl+Enter and ignores a second send while working", async () => {
     let finish;
     const fetchMock = stub(EMPTY_HISTORY, new Promise((r) => (finish = r)));
