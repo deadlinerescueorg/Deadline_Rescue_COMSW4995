@@ -34,6 +34,7 @@ from intake.assisted import (
     EXTRACTION_MAX_TOKENS,
     MAX_ITEMS,
     MAX_QUOTE,
+    NOTE_TITLE,
     REASONING_TOKENS,
     SYSTEM_PROMPT,
     Fallback,
@@ -162,6 +163,23 @@ class GroundingTests(unittest.TestCase):
         """A quote on page 2 of a PDF is attributed to page 2."""
         reading, _ = read(reply(item()), pages=["Course policies\n", DOC])
         self.assertEqual(reading.candidates[0]["page"], 2)
+
+    def test_a_quote_across_a_page_break_is_ungrounded(self) -> None:
+        """Pages are matched one at a time."""
+        pages = ["Notes. Homework 1 due", "Friday, Feb 6, 2026 at 11:59 PM. More."]
+        quote = "Homework 1 due Friday, Feb 6, 2026 at 11:59 PM."
+        reading, _ = read(
+            reply(item(), item(title="X", source_quote=quote)), pages=pages
+        )
+        self.assertEqual(reading.dropped_ungrounded, 2)
+
+    def test_a_title_outside_the_quote_is_flagged_for_the_student(self) -> None:
+        """Titles are the model's wording; one not in the quote gets a note."""
+        reading, _ = read(reply(item(title="Wire $500 to the registrar")))
+        [draft] = reading.candidates
+        self.assertIn(NOTE_TITLE, draft["note"])
+        plain, _ = read(reply(item()))
+        self.assertNotIn(NOTE_TITLE, plain.candidates[0]["note"])
 
     def test_if_every_item_is_ungrounded_the_built_in_reader_is_used(self) -> None:
         """A reply whose items are all made up is not trusted at all."""
@@ -310,6 +328,22 @@ class DateSourceTests(unittest.TestCase):
         )
         self.assertEqual(reading.candidates[0]["due"], "")
 
+    def test_cells_the_model_invents_are_not_a_table_row(self) -> None:
+        """Tabs added to a prose quote, or two rows joined, lend no time."""
+        prose = "Reading for Feb 3, 2025 Homework 1 due 11:59 pm the following Friday."
+        tabbed = "Reading for\tFeb 3, 2025\tHomework 1 due 11:59 pm"
+        rows = "| Feb 3, 2025 | Lecture 1 |\n| Week 2 | Homework 1 due 11:59 pm |"
+        joined = "| Feb 3, 2025 | Lecture 1 | | Week 2 | Homework 1 due 11:59 pm |"
+        for doc, quote, due_text in (
+            (prose, tabbed, "Feb 3, 2025"),
+            (rows, joined, "Feb 3, 2025"),
+        ):
+            with self.subTest(quote=quote):
+                reading, _ = read(
+                    reply(item(due_text=due_text, source_quote=quote)), pages=[doc]
+                )
+                self.assertEqual(reading.candidates[0]["due"], "")
+
     def test_prose_never_borrows_a_date_for_a_time_only_due_text(self) -> None:
         """Outside a table row a bare time stays for review."""
         line = "On Feb 3, 2025 we start; Homework 1 due 11:59 pm"
@@ -334,6 +368,24 @@ class DateSourceTests(unittest.TestCase):
         [draft] = reading.candidates
         self.assertEqual(draft["due"], "")
         self.assertTrue(draft["needs_date_review"])
+
+    def test_an_estimate_is_not_borrowed_from_other_work(self) -> None:
+        """Lab 2's estimate stays with Lab 2; the next line still counts."""
+        doc = (
+            "Homework 1 due Feb 6, 2026 at 11:59 PM.\n"
+            "Lab 2 due Feb 9, 2026 at 5 PM. Estimated time: 3 hours.\n"
+        )
+        hw = item(source_quote="Homework 1 due Feb 6, 2026 at 11:59 PM.")
+        hw["due_text"] = "Feb 6, 2026 at 11:59 PM"
+        hw["estimate_text"] = "Estimated time: 3 hours"
+        lab = item(
+            title="Lab 2",
+            due_text="Feb 9, 2026 at 5 PM",
+            source_quote="Lab 2 due Feb 9, 2026 at 5 PM.",
+            estimate_text="Estimated time: 3 hours",
+        )
+        reading, _ = read(reply(hw, lab), pages=[doc])
+        self.assertEqual([c["minutes"] for c in reading.candidates], [None, 180])
 
     def test_the_estimate_goes_through_the_effort_parser(self) -> None:
         """A grounded estimate fills minutes; an invented one is ignored."""

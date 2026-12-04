@@ -81,6 +81,10 @@ MAX_QUOTE = 1_000
 MAX_DUE_TEXT = 200
 MAX_ESTIMATE_TEXT = 200
 MAX_COURSE = 100
+# How far past its quote a stated estimate may be ("Expect about 4 hours." on
+# the next line), unless the next item's quote starts sooner.
+ESTIMATE_REACH = 300
+NOTE_TITLE = "The assistant worded this title; check it against the source."
 # A long syllabus can list dozens of items, each with a quote, so a reply needs
 # more room than a chat turn. Reasoning models also spend part of it thinking.
 EXTRACTION_MAX_TOKENS = 16_384
@@ -289,7 +293,7 @@ def normalize(text: str) -> str:
 
 
 class _Document:
-    """The normalized document text with the offset where each page starts."""
+    """The normalized document text, its page offsets and its physical lines."""
 
     def __init__(self, pages: Sequence[str]) -> None:
         """Normalize each page and join them with single spaces."""
@@ -300,15 +304,22 @@ class _Document:
             self.starts.append(offset)
             offset += len(text) + 1
         self.text = " ".join(normalized)
+        # Each physical line, normalized and raw (tabs kept for table rows).
+        self.lines = [
+            (normalize(line), line) for page in pages for line in page.splitlines()
+        ]
 
-    def page_of(self, quote: str) -> int | None:
-        """Return the 1-based page where normalized ``quote`` starts, if found."""
-        at = self.text.find(quote)
-        return None if at < 0 else bisect_right(self.starts, at)
+    def page_at(self, offset: int) -> int:
+        """Return the 1-based page that holds ``offset`` in :attr:`text`."""
+        return bisect_right(self.starts, offset)
 
-    def contains(self, phrase: str) -> bool:
-        """Report whether normalized ``phrase`` occurs anywhere in the document."""
-        return phrase in self.text
+    def quote_starts(self, quote: str) -> list[int]:
+        """Return where normalized ``quote`` occurs within a single page."""
+        return [
+            at
+            for at in _occurrences(self.text, quote)
+            if self.page_at(at) == self.page_at(at + len(quote) - 1)
+        ]
 
     def due_spans(self, quote: str, due: str) -> list[tuple[int, int]]:
         """Return where normalized ``due`` occurs inside an occurrence of ``quote``.
@@ -318,12 +329,16 @@ class _Document:
         "11/25/2026", "9 PM" inside "11:59 PM") points at nothing.
         """
         spans = []
-        for start in _occurrences(self.text, quote):
+        for start in self.quote_starts(quote):
             for offset in _occurrences(quote, due):
                 at = start + offset
                 if _aligned(self.text, at, at + len(due)):
                     spans.append((at, at + len(due)))
         return spans
+
+    def lines_with(self, quote: str) -> list[str]:
+        """Return the raw physical lines that contain the whole normalized quote."""
+        return [raw for line, raw in self.lines if quote in line]
 
 
 # Characters that join the parts of one date or time ("11/25", "11:59").
@@ -440,30 +455,45 @@ def when_due(
 
     The due phrase decides (see :func:`read_due`), except in the one layout
     the built-in table rule also reads
-    (:func:`intake.documents.table_candidates`): in a table row (see
-    :func:`intake.layout.row`) with exactly one date cell, the cell that names
-    this work with a due cue and no date after it ("Homework 1 due 11:59 pm")
-    supplies the time for that date. ``due_text`` must point at that date
-    or time (see :func:`_points_at`). Prose, rows with two dates and rows where
-    the due cue belongs to other work borrow nothing.
+    (:func:`intake.documents.table_candidates`): when the quote lies within
+    one physical line of the document that is a table row (see
+    :func:`intake.layout.row`, applied to the document's own line, not the
+    model's quote) with exactly one date cell, the cell that names this work
+    with a due cue and no date after it ("Homework 1 due 11:59 pm") supplies
+    the time for that date. ``due_text`` must point at that date or time (see
+    :func:`_points_at`). Prose, quotes spanning lines, rows with two dates,
+    rows where the due cue belongs to other work, and lines that read
+    differently borrow nothing.
     """
     due_text, quote = item.due_text, item.source_quote or item.due_text
     result = read_due(due_text, quote, document, workspace)
-    cells = row(quote)
-    if result[0] or not due_text or cells is None:
+    if result[0] or not due_text:
         return result
+    readings = {
+        _row_reading(cells, due_text, title, workspace)
+        for line in document.lines_with(normalize(quote))
+        if (cells := row(line)) is not None
+    }
+    found = readings.pop() if len(readings) == 1 else None
+    return found if found is not None and found[0] else result
+
+
+def _row_reading(
+    cells: list[str], due_text: str, title: str, workspace: ZoneInfo | None
+) -> tuple[str, str] | None:
+    """Read one table row's date cell with this work's due time, if it has both."""
     dated = [cell for cell in cells if DATE.search(cell)]
     if len(dated) != 1 or len(DATE.findall(dated[0])) != 1:
-        return result
+        return None
     for cell in cells:
         cue = DUE.search(cell)
         if cue is None or not _names(cell[: cue.start()], title):
             continue
         after = cell[cue.end() :]
         if DATE.search(after) or not _points_at(due_text, dated[0], after):
-            return result
+            return None
         return deadline(f"{dated[0]} {after}", workspace)
-    return result
+    return None
 
 
 def _points_at(due_text: str, date_cell: str, time_text: str) -> bool:
@@ -490,45 +520,77 @@ def _names(text: str, title: str) -> bool:
     return bool(name) and (words == name or words.endswith(" " + name))
 
 
+@dataclass
+class _Grounded:
+    """One grounded item: its draft and where its quote starts and ends."""
+
+    item: _Item
+    draft: Candidate
+    start: int
+    end: int
+
+
 def _candidate(
     item: _Item,
     document: _Document,
     source: str,
     timezone: str | None,
     tally: _Tally,
-) -> Candidate | None:
-    """Ground one item and turn it into a draft, or count why it was dropped."""
+) -> _Grounded | None:
+    """Ground one item and turn it into a draft, or count why it was dropped.
+
+    The excerpt is the document's own (normalized) text at the quote. A title
+    that is not part of the quote is kept, with a note asking the student to
+    check it, because titles are the model's wording.
+    """
     title = " ".join(item.title.split())[:MAX_TITLE]
-    quote = " ".join((item.source_quote or item.due_text).split())
-    due_text = normalize(item.due_text)
+    quote = normalize(item.source_quote or item.due_text)
     if not title or len(quote) > MAX_QUOTE or len(item.due_text) > MAX_DUE_TEXT:
         tally.invalid += 1
         return None
-    page = document.page_of(normalize(quote)) if quote else None
-    if page is None or due_text not in normalize(quote):
+    starts = document.quote_starts(quote) if quote else []
+    if not starts or normalize(item.due_text) not in quote:
         tally.ungrounded += 1
         return None
     when, note = when_due(item, title, document, workspace_zone(timezone))
-    minutes = None
-    estimate = item.estimate_text or ""
-    if estimate and len(estimate) <= MAX_ESTIMATE_TEXT:
-        minutes = effort(estimate) if document.contains(normalize(estimate)) else None
-    if minutes is not None:
-        note = f"{note} {NOTE_EFFORT}"
-    return {
+    if normalize(title).casefold() not in quote.casefold():
+        note = f"{note} {NOTE_TITLE}"
+    draft: Candidate = {
         "id": str(uuid4()),
         "title": title,
         "course": " ".join((item.course or "").split())[:MAX_COURSE],
         "due": when,
-        "minutes": minutes,
+        "minutes": None,
         "priority": "normal",
         "source": source,
-        "page": page,
-        "excerpt": quote,
+        "page": document.page_at(starts[0]),
+        "excerpt": document.text[starts[0] : starts[0] + len(quote)],
         "note": note,
         "needs_date_review": not when,
         "reader": ASSISTANT,
     }
+    return _Grounded(item, draft, starts[0], starts[0] + len(quote))
+
+
+def _add_estimate(found: _Grounded, document: _Document, starts: list[int]) -> None:
+    """Fill ``minutes`` from a stated estimate that belongs to this work.
+
+    The estimate must occur in the document between this item's quote and the
+    next grounded item's quote, at most :data:`ESTIMATE_REACH` characters past
+    the quote, so another assignment's estimate is never borrowed. It goes
+    through the built-in effort parser.
+    """
+    estimate = normalize(found.item.estimate_text or "")
+    if not estimate or len(estimate) > MAX_ESTIMATE_TEXT:
+        return
+    later = [at for at in starts if at > found.start]
+    limit = min([*later, found.end + ESTIMATE_REACH])
+    if estimate not in document.text[found.start : limit]:
+        return
+    minutes = effort(estimate)
+    if minutes is not None:
+        found.draft["minutes"] = minutes
+        found.draft["note"] = f"{found.draft['note']} {NOTE_EFFORT}"
 
 
 def ground(
@@ -545,17 +607,22 @@ def ground(
     """
     document = _Document(pages)
     tally = _Tally(invalid=max(0, len(items) - MAX_ITEMS))
-    drafts: list[Candidate] = []
-    seen: set[tuple[str, str, str, str]] = set()
+    grounded: list[_Grounded] = []
     for raw in items[:MAX_ITEMS]:
         try:
             item = _Item.model_validate(raw)
         except ValidationError:
             tally.invalid += 1
             continue
-        draft = _candidate(item, document, source, timezone, tally)
-        if draft is None:
-            continue
+        found = _candidate(item, document, source, timezone, tally)
+        if found is not None:
+            grounded.append(found)
+    starts = sorted({found.start for found in grounded})
+    drafts: list[Candidate] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for found in grounded:
+        _add_estimate(found, document, starts)
+        draft = found.draft
         key = (draft["title"], draft["course"], draft["excerpt"], draft["due"])
         if key not in seen:
             seen.add(key)

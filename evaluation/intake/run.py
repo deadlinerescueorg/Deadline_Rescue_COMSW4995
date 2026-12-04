@@ -249,6 +249,8 @@ class Extractor:
     pause: float = 0.0
     retries: int = 0
     retry_wait: float = RETRY_WAIT_SECONDS
+    # Replays only: how many attempts each bundle recorded.
+    attempts: Mapping[int, int] = field(default_factory=dict)
 
     @property
     def assisted(self) -> bool:
@@ -284,6 +286,8 @@ class ReplyLog:
             if not queue:
                 return httpx2.Response(503, json={"error": {}})
             saved = queue.pop(0)
+            if saved["status"] == 0:
+                raise httpx2.ReadTimeout("Recorded timeout.")
             return httpx2.Response(saved["status"], json=saved["body"])
         seconds = extraction_timeout()
         try:
@@ -430,7 +434,10 @@ def parse_drafts(
         :class:`BundleResult`); the second item is empty for rule runs.
     """
     requests = 0
-    for attempt in range(extractor.retries + 1):
+    tries = extractor.retries + 1
+    if extractor.attempts:
+        tries = extractor.attempts.get(case["bundle"], 1)
+    for attempt in range(tries):
         if extractor.assisted:
             time.sleep(extractor.pause if attempt == 0 else extractor.retry_wait)
         if case["format"] == "pdf":
@@ -748,9 +755,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             MODEL_HEADER: info["model"],
             KEY_HEADER: REPLAY_KEY,
         }
-        # Replays every recorded attempt (a retry after a 429) without waiting.
-        attempts = max(map(len, recorded["replies"].values()), default=1)
-        extractor = Extractor(headers, retries=attempts - 1, retry_wait=0.0)
+        # Replays exactly the recorded attempts of each bundle, without waiting.
+        attempts = {int(k): len(v) for k, v in recorded["replies"].items()}
+        extractor = Extractor(headers, retry_wait=0.0, attempts=attempts)
         log = ReplyLog(recorded["replies"])
     elif args.extractor == "llm":
         built = model_extractor(args, os.environ)

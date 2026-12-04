@@ -332,6 +332,18 @@ class ModelRunTests(unittest.TestCase):
         self.assertEqual(report["bundles"][0]["tp"], 1)
         self.assertEqual(report["extractor"]["model"], "vendor/model:free")
 
+    def test_a_replay_serves_exactly_the_recorded_attempts(self) -> None:
+        """A recorded timeout replays as a timeout, with no extra attempt."""
+        cases = [c for c in run.load_bundles() if c["bundle"] == 1]
+        log = run.ReplyLog({"1": [{"status": 0, "body": None}]})
+        headers = {"X-Model-Provider": "openrouter", "X-Model-Key": "R" * 20}
+        headers["X-Model-Name"] = "vendor/model:free"
+        extractor = run.Extractor(headers, retry_wait=0.0, attempts={1: 1})
+        report = run.evaluate(cases, extractor, log)
+        bundle = report["bundles"][0]
+        self.assertEqual(bundle.get("fallback"), "timeout")
+        self.assertEqual(bundle.get("model_requests"), 1)
+
     def test_recorded_replies_drop_reasoning_and_redact_the_key(self) -> None:
         """A provider body that repeats the key is saved redacted."""
         body = {
