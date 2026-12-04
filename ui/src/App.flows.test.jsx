@@ -896,7 +896,7 @@ describe("planning messages", () => {
     expect(
       calls(fetchMock, "POST /api/scheduling/versions/draft-a/replan"),
     ).toHaveLength(1);
-    expect(await screen.findByText("Why sessions moved")).toBeTruthy();
+    expect(await screen.findByText("About this plan")).toBeTruthy();
     // The check-in is recorded once and the prompt does not return.
     expect(
       calls(fetchMock, "POST /api/scheduling/versions/draft-a/checkins"),
