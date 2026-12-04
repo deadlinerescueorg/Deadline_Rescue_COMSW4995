@@ -32,9 +32,9 @@ from intake.api import (
     log_work_capped,
     planning_inputs,
 )
-from intake.api import confirm as intake_confirm
 from intake.api import Session as HistorySession
 from intake.api import app as intake_app
+from intake.api import confirm as intake_confirm
 from intake.api import database as intake_database
 from intake.api import delete_owner_data as delete_intake_data
 

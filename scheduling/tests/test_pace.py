@@ -10,14 +10,16 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi.testclient import TestClient
+from httpx2 import Response
 
-from intake.api import PlanningInputs, planning_inputs
+from intake.api import Confirmed, PlanningInputs, Task, planning_inputs, save_tasks
 from scheduling import pace_report
 from scheduling.api import app
 from scheduling.pace import (
@@ -94,7 +96,8 @@ class EstimatorTests(unittest.TestCase):
         """Tasks done early pull the ratio below 1; overruns push it above."""
         quick = estimate_pace(samples("A", (60, 40), (60, 45), (90, 60)))
         slow = estimate_pace(samples("A", (60, 90), (60, 75), (90, 120)))
-        assert quick.ratio is not None and slow.ratio is not None
+        assert quick.ratio is not None
+        assert slow.ratio is not None
         self.assertLess(quick.ratio, 1.0)
         self.assertGreater(slow.ratio, 1.0)
         self.assertAlmostEqual(quick.ratio, (40 / 60 + 45 / 60 + 60 / 90 + 3) / 6)
@@ -500,9 +503,9 @@ class PaceApiTests(unittest.TestCase):
         """A crash after the new estimate is saved can never leave it unflagged."""
         offer = self._offer()
         store, seen = self.store(), []
-        real = pace_report.save_tasks
+        real = save_tasks
 
-        def save(owner: str, items: Any) -> Any:
+        def save(owner: str, items: Sequence[tuple[Task, str]]) -> Confirmed:
             """Record the flags as the estimate is written."""
             seen.append(store.pace_adjusted(owner))
             return real(owner, items)
@@ -518,7 +521,7 @@ class PaceApiTests(unittest.TestCase):
         """When the write fails, the task is offered again as before."""
         offer = self._offer()
 
-        def fail(owner: str, items: Any) -> Any:
+        def fail(_owner: str, _items: Sequence[tuple[Task, str]]) -> Confirmed:
             """Stand in for a database error inside the intake write."""
             raise sqlite3.OperationalError("disk I/O error")
 
@@ -532,7 +535,7 @@ class PaceApiTests(unittest.TestCase):
         self.assertEqual(self.store().pace_adjusted(self.owner()), set())
         self.assertEqual(self.pace()["suggestions"], [offer])
 
-    def done_early(self, task_id: str, first: int, logged: int) -> Any:
+    def done_early(self, task_id: str, first: int, logged: int) -> Response:
         """Save a task at ``first`` minutes, log ``logged`` and mark it done."""
         self.confirm(task(task_id, first))
         self.client.post(

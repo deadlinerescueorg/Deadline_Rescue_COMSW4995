@@ -13,6 +13,8 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from ortools.sat.python import cp_model
+
 from evaluation.scheduling.head_start import head_start_cases
 from evaluation.scheduling.run import (
     EVALUATION_DETERMINISTIC_LIMIT,
@@ -34,6 +36,7 @@ from scheduling.tests.test_head_start import Picks, day, request
 from scheduling.validation import weighted_shortfall
 
 PLANNED = (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL, SolveStatus.TRIAGE)
+HIGH = Importance.HIGH
 
 
 def two_and_two() -> ScheduleRequest:
@@ -145,6 +148,90 @@ class TieBreakArithmeticTests(unittest.TestCase):
         objective, plain, _ = self.objectives(())
         self.assertEqual(objective, plain)
         self.assertEqual(objective.scale, 1)
+
+
+class ScaledObjectiveTests(unittest.TestCase):
+    """The flow, CP-SAT and the post-pass all see the same scaled objective."""
+
+    def cases(self) -> list[tuple[str, ScheduleRequest, list[Session], bool]]:
+        """Replans with previous head-start blocks: complete and triage."""
+        plan = two_and_two()
+        first = solve_schedule(plan)
+        tight = replace(plan, daily_max_minutes=180)
+        overloaded = replace(
+            tight, tasks=(*tight.tasks, Task("exam", day(2), 900, importance=HIGH))
+        )
+        heavy = request(
+            Task("quiz", day(3), 240),
+            Task("essay", day(4), 600),
+            Task("thesis", day(20), 2400),
+            Task("project", day(22), 2400),
+        )
+        busy = solve_schedule(heavy)
+        return [
+            ("complete", plan, list(first.sessions), False),
+            ("days past four hours", heavy, list(busy.sessions), False),
+            ("triage", overloaded, list(first.sessions), True),
+        ]
+
+    def test_every_part_scores_a_plan_alike(self) -> None:
+        """The flow's cost and CP-SAT's objective equal the shared evaluator."""
+        for label, plan, previous, triage in self.cases():
+            with self.subTest(label):
+                slots = solver._slots(plan, triage=triage)
+                objective = solver._Objective.build(
+                    plan, slots, previous, triage=triage
+                )
+                self.assertGreater(objective.scale, 1)
+                flow = solver._flow_assignment(plan, slots, objective)
+                assert flow is not None
+                assignment, cost = flow
+                self.assertEqual(objective.value(assignment), cost)
+                encoding = solver._encode(plan, slots, objective)
+                encoding.add_hint(assignment)
+                search = cp_model.CpSolver()
+                search.parameters.num_workers = 1
+                search.parameters.max_deterministic_time = 1.0
+                search.solve(encoding.model)
+                found = {
+                    task_id: {
+                        index
+                        for index, chosen in enumerate(row)
+                        if search.boolean_value(chosen)
+                    }
+                    for task_id, row in encoding.choices.items()
+                }
+                self.assertEqual(round(search.objective_value), objective.value(found))
+
+    def test_post_pass_keeps_previous_head_start_blocks(self) -> None:
+        """Other blocks that day regroup around a kept head-start block."""
+        plan = request(Task("quiz", day(3), 60), Task("thesis", day(28), 600))
+        slots = solver._slots(plan)
+        index = {start: number for number, start in enumerate(slots.starts)}
+        previous = [Session("thesis", at(9), at(9, 30))]
+        objective = solver._Objective.build(plan, slots, previous)
+        mixed = {
+            "thesis": {index[at(9)], index[at(10)]},
+            "quiz": {index[at(9, 30)], index[at(10, 30)]},
+        }
+        regrouped = solver._contiguous(plan, objective, mixed)
+        self.assertEqual(
+            regrouped,
+            {
+                "thesis": {index[at(9)], index[at(10, 30)]},
+                "quiz": {index[at(9, 30)], index[at(10)]},
+            },
+        )
+        self.assertEqual(objective.value(regrouped), objective.value(mixed))
+
+    def test_a_slot_listed_for_many_head_starts_counts_once(self) -> None:
+        """A malformed previous plan cannot inflate the scale past its slots."""
+        plan = two_and_two()
+        previous = [
+            Session(task_id, at(9), at(9, 30)) for task_id in ("thesis", "project")
+        ]
+        objective = solver._Objective.build(plan, solver._slots(plan), previous)
+        self.assertEqual(objective.scale, 2)
 
 
 class SameQualityTests(unittest.TestCase):

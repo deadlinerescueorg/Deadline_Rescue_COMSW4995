@@ -119,6 +119,8 @@ _NIGHT_COST = _WAIT_SPAN + len(LOAD_TIERS) * _TIER_COST + 1
 # hours and never goes at night.
 _HEAD_START_COST = _WAIT_SPAN + _TIER_COST + 1
 _FLOW_STATUS = "OPTIMAL"
+# OR-Tools saturates a min-cost flow's total cost at this value on overflow.
+_INT64_MAX = 2**63 - 1
 
 Assignment = dict[str, set[int]]
 
@@ -867,10 +869,15 @@ class _Objective:
             and index_of.get(session.start, len(slots.starts))
             < slots.limits[session.task_id]
         )
-        # The most previous head-start blocks any plan can keep.
-        keepable = sum(
-            min(caps[task_id], sum(1 for owner, _ in kept if owner == task_id))
-            for task_id in head_starts
+        # The most previous head-start blocks any plan can keep: each task
+        # keeps at most its cap, and each slot holds at most one block (a
+        # malformed previous plan may list one slot for several tasks).
+        keepable = min(
+            sum(
+                min(caps[task_id], sum(1 for owner, _ in kept if owner == task_id))
+                for task_id in head_starts
+            ),
+            len({start for _, start in kept}),
         )
         scale = keepable + 1
         max_quality = scale * max_quality + keepable
@@ -1017,9 +1024,13 @@ def _flow_assignment(
     total = sum(objective.caps[task.id] for task in tasks)
     flow.set_node_supply(source, total)
     flow.set_node_supply(sink, -total)
-    if flow.solve_max_flow_with_min_cost() != flow.OPTIMAL:
-        # A failed solve (say, costs past OR-Tools' range) leaves a short or
-        # meaningless flow that proves nothing; CP-SAT decides instead.
+    if (
+        flow.solve_max_flow_with_min_cost() != flow.OPTIMAL
+        or flow.optimal_cost() >= _INT64_MAX
+    ):
+        # A failed solve, or a cost saturated at the int64 limit (costs past
+        # OR-Tools' range), leaves a short or meaningless flow that proves
+        # nothing; CP-SAT decides instead.
         raise _FlowError
     if int(flow.maximum_flow()) < total:
         return None

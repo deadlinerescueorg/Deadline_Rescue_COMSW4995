@@ -9,6 +9,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
@@ -636,15 +637,7 @@ class CheckInAcrossMidnightTests(CheckInHarness):
     def stopped_after_logging(self, outcome: str, minutes: int | None) -> None:
         """Check in, but stop after the work is logged, before the check-in is saved."""
 
-        def stop(
-            store: PlanStore,
-            owner: str,
-            version_id: str,
-            checkin: Any,
-            *,
-            log_work: Any,
-            recorded_at: datetime,
-        ) -> Any:
+        def stop(*_args: object, log_work: Callable[[], int], **_rest: object) -> int:
             """Log the work, then fail as a stopped process would."""
             log_work()
             raise RuntimeError("stopped")
