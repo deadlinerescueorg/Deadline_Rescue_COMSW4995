@@ -4,12 +4,13 @@ import math
 import multiprocessing
 import os
 import sys
+import threading
 import time
 import unittest
 from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from intake import sandbox
 from intake.sandbox import Budget, bounded, child
@@ -24,6 +25,92 @@ class BoomError(ValueError):
 
 BUDGET = Budget(5, BoomError, "timed out", "failed")
 T = TypeVar("T")
+
+
+class ConcurrencyLimitTests(unittest.TestCase):
+    """At most ``slot_limit()`` children run at once; extra calls fail fast."""
+
+    def test_limit_scales_with_cpus_within_floor_and_ceiling(self) -> None:
+        """The slot count follows cpu_count but is clamped to [MIN, MAX]."""
+        for cpus, expected in [
+            (None, sandbox.MIN_SLOTS),
+            (1, sandbox.MIN_SLOTS),
+            (4, 4),
+            (10_000, sandbox.MAX_SLOTS),
+        ]:
+            with (
+                self.subTest(cpus=cpus),
+                patch.object(os, "cpu_count", return_value=cpus),
+            ):
+                self.assertEqual(sandbox.slot_limit(), expected)
+
+    def test_call_is_refused_without_blocking_when_no_slot_is_free(self) -> None:
+        """A full semaphore raises the busy error and starts no child."""
+        slots = threading.BoundedSemaphore(1)
+        self.assertTrue(slots.acquire(blocking=False))
+        with (
+            patch.object(sandbox, "_SLOTS", slots),
+            patch.object(sandbox, "_CONTEXT") as context,
+            self.assertRaisesRegex(BoomError, f"^{sandbox.UNAVAILABLE}$"),
+        ):
+            bounded(math.sqrt, 9.0, BUDGET)
+        context.Process.assert_not_called()
+
+    def test_slot_is_released_after_success_error_and_timeout(self) -> None:
+        """Every outcome frees the slot, so a one-slot limit never wedges."""
+        slots = threading.BoundedSemaphore(1)
+        short = Budget(0.5, BoomError, "timed out", "failed")
+        with patch.object(sandbox, "_SLOTS", slots):
+            self.assertEqual(bounded(math.sqrt, 9.0, BUDGET), 3.0)
+            with self.assertRaises(BoomError):
+                bounded(math.sqrt, -1.0, BUDGET)
+            with self.assertRaises(BoomError):
+                bounded(time.sleep, 30, short)
+            self.assertTrue(slots.acquire(blocking=False))
+            slots.release()
+
+    def test_slot_is_released_when_the_child_cannot_start(self) -> None:
+        """A start failure (out of processes) still frees the slot."""
+        slots = threading.BoundedSemaphore(1)
+        with (
+            patch.object(sandbox, "_SLOTS", slots),
+            patch.object(sandbox, "_CONTEXT") as context,
+        ):
+            context.Pipe.return_value = (MagicMock(), MagicMock())
+            context.Process.return_value.start.side_effect = OSError("no pids")
+            with self.assertRaisesRegex(BoomError, "busy"):
+                bounded(math.sqrt, 9.0, BUDGET)
+        self.assertTrue(slots.acquire(blocking=False))
+
+    def test_parallel_caller_beyond_the_limit_is_refused(self) -> None:
+        """While one call holds the only slot, a second is refused at once."""
+        entered, proceed = threading.Event(), threading.Event()
+        receiver = MagicMock()
+
+        def poll(_seconds: float) -> bool:
+            entered.set()  # The first call now holds its slot, mid-flight.
+            return proceed.wait(5)
+
+        receiver.poll.side_effect = poll
+        receiver.recv.return_value = ("ok", 1)
+        outcome: list[int] = []
+        with (
+            patch.object(sandbox, "_SLOTS", threading.BoundedSemaphore(1)),
+            patch.object(sandbox, "_CONTEXT") as context,
+        ):
+            context.Pipe.return_value = (receiver, MagicMock())
+            context.Process.return_value.is_alive.return_value = False
+            holder = threading.Thread(
+                target=lambda: outcome.append(bounded(abs, 1, BUDGET))
+            )
+            holder.start()
+            self.assertTrue(entered.wait(5))
+            with self.assertRaisesRegex(BoomError, "busy"):
+                bounded(abs, 2, BUDGET)
+            proceed.set()
+            holder.join(5)
+            self.assertEqual(outcome, [1])
+            self.assertEqual(bounded(abs, 3, BUDGET), 1)  # Slot was freed.
 
 
 class BoundedTests(unittest.TestCase):
