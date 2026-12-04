@@ -128,6 +128,11 @@ class SchedulePreview:
     * ``unresolved``, ``solver_error``, ``invalid_plan``: the status text,
       which says the search is not proof that the work cannot fit and that
       nothing was changed.
+
+    ``at_risk`` is empty unless the status is ``infeasible``. Then it lists
+    the task ids the best triage plan would cut short (the same shortfalls
+    a triage draft reports), largest missing time first, then earliest
+    deadline, so the UI can start the extension email on the worst one.
     """
 
     start_date: date
@@ -138,6 +143,7 @@ class SchedulePreview:
     changes: PlanDiff | None = None
     history_entry: PlanVersion | None = None
     explanation: str | None = None
+    at_risk: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -400,6 +406,29 @@ class SolvedInputs:
         return _input_revision(self.inputs, self.constraints)
 
 
+def _at_risk(request: ScheduleRequest, result: SolveResult) -> tuple[str, ...]:
+    """Name the tasks an infeasible request would leave short, worst first.
+
+    Uses the triage plan's shortfalls, so the answer matches what "Make the
+    best plan anyway" would report. Empty when the request is not infeasible
+    or triage cannot give an answer.
+    """
+    if result.status != SolveStatus.INFEASIBLE:
+        return ()
+    try:
+        triage = solve_schedule(request, triage=True)
+    except Exception:
+        # Advisory only: never lose the infeasible answer the student asked for.
+        logger.exception("Could not rank the at-risk assignments")
+        return ()
+    due = {task.id: task.due for task in request.tasks}
+    ranked = sorted(
+        (item for item in triage.shortfalls if item.missing_minutes > 0),
+        key=lambda item: (-item.missing_minutes, due[item.task_id], item.task_id),
+    )
+    return tuple(item.task_id for item in ranked)
+
+
 def _explanation(
     request: ScheduleRequest,
     result: SolveResult,
@@ -478,6 +507,7 @@ def _draft_response(
         changes,
         entry,
         _explanation(adapted.request, result, changes, names, waiting),
+        _at_risk(adapted.request, result),
     )
 
 

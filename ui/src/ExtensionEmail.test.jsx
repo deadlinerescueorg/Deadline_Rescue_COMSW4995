@@ -292,4 +292,51 @@ describe("where the action appears", () => {
       timezone: "America/New_York",
     });
   });
+
+  it("starts on the assignment at risk, and lets the student change it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(reply(200, {}))),
+    );
+    const user = userEvent.setup();
+    render(
+      <InfeasibleHelp
+        disabled={false}
+        onFixed={() => {}}
+        onTriage={() => {}}
+        tasks={TASKS}
+        atRisk={["essay-1", "quiz-1"]}
+        startDate="2026-11-25"
+        timeZone="America/New_York"
+      />,
+    );
+    const pick = await screen.findByRole("combobox", {
+      name: "Which assignment?",
+    });
+    expect(pick.value).toBe("essay-1"); // the worst at-risk task, not the earliest due
+    await user.selectOptions(pick, "quiz-1");
+    expect(pick.value).toBe("quiz-1");
+  });
+
+  it("skips at-risk ids that are not saved assignments", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(reply(200, {}))),
+    );
+    render(
+      <InfeasibleHelp
+        disabled={false}
+        onFixed={() => {}}
+        onTriage={() => {}}
+        tasks={TASKS}
+        atRisk={["gone", "essay-1"]}
+        startDate="2026-11-25"
+        timeZone="America/New_York"
+      />,
+    );
+    const pick = await screen.findByRole("combobox", {
+      name: "Which assignment?",
+    });
+    expect(pick.value).toBe("essay-1");
+  });
 });
