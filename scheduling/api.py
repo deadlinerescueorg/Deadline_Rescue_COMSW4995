@@ -30,7 +30,13 @@ from intake.api import app as intake_app
 from intake.api import database as intake_database
 from intake.api import delete_owner_data as delete_intake_data
 
-from .checkins import CheckIn, Outcome, session_blocks, session_id_for
+from .checkins import (
+    CheckIn,
+    Outcome,
+    session_blocks,
+    session_id_for,
+    split_by_local_day,
+)
 from .constraints import StudentConstraints, apply_constraints
 from .explain import STATUS_TEXT, explain_changes, explain_infeasible, explain_triage
 from .export import StoredPlanVersion, export_feed_ics, export_plan_ics
@@ -614,33 +620,36 @@ def check_in_session(
         raise HTTPException(422, f"Choose 1 to {length} minutes for a partial session.")
     if body.outcome != "partly" and body.minutes is not None:
         raise HTTPException(422, "Minutes only apply to a partly done session.")
-    check_recorded(block.start, (block.start, block.end))
+    # Work belongs to the local day(s) it was planned on, in the plan's zone.
+    # A session over local midnight is split so each day's study limit is
+    # charged for its own share. The block comes from the stored plan, never
+    # the client.
+    pieces = split_by_local_day(block.start, planned or 0, plan.request.timezone)
+    for at, _ in pieces:
+        check_recorded(at, (block.start, block.end))
     session_id = session_id_for(block.task_id, block.start)
     entry_id = str(uuid5(NAMESPACE_URL, f"checkin:{owner}:{version_id}:{session_id}"))
     checkin = CheckIn(
         session_id, block.task_id, block.start, block.end, body.outcome, 0
     )
+
+    def log_pieces() -> int:
+        """Log each day's share once; the first keeps the session's entry id."""
+        total = 0
+        for index, (at, minutes) in enumerate(pieces):
+            piece_id = (
+                entry_id
+                if index == 0
+                else str(uuid5(NAMESPACE_URL, f"{entry_id}:{index}"))
+            )
+            total += log_work_capped(
+                owner, block.task_id, piece_id, minutes, recorded=at
+            )
+        return total
+
     try:
         stored, existed = store.record_checkin(
-            owner,
-            version_id,
-            checkin,
-            log_work=lambda: (
-                # Stamp the session's start, not the tap: the work belongs to
-                # the local day it was planned on, and daily-limit capacity is
-                # charged by start (an end at midnight would land on the next
-                # day). The block comes from the stored plan, never the client.
-                log_work_capped(
-                    owner,
-                    block.task_id,
-                    entry_id,
-                    planned or 0,
-                    recorded=block.start,
-                )
-                if planned
-                else 0
-            ),
-            recorded_at=now,
+            owner, version_id, checkin, log_work=log_pieces, recorded_at=now
         )
     except LookupError as error:
         raise HTTPException(404, str(error)) from error
