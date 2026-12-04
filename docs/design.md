@@ -298,6 +298,7 @@ text that leaves the app, so it is the most tightly bounded:
 | Tool | Proposal role | Effect |
 | --- | --- | --- |
 | `get_workspace`, `search_memory` | Memory and retrieval | Read-only snapshot; FTS5 (porter stemming, OR-matching with a relevance floor) over task titles, courses, source excerpts and the decision log |
+| `search_documents`, `cite_quotes` | Retrieval | Quoted-source Q&A: passages from saved excerpts via `intake/lexical.py`; only quotes found verbatim in the stored document are returned as citations, otherwise a fixed not-found reply |
 | `parse_instructions`, `parse_attachment` | Parse course documents | Stage candidates in the review form; nothing is saved |
 | `import_calendar_attachment` | Import calendar | Imports a `.ics` attached to the same message (attaching is the consent) |
 | `generate_plan`, `replan` | Solve schedule | CP-SAT draft plus independent validation; new unapproved version |
