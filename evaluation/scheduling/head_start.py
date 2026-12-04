@@ -16,7 +16,9 @@ Two parts, both deterministic:
   run keeps each morning's earlier blocks where it can, as a replan does,
   and reports the heaviest day, the mornings whose plan could not fit all
   of the work in its window, any morning with no validated plan, and the
-  minutes still unfinished at each deadline.
+  minutes still unfinished at each deadline. Each morning's plan is also
+  replanned once more with nothing changed, and the blocks that replan
+  moves are counted: a stable planner moves none.
 """
 
 from collections import Counter
@@ -36,6 +38,7 @@ from scheduling.models import (
     Task,
     TimeInterval,
 )
+from scheduling.replan import plan_changes
 from scheduling.solver import SolveResult, SolveStatus, solve_schedule
 from scheduling.validation import validate_schedule, weighted_shortfall
 
@@ -103,6 +106,8 @@ class RollingResult:
     failed_mornings: int
     unfinished_minutes: int
     unfinished: tuple[tuple[str, int], ...]
+    # Blocks moved by replanning each morning's plan with nothing changed.
+    unchanged_replan_moves: int = 0
 
 
 def _midnight(day: date, zone: str) -> datetime:
@@ -321,6 +326,22 @@ def rolling_cases() -> tuple[RollingCase, ...]:
             "announced for days 15 to 20, each needing five hours.",
         )
     )
+    cases.append(
+        RollingCase(
+            "two-projects",
+            zone,
+            first,
+            21,
+            (
+                *homework[:3],
+                (Task("thesis", due(28, 17), 2400), 0),
+                (Task("capstone", due(30, 17), 2400), 0),
+            ),
+            (9, 17),
+            "Two 40-hour projects due after the window, whose head starts tie "
+            "on cost, and an 8-hour problem set each Monday due Friday.",
+        )
+    )
     return tuple(cases)
 
 
@@ -427,7 +448,8 @@ def _solve(
     """Plan everything if it fits, otherwise the best triage plan.
 
     ``previous`` future blocks are kept where possible, as a replan does
-    (the solver never keeps head-start blocks).
+    (deadline blocks are retained; previous head-start blocks only win
+    ties between equally good plans).
     """
     result = solve_schedule(
         request,
@@ -485,11 +507,13 @@ def simulate(
     did before head starts. Work still left when its deadline passes counts
     as unfinished; a morning whose plan is a triage plan was over capacity,
     and one with no validated plan at all (unresolved, solver error or
-    invalid) is counted separately as failed and plans no work.
+    invalid) is counted separately as failed and plans no work. Each
+    planned morning is replanned again from its own plan with nothing
+    changed, and any block that replan moves counts against stability.
     """
     remaining = {task.id: task.remaining_minutes for task, _ in case.tasks}
     unfinished: dict[str, int] = {}
-    peak = over = failed = 0
+    peak = over = failed = churn = 0
     previous: tuple[Session, ...] = ()
     for offset in range(case.days):
         today = case.first_day + timedelta(days=offset)
@@ -515,6 +539,15 @@ def simulate(
         )
         over += result.status is SolveStatus.TRIAGE
         failed += result.status not in PLANNED
+        if result.status in PLANNED:
+            again = _solve(
+                request,
+                time_limit_seconds=time_limit_seconds,
+                deterministic_limit=deterministic_limit,
+                previous=result.sessions,
+            )
+            changes = plan_changes(result.sessions, again.sessions, request.now)
+            churn += len(changes.moved)
         tomorrow = _midnight(today + timedelta(days=1), case.timezone)
         done: list[Session] = [s for s in result.sessions if s.start < tomorrow]
         previous = tuple(s for s in result.sessions if s.start >= tomorrow)
@@ -537,6 +570,7 @@ def simulate(
         failed,
         sum(value for _, value in missed),
         missed,
+        churn,
     )
 
 
@@ -573,6 +607,7 @@ def head_start_summary(
                 "mornings_over_capacity": 0,
                 "failed_mornings": 0,
                 "unfinished_minutes": 0,
+                "unchanged_replan_moves": 0,
             },
         )
         totals["peak_day_minutes"] = max(
@@ -581,6 +616,7 @@ def head_start_summary(
         totals["mornings_over_capacity"] += row.mornings_over_capacity
         totals["failed_mornings"] += row.failed_mornings
         totals["unfinished_minutes"] += row.unfinished_minutes
+        totals["unchanged_replan_moves"] += row.unchanged_replan_moves
     return {
         "cases": len(rows),
         "valid_plans": sum(row.valid for row in rows),
