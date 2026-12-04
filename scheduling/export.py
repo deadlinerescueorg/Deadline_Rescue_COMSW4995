@@ -7,6 +7,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from icalendar import Calendar, Event
 
+from .checkins import session_blocks
 from .models import ScheduleRequest, Session, as_utc
 from .validation import validate_schedule
 
@@ -37,10 +38,11 @@ class StoredPlanVersion:
 
 
 def export_plan_ics(plan: StoredPlanVersion, *, owner: str, version_id: str) -> bytes:
-    """Return every block of the authorized snapshot as calendar events.
+    """Return every session of the authorized snapshot as calendar events.
 
-    Blocks that have already passed are exported too, so the calendar shows
-    the whole approved plan, including history.
+    Back-to-back 30-minute blocks of one task are merged into one event, as
+    in the UI. Sessions that have already passed are exported too, so the
+    calendar shows the whole approved plan, including history.
 
     The caller supplies the authenticated owner and the stored version record.
     The approval timestamp comes from the explicit approval of that version.
@@ -99,7 +101,7 @@ def _calendar_bytes(
         return bytes(calendar.to_ical())
     approval_time = as_utc(plan.approved_at)
     titles = dict(plan.titles)
-    for session in sorted(plan.sessions, key=lambda item: as_utc(item.start)):
+    for session in session_blocks(plan.sessions):
         start = as_utc(session.start)
         event = Event()
         uid_key = json.dumps(
