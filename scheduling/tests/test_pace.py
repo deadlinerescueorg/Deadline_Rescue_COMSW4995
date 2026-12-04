@@ -22,9 +22,11 @@ from httpx2 import Response
 
 from intake.api import (
     Confirmed,
+    Finished,
     PlanningInputs,
     StaleTask,
     Task,
+    finish_task,
     planning_inputs,
     save_tasks,
 )
@@ -596,6 +598,11 @@ class PaceApiTests(unittest.TestCase):
         (saved,) = self.client.get("/api/intake/workspace").json()["tasks"]
         self.assertEqual(saved["estimated_minutes"], 30)
 
+    def revision(self, task_id: str) -> int:
+        """Return the saved task's current revision."""
+        tasks = self.client.get("/api/intake/workspace").json()["tasks"]
+        return int(next(t for t in tasks if t["id"] == task_id)["revision"])
+
     def done_early(self, task_id: str, first: int, logged: int) -> Response:
         """Save a task at ``first`` minutes, log ``logged`` and mark it done."""
         self.confirm(task(task_id, first))
@@ -604,19 +611,31 @@ class PaceApiTests(unittest.TestCase):
             json={"entry_id": str(uuid5(NAMESPACE_URL, task_id)), "minutes": logged},
         ).raise_for_status()
         return self.client.post(
-            f"/api/intake/tasks/{task_id}/finish", json={"revision": 1}
+            f"/api/intake/tasks/{task_id}/finish",
+            json={"revision": self.revision(task_id)},
         )
 
     def test_done_early_lowers_the_estimate_to_the_logged_work(self) -> None:
         """The task is finished at the minutes it really took."""
-        result = self.done_early(IDS[0], 60, 40)
+        self.confirm(task(IDS[0], 60))
+        self.confirm(task(IDS[1], 30))  # Takes the next workspace revision.
+        self.client.post(
+            f"/api/intake/tasks/{IDS[0]}/work",
+            json={"entry_id": str(uuid5(NAMESPACE_URL, "w")), "minutes": 40},
+        ).raise_for_status()
+        result = self.client.post(
+            f"/api/intake/tasks/{IDS[0]}/finish", json={"revision": 1}
+        )
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(
             result.json(), {"estimated_minutes": 40, "completed_minutes": 40}
         )
-        (saved,) = self.client.get("/api/intake/workspace").json()["tasks"]
+        tasks = self.client.get("/api/intake/workspace").json()["tasks"]
+        saved = next(t for t in tasks if t["id"] == IDS[0])
         self.assertEqual((saved["estimated_minutes"], saved["minutes"]), (40, 0))
-        self.assertEqual(saved["revision"], 2)
+        # A fresh revision from the workspace counter (1 and 2 went to the
+        # two saves), never one another task already had.
+        self.assertEqual(saved["revision"], 3)
 
     def test_tasks_done_early_teach_a_quicker_pace(self) -> None:
         """Three early finishes suggest less time, even once cleared."""
@@ -635,15 +654,18 @@ class PaceApiTests(unittest.TestCase):
         """No logged work, an old revision or an unknown task change nothing."""
         self.confirm(task(IDS[0], 60))
         url = f"/api/intake/tasks/{IDS[0]}/finish"
-        empty = self.client.post(url, json={"revision": 1})
+        seen = self.revision(IDS[0])
+        empty = self.client.post(url, json={"revision": seen})
         self.assertEqual(empty.status_code, 422)
         self.assertIn("Log the time you spent first", empty.json()["detail"])
         self.client.post(
             f"/api/intake/tasks/{IDS[0]}/work",
             json={"entry_id": str(uuid5(NAMESPACE_URL, "w")), "minutes": 20},
         ).raise_for_status()
-        self.confirm(task(IDS[0], 70))  # Another tab edits it: revision 2.
-        self.assertEqual(self.client.post(url, json={"revision": 1}).status_code, 409)
+        self.confirm(task(IDS[0], 70))  # Another tab edits it: a new revision.
+        self.assertEqual(
+            self.client.post(url, json={"revision": seen}).status_code, 409
+        )
         missing = f"/api/intake/tasks/{IDS[7]}/finish"
         self.assertEqual(self.client.post(missing, json={}).status_code, 404)
         (saved,) = self.client.get("/api/intake/workspace").json()["tasks"]
@@ -651,9 +673,18 @@ class PaceApiTests(unittest.TestCase):
 
     def test_done_early_retry_is_not_refused(self) -> None:
         """Repeating a request that succeeded answers the same, unchanged."""
-        first = self.done_early(IDS[0], 60, 40)
+        seen = 0
+
+        def remember(owner: str, task_id: str, revision: int | None) -> Finished:
+            """Note the revision the first request carried."""
+            nonlocal seen
+            seen = revision or 0
+            return finish_task(owner, task_id, revision)
+
+        with patch("scheduling.api.finish_task", remember):
+            first = self.done_early(IDS[0], 60, 40)
         again = self.client.post(
-            f"/api/intake/tasks/{IDS[0]}/finish", json={"revision": 1}
+            f"/api/intake/tasks/{IDS[0]}/finish", json={"revision": seen}
         )
         self.assertEqual(again.status_code, 200)
         self.assertEqual(again.json(), first.json())

@@ -1040,10 +1040,10 @@ def finish_task(owner: str, task_id: str, revision: int | None) -> Finished:
             raise StaleTask
         if done == 0:
             raise HTTPException(422, EMPTY_FINISH)
+        (fresh,) = next_revisions(db, owner, 1)
         db.execute(
-            "UPDATE intake_tasks SET minutes=?,revision=revision+1"
-            " WHERE owner=? AND id=?",
-            (done, owner, task_id),
+            "UPDATE intake_tasks SET minutes=?,revision=? WHERE owner=? AND id=?",
+            (done, fresh, owner, task_id),
         )
     return {"estimated_minutes": done, "completed_minutes": done}
 
