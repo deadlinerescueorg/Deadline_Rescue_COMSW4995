@@ -12,6 +12,9 @@ validator's findings to the model verbatim and lets it retry up to
 The separate ``triage`` block (``--split triage``, included in ``all``)
 scores triage plans for overloaded requests against an exhaustive optimum
 (see :mod:`evaluation.scheduling.triage`); the baseline does not take part.
+Likewise the ``head_start`` block (``--split head_start``) scores plans with
+work due after the window and replays weeks of daily replanning with and
+without head starts (see :mod:`evaluation.scheduling.head_start`).
 """
 
 import argparse
@@ -47,6 +50,13 @@ from scheduling.replan import plan_changes, replan_schedule
 from scheduling.validation import validate_schedule
 
 from .cases import Scenario, evaluation_cases, stress_cases
+from .head_start import (
+    head_start_cases,
+    head_start_summary,
+    rolling_cases,
+    run_head_start,
+    run_rolling,
+)
 from .triage import run_triage, triage_cases, triage_summary
 
 # Completion budget for every model and provider. Reasoning models count their
@@ -731,7 +741,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--split",
-        choices=("all", "development", "held_out", "stress", "triage"),
+        choices=("all", "development", "held_out", "stress", "triage", "head_start"),
         default="all",
     )
     parser.add_argument(
@@ -795,6 +805,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         report["triage"] = {
             "summary": triage_summary(triage),
             "cases": [asdict(row) for row in triage],
+        }
+    if args.split in ("all", "head_start"):
+        limits = {
+            "time_limit_seconds": EVALUATION_WALL_LIMIT_SECONDS,
+            "deterministic_limit": EVALUATION_DETERMINISTIC_LIMIT,
+        }
+        snapshots = run_head_start(head_start_cases(), **limits)
+        rolling = run_rolling(rolling_cases(), **limits)
+        report["head_start"] = {
+            "summary": head_start_summary(snapshots, rolling),
+            "cases": [asdict(row) for row in snapshots],
+            "rolling": [asdict(row) for row in rolling],
         }
     data = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:
