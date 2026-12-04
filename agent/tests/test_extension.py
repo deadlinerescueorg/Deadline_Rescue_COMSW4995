@@ -256,6 +256,20 @@ class ExtensionDraftTests(ExtensionHarness):
         response = self.draft(task_id=ESSAY, headers={})
         self.assertEqual(response.status_code, 409)
 
+    def test_a_paced_assignment_beyond_the_window_is_not_at_risk(self) -> None:
+        """Work due after the window only gets a head start, so it is calm 409."""
+        far = "9f0c1f7e-3a54-4d7e-8c11-5b6a2f0d4e55"
+        self.save(
+            assignment(ESSAY, "Essay", "high"),
+            {**assignment(far, "Thesis", "normal"), "due": "2026-12-30T10:30:00"},
+        )
+        response = self.draft(task_id=far, headers={})
+        self.assertEqual(response.status_code, 409, response.text)
+        detail = response.json()["detail"]
+        self.assertIn("after your two-week plan", detail)
+        self.assertIn("head start", detail)
+        self.assertEqual(self.requests, [])
+
     def test_unknown_assignments_are_404(self) -> None:
         """Only saved assignments in the window can be written about."""
         self.assertEqual(self.draft(task_id="nope", headers={}).status_code, 404)

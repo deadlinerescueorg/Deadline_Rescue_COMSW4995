@@ -483,6 +483,15 @@ def _cut_short(
     if all(task.id != body.task_id for task in request.tasks):
         raise HTTPException(404, "That assignment is not in this planning window.")
     short = next((s for s in shortfalls if s.task_id == body.task_id), None)
+    if body.task_id in request.head_start_targets():
+        # Due after the window: only a soft head start is planned, never a
+        # shortfall, so the student is not at risk and has nothing to ask for.
+        raise HTTPException(
+            409,
+            "That assignment is due after your two-week plan, so it only has a "
+            "head start planned. It is not at risk yet, so there is nothing to "
+            "ask for.",
+        )
     if short is None:
         raise HTTPException(
             409, "That assignment fits in your plan, so there is nothing to ask for."
