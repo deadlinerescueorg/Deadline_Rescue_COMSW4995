@@ -9,9 +9,10 @@
  * limit change is saved with the same constraints API as Settings, and the
  * plan is then remade.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { json, requestJson } from "./api.js";
-import { durationShort } from "./plan.js";
+import ExtensionEmailButton from "./ExtensionEmail.jsx";
+import { cleanTitle, durationShort } from "./plan.js";
 import { timeOfDay } from "./time.js";
 import { CONSTRAINTS } from "./StudyLimits.jsx";
 
@@ -34,8 +35,26 @@ export const ASK_FOR_HELP =
  *   important work first.
  * @param {(text: string) => void} [props.onAsk] Hand a question to the
  *   assistant; hidden when there is no assistant.
+ * @param {object[]} [props.tasks] Saved assignments, so the student can pick
+ *   the one to ask an instructor for more time on.
+ * @param {string} [props.startDate] First day of the planning window.
+ * @param {string} [props.timeZone] IANA zone of the planning window.
  */
-export default function InfeasibleHelp({ disabled, onFixed, onTriage, onAsk }) {
+export default function InfeasibleHelp({
+  disabled,
+  onFixed,
+  onTriage,
+  onAsk,
+  tasks = [],
+  startDate = "",
+  timeZone = "",
+}) {
+  const pickId = useId();
+  const [picked, setPicked] = useState("");
+  const byDue = [...tasks].sort(
+    (a, b) => (Date.parse(a.due) || 0) - (Date.parse(b.due) || 0),
+  );
+  const chosen = byDue.find((t) => t.id === picked) ?? byDue[0];
   const [limits, setLimits] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -126,6 +145,35 @@ export default function InfeasibleHelp({ disabled, onFixed, onTriage, onAsk }) {
             <span className="hint">{option.detail}</span>
           </li>
         ))}
+        {chosen && (
+          <li>
+            {byDue.length > 1 && (
+              <p>
+                <label htmlFor={pickId}>Which assignment?</label>
+                <select
+                  id={pickId}
+                  value={chosen.id}
+                  onChange={(e) => setPicked(e.target.value)}
+                >
+                  {byDue.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {cleanTitle(t.title)}
+                    </option>
+                  ))}
+                </select>
+              </p>
+            )}
+            <ExtensionEmailButton
+              taskId={chosen.id}
+              startDate={startDate}
+              timeZone={timeZone}
+              disabled={disabled || saving}
+            />
+            <span className="hint">
+              A polite note to your instructor, for you to review and send.
+            </span>
+          </li>
+        )}
         {onAsk && (
           <li>
             <button

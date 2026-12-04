@@ -1,0 +1,28 @@
+/** Shared constants and helpers for the "ask for more time" email dialog. */
+
+export const EXTENSION_DRAFT = "/api/agent/extension-draft";
+export const SEND_NOTE = "You review and send it yourself.";
+export const COPIED = "Copied. Paste it into your email.";
+export const COPY_FAILED =
+  "Couldn’t copy automatically. Select the text and copy it yourself.";
+
+/** Why the standard wording was used, in the student’s terms. */
+export const REASONS = {
+  no_key:
+    "Add your own key in Settings and the assistant can phrase it more personally.",
+  flagged:
+    "The assignment’s name looked unusual, so this uses the standard wording.",
+  busy: "The assistant is busy, so this uses the standard wording.",
+  model_error:
+    "The assistant couldn’t answer just now, so this uses the standard wording.",
+  rejected:
+    "The assistant’s wording didn’t match your plan, so this uses the standard wording.",
+  no_date:
+    "No later date in these two weeks gives this enough time, so it asks for a little more time without naming one.",
+};
+
+/** A `mailto:` link that opens the student’s own email app with the draft. */
+export function mailtoHref(subject, body) {
+  const crlf = body.replace(/\r?\n/g, "\r\n");
+  return `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(crlf)}`;
+}
