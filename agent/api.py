@@ -44,6 +44,7 @@ from intake.api import (
     Short,
     expire_workspace_cookie,
     filename,
+    planning_inputs,
     upload_bytes,
 )
 from intake.api import app as intake_app
@@ -54,12 +55,17 @@ from scheduling.api import (
     PlanStorage,
     PreviewRequest,
     SchedulePreview,
+    current_version,
     delete_workspace_data,
+    workspace_request,
 )
 from scheduling.api import app as scheduling_app
+from scheduling.models import ScheduleRequest
 from scheduling.plan_store import PlanStore
+from scheduling.solver import SolveStatus, solve_schedule
+from scheduling.validation import TaskShortfall, task_shortfalls
 
-from . import identity
+from . import extension, identity
 from .byok import (
     KEY_HEADER,
     KeyCheck,
@@ -71,7 +77,7 @@ from .byok import (
 )
 from .byok import UserModelSettings as UserModel
 from .guardrails import MAX_MESSAGE_CHARS
-from .llm import ChatModel, timeout_from_env
+from .llm import ChatModel, ModelError, timeout_from_env
 from .loop import TurnResult, run_turn
 from .memory import ActionEntry, ActionStatus, AgentStore, ChatMessage, Proposal
 from .proposals import apply_proposal
@@ -399,6 +405,163 @@ def check_student_key(
             headers={"Retry-After": str(refused.wait)},
         )
     return check_key(settings, transport)
+
+
+class ExtensionRequest(BaseModel):
+    """Which assignment to write about, and the planning window to read it in.
+
+    Only identifiers travel from the browser. Every fact in the email (title,
+    course, due date, remaining work, the conflict, the new deadline) is read
+    or recomputed on the server. ``version_id`` pins the plan the student is
+    looking at; without it the server plans the saved workspace itself.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    task_id: Short
+    version_id: Short | None = None
+    start_date: date
+    timezone: Short
+
+
+class ExtensionDraft(BaseModel):
+    """An editable email and how it was written.
+
+    ``source`` is ``assistant`` when the student's model phrased it and every
+    check passed, otherwise ``template``, with ``reason`` saying why.
+    ``new_deadline`` is the date the email asks for, if the solver found one.
+    """
+
+    subject: str
+    body: str
+    source: extension.Source
+    reason: extension.Reason | None = None
+    new_deadline: str | None = None
+
+
+def optional_user_model(request: Request) -> UserModel | None:
+    """Read the BYOK headers if a key was sent; None means no key at all.
+
+    A key that is sent but malformed is still refused (422), exactly as for
+    chat, so a typo is never silently answered with a template.
+    """
+    try:
+        return user_model_settings(request.headers)
+    except MissingKeyError:
+        return None
+    except UserModelError as error:
+        raise HTTPException(422, str(error)) from None
+
+
+def _cut_short(
+    ws: Services, body: ExtensionRequest
+) -> tuple[ScheduleRequest, TaskShortfall]:
+    """Find the request and the shortfall for the asked-about assignment.
+
+    A stored version must still match the saved inputs. Without one the saved
+    workspace is planned with triage, which is what "Make the best plan
+    anyway" does, so the shortfall is the one the student sees.
+    """
+    if body.version_id:
+        plan = current_version(ws.owner, body.version_id[:64], ws.plans)
+        request, shortfalls = plan.request, task_shortfalls(plan.request, plan.sessions)
+    else:
+        window = PreviewRequest(
+            start_date=body.start_date, timezone=_timezone(body.timezone)
+        )
+        request = workspace_request(ws.owner, window, ws.now, ws.plans).request
+        result = solve_schedule(request, triage=True)
+        if result.status not in (
+            SolveStatus.FEASIBLE,
+            SolveStatus.OPTIMAL,
+            SolveStatus.TRIAGE,
+        ):
+            raise HTTPException(
+                409, "The plan could not be worked out just now. Try again."
+            )
+        shortfalls = result.shortfalls
+    if all(task.id != body.task_id for task in request.tasks):
+        raise HTTPException(404, "That assignment is not in this planning window.")
+    short = next((s for s in shortfalls if s.task_id == body.task_id), None)
+    if short is None:
+        raise HTTPException(
+            409, "That assignment fits in your plan, so there is nothing to ask for."
+        )
+    return request, short
+
+
+def extension_facts(ws: Services, body: ExtensionRequest) -> extension.Facts:
+    """Assemble the facts for one email from server state only."""
+    request, short = _cut_short(ws, body)
+    task = next(t for t in request.tasks if t.id == body.task_id)
+    saved = next(
+        (t for t in planning_inputs(ws.owner)["tasks"] if t["id"] == task.id), None
+    )
+    if saved is None:
+        raise HTTPException(404, "That assignment is no longer saved.")
+    return extension.Facts(
+        title=extension.clean_field(saved["title"]) or "this assignment",
+        course=extension.clean_field(saved["course"]),
+        timezone=request.timezone,
+        due=task.due,
+        remaining_minutes=task.remaining_minutes,
+        planned_minutes=short.planned_minutes,
+        new_due=extension.suggest_deadline(request, task.id),
+        capacity=extension.capacity_note(request, task),
+    )
+
+
+@router.post("/extension-draft")
+def extension_draft(
+    body: ExtensionRequest,
+    ws: Workspace,
+    settings: Annotated[UserModel | None, Depends(optional_user_model)],
+    transport: Transport,
+) -> ExtensionDraft:
+    """Draft an email asking the instructor for more time on one assignment.
+
+    The server assembles the facts (:func:`extension_facts`). With the
+    student's key it asks their model, with no tools, for one paragraph and
+    keeps it only if :func:`agent.extension.check_paragraph` agrees with the
+    facts; in every other case (no key, flagged text, no later date, a busy
+    allowance, a model error, a contradiction) it fills the fixed template.
+    The app never sends the email.
+    """
+    facts = extension_facts(ws, body)
+    paragraph: str | None = None
+    reason: extension.Reason | None = None
+    if settings is None:
+        reason = extension.Reason.NO_KEY
+    elif extension.flags(facts):
+        reason = extension.Reason.FLAGGED
+    elif facts.new_due is None:
+        reason = extension.Reason.NO_DATE
+    elif ws.memory.admit_turn(
+        ws.owner, ws.clock, TURN_LIMITS, global_limits=shared_turn_limits()
+    ):
+        reason = extension.Reason.BUSY
+    else:
+        try:
+            reply = settings.chat_model(transport, timeout_from_env()).complete(
+                extension.build_prompt(facts), ()
+            )
+        except ModelError:
+            reason = extension.Reason.MODEL_ERROR
+        else:
+            paragraph = extension.check_paragraph(reply.content, facts)
+            if paragraph is None:
+                reason = extension.Reason.REJECTED
+    subject, text = extension.subject_and_body(
+        facts, paragraph or extension.template_paragraph(facts)
+    )
+    return ExtensionDraft(
+        subject=subject,
+        body=text,
+        source=extension.Source.TEMPLATE
+        if paragraph is None
+        else extension.Source.ASSISTANT,
+        reason=reason,
+        new_deadline=facts.new_due_text,
+    )
 
 
 @router.delete("/history", status_code=204)

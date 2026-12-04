@@ -1582,3 +1582,54 @@ summary {
 .tag--ask:focus-visible {
   background: var(--lichen);
 }
+
+/* ---------- Extension email dialog ---------- */
+
+.email-dialog {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: min(40rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  background: var(--paper);
+  border-radius: var(--radius-small);
+  padding: 1.25rem clamp(1rem, 3vw, 1.75rem) 1.5rem;
+  box-shadow: 0 12px 40px rgb(0 0 0 / 22%);
+  z-index: 21;
+}
+
+.email-dialog textarea {
+  min-height: 15rem;
+}
+
+.email-dialog .actions {
+  margin-top: 0.9rem;
+}
+
+/* A link that looks like the secondary button next to it. */
+a.button {
+  display: inline-block;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-small);
+  padding: 0.65rem 1.1rem;
+  font: 600 0.95rem var(--sans);
+  line-height: 1.2;
+  color: var(--pine);
+  text-decoration: none;
+}
+
+a.button:hover {
+  background: var(--lichen);
+}
+
+.shortfall-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.9rem;
+  align-items: center;
+}
+
+.shortfall-row .shortfall {
+  margin: 0;
+}
