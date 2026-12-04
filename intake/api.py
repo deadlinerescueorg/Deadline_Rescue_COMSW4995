@@ -422,7 +422,10 @@ def respond(reading: Reading, response: Response) -> list[Candidate]:
     return reading.candidates
 
 
-@router.post("/parse/text")
+# Parsing writes nothing, but it can spend the student's model key, so it is
+# tied to a workspace like every other route: in sign-in mode a request
+# without a valid identity is refused before any model call.
+@router.post("/parse/text", dependencies=[Depends(workspace)])
 def parse_text(
     body: Instructions, chosen: ChosenReader, response: Response
 ) -> list[Candidate]:
@@ -463,7 +466,7 @@ def filename(file: UploadFile) -> str:
     return (file.filename or "Upload").replace("\\", "/").split("/")[-1][:200]
 
 
-@router.post("/parse/pdf")
+@router.post("/parse/pdf", dependencies=[Depends(workspace)])
 def parse_pdf(
     file: Annotated[UploadFile, File()],
     chosen: ChosenReader,
