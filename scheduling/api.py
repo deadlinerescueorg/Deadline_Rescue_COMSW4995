@@ -1067,8 +1067,16 @@ intake_hooks = APIRouter(prefix="/api/intake", route_class=BodyLimitRoute)
 
 
 def _remember_pace(owner: str, store: PlanStore) -> None:
-    """Record what intake holds now: new tasks' first estimates, others' totals."""
-    store.sync_pace(owner, _pace_tasks(planning_inputs(owner)))
+    """Record what intake holds now: new tasks' first estimates, others' totals.
+
+    Best effort: pace learning is optional, so a plan-store failure is logged
+    and never fails or blocks the intake write around it; the next read of
+    the workspace or pace records the tasks instead.
+    """
+    try:
+        store.sync_pace(owner, _pace_tasks(planning_inputs(owner)))
+    except sqlite3.Error:
+        logger.warning("Could not record estimates for pace learning.", exc_info=True)
 
 
 @intake_hooks.post("/confirm")

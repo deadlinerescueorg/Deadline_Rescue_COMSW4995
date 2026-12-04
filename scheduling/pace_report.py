@@ -10,6 +10,8 @@ carries the task's revision; applying is refused with 409 (``StaleTask``) when
 the task, or the suggestion for it, has moved since the student saw it.
 """
 
+import sqlite3
+import threading
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -37,6 +39,10 @@ from .pace import (
 from .plan_store import PaceTask, PlanStore
 
 STALE_SUGGESTION = "This task changed since you looked. Here's the updated suggestion."
+# Applies of one workspace run one at a time (striped by owner, so the locks
+# stay few): a second apply then sees the first one's flags and is refused,
+# instead of racing it and clearing them when its own save loses.
+_APPLY_LOCKS = tuple(threading.Lock() for _ in range(64))
 
 
 class Suggestion(TypedDict):
@@ -160,6 +166,14 @@ def apply_suggestions(
     between the check and the write rejects the whole batch with nothing
     applied. Returns the ids changed, in the order given.
     """
+    with _APPLY_LOCKS[hash(owner) % len(_APPLY_LOCKS)]:
+        return _apply(owner, store, wanted)
+
+
+def _apply(
+    owner: str, store: PlanStore, wanted: dict[str, tuple[int, int, int]]
+) -> list[str]:
+    """Check, flag and save one batch (see :func:`apply_suggestions`)."""
     report = build_report(owner, store)
     by_id = {s["task_id"]: s for s in report["suggestions"]}
     saved = {t["id"]: t for t in planning_inputs(owner)["tasks"]}
@@ -202,10 +216,32 @@ def apply_suggestions(
     try:
         save_tasks(owner, items)
     except BaseException as error:
-        # Nothing was written, so the tasks are offered again as before (none
-        # was flagged: tasks already set from the pace get no suggestion).
-        store.mark_pace_adjusted(owner, applied, adjusted=False)
+        # Nothing of this batch was written. Unflag only tasks still at the
+        # revision the student saw, so they are offered again as before; a
+        # task another writer changed meanwhile (perhaps another apply in
+        # another process, which flagged it too) keeps its flag.
+        _unflag_unchanged(owner, store, wanted)
         if isinstance(error, StaleTask):
             raise StaleTask(STALE_SUGGESTION) from None
         raise
     return applied
+
+
+def _unflag_unchanged(
+    owner: str, store: PlanStore, wanted: dict[str, tuple[int, int, int]]
+) -> None:
+    """Clear the pace flag of each wanted task intake still holds unchanged.
+
+    Best effort: if either store cannot be read or written, the flags stay
+    set, which only withholds one suggestion and one sample.
+    """
+    try:
+        revisions = {t["id"]: t["revision"] for t in planning_inputs(owner)["tasks"]}
+        unchanged = [
+            task_id
+            for task_id, (_, _, revision) in wanted.items()
+            if revisions.get(task_id) == revision
+        ]
+        store.mark_pace_adjusted(owner, unchanged, adjusted=False)
+    except sqlite3.Error:
+        return

@@ -144,10 +144,15 @@ class TieBreakArithmeticTests(unittest.TestCase):
         self.assertLess(objective.value(kept), objective.value(moved))
 
     def test_nothing_to_keep_leaves_every_weight_unchanged(self) -> None:
-        """Without previous head-start blocks the objective is as before."""
-        objective, plain, _ = self.objectives(())
-        self.assertEqual(objective, plain)
+        """Without previous head-start blocks the costs are the unscaled ones.
+
+        One block at 09:00 on the second day: 33 hours of waiting, an
+        earlier-day cost of 12, and nine of the ten target blocks missed at
+        668 each (a normal-priority head start); no day is past four hours.
+        """
+        objective, _, index = self.objectives(())
         self.assertEqual(objective.scale, 1)
+        self.assertEqual(objective.value({"thesis": {index[at(9)]}}), 33 + 12 + 9 * 668)
 
 
 class ScaledObjectiveTests(unittest.TestCase):

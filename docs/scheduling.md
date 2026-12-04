@@ -272,4 +272,8 @@ directions. Applying a suggestion flags the task in the plan store before
 intake writes the new estimate (and unflags it if that write fails): the two
 are separate databases, and a crash between them then only loses one
 suggestion and one sample, instead of leaving a scaled estimate unflagged to
-be offered again and counted as its own sample.
+be offered again and counted as its own sample. Applies of one workspace run
+one at a time, and a failed one unflags only tasks intake still holds at the
+revision the student saw, so a losing concurrent apply never clears the
+winner's flag. Recording estimates on save is best effort: a plan-store error
+is logged and never fails the save.

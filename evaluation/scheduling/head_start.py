@@ -509,7 +509,8 @@ def simulate(
     and one with no validated plan at all (unresolved, solver error or
     invalid) is counted separately as failed and plans no work. Each
     planned morning is replanned again from its own plan with nothing
-    changed, and any block that replan moves counts against stability.
+    changed, and any block that replan moves counts against stability; if
+    that replan finds no plan at all, the replay fails with ``RuntimeError``.
     """
     remaining = {task.id: task.remaining_minutes for task, _ in case.tasks}
     unfinished: dict[str, int] = {}
@@ -546,6 +547,12 @@ def simulate(
                 deterministic_limit=deterministic_limit,
                 previous=result.sessions,
             )
+            if again.status not in PLANNED:
+                # No plan at all is not "no moves"; never score it as stable.
+                raise RuntimeError(
+                    f"{case.case_id} ({strategy}), morning {offset}: replanning "
+                    f"with nothing changed found no plan ({again.status})."
+                )
             changes = plan_changes(result.sessions, again.sessions, request.now)
             churn += len(changes.moved)
         tomorrow = _midnight(today + timedelta(days=1), case.timezone)

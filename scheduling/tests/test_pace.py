@@ -19,7 +19,14 @@ from uuid import NAMESPACE_URL, uuid5
 from fastapi.testclient import TestClient
 from httpx2 import Response
 
-from intake.api import Confirmed, PlanningInputs, Task, planning_inputs, save_tasks
+from intake.api import (
+    Confirmed,
+    PlanningInputs,
+    StaleTask,
+    Task,
+    planning_inputs,
+    save_tasks,
+)
 from scheduling import pace_report
 from scheduling.api import app
 from scheduling.pace import (
@@ -534,6 +541,40 @@ class PaceApiTests(unittest.TestCase):
             )
         self.assertEqual(self.store().pace_adjusted(self.owner()), set())
         self.assertEqual(self.pace()["suggestions"], [offer])
+
+    def test_a_losing_apply_keeps_the_winners_flag(self) -> None:
+        """Another request saved the same suggestion first: its flag stays."""
+        offer = self._offer()
+
+        def lose(owner: str, items: Sequence[tuple[Task, str]]) -> Confirmed:
+            """Let a concurrent apply commit first, then refuse this one."""
+            save_tasks(owner, items)
+            raise StaleTask
+
+        with patch.object(pace_report, "save_tasks", lose):
+            result = self.client.post(
+                "/api/scheduling/pace/apply", json=self._accept(offer), headers=HEADERS
+            )
+        self.assertEqual(result.status_code, 409)
+        self.assertEqual(self.store().pace_adjusted(self.owner()), {IDS[5]})
+        self.assertEqual(self.pace()["suggestions"], [])
+
+    def test_saving_never_waits_on_pace_learning(self) -> None:
+        """A plan-store failure cannot fail a save or a Done early."""
+        with patch.object(
+            PlanStore, "sync_pace", side_effect=sqlite3.OperationalError("locked")
+        ):
+            self.confirm(task(IDS[0], 60))
+            self.client.post(
+                f"/api/intake/tasks/{IDS[0]}/work",
+                json={"entry_id": str(uuid5(NAMESPACE_URL, "w")), "minutes": 30},
+            ).raise_for_status()
+            done = self.client.post(
+                f"/api/intake/tasks/{IDS[0]}/finish", json={"revision": 1}
+            )
+        self.assertEqual(done.status_code, 200, done.text)
+        (saved,) = self.client.get("/api/intake/workspace").json()["tasks"]
+        self.assertEqual(saved["estimated_minutes"], 30)
 
     def done_early(self, task_id: str, first: int, logged: int) -> Response:
         """Save a task at ``first`` minutes, log ``logged`` and mark it done."""
