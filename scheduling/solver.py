@@ -539,8 +539,10 @@ def _contiguous(
     unrelated work its dependent is waiting on. Retained blocks and blocks
     across local midnight stay put. A day whose regrouping would end a block
     after its task's deadline or put a dependent block before a prerequisite
-    block keeps its blocks as solved, and the whole regrouping is dropped if
-    it would somehow cost more. The caller still revalidates the result.
+    block, or that would not leave the day with fewer sessions (a run can
+    straddle a gap in the used blocks), keeps its blocks as solved, and the
+    whole regrouping is dropped if it would somehow cost more. The caller
+    still revalidates the result.
     """
     slots = objective.slots
     # Outside triage the horizons are already tightened.
@@ -556,12 +558,17 @@ def _contiguous(
         index: task_id for task_id, indexes in assignment.items() for index in indexes
     }
     by_day: dict[int, list[int]] = {}
+    # Every used slot of each day, pinned or not, to count its sessions.
+    used: dict[int, list[int]] = {}
     for index in sorted(owner):
         day = slots.days[index]
-        if day >= 0 and not objective.retained(owner[index], index):
+        if day < 0:
+            continue
+        used.setdefault(day, []).append(index)
+        if not objective.retained(owner[index], index):
             by_day.setdefault(day, []).append(index)
     result = {task_id: set(indexes) for task_id, indexes in assignment.items()}
-    for indexes in by_day.values():
+    for day, indexes in by_day.items():
         counts = Counter(owner[index] for index in indexes)
         free = iter(indexes)
         trial = {
@@ -575,11 +582,38 @@ def _contiguous(
             ]
             task_id = min(ready, key=lambda key: (limits[key], tasks[key].due, key))
             trial[task_id].update(next(free) for _ in range(counts.pop(task_id)))
-        if _keeps_rules(slots, tasks, prerequisites, trial):
+        if _keeps_rules(slots, tasks, prerequisites, trial) and _sessions(
+            slots, trial, used[day]
+        ) < _sessions(slots, result, used[day]):
             result = trial
     if objective.value(result) > objective.value(assignment):
         return assignment
     return result
+
+
+def _sessions(slots: _Slots, assignment: Assignment, indexes: Sequence[int]) -> int:
+    """Count sessions (runs of back-to-back blocks of one task) among slots.
+
+    ``indexes`` are used slots in chronological order; a session ends when
+    the task changes or the next block does not start as this one ends.
+    """
+    members = set(indexes)
+    owner = {
+        index: task_id
+        for task_id, chosen in assignment.items()
+        for index in chosen & members
+    }
+    count = 0
+    before: int | None = None
+    for index in indexes:
+        if (
+            before is None
+            or owner[before] != owner[index]
+            or slots.starts[before] + BLOCK != slots.starts[index]
+        ):
+            count += 1
+        before = index
+    return count
 
 
 def _keeps_rules(

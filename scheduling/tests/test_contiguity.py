@@ -24,7 +24,14 @@ from evaluation.scheduling.run import (
 from evaluation.scheduling.triage import triage_cases
 from scheduling import solver
 from scheduling.checkins import session_blocks
-from scheduling.models import BLOCK, ScheduleRequest, Session, Task, TimeInterval
+from scheduling.models import (
+    BLOCK,
+    BusyInterval,
+    ScheduleRequest,
+    Session,
+    Task,
+    TimeInterval,
+)
 from scheduling.solver import (
     Assignment,
     SolveResult,
@@ -131,6 +138,30 @@ class ContiguousSessionsTests(unittest.TestCase):
         self.assertEqual(after, {"soon": {0, 1}, "late": {2, 3}})
         self.assertEqual(objective.value(after), objective.value(before))
 
+    def test_never_splits_a_session_across_a_gap(self) -> None:
+        """A day is kept unless regrouping it leaves fewer sessions.
+
+        With 10:00-10:30 busy, deadline order would hand "late" the blocks on
+        both sides of the gap: four sessions instead of three.
+        """
+        request = ScheduleRequest(
+            start_date=date(2026, 12, 3),
+            timezone="America/New_York",
+            now=local(3, 8),
+            tasks=(
+                Task("late", local(3, 13), 60),
+                Task("soon", local(3, 12), 30),
+                Task("other", local(3, 14), 30),
+            ),
+            busy=(BusyInterval(local(3, 10), local(3, 10, 30)),),
+            study_windows=(TimeInterval(local(3, 9), local(3, 11, 30)),),
+        )
+        slots = solver._slots(request)
+        self.assertEqual(len(slots.starts), 4)
+        objective = solver._Objective.build(request, slots, ())
+        before: Assignment = {"late": {0, 1}, "soon": {2}, "other": {3}}
+        self.assertEqual(solver._contiguous(request, objective, before), before)
+
     def test_retained_blocks_stay_with_their_task(self) -> None:
         """A kept previous block is pinned; only unretained blocks are regrouped."""
         request = one_morning(
@@ -183,18 +214,19 @@ class ContiguousSessionsTests(unittest.TestCase):
 
         Local days are shifted 15 minutes past the UTC block grid (as in the
         solver's own straddling test), so the 00:00-00:30 block crosses a
-        day boundary. The days on either side are still regrouped.
+        day boundary. The day before it is still regrouped; the day after
+        already has one session per task.
         """
-        start = datetime(2026, 12, 3, 23, tzinfo=UTC)
+        start = datetime(2026, 12, 3, 22, 30, tzinfo=UTC)
         request = ScheduleRequest(
             start_date=date(2026, 12, 3),
             timezone="UTC",
             now=start,
             tasks=(
-                Task("late", start + 20 * BLOCK, 90),
+                Task("late", start + 20 * BLOCK, 120),
                 Task("soon", start + 10 * BLOCK, 60),
             ),
-            study_windows=(TimeInterval(start, start + 5 * BLOCK),),
+            study_windows=(TimeInterval(start, start + 6 * BLOCK),),
         )
         shifted = [
             (day, begin + BLOCK / 2, end + BLOCK / 2)
@@ -204,11 +236,11 @@ class ContiguousSessionsTests(unittest.TestCase):
             ScheduleRequest, "local_days", side_effect=lambda: iter(shifted)
         ):
             slots = solver._slots(request)
-        self.assertEqual(slots.days, (0, 0, -1, 1, 1))
+        self.assertEqual(slots.days, (0, 0, 0, -1, 1, 1))
         objective = solver._Objective.build(request, slots, ())
-        before: Assignment = {"late": {0, 2, 4}, "soon": {1, 3}}
+        before: Assignment = {"late": {0, 2, 3, 5}, "soon": {1, 4}}
         after = solver._contiguous(request, objective, before)
-        self.assertEqual(after, {"soon": {0, 3}, "late": {1, 2, 4}})
+        self.assertEqual(after, {"soon": {0, 4}, "late": {1, 2, 3, 5}})
         self.assertEqual(objective.value(after), objective.value(before))
 
     def test_an_invalid_post_pass_falls_back_to_the_original_plan(self) -> None:
