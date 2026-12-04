@@ -362,12 +362,17 @@ class ChatCompletionsModel:
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         transport: httpx2.BaseTransport | None = None,
     ) -> None:
-        """Store the credentials and model ID; no request is made yet."""
+        """Store the credentials and model ID; no request is made yet.
+
+        ``max_output_tokens`` caps each reply. It starts at the chat default;
+        document extraction (:mod:`intake.assisted`) raises it.
+        """
         self.name = model
         self.provider = provider
         self._api_key = api_key
         self._timeout = timeout_seconds
         self._transport = transport
+        self.max_output_tokens = MAX_OUTPUT_TOKENS
 
     def __repr__(self) -> str:
         """Name the provider and model, never the key."""
@@ -407,7 +412,7 @@ class ChatCompletionsModel:
             "model": self.name,
             "messages": list(messages),
             "temperature": 0,
-            "max_tokens": MAX_OUTPUT_TOKENS,
+            "max_tokens": self.max_output_tokens,
         }
         if tools:
             payload["tools"] = list(tools)
