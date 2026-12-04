@@ -167,7 +167,7 @@ def test_typo_correction_stays_conservative() -> None:
         ("virtual", "vritual", True),
         ("memory", "memry", True),
         ("memory", "memoory", True),
-        ("memory", "mamory", True),
+        ("memory", "mxmory", True),
         ("memory", "memory", False),
         ("memory", "mmroey", False),
         ("memory", "mem", False),
