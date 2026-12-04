@@ -52,6 +52,7 @@ import ErrorBoundary from "./ErrorBoundary.jsx";
 import Hero from "./Hero.jsx";
 import { loadModelKey } from "./modelKey.js";
 import { loadReview, saveReview } from "./persist.js";
+import PaceSuggestions from "./PaceSuggestions.jsx";
 import PlanningWindow from "./PlanningWindow.jsx";
 import ReviewDrafts from "./ReviewDrafts.jsx";
 import SavedDocuments from "./SavedDocuments.jsx";
@@ -106,6 +107,10 @@ function restorableDraft(plans, approved, start, tz, now = Date.now()) {
 
 export default function App() {
   const [saved, setSaved] = useState(EMPTY_WORKSPACE);
+  // Optional estimate suggestions learned from finished work (may be empty).
+  const [paceSuggestions, setPaceSuggestions] = useState([]);
+  // Set after accepting suggestions: replan once the page is idle again.
+  const [replanWanted, setReplanWanted] = useState(false);
   const [drafts, setDrafts] = useState(loadReview);
   const draftsRef = useRef(drafts);
   draftsRef.current = drafts;
@@ -277,6 +282,44 @@ export default function App() {
     } finally {
       setWorking(false);
     }
+  }
+
+  // Learn the pace again whenever the saved work changes. It is optional
+  // help, so a failure just hides the suggestions.
+  useEffect(() => {
+    let active = true;
+    requestJson("/api/scheduling/pace").then(
+      (report) => active && setPaceSuggestions(report.suggestions ?? []),
+      () => active && setPaceSuggestions([]),
+    );
+    return () => {
+      active = false;
+    };
+  }, [saved]);
+
+  // After accepting, replan through the normal path once the page is idle, so
+  // the validator checks the result. Without a plan area it only clears.
+  useEffect(() => {
+    if (!replanWanted || working) return;
+    setReplanWanted(false);
+    planControls.current?.generate();
+  }, [replanWanted, working]);
+
+  function applyPace(items) {
+    return run(
+      "pace",
+      async () => {
+        const { applied } = await requestJson(
+          "/api/scheduling/pace/apply",
+          json({ tasks: items }),
+        );
+        await refresh();
+        if (!applied.length) return "Those estimates had already changed.";
+        setReplanWanted(true);
+        return `Updated ${applied.length} estimate${applied.length === 1 ? "" : "s"}. Rechecking your plan.`;
+      },
+      () => null,
+    );
   }
 
   function edit(id, field, value) {
@@ -922,6 +965,12 @@ export default function App() {
               )}
               {ready && tasks.length > 0 && (
                 <ErrorBoundary name="your assignments">
+                  <PaceSuggestions
+                    suggestions={paceSuggestions}
+                    disabled={busy || !ready}
+                    onApply={applyPace}
+                    feedback={feedback}
+                  />
                   <Checklist
                     tasks={tasks}
                     timeZone={tz}

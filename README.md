@@ -116,6 +116,19 @@ offer **Replan the rest of my week** (so does **Done** after the last session),
 which runs the usual replan and shows why sessions moved. **Delete all my
 data** removes check-ins too. Details: [docs/design.md](docs/design.md#session-check-ins).
 
+### Pace suggestions
+
+After you finish a few assignments, the app can notice when your estimates
+were short (you raised an estimate while working on a task) and offer, calmly
+and only as an option, to give tasks still in progress a little more room:
+"You've tended to need about 20% more time than estimated on your
+assignments. Plan with that?" Each suggestion can be used, or set aside with
+**Not now**, per assignment or for all at once. Using one changes that
+estimate and rechecks your plan through the normal replan, so the validator
+still checks it. The estimate is a shrunk average of actual-to-estimated
+minutes, clamped to 0.5 to 2.0 and never offered before three finished
+assignments. Details: [docs/scheduling.md](docs/scheduling.md#pace-learning).
+
 ### Progress and replanning
 
 Log completed minutes on the remaining-work checklist, or tell the assistant.

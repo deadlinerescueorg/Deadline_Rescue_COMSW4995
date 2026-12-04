@@ -1,0 +1,353 @@
+"""Pace learning: estimator maths, the sample store and the HTTP contract.
+
+The estimator is a shrunk average of actual-to-estimated ratios over finished
+tasks. The store remembers the first estimate each task was seen with, so a
+student who raised an estimate while working leaves a visible overrun even
+though logged work is capped at the estimate.
+"""
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+from uuid import NAMESPACE_URL, uuid5
+
+from fastapi.testclient import TestClient
+
+from scheduling.api import app
+from scheduling.pace import (
+    MAX_RATIO,
+    MIN_FINISHED,
+    MIN_RATIO,
+    PaceSample,
+    estimate_pace,
+    ratio_for,
+    scaled_total,
+)
+from scheduling.plan_store import PaceTask, PlanStore
+
+ZONE = "America/New_York"
+HEADERS = {"X-Requested-With": "deadline-rescue"}
+IDS = [str(uuid5(NAMESPACE_URL, f"pace-task-{n}")) for n in range(8)]
+
+
+def samples(course: str, *pairs: tuple[int, int]) -> list[PaceSample]:
+    """Build samples of one course from (estimated, actual) pairs."""
+    return [PaceSample(course, e, a) for e, a in pairs]
+
+
+class EstimatorTests(unittest.TestCase):
+    """The pure maths."""
+
+    def test_too_few_finished_tasks_gives_nothing(self) -> None:
+        """Below the minimum there is no pace, however extreme the ratios."""
+        pace = estimate_pace(samples("A", *[(60, 120)] * (MIN_FINISHED - 1)))
+        self.assertIsNone(pace.ratio)
+        self.assertEqual(pace.finished, MIN_FINISHED - 1)
+        self.assertIsNone(ratio_for(pace, "A"))
+
+    def test_small_samples_are_shrunk_toward_one(self) -> None:
+        """Three tasks at 1.5x are not believed in full."""
+        pace = estimate_pace(samples("A", *[(60, 90)] * 3))
+        assert pace.ratio is not None
+        self.assertGreater(pace.ratio, 1.0)
+        self.assertLess(pace.ratio, 1.5)
+
+    def test_more_data_moves_closer_to_the_observation(self) -> None:
+        """A longer history trusts itself more."""
+        few = estimate_pace(samples("A", *[(60, 90)] * 3)).ratio
+        many = estimate_pace(samples("A", *[(60, 90)] * 12)).ratio
+        assert few is not None
+        assert many is not None
+        self.assertGreater(many, few)
+
+    def test_clamped_to_the_sane_range(self) -> None:
+        """Wild ratios stay within the clamp."""
+        high = estimate_pace(samples("A", *[(10, 1000)] * 50)).ratio
+        low = estimate_pace(samples("A", *[(1000, 1)] * 50)).ratio
+        self.assertEqual(high, MAX_RATIO)
+        self.assertEqual(low, MIN_RATIO)
+
+    def test_course_pace_needs_its_own_samples(self) -> None:
+        """A course with too little data falls back to the whole-student pace."""
+        data = samples("A", *[(60, 90)] * 6) + samples("B", (60, 120))
+        pace = estimate_pace(data)
+        self.assertEqual(ratio_for(pace, "B"), (pace.ratio, "all"))
+        self.assertEqual(ratio_for(pace, "Other"), (pace.ratio, "all"))
+
+    def test_course_pace_differs_when_there_is_enough_data(self) -> None:
+        """Enough tasks in a course give it its own ratio."""
+        data = samples("A", *[(60, 90)] * 6) + samples("B", *[(60, 60)] * 6)
+        pace = estimate_pace(data)
+        a, basis_a = ratio_for(pace, "A") or (0.0, "")
+        b, basis_b = ratio_for(pace, "B") or (0.0, "")
+        self.assertEqual((basis_a, basis_b), ("course", "course"))
+        self.assertGreater(a, b)
+
+    def test_scaled_total_keeps_logged_work_and_rounds(self) -> None:
+        """Only the remaining time is scaled, in 5-minute steps."""
+        self.assertEqual(scaled_total(completed=30, remaining=60, ratio=1.2), 100)
+        self.assertEqual(scaled_total(completed=0, remaining=100, ratio=1.0), 100)
+        self.assertEqual(scaled_total(completed=0, remaining=61, ratio=1.2), 75)
+
+    def test_rounding_never_reverses_the_direction(self) -> None:
+        """A small ratio on a tiny remainder cannot shrink the estimate."""
+        self.assertEqual(scaled_total(completed=0, remaining=6, ratio=1.05), 6)
+        self.assertEqual(scaled_total(completed=0, remaining=9, ratio=0.95), 9)
+
+    def test_scaled_total_never_exceeds_the_api_limit(self) -> None:
+        """The estimate field tops out at two weeks of minutes."""
+        self.assertEqual(scaled_total(completed=0, remaining=20_000, ratio=2.0), 20_160)
+
+    def test_degenerate_samples_are_ignored(self) -> None:
+        """Zero estimates cannot make a ratio."""
+        pace = estimate_pace([PaceSample("A", 0, 30)] * 5)
+        self.assertEqual(pace.finished, 0)
+        self.assertIsNone(pace.ratio)
+
+
+class StoreTests(unittest.TestCase):
+    """What the plan store keeps about finished tasks."""
+
+    def setUp(self) -> None:
+        """Open an empty store."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.store = PlanStore(Path(folder.name) / "plans.sqlite3")
+
+    def test_first_estimate_is_kept(self) -> None:
+        """A later estimate does not replace the baseline."""
+        self.store.sync_pace("o", [PaceTask("t", "A", 60, 0)])
+        self.store.sync_pace("o", [PaceTask("t", "A", 90, 90)])
+        self.assertEqual(self.store.pace_samples("o"), [PaceSample("A", 60, 90)])
+
+    def test_unfinished_and_unlogged_tasks_are_not_samples(self) -> None:
+        """Only tasks whose logged minutes reached the estimate count."""
+        self.store.sync_pace(
+            "o",
+            [
+                PaceTask("a", "A", 60, 30),
+                PaceTask("b", "A", 60, 0),
+                PaceTask("c", "A", 60, 60),
+            ],
+        )
+        self.assertEqual(self.store.pace_samples("o"), [PaceSample("A", 60, 60)])
+
+    def test_adjusted_tasks_are_excluded(self) -> None:
+        """A task whose estimate was set from the pace says nothing about it."""
+        self.store.sync_pace("o", [PaceTask("t", "A", 60, 0)])
+        self.store.mark_pace_adjusted("o", "t")
+        self.store.sync_pace("o", [PaceTask("t", "A", 72, 72)])
+        self.assertEqual(self.store.pace_samples("o"), [])
+
+    def test_owners_are_separate_and_deletable(self) -> None:
+        """One workspace never sees or keeps another's samples."""
+        self.store.sync_pace("o", [PaceTask("t", "A", 60, 60)])
+        self.store.sync_pace("p", [PaceTask("t", "A", 60, 60)])
+        self.store.delete_owner("o")
+        self.assertEqual(self.store.pace_samples("o"), [])
+        self.assertEqual(len(self.store.pace_samples("p")), 1)
+
+
+def task(task_id: str, minutes: int, course: str = "CHEM 101") -> dict[str, object]:
+    """One intake confirmation payload."""
+    return {
+        "id": task_id,
+        "title": f"Problem set {task_id[-2:]}",
+        "course": course,
+        "due": "2026-12-20T23:00:00",
+        "minutes": minutes,
+        "priority": "normal",
+        "source": "a.pdf",
+        "page": 1,
+        "excerpt": "Do it.",
+    }
+
+
+class PaceApiTests(unittest.TestCase):
+    """The HTTP contract of ``/api/scheduling/pace``."""
+
+    def setUp(self) -> None:
+        """Fresh databases and client."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        env = patch.dict(
+            os.environ,
+            DEADLINE_DB=str(Path(folder.name) / "w.sqlite3"),
+            DEADLINE_PLAN_DB=str(Path(folder.name) / "p.sqlite3"),
+        )
+        env.start()
+        self.addCleanup(env.stop)
+        self.client = TestClient(app)
+        self.addCleanup(self.client.close)
+
+    def confirm(self, *tasks: dict[str, object]) -> None:
+        """Save tasks through intake."""
+        self.client.post(
+            "/api/intake/confirm", json={"timezone": ZONE, "tasks": list(tasks)}
+        ).raise_for_status()
+
+    def finish(self, task_id: str, first: int, final: int) -> None:
+        """See a task at ``first`` minutes, raise it to ``final``, log it all."""
+        self.confirm(task(task_id, first))
+        self.client.get("/api/intake/workspace")
+        self.confirm(task(task_id, final))
+        self.client.post(
+            f"/api/intake/tasks/{task_id}/work",
+            json={
+                "entry_id": str(uuid5(NAMESPACE_URL, f"work-{task_id}")),
+                "minutes": final,
+            },
+        ).raise_for_status()
+        self.client.get("/api/intake/workspace")
+
+    def pace(self) -> dict[str, Any]:
+        """Read the pace report."""
+        response = self.client.get("/api/scheduling/pace")
+        response.raise_for_status()
+        report: dict[str, Any] = response.json()
+        return report
+
+    def test_new_workspace_has_no_suggestion(self) -> None:
+        """No finished tasks: calm and empty."""
+        report = self.pace()
+        self.assertFalse(report["ready"])
+        self.assertEqual(report["suggestions"], [])
+        self.assertIsNone(report["ratio"])
+
+    def test_needs_enough_finished_tasks(self) -> None:
+        """Two finished overruns are not enough."""
+        self.finish(IDS[0], 60, 90)
+        self.finish(IDS[1], 60, 90)
+        self.confirm(task(IDS[5], 100))
+        report = self.pace()
+        self.assertFalse(report["ready"])
+        self.assertEqual(report["finished_tasks"], 2)
+        self.assertEqual(report["suggestions"], [])
+
+    def test_suggests_more_time_for_remaining_tasks(self) -> None:
+        """After enough overruns, unfinished tasks get a gentle suggestion."""
+        for n in range(3):
+            self.finish(IDS[n], 60, 90)
+        self.confirm(task(IDS[5], 100))
+        report = self.pace()
+        self.assertTrue(report["ready"])
+        (suggestion,) = report["suggestions"]
+        self.assertEqual(suggestion["task_id"], IDS[5])
+        self.assertEqual(suggestion["from_minutes"], 100)
+        self.assertGreater(suggestion["to_minutes"], 100)
+        self.assertIn("more time", suggestion["message"])
+        for word in ("behind", "late", "slow", "fail", "!"):
+            self.assertNotIn(word, suggestion["message"].lower())
+
+    def test_estimates_are_never_changed_by_reading(self) -> None:
+        """A GET only suggests."""
+        for n in range(3):
+            self.finish(IDS[n], 60, 90)
+        self.confirm(task(IDS[5], 100))
+        self.pace()
+        tasks = self.client.get("/api/intake/workspace").json()["tasks"]
+        self.assertEqual(
+            next(t for t in tasks if t["id"] == IDS[5])["estimated_minutes"], 100
+        )
+
+    def test_deleted_and_detached_work_is_ignored(self) -> None:
+        """A removed unfinished task and its tombstoned work add no sample."""
+        for n in range(2):
+            self.finish(IDS[n], 60, 90)
+        self.confirm(task(IDS[2], 60))
+        self.client.get("/api/intake/workspace")
+        self.client.post(
+            f"/api/intake/tasks/{IDS[2]}/work",
+            json={"entry_id": "00000000-0000-4000-8000-000000000099", "minutes": 20},
+        ).raise_for_status()
+        self.client.delete(f"/api/intake/tasks/{IDS[2]}").raise_for_status()
+        self.assertEqual(self.pace()["finished_tasks"], 2)
+
+    def test_finished_tasks_cleared_still_count(self) -> None:
+        """Clearing finished tasks keeps what was learned from them."""
+        for n in range(3):
+            self.finish(IDS[n], 60, 90)
+        self.client.post("/api/intake/tasks/clear-finished", headers=HEADERS)
+        self.assertEqual(self.pace()["finished_tasks"], 3)
+
+    def test_apply_updates_estimates_once(self) -> None:
+        """Accepting changes the estimate through intake, and only once."""
+        for n in range(3):
+            self.finish(IDS[n], 60, 90)
+        self.confirm(task(IDS[5], 100))
+        (suggestion,) = self.pace()["suggestions"]
+        body = {
+            "tasks": [
+                {
+                    "task_id": IDS[5],
+                    "from_minutes": 100,
+                    "to_minutes": suggestion["to_minutes"],
+                }
+            ]
+        }
+        first = self.client.post(
+            "/api/scheduling/pace/apply", json=body, headers=HEADERS
+        )
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()["applied"], [IDS[5]])
+        tasks = self.client.get("/api/intake/workspace").json()["tasks"]
+        self.assertEqual(
+            next(t for t in tasks if t["id"] == IDS[5])["estimated_minutes"],
+            suggestion["to_minutes"],
+        )
+        again = self.client.post(
+            "/api/scheduling/pace/apply", json=body, headers=HEADERS
+        )
+        self.assertEqual(again.json()["applied"], [])
+        self.assertEqual(self.pace()["suggestions"], [])
+
+    def test_apply_skips_stale_suggestions(self) -> None:
+        """If the estimate moved since the student saw it, nothing changes."""
+        for n in range(3):
+            self.finish(IDS[n], 60, 90)
+        self.confirm(task(IDS[5], 100))
+        self.pace()
+        self.confirm(task(IDS[5], 120))
+        body = {"tasks": [{"task_id": IDS[5], "from_minutes": 100, "to_minutes": 130}]}
+        result = self.client.post(
+            "/api/scheduling/pace/apply", json=body, headers=HEADERS
+        )
+        self.assertEqual(result.json()["applied"], [])
+
+    def test_apply_skips_when_the_offer_moved(self) -> None:
+        """A target the student did not see is never applied."""
+        for n in range(3):
+            self.finish(IDS[n], 60, 90)
+        self.confirm(task(IDS[5], 100))
+        (suggestion,) = self.pace()["suggestions"]
+        body = {
+            "tasks": [
+                {
+                    "task_id": IDS[5],
+                    "from_minutes": 100,
+                    "to_minutes": suggestion["to_minutes"] + 5,
+                }
+            ]
+        }
+        result = self.client.post(
+            "/api/scheduling/pace/apply", json=body, headers=HEADERS
+        )
+        self.assertEqual(result.json()["applied"], [])
+
+    def test_apply_needs_the_csrf_header(self) -> None:
+        """A bare cross-site style write is refused."""
+        body = {"tasks": [{"task_id": IDS[5], "from_minutes": 100, "to_minutes": 130}]}
+        self.assertEqual(
+            self.client.post("/api/scheduling/pace/apply", json=body).status_code, 403
+        )
+
+    def test_workspace_delete_forgets_pace(self) -> None:
+        """Deleting all data removes the learned samples."""
+        for n in range(3):
+            self.finish(IDS[n], 60, 90)
+        self.assertEqual(self.pace()["finished_tasks"], 3)
+        self.client.delete("/api/intake/workspace").raise_for_status()
+        self.assertEqual(self.pace()["finished_tasks"], 0)
