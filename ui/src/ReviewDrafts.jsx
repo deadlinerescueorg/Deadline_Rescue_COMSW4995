@@ -18,6 +18,11 @@ const PRIORITIES = [
   ["normal", "Normal"],
   ["high", "High"],
 ];
+// Quiet provenance labels; drafts without a `reader` (older ones) get none.
+const READER_LABELS = {
+  assistant: "Read by the assistant",
+  "built-in": "Read by the built-in reader",
+};
 const QUICK_HOURS = [1, 2, 3, 5];
 
 /** Minutes string to an hours value for the input ("" stays empty). */
@@ -219,9 +224,13 @@ export default function ReviewDrafts({
                   </div>
                 </fieldset>
                 {d.note && <p className="hint">{d.note}</p>}
+                {READER_LABELS[d.reader] && (
+                  <p className="hint reader-label">{READER_LABELS[d.reader]}</p>
+                )}
                 {d.excerpt && (
                   <details open={needsDate || undefined}>
                     <summary>See where this came from</summary>
+                    <p className="hint">From the document</p>
                     <blockquote>{d.excerpt}</blockquote>
                   </details>
                 )}

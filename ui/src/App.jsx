@@ -24,8 +24,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
+  apiWithHeaders,
   isMissingRoute,
   json,
+  modelHeaders,
   requestJson,
   requestNoContent,
 } from "./api.js";
@@ -42,9 +44,12 @@ import {
   MAX_REVIEW,
   mergeDrafts,
   mergeSummary,
+  parseNotices,
+  withoutReader,
 } from "./drafts.js";
 import ErrorBoundary from "./ErrorBoundary.jsx";
 import Hero from "./Hero.jsx";
+import { loadModelKey } from "./modelKey.js";
 import { loadReview, saveReview } from "./persist.js";
 import PlanningWindow from "./PlanningWindow.jsx";
 import ReviewDrafts from "./ReviewDrafts.jsx";
@@ -285,23 +290,40 @@ export default function App() {
     return run(
       "extract",
       async () => {
-        let rows;
+        // The student's own key (when saved) lets the server use their model
+        // to read the document; it travels only in these headers.
+        const saved = loadModelKey();
+        const keyHeaders = saved ? modelHeaders(saved) : {};
+        let parsed;
         if (file === undefined) {
-          rows = await api("/parse/text", json({ text, timezone: tz }));
+          const request = json({ text, timezone: tz });
+          parsed = await apiWithHeaders("/parse/text", {
+            ...request,
+            headers: { ...request.headers, ...keyHeaders },
+          });
         } else {
           const data = new FormData();
           if (file) data.append("file", file);
           data.append("timezone", tz);
-          rows = await api("/parse/pdf", { method: "POST", body: data });
+          parsed = await apiWithHeaders("/parse/pdf", {
+            method: "POST",
+            headers: keyHeaders,
+            body: data,
+          });
         }
-        if (!rows?.length)
-          return "No assignments found in that. Try pasting the part with the due date, or add one by hand.";
-        const result = stage(rows);
-        setAddOpen(false);
-        return (
-          mergeSummary(result, "found. Check the details below") ||
-          "Nothing new: every assignment found is already in your list."
-        );
+        const { body: rows, headers } = parsed;
+        const notices = parseNotices(headers);
+        const outcome = !rows?.length
+          ? "No assignments found in that. Try pasting the part with the due date, or add one by hand."
+          : (() => {
+              const result = stage(rows);
+              setAddOpen(false);
+              return (
+                mergeSummary(result, "found. Check the details below") ||
+                "Nothing new: every assignment found is already in your list."
+              );
+            })();
+        return [outcome, ...notices].join(" ");
       },
       (error) =>
         error
@@ -317,7 +339,9 @@ export default function App() {
     return run(
       "review",
       async () => {
-        await api("/confirm", json({ timezone: tz, tasks: drafts }));
+        // `reader` is display-only; the server payload stays as it was.
+        const tasks = drafts.map(withoutReader);
+        await api("/confirm", json({ timezone: tz, tasks }));
         await refresh();
         setDrafts([]);
         return `${count} assignment${count === 1 ? "" : "s"} saved. Next, make your plan.`;

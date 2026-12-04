@@ -98,6 +98,27 @@ export async function requestJson(path, options) {
 }
 
 /**
+ * Like `requestJson`, but also return the response headers, for endpoints
+ * that report how they did the work (e.g. which reader parsed a document).
+ *
+ * @param {string} path Full API path.
+ * @param {RequestInit} [options] Standard `fetch` options.
+ * @returns {Promise<{body: any, headers: Headers}>}
+ * @throws {Error} Exactly like `requestJson`.
+ */
+export async function requestJsonWithHeaders(path, options) {
+  const res = await checkedResponse(path, options);
+  const body = await responseJson(res);
+  if (body === null) throw Error(SERVER_ERROR);
+  return { body, headers: res.headers };
+}
+
+/** `requestJsonWithHeaders` for a path under the intake API. */
+export function apiWithHeaders(path, options) {
+  return requestJsonWithHeaders(BASE + path, options);
+}
+
+/**
  * Send a request whose success has no body (204 No Content), e.g. DELETE.
  *
  * @param {string} path Full API path.
