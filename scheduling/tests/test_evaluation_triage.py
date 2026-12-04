@@ -4,7 +4,13 @@ import unittest
 from datetime import UTC, date, datetime
 from itertools import product
 
-from evaluation.scheduling.oracle import HALF_HOUR, _open_slots, check, triage_optimum
+from evaluation.scheduling.oracle import (
+    HALF_HOUR,
+    _day_caps,
+    _open_slots,
+    check,
+    triage_optimum,
+)
 from evaluation.scheduling.triage import (
     assess_triage,
     run_triage,
@@ -122,3 +128,26 @@ class TriageSplitTests(unittest.TestCase):
         mislabelled = assess_triage(case, witness, "feasible")
         self.assertTrue(mislabelled.matches_oracle)
         self.assertFalse(mislabelled.valid)
+
+
+class OracleDayCapTests(unittest.TestCase):
+    """Completed work across local midnight is charged to both local days."""
+
+    def test_completed_session_is_split_at_local_midnight(self) -> None:
+        """A 23:45-00:15 session uses 15 minutes of each day's limit."""
+        zone = "Asia/Kathmandu"  # UTC+05:45, so blocks straddle midnight.
+        midnight = datetime(2026, 11, 25, 18, 15, tzinfo=UTC)  # Nov 26 00:00
+        request = ScheduleRequest(
+            date(2026, 11, 25),
+            zone,
+            midnight + HALF_HOUR,
+            (Task("a", midnight + 4 * HALF_HOUR, 30),),
+            daily_max_minutes=45,
+            completed_sessions=(
+                Session("done", midnight - HALF_HOUR / 2, midnight + HALF_HOUR / 2),
+            ),
+        )
+        caps = _day_caps(request)
+        assert caps is not None
+        self.assertEqual(caps[date(2026, 11, 25)], 1)
+        self.assertEqual(caps[date(2026, 11, 26)], 1)

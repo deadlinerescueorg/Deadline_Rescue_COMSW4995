@@ -28,7 +28,7 @@ come from ``scheduling.models``, as part of the problem's definition.
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from functools import cache
 from itertools import product
 from zoneinfo import ZoneInfo
@@ -80,10 +80,18 @@ def _day_caps(request: ScheduleRequest) -> dict[date, int] | None:
     if request.daily_max_minutes is None:
         return None
     used: dict[date, int] = {}
+    zone = ZoneInfo(request.timezone)
     for session in request.completed_sessions:
-        day = _local_date(session.start, request.timezone)
-        minutes = int((session.end - session.start).total_seconds() // 60)
-        used[day] = used.get(day, 0) + minutes
+        # Charge each local day only the minutes that fall on it, so a
+        # session across local midnight is split between the two days.
+        cursor = session.start
+        while cursor < session.end:
+            day = _local_date(cursor, request.timezone)
+            midnight = datetime.combine(day + timedelta(days=1), time.min, zone)
+            piece = min(session.end, midnight.astimezone(UTC))
+            minutes = int((piece - cursor).total_seconds() // 60)
+            used[day] = used.get(day, 0) + minutes
+            cursor = piece
     for entry in request.logged_work:
         used[entry.day] = used.get(entry.day, 0) + entry.minutes
     caps: dict[date, int] = {}
