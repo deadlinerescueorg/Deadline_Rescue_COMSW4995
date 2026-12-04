@@ -11,7 +11,7 @@
  * Time needed is entered in hours (the way people estimate work) and
  * stored in minutes, which is what the server expects.
  */
-import { draftFieldId, MAX_REVIEW } from "./drafts.js";
+import { draftFieldId, MAX_REVIEW, readSuggestion } from "./drafts.js";
 
 const PRIORITIES = [
   ["low", "Low"],
@@ -76,6 +76,11 @@ export default function ReviewDrafts({
             const needsTime = d.minutes === "" || d.minutes == null;
             const attention = needsDate || needsTime;
             const from = String(d.source ?? "");
+            // Offered only while the due date is empty, and never applied
+            // unless the student clicks.
+            const suggestion = needsDate
+              ? readSuggestion(d.suggested_due)
+              : null;
             return (
               <article
                 key={d.id}
@@ -146,6 +151,23 @@ export default function ReviewDrafts({
                         id={draftFieldId(d, "due-note")}
                       >
                         The text didn’t say clearly. When is it due?
+                      </span>
+                    )}
+                    {suggestion && (
+                      <span className="field-note">
+                        <button
+                          type="button"
+                          className="link"
+                          onClick={() => onEdit(d.id, "due", suggestion.value)}
+                        >
+                          Use this date ({suggestion.label})
+                        </button>
+                        {!suggestion.hasTime && (
+                          <span className="hint">
+                            {" "}
+                            The time wasn’t stated, so this starts at 11:59 PM.
+                          </span>
+                        )}
                       </span>
                     )}
                   </div>
