@@ -87,7 +87,10 @@ MAX_COURSE = 100
 ESTIMATE_REACH = 300
 NOTE_TITLE = "The assistant worded this title; check it against the source."
 # A long syllabus can list dozens of items, each with a quote, so a reply needs
-# more room than a chat turn. Reasoning models also spend part of it thinking.
+# more room than a chat turn (``agent.llm.MAX_OUTPUT_TOKENS``, 8,192). Reasoning
+# models also spend part of it thinking; 4,096 of it is reserved for thinking on
+# OpenRouter, and Gemini's thinking shares the whole budget. A reply cut off at
+# this cap is a model failure (``Fallback.TRUNCATED``), never partial JSON.
 EXTRACTION_MAX_TOKENS = 16_384
 # OpenRouter's ``reasoning`` request field. Without a cap a reasoning model
 # spent the whole budget thinking and answered nothing (seen on a real_dev
@@ -173,7 +176,7 @@ class Reader(StrEnum):
 class Fallback(StrEnum):
     """Why the built-in reader was used although a key was sent.
 
-    The first six mirror :class:`agent.llm.ModelErrorKind`.
+    The first seven mirror :class:`agent.llm.ModelErrorKind`.
     """
 
     TIMEOUT = "timeout"
@@ -182,6 +185,8 @@ class Fallback(StrEnum):
     UNAVAILABLE = "unavailable"
     REJECTED = "rejected"
     MALFORMED = "malformed"
+    # The reply was cut off at the output cap, so its JSON is incomplete.
+    TRUNCATED = "token_limit"
     # The reply was not the requested JSON, or every item was dropped.
     INVALID_OUTPUT = "invalid_output"
     # The provider, model or key headers were unusable; nothing was sent.

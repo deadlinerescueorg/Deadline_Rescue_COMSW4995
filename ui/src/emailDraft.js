@@ -15,6 +15,8 @@ export const REASONS = {
   busy: "The assistant is busy, so this uses the standard wording.",
   model_error:
     "The assistant couldn’t answer just now, so this uses the standard wording.",
+  token_limit:
+    "The assistant’s answer was cut off, so this uses the standard wording.",
   rejected:
     "The assistant’s wording didn’t match your plan, so this uses the standard wording.",
   no_date:

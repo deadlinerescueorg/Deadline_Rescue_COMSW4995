@@ -297,6 +297,20 @@ class AgentApiTests(AgentHarness):
         self.assertIn("were not changed", result["reply"])
         self.assertEqual(self.store().history(self.owner()), [])
 
+    def test_a_cut_off_reply_is_a_calm_blocker_and_not_retried(self) -> None:
+        """A truncated reply is shown as an error, never as the answer."""
+        cut = ModelError(
+            ModelErrorKind.TRUNCATED,
+            "The model's reply was cut off — try again or pick another model.",
+        )
+        self.script(cut, say("Never reached."))
+        result = self.chat("hello")
+        self.assertEqual(result["outcome"], "blocker")
+        self.assertEqual(result["blocked_step"], "model:token_limit")
+        self.assertEqual(result["model_calls"], 1)
+        self.assertIn("cut off", result["reply"])
+        self.assertNotIn("Please try again in a moment", result["reply"])
+
     def test_rate_limits_back_off_and_recover(self) -> None:
         """Rate limiting waits before retrying and the turn can still succeed."""
         limited = ModelError(ModelErrorKind.RATE_LIMITED, "slow down")
