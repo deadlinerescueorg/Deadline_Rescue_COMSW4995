@@ -6,9 +6,8 @@
  * where `revision` counts saves. The PUT sends back the revision it loaded; a
  * 409 means another tab saved first, so the editor reloads the latest limits
  * and asks the student to review them instead of overwriting. The daily limit
- * is
- * daily limit is a multiple of 30 minutes (0..1440) and blocked periods are
- * aware ISO datetimes. Servers that also return `study_start`/`study_end`
+ * is a multiple of 30 minutes (0..1440) and blocked periods are aware ISO
+ * datetimes. Servers that also return `study_start`/`study_end`
  * ("HH:MM" or null) get study-hour inputs; otherwise those keys are never
  * sent, because the model forbids unknown fields.
  *

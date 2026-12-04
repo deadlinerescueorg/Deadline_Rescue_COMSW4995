@@ -360,6 +360,43 @@ describe("grounded reading", () => {
     );
   });
 
+  it("offers a suggested date, applies it only on click, and does not send it", async () => {
+    const fetchMock = serve({
+      [WORKSPACE]: [
+        ok({ tasks: [], busy: [] }),
+        ok({ tasks: [TASK], busy: [] }),
+      ],
+      "POST /api/intake/parse/text": ok([
+        { ...CANDIDATES[0], minutes: 90 },
+        {
+          ...CANDIDATES[1],
+          minutes: 90,
+          suggested_due: "2026-11-29T17:00",
+        },
+      ]),
+      "POST /api/intake/confirm": ok({ saved: 2 }),
+    });
+    await open();
+    await selectPlanningWindow();
+    await findAssignments();
+    const due = screen.getAllByLabelText("Due")[1];
+    expect(due.value).toBe("");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Use this date (Nov 29, 2026)" }),
+    );
+    expect(due.value).toBe("2026-11-29T17:00");
+    expect(screen.queryByRole("button", { name: /Use this date/ })).toBeNull();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save 2 assignments" }),
+    );
+    await screen.findByText("2 assignments saved. Next, make your plan.");
+    const [[, options]] = calls(fetchMock, "POST /api/intake/confirm");
+    const tasks = JSON.parse(options.body).tasks;
+    expect(tasks[1].due).toBe("2026-11-29T17:00");
+    for (const task of tasks) expect(task).not.toHaveProperty("suggested_due");
+  });
+
   it("labels each draft by reader and keeps it out of the confirm body", async () => {
     const fetchMock = serve({
       [WORKSPACE]: [
