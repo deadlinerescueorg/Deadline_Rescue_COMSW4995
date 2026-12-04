@@ -74,6 +74,7 @@ from .documents import (
     workspace_zone,
 )
 from .layout import row
+from .suggest import add_suggestions, upload_date
 
 LOG = logging.getLogger(__name__)
 
@@ -574,6 +575,7 @@ def _candidate(
         "title": title,
         "course": " ".join((item.course or "").split())[:MAX_COURSE],
         "due": when,
+        "suggested_due": "",
         "minutes": None,
         "priority": "normal",
         "source": source,
@@ -668,6 +670,10 @@ def read_document(
 ) -> Reading:
     """Read a document with the student's model when there is one, else the rules.
 
+    Whichever reader ran, drafts with no deadline because the source gave no
+    year get a ``suggested_due`` (see :mod:`intake.suggest`); the
+    upload date it falls back on (:func:`intake.suggest.upload_date`).
+
     Args:
         pages: Plain text per page (one entry for pasted text).
         source: Label shown to the student, such as the uploaded file name.
@@ -679,6 +685,24 @@ def read_document(
         DocumentError: The input is too long, the zone is unknown, or the
             built-in reader finds too many candidates.
     """
+    reading = _read(pages, source, timezone, model, unusable)
+    add_suggestions(
+        reading.candidates,
+        pages,
+        upload_date(),
+        workspace_zone(timezone),
+    )
+    return reading
+
+
+def _read(
+    pages: Sequence[str],
+    source: str,
+    timezone: str | None,
+    model: ChatModel | None,
+    unusable: Fallback | None,
+) -> Reading:
+    """Read ``pages`` with the model or the rules; see :func:`read_document`."""
     if sum(map(len, pages)) > MAX_TEXT:
         raise DocumentError(TOO_LONG)
     workspace_zone(timezone)
