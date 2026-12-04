@@ -44,6 +44,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import httpx2
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -51,8 +52,10 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from agent.byok import MissingKeyError, UserModelError, user_model_settings
 from agent.guardrails import fence, injection_signals
 from agent.llm import ChatModel, Message, ModelError
+from agent.providers import OPENROUTER
 
 from .documents import (
+    DATE,
     MAX_CANDIDATES,
     MAX_TEXT,
     MAX_TITLE,
@@ -65,6 +68,7 @@ from .documents import (
     extract,
     workspace_zone,
 )
+from .layout import row
 
 LOG = logging.getLogger(__name__)
 
@@ -75,7 +79,11 @@ MAX_ESTIMATE_TEXT = 200
 MAX_COURSE = 100
 # A long syllabus can list dozens of items, each with a quote, so a reply needs
 # more room than a chat turn. Reasoning models also spend part of it thinking.
-EXTRACTION_MAX_TOKENS = 8_192
+EXTRACTION_MAX_TOKENS = 16_384
+# OpenRouter's ``reasoning`` request field. Without a cap a reasoning model
+# spent the whole budget thinking and answered nothing (seen on a real_dev
+# table with a free model); the cap leaves room for the JSON answer.
+REASONING_TOKENS = 4_096
 EXTRACTION_TIMEOUT_ENV = "DEADLINE_EXTRACT_TIMEOUT"
 EXTRACTION_TIMEOUT_SECONDS = 60.0
 MAX_EXTRACTION_TIMEOUT_SECONDS = 240.0
@@ -260,6 +268,8 @@ def reader_for(
     model = settings.chat_model(
         transport, extraction_timeout(), max_output_tokens=EXTRACTION_MAX_TOKENS
     )
+    if settings.provider is OPENROUTER:
+        model.extra_body = {"reasoning": {"max_tokens": REASONING_TOKENS}}
     return StudentReader(model)
 
 
@@ -346,6 +356,25 @@ class _Tally:
     invalid: int = 0
 
 
+def when_due(due_text: str, quote: str, workspace: ZoneInfo | None) -> tuple[str, str]:
+    """Compute ``(due, note)`` from grounded text with the built-in date parser.
+
+    ``due_text`` alone decides, except in one layout the built-in table rule
+    also reads: a table row (see :func:`intake.layout.row`) whose ``due_text``
+    names no date, only a time ("Homework 1 due 11:59 pm"), takes the day from
+    the row's single date cell. A row with two date cells, or prose, borrows
+    nothing.
+    """
+    result = deadline(due_text, workspace)
+    cells = row(quote)
+    if result[0] or not due_text or DATE.search(due_text) or cells is None:
+        return result
+    dated = [cell for cell in cells if DATE.search(cell)]
+    if len(dated) != 1:
+        return result
+    return deadline(f"{dated[0]} {due_text}", workspace)
+
+
 def _candidate(
     item: _Item,
     document: _Document,
@@ -364,7 +393,7 @@ def _candidate(
     if page is None or due_text not in normalize(quote):
         tally.ungrounded += 1
         return None
-    when, note = deadline(item.due_text, workspace_zone(timezone))
+    when, note = when_due(item.due_text, item.source_quote, workspace_zone(timezone))
     minutes = None
     estimate = item.estimate_text or ""
     if estimate and len(estimate) <= MAX_ESTIMATE_TEXT:

@@ -31,8 +31,10 @@ from agent.providers import OPENROUTER_URL
 from evaluation.intake.make_pdfs import render
 from intake.api import app, model_transport
 from intake.assisted import (
+    EXTRACTION_MAX_TOKENS,
     MAX_ITEMS,
     MAX_QUOTE,
+    REASONING_TOKENS,
     SYSTEM_PROMPT,
     Fallback,
     Reader,
@@ -221,6 +223,31 @@ class DateSourceTests(unittest.TestCase):
         [draft] = reading.candidates
         self.assertEqual(draft["due"], "")
         self.assertEqual(draft["note"], NOTE_AMBIGUOUS)
+
+    def test_a_table_row_joins_its_date_cell_and_a_time_only_due_text(self) -> None:
+        """As in the built-in table rule, the row's one date cell gives the day."""
+        row = "| 9 | Feb 3 2025 | code and circuits | Homework 1 due 11:59 pm |"
+        reading, _ = read(
+            reply(item(due_text="11:59 pm", source_quote=row)),
+            pages=["| Lecture | Date | Topic | Notes |\n" + row + "\n"],
+        )
+        self.assertEqual(reading.candidates[0]["due"], "2025-02-03T23:59")
+
+    def test_prose_never_borrows_a_date_for_a_time_only_due_text(self) -> None:
+        """Outside a table row a bare time stays for review."""
+        line = "On Feb 3, 2025 we start; Homework 1 due 11:59 pm"
+        reading, _ = read(
+            reply(item(due_text="11:59 pm", source_quote=line)), pages=[line]
+        )
+        self.assertEqual(reading.candidates[0]["due"], "")
+
+    def test_a_row_with_two_dates_does_not_guess(self) -> None:
+        """Two date cells leave the deadline for review."""
+        row = "| Feb 3 2025 | Feb 5 2025 | Homework 1 due 11:59 pm |"
+        reading, _ = read(
+            reply(item(due_text="11:59 pm", source_quote=row)), pages=[row]
+        )
+        self.assertEqual(reading.candidates[0]["due"], "")
 
     def test_an_empty_due_text_needs_review(self) -> None:
         """Work with no stated date is drafted for the student to date."""
@@ -420,6 +447,13 @@ class EndpointTests(unittest.TestCase):
             json={"text": text, "timezone": "America/New_York"},
             headers=HEADERS if headers is None else headers,
         )
+
+    def test_openrouter_reasoning_is_capped(self) -> None:
+        """Reasoning models get a reasoning budget so the answer has room."""
+        self.parse()
+        payload = json.loads(self.requests[0].content)
+        self.assertEqual(payload["reasoning"], {"max_tokens": REASONING_TOKENS})
+        self.assertEqual(payload["max_tokens"], EXTRACTION_MAX_TOKENS)
 
     def test_a_key_selects_the_assistant(self) -> None:
         """One request to the fixed endpoint, with no tools in the payload."""

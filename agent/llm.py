@@ -365,7 +365,9 @@ class ChatCompletionsModel:
         """Store the credentials and model ID; no request is made yet.
 
         ``max_output_tokens`` caps each reply. It starts at the chat default;
-        document extraction (:mod:`intake.assisted`) raises it.
+        document extraction (:mod:`intake.assisted`) raises it and puts
+        request fields such as a reasoning budget in ``extra_body``, which
+        never overrides a field this client sets.
         """
         self.name = model
         self.provider = provider
@@ -373,6 +375,7 @@ class ChatCompletionsModel:
         self._timeout = timeout_seconds
         self._transport = transport
         self.max_output_tokens = MAX_OUTPUT_TOKENS
+        self.extra_body: dict[str, Any] = {}
 
     def __repr__(self) -> str:
         """Name the provider and model, never the key."""
@@ -409,6 +412,7 @@ class ChatCompletionsModel:
     ) -> ModelReply:
         """Send one deterministic chat-completions request with the tool list."""
         payload: dict[str, Any] = {
+            **self.extra_body,
             "model": self.name,
             "messages": list(messages),
             "temperature": 0,

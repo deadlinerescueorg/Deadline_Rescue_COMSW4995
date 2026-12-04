@@ -6,6 +6,8 @@ import {
   MAX_REVIEW,
   mergeDrafts,
   mergeSummary,
+  parseNotices,
+  withoutReader,
 } from "./drafts.js";
 
 const essay = {
@@ -87,5 +89,40 @@ describe("blankDraft", () => {
     expect(a.id).not.toBe(b.id);
     expect(draftKey(a)).toBe(draftKey(b));
     expect(a).toMatchObject({ priority: "normal", source: "Manual entry" });
+  });
+});
+
+describe("parseNotices", () => {
+  const notices = (init) => parseNotices(new Headers(init));
+
+  it("says nothing for a normal parse", () => {
+    expect(notices({ "X-Intake-Reader": "assistant" })).toEqual([]);
+  });
+
+  it("explains a fallback, with a reason where it helps", () => {
+    const base =
+      "The assistant couldn't read this, so the built-in reader was used.";
+    expect(notices({ "X-Intake-Fallback": "timeout" })).toEqual([base]);
+    expect(notices({ "X-Intake-Fallback": "rate_limited" })).toEqual([
+      base,
+      "The assistant is busy right now.",
+    ]);
+    expect(notices({ "X-Intake-Fallback": "key_rejected" })[1]).toBe(
+      "Check your key in Settings → Assistant.",
+    );
+  });
+
+  it("notes instruction-like text", () => {
+    expect(notices({ "X-Intake-Flags": "instruction_like" })).toEqual([
+      "Parts of this document read like instructions; they were treated as text only.",
+    ]);
+  });
+});
+
+describe("withoutReader", () => {
+  it("drops only the display-only reader field", () => {
+    expect(withoutReader({ id: "a", reader: "assistant", title: "T" })).toEqual(
+      { id: "a", title: "T" },
+    );
   });
 });

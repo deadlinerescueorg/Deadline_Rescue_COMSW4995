@@ -248,6 +248,150 @@ describe("extraction time zone", () => {
   });
 });
 
+/** A parse reply carrying extra response headers. */
+const parsed = (rows, headers) => () =>
+  new Response(JSON.stringify(rows), {
+    status: 200,
+    headers: { "Content-Type": "application/json", ...headers },
+  });
+
+/** Paste text and press "Find assignments". */
+async function findAssignments() {
+  await userEvent.type(
+    screen.getByLabelText("Paste assignment instructions"),
+    "Lab 4 due Dec 4, 2026 at 5:00 PM ET",
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Find assignments" }),
+  );
+  await screen.findByRole("heading", { name: "Check details" });
+}
+
+describe("grounded reading", () => {
+  it("sends the saved key only in headers, never in the URL or body", async () => {
+    const fetchMock = serve({
+      [WORKSPACE]: ok({ tasks: [], busy: [] }),
+      "POST /api/intake/parse/text": ok(CANDIDATES),
+    });
+    await open();
+    await selectPlanningWindow();
+    await findAssignments();
+    const [[path, options]] = calls(fetchMock, "POST /api/intake/parse/text");
+    expect(path).not.toContain("SENTINEL");
+    expect(options.body).not.toContain("SENTINEL");
+    expect(options.headers).toMatchObject({
+      "Content-Type": "application/json",
+      "X-Model-Provider": "gemini",
+      "X-Model-Name": "gemini-3-flash-preview",
+      "X-Model-Key": "SENTINEL-ui-key-0000",
+      ...CSRF,
+    });
+  });
+
+  it("sends the key with PDFs and no Content-Type", async () => {
+    const fetchMock = serve({
+      [WORKSPACE]: ok({ tasks: [], busy: [] }),
+      "POST /api/intake/parse/pdf": ok(CANDIDATES),
+    });
+    await open();
+    await selectPlanningWindow();
+    await userEvent.upload(
+      screen.getByLabelText("Syllabus or assignment PDF"),
+      new File(["%PDF"], "syllabus.pdf", { type: "application/pdf" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Find assignments" }),
+    );
+    await screen.findByRole("heading", { name: "Check details" });
+    const [[, options]] = calls(fetchMock, "POST /api/intake/parse/pdf");
+    expect(options.headers["X-Model-Key"]).toBe("SENTINEL-ui-key-0000");
+    expect(options.headers["Content-Type"]).toBeUndefined();
+  });
+
+  it("sends no model headers when no key is saved", async () => {
+    sessionStorage.clear();
+    const fetchMock = serve({
+      [WORKSPACE]: ok({ tasks: [], busy: [] }),
+      "POST /api/intake/parse/text": ok(CANDIDATES),
+    });
+    await open();
+    await selectPlanningWindow();
+    await findAssignments();
+    const [[, options]] = calls(fetchMock, "POST /api/intake/parse/text");
+    expect(Object.keys(options.headers)).not.toContain("X-Model-Key");
+    expect(options.headers).toMatchObject(CSRF);
+  });
+
+  it("explains a fallback and instruction-like text beside the result", async () => {
+    serve({
+      [WORKSPACE]: ok({ tasks: [], busy: [] }),
+      "POST /api/intake/parse/text": parsed(CANDIDATES, {
+        "X-Intake-Fallback": "rate_limited",
+        "X-Intake-Flags": "instruction_like",
+      }),
+    });
+    await open();
+    await selectPlanningWindow();
+    await findAssignments();
+    const status = screen.getAllByRole("status").map((el) => el.textContent);
+    const text = status.join(" ");
+    expect(text).toContain("2 assignments found. Check the details below");
+    expect(text).toContain(
+      "The assistant couldn't read this, so the built-in reader was used. The assistant is busy right now.",
+    );
+    expect(text).toContain(
+      "Parts of this document read like instructions; they were treated as text only.",
+    );
+  });
+
+  it("labels each draft by reader and keeps it out of the confirm body", async () => {
+    const fetchMock = serve({
+      [WORKSPACE]: [
+        ok({ tasks: [], busy: [] }),
+        ok({ tasks: [TASK], busy: [] }),
+      ],
+      "POST /api/intake/parse/text": ok([
+        { ...CANDIDATES[0], minutes: 90, reader: "assistant" },
+        {
+          ...CANDIDATES[1],
+          due: "2026-12-04T17:00",
+          minutes: 90,
+          reader: "built-in",
+        },
+      ]),
+      "POST /api/intake/confirm": ok({ saved: 2 }),
+    });
+    await open();
+    await selectPlanningWindow();
+    await findAssignments();
+    expect(screen.getByText("Read by the assistant")).toBeTruthy();
+    expect(screen.getByText("Read by the built-in reader")).toBeTruthy();
+    expect(screen.getAllByText("From the document")).toHaveLength(2);
+    expect(
+      JSON.parse(localStorage.getItem("deadline-rescue:review"))[0].reader,
+    ).toBe("assistant");
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save 2 assignments" }),
+    );
+    await screen.findByText("2 assignments saved. Next, make your plan.");
+    const [[, options]] = calls(fetchMock, "POST /api/intake/confirm");
+    for (const task of JSON.parse(options.body).tasks)
+      expect(task).not.toHaveProperty("reader");
+  });
+
+  it("shows no label for drafts without a reader", async () => {
+    serve({
+      [WORKSPACE]: ok({ tasks: [], busy: [] }),
+      "POST /api/intake/parse/text": ok(CANDIDATES),
+    });
+    await open();
+    await selectPlanningWindow();
+    await findAssignments();
+    expect(screen.queryByText(/^Read by/)).toBeNull();
+  });
+});
+
 describe("intake path", () => {
   it("extracts, edits, discards, adds manually and confirms", async () => {
     const fetchMock = serve({

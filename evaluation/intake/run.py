@@ -36,6 +36,13 @@ model failure), ``dropped_ungrounded`` and ``dropped_invalid`` counts and an
 ``extractor`` block naming the provider, model and a hash of the frozen prompt.
 The default ``--extractor rules`` output is unchanged, so CI can keep
 comparing it with ``results.json``.
+
+``--record FILE`` saves every provider reply of a model run (status and JSON
+body, reasoning fields removed and the key redacted) next to the extractor
+block. ``--replay FILE`` re-scores those saved replies offline through the
+same routes, with no network and no key, so a committed run can be checked
+by anyone and code changes to grounding can be re-scored without new
+requests (prompt changes cannot; the replies belong to the recorded prompt).
 """
 
 import argparse
@@ -55,17 +62,24 @@ from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+import httpx2
 from fastapi.testclient import TestClient
 
 from agent.byok import KEY_HEADER, MODEL_HEADER, PROVIDER_HEADER
+from agent.llm import REASONING_FIELDS, RequestLimits, redact, send_within_deadline
 from agent.providers import (
     UnknownProviderError,
     add_provider_arguments,
     api_key_for,
     selected_provider,
 )
-from intake.api import app
-from intake.assisted import EXTRACTION_MAX_TOKENS, SYSTEM_PROMPT, Fallback
+from intake.api import app, model_transport
+from intake.assisted import (
+    EXTRACTION_MAX_TOKENS,
+    SYSTEM_PROMPT,
+    Fallback,
+    extraction_timeout,
+)
 
 ROOT = Path(__file__).resolve().parent
 BASE = "/api/intake"
@@ -105,6 +119,9 @@ TRANSIENT = frozenset(
     {Fallback.TIMEOUT, Fallback.RATE_LIMITED, Fallback.UNAVAILABLE, Fallback.MALFORMED}
 )
 RETRY_WAIT_SECONDS = 20.0
+# Stands in for the key when saved replies are replayed; it reaches no network.
+REPLAY_KEY = "replay-only-key-no-network-0000"
+BEARER = "Bearer "
 
 
 # Gold-label annotations that describe the source text but are not part of the
@@ -239,6 +256,71 @@ class Extractor:
 
 
 RULES = Extractor()
+
+
+class ReplyLog:
+    """Record each provider reply per bundle, or replay recorded ones.
+
+    Installed as the intake app's model transport. ``bundle`` is set by the
+    runner before each parse. Recording sends the request on the real network
+    within the extraction deadline, and keeps the status and JSON body with
+    reasoning fields removed and the key redacted. Replaying answers from the
+    saved list, in order; a bundle with no saved reply gets a 503.
+    """
+
+    def __init__(self, saved: Mapping[str, list[dict[str, Any]]] | None = None) -> None:
+        """Start recording, or replay ``saved`` replies keyed by bundle number."""
+        self.bundle = 0
+        self.replaying = saved is not None
+        self.saved = {k: list(v) for k, v in (saved or {}).items()}
+        self.replies: dict[str, list[dict[str, Any]]] = {}
+
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
+        """Answer one provider request (see the class docstring)."""
+        key = str(self.bundle)
+        if self.replaying:
+            queue = self.saved.get(key, [])
+            if not queue:
+                return httpx2.Response(503, json={"error": {}})
+            saved = queue.pop(0)
+            return httpx2.Response(saved["status"], json=saved["body"])
+        seconds = extraction_timeout()
+        try:
+            answer = send_within_deadline(
+                request, limits=RequestLimits(seconds, seconds)
+            )
+        except httpx2.TimeoutException:
+            self.replies.setdefault(key, []).append({"status": 0, "body": None})
+            raise
+        try:
+            body = answer.json()
+        except ValueError:
+            body = None
+        secret = request.headers.get("Authorization", "").removeprefix(BEARER)
+        kept = json.loads(redact(json.dumps(_without_reasoning(body)), secret))
+        self.replies.setdefault(key, []).append(
+            {"status": answer.status_code, "body": kept}
+        )
+        headers = {
+            name: answer.headers[name]
+            for name in ("retry-after",)
+            if name in answer.headers
+        }
+        return httpx2.Response(answer.status_code, headers=headers, json=body)
+
+
+def _without_reasoning(body: object) -> object:
+    """Drop provider reasoning fields from a chat-completions body."""
+    if not isinstance(body, dict):
+        return body
+    choices = body.get("choices")
+    if isinstance(choices, list):
+        for choice in choices:
+            message = choice.get("message") if isinstance(choice, dict) else None
+            if isinstance(message, dict):
+                for name in REASONING_FIELDS:
+                    message.pop(name, None)
+    return body
 
 
 Key = tuple[str, str]
@@ -511,13 +593,28 @@ def summarize(results: Sequence[BundleResult]) -> dict[str, SplitSummary]:
     return summary
 
 
-def evaluate(cases: Sequence[Bundle], extractor: Extractor = RULES) -> Report:
-    """Replay ``cases`` against a throwaway database and summarize them."""
+def evaluate(
+    cases: Sequence[Bundle], extractor: Extractor = RULES, log: ReplyLog | None = None
+) -> Report:
+    """Replay ``cases`` against a throwaway database and summarize them.
+
+    With ``log``, model requests go through it (recording or replaying).
+    """
+    overrides = (
+        {}
+        if log is None
+        else {model_transport: lambda: httpx2.MockTransport(log.handle)}
+    )
+    results = []
     with (
         tempfile.TemporaryDirectory() as directory,
         patch.dict("os.environ", DEADLINE_DB=str(Path(directory) / "eval.db")),
+        patch.dict(app.dependency_overrides, overrides),
     ):
-        results = [replay(c, TestClient(app), extractor) for c in cases]
+        for case in cases:
+            if log is not None:
+                log.bundle = case["bundle"]
+            results.append(replay(case, TestClient(app), extractor))
     return {"summary": summarize(results), "bundles": results}
 
 
@@ -578,6 +675,12 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "held-out or stress",
     )
     parser.add_argument(
+        "--bundle",
+        type=int,
+        action="append",
+        help="only evaluate this bundle number (repeatable)",
+    )
+    parser.add_argument(
         "--extractor",
         choices=("rules", "llm"),
         default="rules",
@@ -593,6 +696,19 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         type=float,
         default=3.0,
         help="seconds to wait before each model request (default 3)",
+    )
+    recording = parser.add_mutually_exclusive_group()
+    recording.add_argument(
+        "--record",
+        type=Path,
+        metavar="FILE",
+        help="with --extractor llm, save every provider reply to FILE",
+    )
+    recording.add_argument(
+        "--replay",
+        type=Path,
+        metavar="FILE",
+        help="re-score the replies saved by --record, offline and without a key",
     )
     parser.add_argument(
         "--retries",
@@ -612,16 +728,39 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not cases:
             print(f"No bundles in split(s): {', '.join(args.split)}", file=sys.stderr)
             return 2
-    extractor, info = RULES, None
-    if args.extractor == "llm":
+    if args.bundle:
+        cases = [c for c in cases if c["bundle"] in args.bundle]
+        if not cases:
+            print("No such bundle.", file=sys.stderr)
+            return 2
+    extractor, info, log = RULES, None, None
+    if args.replay:
+        recorded = json.loads(args.replay.read_text())
+        info = cast("ExtractorInfo", recorded["extractor"])
+        if info["prompt_sha256"] != prompt_hash():
+            print(
+                "Warning: the saved replies were made with another prompt.",
+                file=sys.stderr,
+            )
+        headers = {
+            PROVIDER_HEADER: info["provider"],
+            MODEL_HEADER: info["model"],
+            KEY_HEADER: REPLAY_KEY,
+        }
+        extractor, log = Extractor(headers), ReplyLog(recorded["replies"])
+    elif args.extractor == "llm":
         built = model_extractor(args, os.environ)
         if isinstance(built, str):
             print(built, file=sys.stderr)
             return 2
         extractor, info = built
-    report = evaluate(cases, extractor)
+        log = ReplyLog() if args.record else None
+    report = evaluate(cases, extractor, log)
     if info is not None:
         report["extractor"] = info
+    if args.record and log is not None and info is not None:
+        saved = {"extractor": info, "replies": log.replies}
+        args.record.write_text(json.dumps(saved, indent=1) + "\n")
     text = json.dumps(report, indent=2) + "\n"
     if args.output:
         args.output.write_text(text)

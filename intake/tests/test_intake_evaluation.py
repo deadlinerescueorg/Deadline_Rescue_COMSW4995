@@ -281,6 +281,90 @@ class ModelRunTests(unittest.TestCase):
         self.assertEqual(summary["fallbacks"], 1)
         self.assertEqual(summary["deadline_recall"]["percent"], 100.0)
 
+    def test_saved_replies_replay_offline(self) -> None:
+        """``--replay`` re-scores saved replies with no key and no network."""
+        case = next(c for c in run.load_bundles() if c["bundle"] == 1)
+        gold = case["tasks"][0]
+        line = next(ln for ln in case["document"].splitlines() if gold["title"] in ln)
+        content = json.dumps(
+            {
+                "items": [
+                    {
+                        "title": gold["title"],
+                        "course": gold["course"],
+                        "due_text": line,
+                        "source_quote": line,
+                    }
+                ]
+            }
+        )
+        saved = {
+            "extractor": {
+                "extractor": "llm",
+                "provider": "openrouter",
+                "model": "vendor/model:free",
+                "prompt_sha256": run.prompt_hash(),
+                "max_output_tokens": 1,
+                "run_date": "2026-12-04",
+            },
+            "replies": {
+                "1": [
+                    {
+                        "status": 200,
+                        "body": {"choices": [{"message": {"content": content}}]},
+                    }
+                ]
+            },
+        }
+        stdout = io.StringIO()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(run, "send_within_deadline") as network,
+            redirect_stdout(stdout),
+        ):
+            path = Path(directory) / "replies.json"
+            path.write_text(json.dumps(saved))
+            code = run.main(["--replay", str(path), "--bundle", "1", "--pause", "0"])
+        self.assertEqual(code, 0)
+        network.assert_not_called()
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(report["bundles"][0]["reader"], "assistant")
+        self.assertEqual(report["bundles"][0]["tp"], 1)
+        self.assertEqual(report["extractor"]["model"], "vendor/model:free")
+
+    def test_recorded_replies_drop_reasoning_and_redact_the_key(self) -> None:
+        """A provider body that repeats the key is saved redacted."""
+        body = {
+            "choices": [
+                {
+                    "message": {
+                        "content": f"echo {self.KEY}",
+                        "reasoning": "long thoughts",
+                        "reasoning_details": [{"text": "more"}],
+                    }
+                }
+            ]
+        }
+        log = run.ReplyLog()
+        log.bundle = 7
+        request = httpx2.Request(
+            "POST",
+            "https://example.invalid",
+            headers={"Authorization": f"Bearer {self.KEY}"},
+        )
+        with patch.object(
+            run, "send_within_deadline", return_value=httpx2.Response(200, json=body)
+        ):
+            answer = log.handle(request)
+        self.assertEqual(answer.status_code, 200)
+        saved = json.dumps(log.replies)
+        self.assertNotIn(self.KEY, saved)
+        self.assertNotIn("long thoughts", saved)
+        self.assertEqual(
+            log.replies["7"][0]["body"]["choices"][0]["message"]["content"],
+            "echo [redacted]",
+        )
+
     def test_a_missing_key_names_the_variable_only(self) -> None:
         """Without the variable the run stops before any request."""
         stderr = io.StringIO()
