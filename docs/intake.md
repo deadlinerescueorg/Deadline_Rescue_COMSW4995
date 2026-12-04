@@ -73,3 +73,5 @@ The 30-task rule counts only assignments that still have minutes left and a dead
 ## Output budget
 
 Extraction asks for `max_tokens: 16384` (`EXTRACTION_MAX_TOKENS`), twice the 8,192 of a chat turn, because a long syllabus lists dozens of items with a quote each and a reasoning model spends part of the budget thinking. OpenRouter also gets `reasoning: {"max_tokens": 4096}` (`REASONING_TOKENS`); Gemini's endpoint is never sent that field. A reply with `finish_reason: length` is a model failure (`TRUNCATED`), so half-written JSON is never parsed and the built-in reader handles the document.
+
+Known gaps: deleting a task (one or "clear finished") also deletes its logged work, so minutes already spent today stop counting against that day's study limit. Keeping that daily spend after deletion needs a schema change and is left for a follow-up.

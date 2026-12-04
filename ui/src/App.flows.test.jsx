@@ -1084,6 +1084,27 @@ describe("removing data", () => {
     expect(screen.queryByRole("button", { name: /Clear finished/ })).toBeNull();
   });
 
+  it("keeps single removal when only the bulk route is missing", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const done = { ...TASK, id: "done", title: "Old essay", minutes: 0 };
+    serve({
+      [WORKSPACE]: ok({ tasks: [TASK, done], busy: [] }),
+      "POST /api/intake/tasks/clear-finished": () =>
+        reply(405, { detail: "Method Not Allowed" }),
+    });
+    await open();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Clear finished (1)" }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Clearing finished assignments is not available on this server.",
+    );
+    expect(screen.queryByRole("button", { name: /Clear finished/ })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Remove Lab report" }),
+    ).toBeTruthy();
+  });
+
   it("hides removal when the server has no delete route", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     serve({

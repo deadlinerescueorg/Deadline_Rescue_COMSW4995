@@ -143,6 +143,8 @@ export default function App() {
     calendar: true,
     workspace: true,
   });
+  // "Clear finished" is a separate, newer route; losing it keeps single removal.
+  const [clearable, setClearable] = useState(true);
   // Incremented after deleting all data to remount stateful panels.
   const [generation, setGeneration] = useState(0);
   // Incremented by "Try again" to rerun the initial workspace load.
@@ -483,7 +485,11 @@ export default function App() {
         try {
           result = await api("/tasks/clear-finished", { method: "POST" });
         } catch (e) {
-          deleteFailure(e, "task", "Removing assignments");
+          if (!isMissingRoute(e)) throw e;
+          setClearable(false);
+          throw Error(
+            "Clearing finished assignments is not available on this server.",
+          );
         }
         await refresh();
         const n = result.removed;
@@ -909,7 +915,7 @@ export default function App() {
                     disabled={busy || !ready}
                     onLog={logWork}
                     onRemove={removable.task ? removeTask : null}
-                    onClearFinished={removable.task ? clearFinished : null}
+                    onClearFinished={clearable ? clearFinished : null}
                     onPriority={setPriority}
                     shortfalls={planState.shortfalls ?? []}
                     startDate={start}
