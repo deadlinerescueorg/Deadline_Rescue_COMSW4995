@@ -1810,6 +1810,31 @@ describe("calm defaults", () => {
     expect(sent.at(-1).triage).toBe(true);
   });
 
+  it("reloads the checklist when a priority edit meets a newer revision", async () => {
+    const fetchMock = serve({
+      [WORKSPACE]: [
+        ok({ tasks: [{ ...LATER, revision: 1 }], busy: [] }),
+        ok({ tasks: [{ ...LATER, revision: 2, minutes: 90 }], busy: [] }),
+      ],
+      "PATCH /api/intake/tasks/lab": () =>
+        reply(409, {
+          detail:
+            "This task changed since you looked. Here is the latest version.",
+        }),
+    });
+    await open();
+    await userEvent.selectOptions(
+      screen.getByLabelText("Priority for Lab report"),
+      "high",
+    );
+    const [[, patch]] = calls(fetchMock, "PATCH /api/intake/tasks/lab");
+    expect(JSON.parse(patch.body)).toEqual({ priority: "high", revision: 1 });
+    await screen.findByText(/This task changed since you looked/);
+    expect(screen.getByLabelText("Priority for Lab report").value).toBe(
+      "normal",
+    );
+  });
+
   it("keeps asking for triage after a restored triage plan and a priority edit", async () => {
     const restored = {
       version_id: "triage-a",
@@ -1973,6 +1998,7 @@ describe("pace suggestions", () => {
     course: "CHEM 101",
     from_minutes: 60,
     to_minutes: 75,
+    revision: 4,
     percent: 25,
     basis: "all",
     message:
@@ -2003,13 +2029,44 @@ describe("pace suggestions", () => {
     await screen.findByText(/Updated 1 estimate/);
     const [[, options]] = calls(fetchMock, "POST /api/scheduling/pace/apply");
     expect(JSON.parse(options.body)).toEqual({
-      tasks: [{ task_id: "lab", from_minutes: 60, to_minutes: 75 }],
+      tasks: [
+        { task_id: "lab", from_minutes: 60, to_minutes: 75, revision: 4 },
+      ],
     });
     await waitFor(() =>
       expect(
         screen.queryByRole("button", { name: "Use for Lab report" }),
       ).toBeNull(),
     );
+  });
+
+  it("refreshes and re-offers when the task changed after the suggestion", async () => {
+    const UPDATED = { ...SUGGESTION, to_minutes: 80, revision: 5 };
+    let changed = false;
+    const fetchMock = serve({
+      [WORKSPACE]: () =>
+        reply(200, {
+          tasks: [changed ? { ...LATER, revision: 5 } : LATER],
+          busy: [],
+        }),
+      "GET /api/scheduling/pace": () =>
+        reply(200, { suggestions: [changed ? UPDATED : SUGGESTION] }),
+      "POST /api/scheduling/pace/apply": () => {
+        changed = true;
+        return reply(409, {
+          detail:
+            "This task changed since you looked. Here's the updated suggestion.",
+        });
+      },
+    });
+    await open();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Use for Lab report" }),
+    );
+    await screen.findByText(/This task changed since you looked/);
+    // The new suggestion is shown, and accepting it sends the new revision.
+    await screen.findByText(/1 h 20 min/);
+    expect(calls(fetchMock, "POST /api/scheduling/pace/apply")).toHaveLength(1);
   });
 
   it("changes nothing when the suggestion is dismissed", async () => {

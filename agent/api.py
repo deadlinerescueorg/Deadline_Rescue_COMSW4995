@@ -42,6 +42,7 @@ from intake.api import (
     MAX_PDF_BYTES,
     Owner,
     Short,
+    StaleTask,
     expire_workspace_cookie,
     filename,
     planning_inputs,
@@ -637,6 +638,16 @@ def apply(proposal_id: str, body: ApplyRequest, ws: Workspace) -> ApplyResult:
         raise HTTPException(409, f"That proposal is already {current.status}.")
     try:
         apply_proposal(owner, proposal, ws.plans)
+    except StaleTask as error:
+        # The task moved after the student saw this change; applying it now
+        # could undo the newer edit, so retire it and let them ask again.
+        memory.retire_proposal(owner, proposal.id)
+        _log_proposal(ws, proposal, "error", "Not applied: the task changed.")
+        raise HTTPException(
+            409,
+            "This task changed since you looked. Ask the assistant for a fresh "
+            "suggestion.",
+        ) from error
     except (HTTPException, ValueError) as error:
         memory.release_proposal(owner, proposal.id)
         detail = error.detail if isinstance(error, HTTPException) else str(error)

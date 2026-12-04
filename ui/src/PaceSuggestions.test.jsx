@@ -17,6 +17,7 @@ const suggestions = [
     course: "MATH 101",
     from_minutes: 100,
     to_minutes: 120,
+    revision: 3,
     percent: 20,
     message,
   },
@@ -26,6 +27,7 @@ const suggestions = [
     course: "CHEM 101",
     from_minutes: 60,
     to_minutes: 75,
+    revision: 2,
     percent: 20,
     message,
   },
@@ -74,7 +76,7 @@ describe("PaceSuggestions", () => {
       screen.getByRole("button", { name: "Use for Lab report" }),
     );
     expect(onApply).toHaveBeenCalledWith([
-      { task_id: "b", from_minutes: 60, to_minutes: 75 },
+      { task_id: "b", from_minutes: 60, to_minutes: 75, revision: 2 },
     ]);
   });
 
@@ -84,8 +86,8 @@ describe("PaceSuggestions", () => {
       screen.getByRole("button", { name: "Use for all (2)" }),
     );
     expect(onApply).toHaveBeenCalledWith([
-      { task_id: "a", from_minutes: 100, to_minutes: 120 },
-      { task_id: "b", from_minutes: 60, to_minutes: 75 },
+      { task_id: "a", from_minutes: 100, to_minutes: 120, revision: 3 },
+      { task_id: "b", from_minutes: 60, to_minutes: 75, revision: 2 },
     ]);
   });
 

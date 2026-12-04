@@ -38,6 +38,7 @@ def saved_task(task_id: str, due: str, minutes: int = 30) -> SavedTask:
         "minutes": minutes,
         "estimated_minutes": minutes,
         "completed_minutes": 0,
+        "revision": 1,
         "priority": "normal",
         "source": "instructions.pdf",
         "page": 1,
@@ -118,7 +119,14 @@ class IntakeAdapterTests(unittest.TestCase):
             patch.dict(os.environ, DEADLINE_DB=str(Path(folder) / "intake.sqlite3")),
             TestClient(app) as client,
         ):
-            reviewed = saved_task(ASSIGNMENT_ID, "2026-11-25T11:00:00", minutes=90)
+            # A new task is confirmed without a revision, unlike a saved one.
+            reviewed = {
+                k: v
+                for k, v in saved_task(
+                    ASSIGNMENT_ID, "2026-11-25T11:00:00", minutes=90
+                ).items()
+                if k != "revision"
+            }
             client.post(
                 "/api/intake/confirm", json={"timezone": ZONE, "tasks": [reviewed]}
             ).raise_for_status()
