@@ -1712,3 +1712,51 @@ a.button:hover {
 .shortfall-row .shortfall {
   margin: 0;
 }
+
+/* ---------- Pace suggestions ---------- */
+
+.pace {
+  margin: 1rem 0;
+  padding: 0.85rem 1rem;
+  background: var(--lichen);
+  border-radius: var(--radius-small);
+}
+
+.pace h3 {
+  margin: 0 0 0.25rem;
+}
+
+.pace__list {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.pace__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--line);
+}
+
+.pace__what {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 10rem;
+}
+
+.pace__what span {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+.pace__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

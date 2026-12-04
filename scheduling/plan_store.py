@@ -10,9 +10,9 @@ workspace are pruned; approved versions are never deleted.
 import hmac
 import logging
 import sqlite3
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import cast
@@ -24,13 +24,23 @@ from .checkins import CheckIn, Outcome
 from .constraints import StudentConstraints
 from .export import StoredPlanVersion
 from .models import ScheduleRequest, Session, as_utc
+from .pace import PaceSample
 from .validation import validate_schedule
 
 MAX_UNAPPROVED_DRAFTS = 50
-# PRAGMA user_version 1 added plan_versions.approval_seq; 2 added session_checkins.
+# PRAGMA user_version 1 added plan_versions.approval_seq; 2 added session_checkins;
+# 3 added pace_tasks.
 _APPROVAL_SEQUENCE_VERSION = 1
 _CHECKINS_VERSION = 2
-_SCHEMA_VERSION = _CHECKINS_VERSION
+_PACE_VERSION = 3
+_SCHEMA_VERSION = _PACE_VERSION
+_PACE_TABLE = (
+    "CREATE TABLE IF NOT EXISTS pace_tasks ("
+    " owner TEXT NOT NULL, task TEXT NOT NULL, course TEXT NOT NULL,"
+    " first_minutes INTEGER NOT NULL, final_minutes INTEGER NOT NULL,"
+    " logged INTEGER NOT NULL, adjusted INTEGER NOT NULL DEFAULT 0,"
+    " PRIMARY KEY (owner, task))"
+)
 _CHECKINS_TABLE = (
     "CREATE TABLE IF NOT EXISTS session_checkins ("
     " owner TEXT NOT NULL, version_id TEXT NOT NULL, session_id TEXT NOT NULL,"
@@ -59,6 +69,16 @@ CREATE TABLE IF NOT EXISTS calendar_feeds (
 );
 """
 _PLAN_TYPE: TypeAdapter[StoredPlanVersion] = TypeAdapter(StoredPlanVersion)
+
+
+@dataclass(frozen=True)
+class PaceTask:
+    """A task's current estimate and logged minutes, as read from intake."""
+
+    task_id: str
+    course: str
+    estimated: int
+    logged: int
 
 
 class UnreadableVersionError(ValueError):
@@ -245,6 +265,61 @@ class PlanStore:
             )
             database.execute("DELETE FROM session_checkins WHERE owner = ?", (owner,))
             database.execute("DELETE FROM calendar_feeds WHERE owner = ?", (owner,))
+            database.execute("DELETE FROM pace_tasks WHERE owner = ?", (owner,))
+
+    def sync_pace(self, owner: str, tasks: Iterable[PaceTask]) -> None:
+        """Remember each task's first-seen estimate and its latest totals.
+
+        ``first_minutes`` is written once, when the task is first seen, so it
+        stays the student's original guess even after they raise the estimate;
+        the other columns follow the task. Rows of tasks that are later
+        deleted stay, so what was learned from finished work is not lost.
+        """
+        rows = [
+            (owner, t.task_id, t.course, t.estimated, t.estimated, t.logged)
+            for t in tasks
+        ]
+        with self._database() as database:
+            database.execute("BEGIN IMMEDIATE")
+            database.executemany(
+                "INSERT INTO pace_tasks(owner, task, course, first_minutes,"
+                " final_minutes, logged) VALUES (?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT(owner, task) DO UPDATE SET course = excluded.course,"
+                " final_minutes = excluded.final_minutes, logged = excluded.logged",
+                rows,
+            )
+
+    def mark_pace_adjusted(self, owner: str, task_id: str) -> None:
+        """Flag a task whose estimate came from the learned pace."""
+        with self._database() as database:
+            database.execute(
+                "UPDATE pace_tasks SET adjusted = 1 WHERE owner = ? AND task = ?",
+                (owner, task_id),
+            )
+
+    def pace_adjusted(self, owner: str) -> set[str]:
+        """Return the ids of tasks whose estimate was set from the pace."""
+        with self._database() as database:
+            rows = database.execute(
+                "SELECT task FROM pace_tasks WHERE owner = ? AND adjusted = 1",
+                (owner,),
+            ).fetchall()
+        return {row[0] for row in rows}
+
+    def pace_samples(self, owner: str) -> list[PaceSample]:
+        """Return one sample per finished, never-adjusted task.
+
+        Finished means the logged minutes reached the estimate. The sample
+        compares the first estimate with the minutes it took in the end.
+        """
+        with self._database() as database:
+            rows = database.execute(
+                "SELECT course, first_minutes, logged FROM pace_tasks"
+                " WHERE owner = ? AND adjusted = 0 AND logged > 0"
+                " AND logged >= final_minutes ORDER BY task",
+                (owner,),
+            ).fetchall()
+        return [PaceSample(course, first, logged) for course, first, logged in rows]
 
     def set_feed(self, owner: str, token_hash: str, created_at: datetime) -> None:
         """Make ``token_hash`` the owner's one calendar-feed credential.
@@ -377,7 +452,7 @@ def _migrate(database: sqlite3.Connection) -> None:
 
     Version 1 adds ``approval_seq`` and numbers existing approvals in their
     timestamp order (draft order for ties), matching the old ordering.
-    Version 2 adds the ``session_checkins`` table.
+    Version 2 adds the ``session_checkins`` table and 3 the ``pace_tasks`` one.
     """
     if database.execute("PRAGMA user_version").fetchone()[0] >= _SCHEMA_VERSION:
         return
@@ -390,6 +465,8 @@ def _migrate(database: sqlite3.Connection) -> None:
             _add_approval_sequence(database)
         if version < _CHECKINS_VERSION:
             database.execute(_CHECKINS_TABLE)
+        if version < _PACE_VERSION:
+            database.execute(_PACE_TABLE)
         database.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
 

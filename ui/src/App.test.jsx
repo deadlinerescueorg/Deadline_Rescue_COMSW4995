@@ -19,6 +19,7 @@ const ZONE = "America/New_York";
 const REVISION_ID = "draft-a";
 const REVISION_PATH = `/api/scheduling/versions/${REVISION_ID}`;
 const LATEST_APPROVAL = "/api/scheduling/versions/latest-approved";
+const PACE = "/api/scheduling/pace";
 const AGENT_HISTORY = "/api/agent/history";
 const CONSTRAINTS = "/api/scheduling/constraints";
 const FEED = "/api/scheduling/feed";
@@ -112,7 +113,12 @@ function background(path, options, plan, extra = {}) {
   if (path === LATEST_APPROVAL) return reply(200, { plan });
   if (!options?.method || options.method === "GET") {
     if (path in extra) return extra[path]();
-    if (path === AGENT_HISTORY || path === CONSTRAINTS || path === FEED)
+    if (
+      path === AGENT_HISTORY ||
+      path === CONSTRAINTS ||
+      path === FEED ||
+      path === PACE
+    )
       return reply(404, { detail: "Not Found" });
   }
   return null;

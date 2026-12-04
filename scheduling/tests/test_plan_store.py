@@ -189,7 +189,7 @@ class ApprovalOrderTests(StoreCase):
         self.store.approve(self.owner, third.version_id, instant(14, 1))
         self.assertEqual(self.latest_id(), third.version_id)
         with closing(sqlite3.connect(self.path)) as database:
-            self.assertEqual(database.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(database.execute("PRAGMA user_version").fetchone()[0], 3)
 
     def test_upgrades_a_version_one_database_with_checkins(self) -> None:
         """A database from before check-ins gains the table and keeps its plans."""
@@ -201,7 +201,7 @@ class ApprovalOrderTests(StoreCase):
         self.assertEqual(self.latest_id(), plan.version_id)
         self.assertEqual(self.store.checkins(self.owner, plan.version_id), [])
         with closing(sqlite3.connect(self.path)) as database:
-            self.assertEqual(database.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(database.execute("PRAGMA user_version").fetchone()[0], 3)
 
     def store_legacy(self, plan: StoredPlanVersion, stamp: datetime) -> None:
         """Write a row in the pre-migration layout (no approval sequence)."""

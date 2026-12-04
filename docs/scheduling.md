@@ -97,6 +97,8 @@ The combined app at `scheduling.api:app` mounts the existing intake application 
 | `POST /versions/{version_id}/approve` | Records approval of the exact stored draft. Returns `version_id` and the server's `approved_at` timestamp. Approving an earlier approved version whose inputs are still current makes it the latest approval again (rollback) and keeps its original timestamp. Approving the latest approval again changes nothing. |
 | `GET /versions/latest-approved` | Returns `{ "plan": null }` or the workspace's latest (in approval order, not timestamp order) independently validated approval with `version_id`, `approved_at`, `start_date`, `timezone`, `sessions`, `titles`, and `inputs_changed`, plus `shortfalls` and `explanation` for a triage plan. If an old approval fails revalidation the route still answers 200 with `valid: false`, `inputs_changed: true` and an `invalid_reason`, so restoring never fails; the UI shows "This approved plan no longer fits; replan". The browser uses it to restore the calendar and planning settings on refresh. |
 | `POST /versions/{version_id}/checkins` | Needs the CSRF header. Records how a finished session went (`done`, `partly` with `minutes`, or `missed`), once per session of an approved version, and logs the work, stamped from the session's start and split at local midnight (in the plan's time zone) so each local day is charged its own share of the minutes. A `done` check-in adds its minutes back when the input fingerprint is computed, so doing the plan as approved keeps `inputs_changed` false; `partly` and `missed` make it true. Returns a receipt with `already_recorded` and `superseded`. |
+| `GET /pace` | Read-only. Returns `{ready, finished_tasks, needed, ratio, message, suggestions}`. Each suggestion has `task_id`, `from_minutes`, `to_minutes`, `percent`, `basis` (`course` or `all`) and a calm `message`. Reading also records each task's first-seen estimate. |
+| `POST /pace/apply` | Needs the CSRF header. Body `{tasks: [{task_id, from_minutes}]}`. Re-confirms each task whose estimate still equals `from_minutes` and still has a suggestion, through intake's `/confirm` (so its checks apply), then returns `{applied: [ids]}`. The UI replans afterwards, so the solver and validator check the result. |
 | `GET /versions/{version_id}/calendar.ics` | Returns `text/calendar` for the latest approved, independently validated version with study sessions in the current workspace while its input fingerprint matches. |
 | `GET /feed` | Returns `{ "active": false }` or `{ "active": true, "created_at": ... }`. It never returns the link. |
 | `POST /feed` | Needs the CSRF header. Creates the calendar-subscription link, or replaces the existing one, which revokes it. Returns 201 `{ "url": "/api/scheduling/feed/<token>.ics", "created_at": ... }`. This is the only time the token is shown. |
@@ -227,3 +229,22 @@ The same model, single shot, also ran on the other splits on 2026-12-03. On deve
 - Test, coverage, lint and type-check results are reported by CI on every push (see the repository's Actions tab); the coverage floor is 96%. The scale tests in `scheduling/tests/test_solver_scale.py` check that 30-task, 672-block workloads, with and without prerequisite chains and daily caps, solve well within the limit.
 - **Integrated intake and scheduling:** The combined server uses intake's remaining minutes after logged work, rounds once to 30-minute blocks, and enforces saved calendar coverage. Drafts and replans automatically populate the intake history view. Intake work entries measure effort; they carry no exact session start/end, so the adapter does not invent elapsed blocks. Their logging time does count against that local day's daily limit (`ScheduleRequest.logged_work`). The scheduler retains explicit completed sessions and prerequisites already present on a baseline, and its daily cap and study windows unless the workspace has saved constraints. Its standalone form uses the solver defaults for new drafts.
 - **P3** owns the chat and tool wiring. It needs to map authenticated identity to the same owner for intake, approval recovery, replanning, and export. It also needs to obtain explicit user approval for the exact version and route export through the server checks. The combined app currently exercises those paths with the existing intake workspace cookie. `agent.api:app` now maps a trusted identity header to that owner for all of these routes; see the [P3 agent handoff](agent.md#identity-and-workspaces).
+
+## Pace learning
+
+`scheduling/pace.py` compares what finished tasks needed with their first
+estimates. Logged work is capped at the estimate, so an overrun shows up only
+when the student raises an estimate while working; the plan store
+(`pace_tasks`, schema version 3) therefore remembers each task's first-seen
+estimate, its final estimate and logged minutes, and keeps that row when the
+task is later cleared or deleted. A task is a sample when its logged minutes
+reached its estimate; detached work of deleted tasks never counts, and tasks
+whose estimate came from a suggestion are excluded so accepting one cannot
+feed back into the pace. The ratio is the mean of `actual / estimated`,
+shrunk toward 1.0 by three imaginary tasks, clamped to 0.5 to 2.0, and absent
+below three samples. A course gets its own ratio at three samples of its own
+(shrunk toward the whole-student ratio). A suggestion scales only the minutes
+still to do, rounded to 5 minutes. Nothing changes without the student's
+accept, the solver is untouched, and `get_pace_summary` gives the chat agent
+the same read-only report (it cannot propose or apply). Faster-than-estimated
+pace is learned only when a student lowers an estimate toward what they logged.
