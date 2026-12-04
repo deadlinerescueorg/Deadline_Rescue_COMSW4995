@@ -15,7 +15,6 @@ from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -287,8 +286,12 @@ class PlanQualityApiTests(unittest.TestCase):
         self.assertEqual(plan.previous.version_id, version)
         self.assertEqual(plan.solved.revision, stored.input_revision)
 
-    def test_replan_request_rejects_unknown_prerequisites(self) -> None:
-        """A baseline prerequisite that left the workspace is a 409 conflict."""
+    def test_replan_request_uses_current_links_not_the_baselines(self) -> None:
+        """Saved links (stage order) are the source of truth for a replan.
+
+        A baseline solved with a link the workspace no longer has replans
+        without it, instead of failing.
+        """
         self.confirm(task(), task(OTHER_ID, due="2026-11-25T11:00:00", minutes=30))
         version = str(self.preview()["version_id"])
         store = PlanStore(self.plan_path)
@@ -311,21 +314,20 @@ class PlanQualityApiTests(unittest.TestCase):
             titles=dict(previous.titles),
             input_revision=previous.input_revision,
         )
-        # Moving the prerequisite before the window drops it from the request.
-        self.confirm(task(OTHER_ID, due="2026-11-24T11:00:00", minutes=30))
-        with self.assertRaises(HTTPException) as caught:
-            replan_request(
-                self.owner,
-                baseline.version_id,
-                PreviewRequest.model_validate(PREVIEW),
-                NOW,
-                store,
-            )
-        self.assertEqual(caught.exception.status_code, 409)
+        plan = replan_request(
+            self.owner,
+            baseline.version_id,
+            PreviewRequest.model_validate(PREVIEW),
+            NOW,
+            store,
+        )
+        self.assertEqual(
+            [item.prerequisite_ids for item in plan.adapted.request.tasks], [(), ()]
+        )
         response = self.client.post(
             f"/api/scheduling/versions/{baseline.version_id}/replan", json=PREVIEW
         )
-        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.status_code, 200)
 
     def test_agent_replan_explains_the_same_request_as_the_api(self) -> None:
         """The agent's certificate comes from the request the replan solved."""
