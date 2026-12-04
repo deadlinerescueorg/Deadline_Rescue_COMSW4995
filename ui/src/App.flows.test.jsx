@@ -108,6 +108,7 @@ function serve(routes) {
     "GET /api/agent/history": notFound(),
     [`GET ${CONSTRAINTS}`]: notFound(),
     "GET /api/scheduling/feed": notFound(),
+    "GET /api/scheduling/pace": notFound(),
     ...routes,
   };
   const fetchMock = vi.fn(async (path, options = {}) => {
@@ -1900,5 +1901,64 @@ describe("calm defaults", () => {
     frames.splice(0).forEach((callback) => callback(0));
 
     expect(document.activeElement).toBe(field);
+  });
+});
+
+describe("pace suggestions", () => {
+  const SUGGESTION = {
+    task_id: "lab",
+    title: "Lab report",
+    course: "CHEM 101",
+    from_minutes: 60,
+    to_minutes: 75,
+    percent: 25,
+    basis: "all",
+    message:
+      "You've tended to need about 25% more time than estimated on your assignments. Plan with that?",
+  };
+
+  it("applies an accepted suggestion through the server and reloads", async () => {
+    let applied = false;
+    const fetchMock = serve({
+      [WORKSPACE]: () =>
+        reply(200, {
+          tasks: [
+            applied ? { ...LATER, minutes: 75, estimated_minutes: 75 } : LATER,
+          ],
+          busy: [],
+        }),
+      "GET /api/scheduling/pace": () =>
+        reply(200, { suggestions: applied ? [] : [SUGGESTION] }),
+      "POST /api/scheduling/pace/apply": () => {
+        applied = true;
+        return reply(200, { applied: ["lab"] });
+      },
+    });
+    await open();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Use for Lab report" }),
+    );
+    await screen.findByText(/Updated 1 estimate/);
+    const [[, options]] = calls(fetchMock, "POST /api/scheduling/pace/apply");
+    expect(JSON.parse(options.body)).toEqual({
+      tasks: [{ task_id: "lab", from_minutes: 60, to_minutes: 75 }],
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Use for Lab report" }),
+      ).toBeNull(),
+    );
+  });
+
+  it("changes nothing when the suggestion is dismissed", async () => {
+    const fetchMock = serve({
+      [WORKSPACE]: ok({ tasks: [LATER], busy: [] }),
+      "GET /api/scheduling/pace": ok({ suggestions: [SUGGESTION] }),
+    });
+    await open();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Not now for Lab report" }),
+    );
+    expect(calls(fetchMock, "POST /api/scheduling/pace/apply")).toHaveLength(0);
   });
 });

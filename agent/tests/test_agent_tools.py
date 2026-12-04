@@ -32,6 +32,7 @@ from agent.tools import (
     clock_line,
     export_calendar,
     generate_plan,
+    get_pace_summary,
     get_workspace,
     parse_attachment,
     parse_instructions,
@@ -44,11 +45,18 @@ from agent.tools import (
     validate_plan,
     when,
 )
-from intake.api import Confirmation, Task, WorkEntry, confirm, record_work
+from intake.api import (
+    Confirmation,
+    Task,
+    WorkEntry,
+    confirm,
+    planning_inputs,
+    record_work,
+)
 from scheduling.constraints import StudentConstraints
 from scheduling.models import BusyInterval, ScheduleRequest, Session
 from scheduling.models import Task as PlanTask
-from scheduling.plan_store import PlanStore
+from scheduling.plan_store import PaceTask, PlanStore
 from scheduling.replan import MovedSession, PlanDiff
 
 ZONE = "America/New_York"
@@ -99,6 +107,25 @@ class ToolContextTests(unittest.TestCase):
     def confirm(self, *tasks: Task) -> None:
         """Save tasks for the owner."""
         confirm(Confirmation(tasks=list(tasks or [saved_task()]), timezone=ZONE), OWNER)
+
+    def test_pace_summary_is_read_only_and_calm(self) -> None:
+        """The pace tool reports a suggestion but changes and proposes nothing."""
+        self.confirm(saved_task())
+        for n in range(3):
+            self.plans.sync_pace(OWNER, [PaceTask(f"done{n}", "CHEM 101", 60, 60)])
+            self.plans.sync_pace(OWNER, [PaceTask(f"done{n}", "CHEM 101", 90, 90)])
+        before = planning_inputs(OWNER)["tasks"]
+        text = get_pace_summary(self.ctx, NoArgs())
+        self.assertIn("more time", text)
+        self.assertIn("pace summary", text)
+        self.assertEqual(planning_inputs(OWNER)["tasks"], before)
+        self.assertEqual(self.ctx.proposals, [])
+
+    def test_pace_summary_with_no_history(self) -> None:
+        """With nothing finished the tool says so rather than guessing."""
+        self.confirm(saved_task())
+        text = get_pace_summary(self.ctx, NoArgs())
+        self.assertIn('"ready": false', text)
 
     def test_pasted_zoned_deadline_is_filled_in_workspace_zone(self) -> None:
         """A pasted deadline stated in ET converts to the workspace zone."""

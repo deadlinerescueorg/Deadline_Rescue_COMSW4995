@@ -50,6 +50,14 @@ from .feed import (
 )
 from .intake_adapter import IntakeScheduleRequest, request_from_intake
 from .models import ScheduleRequest, Session, as_utc
+from .pace_report import (
+    PaceReport,
+    apply_suggestions,
+    build_report,
+)
+from .pace_report import (
+    pace_tasks as _pace_tasks,
+)
 from .plan_store import MAX_UNAPPROVED_DRAFTS, PlanStore, UnreadableVersionError
 from .replan import PlanDiff, ReplanResult, replan_schedule
 from .solver import SolveResult, SolveStatus, solve_schedule
@@ -932,6 +940,45 @@ def save_constraints(
 
 
 app = FastAPI(title="Deadline Rescue · Scheduling preview")
+
+
+class PaceApplyItem(BaseModel):
+    """One suggestion the student accepted, as they saw it."""
+
+    model_config = ConfigDict(extra="forbid")
+    task_id: str = Field(max_length=64)
+    from_minutes: int = Field(gt=0, le=20_160)
+    to_minutes: int = Field(gt=0, le=20_160)
+
+
+class PaceApply(BaseModel):
+    """The suggestions to accept (``POST /pace/apply``)."""
+
+    model_config = ConfigDict(extra="forbid")
+    tasks: list[PaceApplyItem] = Field(min_length=1, max_length=200)
+
+
+@router.get("/pace")
+def read_pace(owner: Owner, store: PlanStorage) -> PaceReport:
+    """Show the learned pace and optional per-task estimate suggestions."""
+    return build_report(owner, store)
+
+
+@router.post("/pace/apply", dependencies=[Depends(require_csrf_header)])
+def apply_pace(
+    body: PaceApply, owner: Owner, store: PlanStorage
+) -> dict[str, list[str]]:
+    """Accept suggestions: change those estimates, which invalidates old drafts.
+
+    A suggestion is applied only when the task's estimate still equals the
+    ``from_minutes`` and the pace still suggests the ``to_minutes`` the
+    student saw. The student then replans through the normal path, so the
+    independent validator checks the new plan.
+    """
+    wanted = {item.task_id: (item.from_minutes, item.to_minutes) for item in body.tasks}
+    return {"applied": apply_suggestions(owner, store, wanted)}
+
+
 app.include_router(router)
 
 
@@ -939,6 +986,8 @@ app.include_router(router)
 def combined_workspace(owner: Owner, store: PlanStorage) -> PlanningInputs:
     """Show scheduling snapshots alongside any pre-integration intake history."""
     inputs = planning_inputs(owner)
+    # Remember first estimates before the student can edit them.
+    store.sync_pace(owner, _pace_tasks(inputs))
     versions = [_history_entry(plan) for plan in store.history(owner)]
     inputs["plans"] = sorted(
         versions + inputs["plans"],

@@ -51,6 +51,7 @@ from scheduling.api import (
 from scheduling.constraints import BlockedTime, StudentConstraints
 from scheduling.export import StoredPlanVersion
 from scheduling.models import ScheduleRequest
+from scheduling.pace_report import build_report
 from scheduling.plan_store import PlanStore
 from scheduling.solver import SolveStatus
 from scheduling.validation import validate_schedule
@@ -495,6 +496,23 @@ def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
         + fence({"state": summary}, source="workspace state")
         + "\n"
         + fence(tasks, source="saved assignments")
+    )
+
+
+def get_pace_summary(ctx: ToolContext, _: NoArgs) -> str:
+    """Report how the student's real pace compares with their estimates.
+
+    Read-only: it never edits an estimate or proposes anything. The student
+    accepts suggestions themselves in the plan view.
+    """
+    report = build_report(ctx.owner, ctx.plans)
+    _flag_untrusted(
+        ctx,
+        "\n".join(f"{s['title']}\n{s['course']}" for s in report["suggestions"]),
+        "Pace suggestion titles or courses",
+    )
+    return "Pace summary (read-only):\n" + fence(
+        {"pace": report}, source="pace summary"
     )
 
 
@@ -1130,6 +1148,15 @@ TOOLS: dict[str, Tool] = {
             "time, daily limit, blocked time, plan versions and pending proposals.",
             NoArgs,
             get_workspace,
+        ),
+        Tool(
+            "get_pace_summary",
+            "Read how long the student's finished assignments really took "
+            "compared with the estimates, and any optional estimate suggestions. "
+            "Read-only: the student accepts a suggestion in the plan view. Say "
+            "it gently and never as a shortcoming.",
+            NoArgs,
+            get_pace_summary,
         ),
         Tool(
             "search_memory",
