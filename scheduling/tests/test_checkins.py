@@ -633,6 +633,45 @@ class CheckInAcrossMidnightTests(CheckInHarness):
         self.assertEqual(res.json()["logged_minutes"], 60)
         self.assertEqual(self.stamps(), [("2026-11-26T04:30:00+00:00", 60)])
 
+    def stopped_after_logging(self, outcome: str, minutes: int | None) -> None:
+        """Check in, but stop after the work is logged, before the check-in is saved."""
+
+        def stop(
+            store: PlanStore,
+            owner: str,
+            version_id: str,
+            checkin: Any,
+            *,
+            log_work: Any,
+            recorded_at: datetime,
+        ) -> Any:
+            """Log the work, then fail as a stopped process would."""
+            log_work()
+            raise RuntimeError("stopped")
+
+        with (
+            patch.object(PlanStore, "record_checkin", stop),
+            self.assertRaises(RuntimeError),
+        ):
+            self.crossing_check_in(outcome, minutes)
+
+    def test_retry_with_other_minutes_logs_each_day_once(self) -> None:
+        """Each local day keeps its first logged share, whatever the retry says."""
+        cases = (
+            # (first outcome, its minutes, retry minutes, minutes per day)
+            ("partly", 45, 20, [30, 15]),
+            ("partly", 20, 45, [20, 15]),
+            ("done", None, 10, [30, 30]),
+        )
+        for outcome, first, retry, per_day in cases:
+            with self.subTest(first=first or outcome, retry=retry):
+                self.setUp()
+                self.stopped_after_logging(outcome, first)
+                res = self.crossing_check_in("partly", retry)
+                self.assertEqual(res.status_code, 200, res.text)
+                self.assertEqual([m for _, m in self.stamps()], per_day)
+                self.assertEqual(res.json()["logged_minutes"], sum(per_day))
+
     def test_partly_done_fills_from_the_start(self) -> None:
         """45 minutes are 30 before midnight and 15 after."""
         res = self.crossing_check_in("partly", 45)

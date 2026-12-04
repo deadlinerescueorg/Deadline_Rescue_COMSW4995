@@ -671,30 +671,40 @@ def check_in_session(
         session_id, block.task_id, block.start, block.end, body.outcome, 0
     )
 
-    def log_pieces() -> int:
-        """Log each day's share once and return the minutes logged in all.
+    # Every local day the session touches, whatever this answer's minutes.
+    days = split_by_local_day(block.start, length, plan.request.timezone)
 
-        A session within one day keeps the session's own entry id. A session
-        over midnight gives each piece an id derived from it, and first looks
-        for an entry under the session's own id: one left by a release that
-        stamped the whole session on its start day, when the process stopped
-        before the check-in was saved. That total is kept, with nothing added.
+    def log_pieces() -> int:
+        """Log each local day's share once and return the minutes logged in all.
+
+        A session within one day logs under the session's own entry id. A
+        session over midnight logs each day's share under an id derived from
+        that id and the day's place in the session, chosen by the session and
+        never by this answer's minutes, so a retry after a stop (even with
+        other "partly" minutes) finds every day it already logged and keeps
+        that first share; only days not yet logged take this answer's share.
+        An entry under the session's own id there was left by a release that
+        stamped the whole session on its start day (or logged a share that
+        fell on that day alone): that total is kept, with nothing added.
         """
-        if len(pieces) > 1:
-            legacy = log_work_capped(owner, block.task_id, entry_id, 0)
-            if legacy:
-                return legacy
-        total = 0
-        for index, (at, minutes) in enumerate(pieces):
-            piece_id = (
-                entry_id
-                if len(pieces) == 1
-                else str(uuid5(NAMESPACE_URL, f"{entry_id}:{index}"))
+        if len(days) == 1:
+            return log_work_capped(
+                owner, block.task_id, entry_id, planned or 0, recorded=days[0][0]
             )
-            total += log_work_capped(
-                owner, block.task_id, piece_id, minutes, recorded=at
+        earlier = log_work_capped(owner, block.task_id, entry_id, 0)
+        if earlier:
+            return earlier
+        shares = dict(enumerate(minutes for _, minutes in pieces))
+        return sum(
+            log_work_capped(
+                owner,
+                block.task_id,
+                str(uuid5(NAMESPACE_URL, f"{entry_id}:{index}")),
+                shares.get(index, 0),
+                recorded=at,
             )
-        return total
+            for index, (at, _) in enumerate(days)
+        )
 
     try:
         stored, existed = store.record_checkin(
