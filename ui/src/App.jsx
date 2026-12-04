@@ -489,6 +489,7 @@ export default function App() {
           setClearable(false);
           throw Error(
             "Clearing finished assignments is not available on this server.",
+            { cause: e },
           );
         }
         await refresh();
