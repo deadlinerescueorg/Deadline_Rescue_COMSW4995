@@ -55,6 +55,8 @@ def ids() -> Iterator[dict[str, str]]:
                 ("Homework 1", "COMS W4118 Operating Systems", "Fork and exec."),
                 ("Homework 2", "STAT UN1201 Statistics", "Histograms of survey data."),
                 ("Midterm Exam", "COMS W4118 Operating Systems", "Scheduling, memory."),
+                ("Problem Set 3", "MATH UN1102 Calculus II", "Series and limits."),
+                ("Pre-lab Questions", "BIOL UN1500 Biology", "Read the protocol."),
                 (
                     "Indexing Benchmark",
                     "COMS W4111 Databases",
@@ -118,3 +120,26 @@ def test_stemming_matches_word_forms(ids: dict[str, str]) -> None:
     assert search_tasks(OWNER, "indexes") == [ids["Indexing Benchmark"]]
     assert search_tasks(OWNER, "benchmarks") == [ids["Indexing Benchmark"]]
     assert search_tasks(OWNER, "schedule") == [ids["Midterm Exam"]]
+
+
+def test_aliases_expand_student_abbreviations(ids: dict[str, str]) -> None:
+    """Common abbreviations match the words they stand for."""
+    assert search_tasks(OWNER, "pset 3") == [ids["Problem Set 3"]]
+    assert search_tasks(OWNER, "PS3 calc") == [ids["Problem Set 3"]]
+    assert search_tasks(OWNER, "hw 2")[0] == ids["Homework 2"]
+    assert search_tasks(OWNER, "HW2 stats")[0] == ids["Homework 2"]
+    assert search_tasks(OWNER, "OS midterm")[0] == ids["Midterm Exam"]
+    assert search_tasks(OWNER, "prelab") == [ids["Pre-lab Questions"]]
+    assert search_tasks(OWNER, "biol prelab") == [ids["Pre-lab Questions"]]
+
+
+def test_alias_split_keeps_course_codes_searchable(ids: dict[str, str]) -> None:
+    """A letters-plus-digits token is still matched whole (course codes)."""
+    assert set(search_tasks(OWNER, "w4118")) == {ids["Homework 1"], ids["Midterm Exam"]}
+
+
+@pytest.mark.usefixtures("ids")
+def test_aliases_do_not_fire_on_ordinary_words() -> None:
+    """Only whole alias tokens expand; 'post' or 'ostrich' do not become 'OS'."""
+    assert search_tasks(OWNER, "ostrich") == []
+    assert search_tasks(OWNER, "hwy") == []

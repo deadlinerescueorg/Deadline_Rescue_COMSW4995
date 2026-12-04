@@ -102,18 +102,75 @@ STOPWORDS = frozenset(
     }
 )
 WORD = re.compile(r"\w+")
+# A letters-then-digits token such as "hw2" or "ps3". Two disjoint character
+# classes, so matching is linear.
+LETTERS_DIGITS = re.compile(r"([^\W\d_]+)(\d+)")
+# Student shorthand and the words it stands for, applied to whole query tokens
+# token is always searched too. Each entry is something students write that no
+# stemmer can recover, with one meaning in nearly every academic context:
+#   pset, psets, ps  -> problem set(s): "Problem Set 3" is the usual title.
+#   hw               -> homework.
+#   os               -> operating systems: a very common course name.
+#   db, dbs          -> databases.
+#   calc             -> calculus; stats -> statistics; econ -> economics;
+#   chem -> chemistry; hist -> history; soc -> sociology; psych -> psychology;
+#   acct -> accounting; bio -> biology; phys -> physics: department nicknames.
+#   cs               -> computer science.
+#   proj             -> project; prof -> professor.
+#   prelab           -> "pre lab": the tokenizer splits "Pre-lab" at the hyphen.
+ALIASES: dict[str, tuple[str, ...]] = {
+    "pset": ("problem set",),
+    "psets": ("problem sets",),
+    "ps": ("problem set",),
+    "hw": ("homework",),
+    "os": ("operating systems",),
+    "db": ("databases",),
+    "dbs": ("databases",),
+    "calc": ("calculus",),
+    "stats": ("statistics",),
+    "econ": ("economics",),
+    "chem": ("chemistry",),
+    "hist": ("history",),
+    "soc": ("sociology",),
+    "psych": ("psychology",),
+    "acct": ("accounting",),
+    "bio": ("biology",),
+    "phys": ("physics",),
+    "cs": ("computer science",),
+    "proj": ("project",),
+    "prof": ("professor",),
+    "prelab": ("pre lab",),
+}
 
 
-def terms(query: str) -> list[str]:
-    """Return the distinct content words of ``query``, lowercased, in order."""
+def _alternatives(word: str) -> tuple[str, ...]:
+    """Return every phrase that counts as a match for one query word.
+
+    The word itself always comes first; aliases add phrases. A token like
+    ``hw2`` also gets ``homework 2``, while ``w4118`` (not an alias) is left
+    alone so course codes keep matching whole.
+    """
+    found = [word, *ALIASES.get(word, ())]
+    split = LETTERS_DIGITS.fullmatch(word)
+    if split and split.group(1) in ALIASES:
+        found += [f"{alias} {split.group(2)}" for alias in ALIASES[split.group(1)]]
+    return tuple(found)
+
+
+def terms(query: str) -> list[tuple[str, ...]]:
+    """Return one group of alternative phrases per content word in ``query``.
+
+    Words are lowercased and distinct; filler words are dropped. A record
+    covers a term when it contains any phrase in the term's group.
+    """
     words = WORD.findall(query[:MAX_QUERY_CHARS].lower())
     kept = [w for w in dict.fromkeys(words) if w not in STOPWORDS]
-    return kept[:MAX_TERMS]
+    return [_alternatives(w) for w in kept[:MAX_TERMS]]
 
 
-def _match(words: Sequence[str]) -> str:
-    """Build an FTS5 query OR-ing each word as a quoted phrase."""
-    return " OR ".join(f'"{word}"' for word in words)
+def _match(phrases: Sequence[str]) -> str:
+    """Build an FTS5 query OR-ing each phrase, quoted as a literal phrase."""
+    return " OR ".join(f'"{phrase}"' for phrase in phrases)
 
 
 def ranked_rowids(
@@ -129,16 +186,16 @@ def ranked_rowids(
     weight per column, with ``0`` for UNINDEXED ones. Ties keep rowid order, so
     results are stable.
     """
-    words = terms(query)
-    if not words:
+    groups = terms(query)
+    if not groups:
         return []
     seen: dict[int, int] = {}
-    for word in words:
+    for group in groups:
         for (rowid,) in db.execute(
-            "SELECT rowid FROM lookup WHERE lookup MATCH ?", (_match([word]),)
+            "SELECT rowid FROM lookup WHERE lookup MATCH ?", (_match(group),)
         ):
             seen[rowid] = seen.get(rowid, 0) + 1
-    need = max(1, math.ceil(MIN_COVERAGE * len(words)))
+    need = max(1, math.ceil(MIN_COVERAGE * len(groups)))
     # FTS5 lets a table choose its ranking function; ``rank`` then orders by it.
     db.execute(
         "INSERT INTO lookup(lookup, rank) VALUES('rank', ?)",
@@ -146,7 +203,7 @@ def ranked_rowids(
     )
     ranked = db.execute(
         "SELECT rowid FROM lookup WHERE lookup MATCH ? ORDER BY rank, rowid",
-        (_match(words),),
+        (_match([p for g in groups for p in g]),),
     )
     found = [rowid for (rowid,) in ranked if seen.get(rowid, 0) >= need]
     return found if limit is None else found[:limit]
