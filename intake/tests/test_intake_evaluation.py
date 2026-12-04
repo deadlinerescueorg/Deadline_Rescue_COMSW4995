@@ -377,13 +377,14 @@ class ModelRunTests(unittest.TestCase):
             "echo [redacted]",
         )
 
-    def test_a_missing_key_names_the_variable_only(self) -> None:
+    def test_a_missing_key_stops_the_run_with_a_fixed_message(self) -> None:
         """Without the variable the run stops before any request."""
         stderr = io.StringIO()
+        argv = ["--extractor", "llm", "--api-key-env", "ABSENT_KEY", "--model", "m/x"]
         with patch.dict(os.environ, {}, clear=True), redirect_stderr(stderr):
-            code = run.main(["--extractor", "llm", "--api-key-env", "ABSENT_KEY"])
+            code = run.main(argv)
         self.assertEqual(code, 2)
-        self.assertIn("ABSENT_KEY is unavailable", stderr.getvalue())
+        self.assertIn("No API key", stderr.getvalue())
 
     def test_a_rules_run_has_no_model_fields(self) -> None:
         """The default report shape is unchanged (CI compares it)."""

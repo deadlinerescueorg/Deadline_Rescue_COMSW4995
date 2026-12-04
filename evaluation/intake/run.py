@@ -71,6 +71,7 @@ from agent.providers import (
     UnknownProviderError,
     add_provider_arguments,
     api_key_for,
+    provider_named,
     selected_provider,
 )
 from intake.api import app, model_transport
@@ -631,29 +632,36 @@ def prompt_hash() -> str:
     return hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()
 
 
-def model_extractor(
-    args: argparse.Namespace, environ: Mapping[str, str]
-) -> tuple[Extractor, ExtractorInfo] | str:
-    """Build the model extractor from the command line, or say what is missing.
+class SetupError(ValueError):
+    """A model run cannot start. Messages are fixed text and never hold a key."""
 
-    The message names the environment variable, never its value.
+
+MISSING_KEY = (
+    "No API key: the variable named by --api-key-env (default: the provider's, "
+    "for example OPENROUTER_API_KEY) is unset or empty."
+)
+
+
+def model_settings(
+    args: argparse.Namespace, environ: Mapping[str, str]
+) -> ExtractorInfo:
+    """Resolve the provider and model of a model run; no key is read here.
+
+    Raises:
+        SetupError: An unknown provider or no model.
     """
     try:
         provider = selected_provider(environ, args.provider)
     except UnknownProviderError as error:
-        return str(error)
-    key = api_key_for(provider, environ, args.api_key_env)
-    if not key:
-        return f"{args.api_key_env or provider.key_env} is unavailable."
+        raise SetupError(str(error)) from None
     model = (
         args.model
         or environ.get("DEADLINE_AGENT_MODEL", "").strip()
         or provider.default_model
     )
     if not model:
-        return f"No {provider.label} model was requested; pass --model."
-    headers = {PROVIDER_HEADER: provider.name, MODEL_HEADER: model, KEY_HEADER: key}
-    info: ExtractorInfo = {
+        raise SetupError(f"No {provider.label} model was requested; pass --model.")
+    return {
         "extractor": "llm",
         "provider": provider.name,
         "model": model,
@@ -661,7 +669,28 @@ def model_extractor(
         "max_output_tokens": EXTRACTION_MAX_TOKENS,
         "run_date": datetime.now(UTC).date().isoformat(),
     }
-    return Extractor(headers, pause=args.pause, retries=max(0, args.retries)), info
+
+
+def model_headers(
+    info: ExtractorInfo, environ: Mapping[str, str], variable: str | None
+) -> dict[str, str]:
+    """Return the BYOK request headers, reading the key from ``variable``.
+
+    The key goes only into these headers, which :class:`Extractor` keeps out of
+    its ``repr``; it is never part of the report or a message.
+
+    Raises:
+        SetupError: The variable is unset or empty (the fixed :data:`MISSING_KEY`).
+    """
+    provider = provider_named(info["provider"])
+    secret = api_key_for(provider, environ, variable)
+    if not secret:
+        raise SetupError(MISSING_KEY)
+    return {
+        PROVIDER_HEADER: provider.name,
+        MODEL_HEADER: info["model"],
+        KEY_HEADER: secret,
+    }
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -760,11 +789,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         extractor = Extractor(headers, retry_wait=0.0, attempts=attempts)
         log = ReplyLog(recorded["replies"])
     elif args.extractor == "llm":
-        built = model_extractor(args, os.environ)
-        if isinstance(built, str):
-            print(built, file=sys.stderr)
+        try:
+            info = model_settings(args, os.environ)
+            headers = model_headers(info, os.environ, args.api_key_env)
+        except SetupError as error:
+            print(error, file=sys.stderr)
             return 2
-        extractor, info = built
+        extractor = Extractor(headers, pause=args.pause, retries=max(0, args.retries))
         log = ReplyLog() if args.record else None
     report = evaluate(cases, extractor, log)
     if info is not None:
