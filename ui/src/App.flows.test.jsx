@@ -107,6 +107,7 @@ function serve(routes) {
     "GET /api/scheduling/versions/latest-approved": ok({ plan: null }),
     "GET /api/agent/history": notFound(),
     [`GET ${CONSTRAINTS}`]: notFound(),
+    "GET /api/scheduling/feed": notFound(),
     ...routes,
   };
   const fetchMock = vi.fn(async (path, options = {}) => {
