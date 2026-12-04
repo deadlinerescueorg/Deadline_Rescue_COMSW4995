@@ -822,6 +822,35 @@ describe("planning messages", () => {
     ).toBeTruthy();
   });
 
+  it("calmly asks for a replan when the restored approval no longer fits", async () => {
+    serve({
+      [WORKSPACE]: ok({ tasks: [TASK], busy: [] }),
+      "GET /api/scheduling/versions/latest-approved": ok({
+        plan: {
+          version_id: "draft-a",
+          approved_at: "2026-11-25T15:00:00Z",
+          start_date: START,
+          timezone: ZONE,
+          sessions: DRAFT.result.sessions,
+          titles: { lab: "Lab report" },
+          inputs_changed: true,
+          valid: false,
+          invalid_reason: "This approved plan no longer fits.",
+        },
+      }),
+    });
+    await open();
+    expect(
+      await screen.findByText("This approved plan no longer fits; replan."),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        "This approved plan no longer fits. Replan to fit your details.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Could not restore/)).toBeNull();
+  });
+
   it("checks in on a finished session, then replans the rest of the week", async () => {
     const approved = {
       version_id: "draft-a",

@@ -128,6 +128,8 @@ class ApprovedSchedule:
     shortfalls: tuple[TaskShortfall, ...] = ()
     explanation: str | None = None
     checkins: tuple[CheckIn, ...] = ()
+    valid: bool = True
+    invalid_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -655,6 +657,11 @@ def check_in_session(
     )
 
 
+INVALID_APPROVAL_REASON = (
+    "This approved plan no longer fits. Replan to fit your details."
+)
+
+
 @router.get("/versions/latest-approved")
 def restore_approval(
     owner: Owner, store: PlanStorage, response: Response
@@ -664,9 +671,24 @@ def restore_approval(
     plan = store.latest_approved(owner)
     if plan is None:
         return LatestApproval(None)
-    if validate_schedule(plan.request, plan.sessions, partial=plan.triage):
-        raise HTTPException(409, "The approved plan failed independent validation.")
     titles = dict(plan.titles)
+    if validate_schedule(plan.request, plan.sessions, partial=plan.triage):
+        # Answering 409 would block restoring the approval on every page load,
+        # so the plan is returned flagged and the UI asks the student to replan.
+        return LatestApproval(
+            ApprovedSchedule(
+                version_id=plan.version_id,
+                approved_at=cast("datetime", plan.approved_at),
+                start_date=plan.request.start_date,
+                timezone=plan.request.timezone,
+                sessions=plan.sessions,
+                titles=titles,
+                inputs_changed=True,
+                checkins=tuple(store.checkins(owner, plan.version_id)),
+                valid=False,
+                invalid_reason=INVALID_APPROVAL_REASON,
+            )
+        )
     shortfalls = task_shortfalls(plan.request, plan.sessions) if plan.triage else ()
     return LatestApproval(
         ApprovedSchedule(

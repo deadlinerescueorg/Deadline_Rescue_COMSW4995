@@ -64,6 +64,69 @@ class MoveReasonTests(unittest.TestCase):
                 self.assertIn("other changes needed that time", line)
 
 
+class GroupedChangeTests(unittest.TestCase):
+    """Runs of 30-minute blocks are explained as one session."""
+
+    def blocks(self, task: str, first: datetime, count: int) -> list[Session]:
+        """Return ``count`` back-to-back blocks of ``task`` from ``first``."""
+        step = timedelta(minutes=30)
+        return [
+            Session(task, first + i * step, first + (i + 1) * step)
+            for i in range(count)
+        ]
+
+    def test_a_moved_session_is_one_line(self) -> None:
+        """Four moved blocks read as one two-hour move."""
+        old = self.blocks("a", START, 4)
+        new = self.blocks("a", START + timedelta(hours=4), 4)
+        diff = PlanDiff(
+            moved=tuple(MovedSession(o, n) for o, n in zip(old, new, strict=True))
+        )
+        (line,) = explain_changes(diff, request(), {"a": "Lab Report 4"})
+        self.assertEqual(
+            line,
+            "Lab Report 4: moved from Wed Nov 25 15:00-17:00 to "
+            "Wed Nov 25 19:00-21:00 because other changes needed that time.",
+        )
+
+    def test_added_and_removed_runs_are_grouped_in_start_order(self) -> None:
+        """Runs merge per task, and unrelated sessions stay separate."""
+        added = self.blocks("a", START, 2) + self.blocks("b", START, 1)
+        removed = self.blocks("a", START + timedelta(hours=3), 3)
+        lines = explain_changes(
+            PlanDiff(added=tuple(reversed(added)), removed=tuple(removed)),
+            request(),
+            {"a": "Essay", "b": "Quiz"},
+        )
+        self.assertEqual(
+            lines,
+            [
+                "Essay: added Wed Nov 25 15:00-16:00.",
+                "Quiz: added Wed Nov 25 15:00-15:30.",
+                "Essay: removed Wed Nov 25 18:00-19:30; it is no longer needed "
+                "or no longer fits.",
+            ],
+        )
+
+    def test_non_adjacent_moves_stay_separate(self) -> None:
+        """A gap between old times keeps two moves apart."""
+        first, second = (
+            self.blocks("a", START, 1)[0],
+            Session(
+                "a", START + timedelta(hours=1), START + timedelta(hours=1, minutes=30)
+            ),
+        )
+        diff = PlanDiff(
+            moved=(
+                MovedSession(first, NEW),
+                MovedSession(
+                    second, Session("a", NEW.end, NEW.end + timedelta(minutes=30))
+                ),
+            )
+        )
+        self.assertEqual(len(explain_changes(diff, request(), {})), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
 

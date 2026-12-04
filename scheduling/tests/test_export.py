@@ -2,12 +2,12 @@
 
 import unittest
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from icalendar import Calendar
 
-from scheduling.export import StoredPlanVersion, export_plan_ics
+from scheduling.export import StoredPlanVersion, export_feed_ics, export_plan_ics
 from scheduling.models import ScheduleRequest, Session, Task
 
 
@@ -132,3 +132,80 @@ class IcsExportTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "no study sessions"):
             export_plan_ics(empty, owner=empty.owner, version_id=empty.version_id)
+
+
+class MergedSessionTests(unittest.TestCase):
+    """A continuous run of one task is one calendar event."""
+
+    def plan(
+        self, *, owner: str = "workspace-a", version: str = "v1"
+    ) -> StoredPlanVersion:
+        """Four lab blocks, one gap, one more lab block and an essay block."""
+        step = timedelta(minutes=30)
+        blocks = [
+            Session("lab", instant(15) + i * step, instant(15) + (i + 1) * step)
+            for i in range(4)
+        ]
+        blocks.append(Session("lab", instant(18), instant(18, 30)))
+        blocks.append(Session("essay", instant(17), instant(17, 30)))
+        return StoredPlanVersion(
+            owner=owner,
+            version_id=version,
+            request=ScheduleRequest(
+                start_date=date(2026, 11, 25),
+                timezone="UTC",
+                now=instant(14),
+                tasks=(Task("lab", instant(23), 150), Task("essay", instant(23), 30)),
+            ),
+            sessions=tuple(blocks),
+            titles=(("lab", "Lab"), ("essay", "Essay")),
+            approved_at=instant(14, 1),
+        )
+
+    def events(self, data: bytes) -> list[tuple[str, datetime, datetime, str]]:
+        """Return (summary, start, end, uid) for each event."""
+        return [
+            (str(e["SUMMARY"]), e.decoded("DTSTART"), e.decoded("DTEND"), str(e["UID"]))
+            for e in Calendar.from_ical(data).walk("VEVENT")
+        ]
+
+    def test_back_to_back_blocks_become_one_event(self) -> None:
+        """Four blocks are one two-hour event; the gap keeps another apart."""
+        plan = self.plan()
+        found = self.events(export_plan_ics(plan, owner="workspace-a", version_id="v1"))
+        self.assertEqual(
+            [(t, s, e) for t, s, e, _ in found],
+            [
+                ("Lab", instant(15), instant(17)),
+                ("Essay", instant(17), instant(17, 30)),
+                ("Lab", instant(18), instant(18, 30)),
+            ],
+        )
+
+    def test_uids_follow_workspace_task_and_start_not_version(self) -> None:
+        """UIDs are stable across versions and differ per workspace."""
+        a = self.events(
+            export_plan_ics(self.plan(), owner="workspace-a", version_id="v1")
+        )
+        again = self.events(
+            export_plan_ics(
+                self.plan(version="v2"), owner="workspace-a", version_id="v2"
+            )
+        )
+        other = self.events(
+            export_plan_ics(
+                self.plan(owner="workspace-b"), owner="workspace-b", version_id="v1"
+            )
+        )
+        self.assertEqual([x[3] for x in a], [x[3] for x in again])
+        self.assertEqual(len({x[3] for x in a}), 3)
+        self.assertTrue({x[3] for x in a}.isdisjoint(x[3] for x in other))
+
+    def test_feed_serves_the_same_events_as_the_download(self) -> None:
+        """Feed and download share events and UIDs."""
+        plan = self.plan()
+        download = self.events(
+            export_plan_ics(plan, owner="workspace-a", version_id="v1")
+        )
+        feed = self.events(export_feed_ics(plan, owner="workspace-a"))
+        self.assertEqual(download, feed)

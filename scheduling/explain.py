@@ -12,8 +12,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from .checkins import session_blocks
 from .models import BLOCK, BLOCK_MINUTES, Importance, ScheduleRequest, Session
-from .replan import PlanDiff
+from .replan import MovedSession, PlanDiff
 from .solver import SolveStatus
 from .validation import TaskShortfall
 
@@ -276,6 +277,13 @@ def _outside_study_hours(session: Session, request: ScheduleRequest) -> bool:
     )
 
 
+_REASON_ORDER = [
+    "its old time now overlaps busy or blocked time",
+    "its old time is now outside your study hours",
+    "other changes needed that time",
+]
+
+
 def _move_reason(previous: Session, request: ScheduleRequest) -> str:
     """Name the input change that displaced a block from its old time."""
     if _overlaps_busy(previous, request):
@@ -285,26 +293,68 @@ def _move_reason(previous: Session, request: ScheduleRequest) -> str:
     return "other changes needed that time"
 
 
+def local_range(session: Session, timezone: str) -> str:
+    """Format a session as ``Wed Nov 25 14:00-16:00`` (end date added if it differs)."""
+    zone = ZoneInfo(timezone)
+    start, end = session.start.astimezone(zone), session.end.astimezone(zone)
+    end_text = (
+        f"{end:%H:%M}" if end.date() == start.date() else local_label(end, timezone)
+    )
+    return f"{local_label(start, timezone)}-{end_text}"
+
+
+def _merged(sessions: Sequence[Session]) -> list[Session]:
+    """Merge back-to-back blocks, ordering ties on start by task for determinism."""
+    return sorted(session_blocks(sessions), key=lambda s: (s.start, s.task_id))
+
+
+def _group_moves(moves: Sequence[MovedSession]) -> list[list[MovedSession]]:
+    """Group moves whose old and new blocks both continue the previous move."""
+    groups: list[list[MovedSession]] = []
+    for move in sorted(
+        moves, key=lambda m: (m.current.start, m.previous.start, m.current.task_id)
+    ):
+        last = groups[-1][-1] if groups else None
+        if (
+            last is not None
+            and last.current.task_id == move.current.task_id
+            and last.current.end == move.current.start
+            and last.previous.end == move.previous.start
+        ):
+            groups[-1].append(move)
+        else:
+            groups.append([move])
+    return groups
+
+
 def explain_changes(
     changes: PlanDiff, request: ScheduleRequest, titles: Mapping[str, str]
 ) -> list[str]:
-    """Describe each moved, added and removed future block in one sentence."""
+    """Describe each moved, added and removed future session in one sentence.
+
+    Back-to-back 30-minute blocks of one task are reported as a single session,
+    as the UI shows them. Lines are ordered moved, added, removed, each by time.
+    """
     zone = request.timezone
     lines: list[str] = []
-    for move in changes.moved:
-        title = titles.get(move.current.task_id, "Study block")
-        reason = _move_reason(move.previous, request)
+    for group in _group_moves(changes.moved):
+        title = titles.get(group[0].current.task_id, "Study block")
+        previous = session_blocks(m.previous for m in group)[0]
+        current = session_blocks(m.current for m in group)[0]
+        # Report the strongest reason found on any block of the run.
+        reasons = [_move_reason(m.previous, request) for m in group]
+        reason = min(reasons, key=_REASON_ORDER.index)
         lines.append(
-            f"{title}: moved from {local_label(move.previous.start, zone)} to "
-            f"{local_label(move.current.start, zone)} because {reason}."
+            f"{title}: moved from {local_range(previous, zone)} to "
+            f"{local_range(current, zone)} because {reason}."
         )
-    for session in changes.added:
+    for session in _merged(changes.added):
         title = titles.get(session.task_id, "Study block")
-        lines.append(f"{title}: added {local_label(session.start, zone)}.")
-    for session in changes.removed:
+        lines.append(f"{title}: added {local_range(session, zone)}.")
+    for session in _merged(changes.removed):
         title = titles.get(session.task_id, "Study block")
         lines.append(
-            f"{title}: removed {local_label(session.start, zone)}; it is no longer "
+            f"{title}: removed {local_range(session, zone)}; it is no longer "
             "needed or no longer fits."
         )
     return lines
