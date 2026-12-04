@@ -229,14 +229,26 @@ def _window(start: date, tz: tzinfo) -> tuple[datetime, datetime]:
         raise CalendarError("Choose a start date within the supported range.") from exc
 
 
-def is_free(item: Component) -> bool:
+def _address(value: object) -> str:
+    """Return the lower-case address of a calendar user, without ``mailto:``."""
+    text = str(value).strip().lower()
+    return text.removeprefix("mailto:")
+
+
+def is_free(item: Component, owner: str = "") -> bool:
     """Return whether an event leaves the student free.
 
     That is a cancelled event, one marked transparent (``TRANSP``) or shown as
     free by Outlook (``X-MICROSOFT-CDO-BUSYSTATUS:FREE``), and an invitation
-    the student declined. An export does not say which attendee is the
-    student, so ``PARTSTAT=DECLINED`` counts only when every guest other than
-    the organizer declined; a mixed reply stays busy, the safe side.
+    the student declined.
+
+    ``owner`` is the address of the calendar's owner (Google exports it as
+    ``X-WR-CALNAME``). When it is known, the student's own reply decides: an
+    event the student organised stays busy however many guests decline it,
+    and only the student's own ``DECLINED`` frees it. Without it, an export
+    does not say which attendee is the student, so ``PARTSTAT=DECLINED``
+    counts only when every guest other than the organizer declined; a mixed
+    reply stays busy, the safe side.
     """
     if (
         str(item.get("STATUS", "")).upper() == "CANCELLED"
@@ -244,14 +256,22 @@ def is_free(item: Component) -> bool:
         or str(item.get("X-MICROSOFT-CDO-BUSYSTATUS", "")).upper() == "FREE"
     ):
         return True
-    organizer = str(item.get("ORGANIZER", "")).lower()
+    organizer = _address(item.get("ORGANIZER", ""))
     guests = item.get("ATTENDEE", [])
     if not isinstance(guests, list):
         guests = [guests]
+    if owner:
+        # The student's own reply decides; the organizer who is not listed as a
+        # guest has no reply and is attending their own event.
+        mine = [g for g in guests if _address(g) == owner]
+        if mine or owner == organizer:
+            return any(
+                str(g.params.get("PARTSTAT", "")).upper() == "DECLINED" for g in mine
+            )
     replies = [
         str(guest.params.get("PARTSTAT", "")).upper()
         for guest in guests
-        if str(guest).lower() != organizer
+        if _address(guest) != organizer
     ]
     return bool(replies) and all(reply == "DECLINED" for reply in replies)
 
@@ -274,10 +294,11 @@ def expand(job: tuple[bytes | str, date, str]) -> list[BusyInterval]:
         cal = _parse(data)
         _validate(cal.walk("VEVENT"), last)
         spans = []
+        owner = _address(cal.get("X-WR-CALNAME", ""))
         # Date bounds cover floating, all-day and far-offset events near the
         # window edges; exact clipping happens below.
         for item in recurring_ical_events.of(cal).between(first, last):
-            if is_free(item):
+            if is_free(item, owner):
                 continue
             begin = item.decoded("DTSTART")
             finish = (

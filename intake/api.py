@@ -916,13 +916,27 @@ def require_csrf_header(request: Request) -> None:
         raise HTTPException(403, f"Send the {CSRF_HEADER}: {CSRF_VALUE} header.")
 
 
+def detach_work(db: sqlite3.Connection, owner: str, task_id: str) -> None:
+    """Keep a deleted task's work entries as a tombstone, detached from any task.
+
+    The entries keep their minutes and ``recorded`` stamp, so the work still
+    counts against its day's study limit, but ``task`` is emptied (no task id is
+    empty) so they never count toward any task's progress, even if a task with
+    the same id is saved again. Deleting the workspace removes them for good.
+    """
+    db.execute(
+        "UPDATE intake_work SET task='' WHERE owner=? AND task=?", (owner, task_id)
+    )
+
+
 @router.post("/tasks/clear-finished", dependencies=[Depends(require_csrf_header)])
 def clear_finished(owner: Owner) -> dict[str, int]:
-    """Delete this workspace's finished tasks and their logged work.
+    """Delete this workspace's finished tasks, keeping their logged minutes.
 
     A task is finished when its logged minutes reach its estimate. Like a
-    single delete, it removes the task row and its ``intake_work`` entries;
-    plans and check-ins elsewhere refer to tasks by id only and simply stop
+    single delete, it removes the task row and detaches its ``intake_work``
+    entries (see :func:`detach_work`) so the day's study limit stays spent.
+    Plans and check-ins elsewhere refer to tasks by id only and simply stop
     listing a task that no longer exists. Unfinished tasks, even past due, stay.
 
     Returns:
@@ -940,10 +954,8 @@ def clear_finished(owner: Owner) -> dict[str, int]:
                 (owner, owner),
             )
         ]
-        db.executemany(
-            "DELETE FROM intake_work WHERE owner=? AND task=?",
-            [(owner, i) for i in ids],
-        )
+        for i in ids:
+            detach_work(db, owner, i)
         db.executemany(
             "DELETE FROM intake_tasks WHERE owner=? AND id=?", [(owner, i) for i in ids]
         )
@@ -952,7 +964,9 @@ def clear_finished(owner: Owner) -> dict[str, int]:
 
 @router.delete("/tasks/{task_id}", status_code=204)
 def delete_task(task_id: UUID, owner: Owner) -> None:
-    """Delete one confirmed task and its logged work from this workspace.
+    """Delete one confirmed task from this workspace, keeping its logged minutes.
+
+    The work entries are detached, not deleted (see :func:`detach_work`).
 
     Raises:
         HTTPException: 404 when the task is not in this workspace.
@@ -965,7 +979,7 @@ def delete_task(task_id: UUID, owner: Owner) -> None:
         ).rowcount
         if not deleted:
             raise HTTPException(404, "Assignment not found.")
-        db.execute("DELETE FROM intake_work WHERE owner=? AND task=?", args)
+        detach_work(db, owner, str(task_id))
 
 
 @router.delete("/calendars/{source}", status_code=204)

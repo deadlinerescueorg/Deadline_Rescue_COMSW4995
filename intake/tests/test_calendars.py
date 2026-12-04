@@ -215,6 +215,22 @@ class AvailabilityTests(unittest.TestCase):
             with self.subTest(status=status):
                 self.assertTrue(self.busy(f"X-MICROSOFT-CDO-BUSYSTATUS:{status}"))
 
+    def test_event_the_student_organised_stays_busy_when_guests_decline(self) -> None:
+        """The calendar owner's own status decides, not the guests' replies."""
+        event = (
+            "UID:a\nDTSTART:20261123T150000Z\nDURATION:PT1H\n"
+            "ORGANIZER:mailto:me@school.edu\n"
+            "ATTENDEE;PARTSTAT=DECLINED:mailto:a@school.edu\n"
+            "ATTENDEE;PARTSTAT=DECLINED:mailto:b@school.edu"
+        )
+        data = ics(event).replace(
+            b"VERSION:2.0\n", b"VERSION:2.0\nX-WR-CALNAME:me@school.edu\n"
+        )
+        self.assertTrue(spans(data))
+        # The same file from a guest's calendar is a declined invitation.
+        guest = data.replace(b"me@school.edu\nBEGIN", b"a@school.edu\nBEGIN")
+        self.assertEqual(spans(guest), [])
+
     def test_declined_recurring_series_is_free(self) -> None:
         """A declined weekly invitation is skipped for every occurrence."""
         data = ics(

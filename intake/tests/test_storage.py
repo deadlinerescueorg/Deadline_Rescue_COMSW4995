@@ -102,6 +102,21 @@ class StorageCase(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as db:
             return int(db.execute(queries[table]).fetchone()[0])
 
+    def logged_total(self) -> int:
+        """Return all minutes still logged, attached to a task or not."""
+        with closing(sqlite3.connect(self.db)) as db:
+            return int(db.execute("SELECT SUM(minutes) FROM intake_work").fetchone()[0])
+
+    def attached_total(self) -> int:
+        """Return the minutes logged against a task that still exists."""
+        with closing(sqlite3.connect(self.db)) as db:
+            return int(
+                db.execute(
+                    "SELECT COALESCE(SUM(w.minutes),0) FROM intake_work w"
+                    " JOIN intake_tasks t ON t.owner=w.owner AND t.id=w.task"
+                ).fetchone()[0]
+            )
+
     def parallel(self, calls: list[Callable[[], Response]]) -> list[int]:
         """Run ``calls`` on separate threads and return their status codes."""
         with ThreadPoolExecutor(len(calls)) as pool:
@@ -178,7 +193,24 @@ class ClearFinishedTests(StorageCase):
         self.assertEqual((res.status_code, res.json()), (200, {"removed": 1}))
         ids = {t["id"] for t in self.client.get(BASE + "/workspace").json()["tasks"]}
         self.assertEqual(ids, {partly["id"], untouched["id"]})
-        self.assertEqual(self.count("intake_work"), 1)
+        # The finished task's minutes stay as an unattached entry (tombstone).
+        self.assertEqual(self.count("intake_work"), 2)
+        self.assertEqual(self.logged_total(), 80)
+        self.assertEqual(self.attached_total(), 20)
+
+    def test_deleting_a_task_keeps_its_minutes_in_the_daily_total(self) -> None:
+        """Logged minutes still count for their day after the task is deleted."""
+        item = task()
+        self.confirm(item)
+        self.log(item, 60)
+        self.assertEqual(
+            self.client.delete(f"{BASE}/tasks/{item['id']}").status_code, 204
+        )
+        self.assertEqual(self.logged_total(), 60)
+        # Re-saving the same task id starts from its full estimate again.
+        self.confirm(item)
+        saved = self.client.get(BASE + "/workspace").json()["tasks"][0]
+        self.assertEqual(saved["completed_minutes"], 0)
 
     def test_is_owner_scoped(self) -> None:
         """Another workspace's finished tasks are untouched."""
@@ -193,7 +225,9 @@ class ClearFinishedTests(StorageCase):
         )
         self.assertEqual(self.clear().json(), {"removed": 1})
         self.assertEqual(len(stranger.get(BASE + "/workspace").json()["tasks"]), 1)
-        self.assertEqual(self.count("intake_work"), 1)
+        # Mine is detached, theirs untouched and still attached to their task.
+        self.assertEqual(self.count("intake_work"), 2)
+        self.assertEqual(self.attached_total(), 60)
 
     def test_requires_the_csrf_header(self) -> None:
         """A request without the app's own header is refused and changes nothing."""

@@ -13,8 +13,10 @@ student chose and ``missed`` logs nothing.
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, time, timedelta
+from math import ceil
 from typing import Literal, get_args
+from zoneinfo import ZoneInfo
 
 from .models import Session, as_utc
 
@@ -42,6 +44,38 @@ def session_blocks(sessions: Iterable[Session]) -> list[Session]:
         else:
             merged.append(Session(block.task_id, start, end))
     return merged
+
+
+def split_by_local_day(
+    start: datetime, minutes: int, timezone: str
+) -> list[tuple[datetime, int]]:
+    """Share ``minutes`` of a session starting at ``start`` among local days.
+
+    The work is taken from the start of the session onward, so a session from
+    23:30 to 00:30 with 45 minutes done is 30 minutes on the first day and 15
+    on the next. Day boundaries are local midnights of the IANA ``timezone``
+    computed with ``zoneinfo`` (so a 23- or 25-hour DST day is handled), and
+    elapsed time is measured in UTC. Returns ``(instant, minutes)`` pieces in
+    order, each stamped with the UTC instant its work begins at, which lies
+    inside the session; empty when ``minutes`` is 0.
+    """
+    zone = ZoneInfo(timezone)
+    cursor = as_utc(start)
+    left = minutes
+    pieces: list[tuple[datetime, int]] = []
+    while left > 0:
+        local = cursor.astimezone(zone)
+        midnight = datetime.combine(local.date() + timedelta(days=1), time(), zone)
+        # A skipped midnight resolves to an earlier instant (and ``as_utc`` would
+        # refuse it); never stall on it.
+        while midnight.astimezone(UTC) <= cursor:
+            midnight += timedelta(days=1)
+        gap = midnight.astimezone(UTC) - cursor
+        take = min(left, max(1, ceil(gap.total_seconds() / 60)))
+        pieces.append((cursor, take))
+        cursor += timedelta(minutes=take)
+        left -= take
+    return pieces
 
 
 @dataclass(frozen=True)

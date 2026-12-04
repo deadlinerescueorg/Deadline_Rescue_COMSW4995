@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any, Self
 from unittest.mock import patch
+from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
@@ -21,7 +22,12 @@ from httpx2 import Response
 
 from intake.api import COOKIE_NAME, check_recorded, log_work_capped
 from scheduling.api import app, planning_time
-from scheduling.checkins import CheckIn, session_blocks, session_id_for
+from scheduling.checkins import (
+    CheckIn,
+    session_blocks,
+    session_id_for,
+    split_by_local_day,
+)
 from scheduling.models import Session
 from scheduling.plan_store import PlanStore
 
@@ -505,3 +511,130 @@ class SessionIdTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SplitByLocalDayTests(unittest.TestCase):
+    """Minutes of a session are shared among the local days it covers."""
+
+    def split(
+        self, start: datetime, minutes: int, zone: str = ZONE
+    ) -> list[tuple[str, int]]:
+        """Return (local start time, minutes) pairs for the pieces."""
+        tz = ZoneInfo(zone)
+        return [
+            (at.astimezone(tz).isoformat(timespec="minutes"), n)
+            for at, n in split_by_local_day(start, minutes, zone)
+        ]
+
+    def test_session_inside_one_day_is_one_piece(self) -> None:
+        """No midnight crossed: a single piece stamped at the start."""
+        start = datetime(2026, 11, 25, 15, tzinfo=UTC)
+        self.assertEqual(self.split(start, 60), [("2026-11-25T10:00-05:00", 60)])
+
+    def test_session_across_midnight_is_split(self) -> None:
+        """23:30 to 00:30 local puts 30 minutes on each day."""
+        start = datetime(2026, 11, 26, 4, 30, tzinfo=UTC)
+        self.assertEqual(
+            self.split(start, 60),
+            [("2026-11-25T23:30-05:00", 30), ("2026-11-26T00:00-05:00", 30)],
+        )
+
+    def test_partial_minutes_fill_from_the_start(self) -> None:
+        """A partly-done session counts its minutes from the session start."""
+        start = datetime(2026, 11, 26, 4, 30, tzinfo=UTC)
+        self.assertEqual(self.split(start, 20), [("2026-11-25T23:30-05:00", 20)])
+        self.assertEqual(
+            self.split(start, 45),
+            [("2026-11-25T23:30-05:00", 30), ("2026-11-26T00:00-05:00", 15)],
+        )
+
+    def test_midnight_follows_the_zone_across_dst(self) -> None:
+        """On the fall-back night the local day is 25 hours long."""
+        # Clocks fell back on Nov 1; local midnight of Nov 2 is 05:00Z (EST).
+        start = datetime(2026, 11, 2, 4, 30, tzinfo=UTC)  # 23:30 EST Nov 1
+        self.assertEqual(
+            self.split(start, 60),
+            [("2026-11-01T23:30-05:00", 30), ("2026-11-02T00:00-05:00", 30)],
+        )
+        # The night before the change is still on daylight time (EDT).
+        early = datetime(2026, 11, 1, 3, 30, tzinfo=UTC)  # 23:30 EDT Oct 31
+        self.assertEqual(
+            self.split(early, 60),
+            [("2026-10-31T23:30-04:00", 30), ("2026-11-01T00:00-04:00", 30)],
+        )
+
+    def test_skipped_local_midnight_does_not_fail(self) -> None:
+        """Santiago skips midnight on 2026-09-06; the split still terminates."""
+        start = datetime(2026, 9, 6, 3, 30, tzinfo=UTC)  # 23:30 local, Sep 5
+        pieces = split_by_local_day(start, 120, "America/Santiago")
+        self.assertEqual(sum(minutes for _, minutes in pieces), 120)
+        self.assertEqual(pieces[0][0], start)
+
+    def test_zero_minutes_is_nothing(self) -> None:
+        """A missed session logs no pieces."""
+        self.assertEqual(split_by_local_day(NOW, 0, ZONE), [])
+
+
+class CheckInAcrossMidnightTests(CheckInHarness):
+    """A session that spans local midnight is charged to both of its days."""
+
+    def crossing_check_in(self, outcome: str, minutes: int | None = None) -> Response:
+        """Check in on a 23:30-00:30 session (local) of the first task."""
+        start = datetime(2026, 11, 26, 4, 30, tzinfo=UTC)
+        block = Session(self.block(0).task_id, start, start + timedelta(hours=1))
+        self.clock[0] = LATER
+        body: dict[str, str | int] = {
+            "task_id": block.task_id,
+            "start": start.isoformat(),
+            "outcome": outcome,
+        }
+        if minutes is not None:
+            body["minutes"] = minutes
+        with patch("scheduling.api.session_blocks", return_value=[block]):
+            return self.client.post(ROUTE.format(self.version), json=body)
+
+    def stamps(self) -> list[tuple[str, int]]:
+        """Return (recorded, minutes) of every stored work entry, oldest first."""
+        with closing(sqlite3.connect(os.environ["DEADLINE_DB"])) as db:
+            rows = db.execute(
+                "SELECT recorded, minutes FROM intake_work WHERE owner = ?"
+                " ORDER BY recorded",
+                (self.owner,),
+            ).fetchall()
+        return [(r, int(m)) for r, m in rows]
+
+    def test_done_is_split_across_both_days(self) -> None:
+        """30 minutes land on each local day and the receipt totals them."""
+        res = self.crossing_check_in("done")
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()["logged_minutes"], 60)
+        self.assertEqual(
+            self.stamps(),
+            [("2026-11-26T04:30:00+00:00", 30), ("2026-11-26T05:00:00+00:00", 30)],
+        )
+
+    def test_retry_does_not_log_twice(self) -> None:
+        """A repeated check-in leaves the entries and total unchanged."""
+        self.crossing_check_in("done")
+        again = self.crossing_check_in("done")
+        self.assertEqual(again.json()["logged_minutes"], 60)
+        self.assertEqual(len(self.stamps()), 2)
+
+    def test_interrupted_whole_session_entry_is_kept_not_doubled(self) -> None:
+        """A whole-session entry left by the old release is not added to again."""
+        start = datetime(2026, 11, 26, 4, 30, tzinfo=UTC)
+        task_id = self.block(0).task_id
+        session_id = session_id_for(task_id, start)
+        legacy = str(
+            uuid5(NAMESPACE_URL, f"checkin:{self.owner}:{self.version}:{session_id}")
+        )
+        log_work_capped(self.owner, task_id, legacy, 60, recorded=start)
+        res = self.crossing_check_in("done")
+        self.assertEqual(res.json()["logged_minutes"], 60)
+        self.assertEqual(self.stamps(), [("2026-11-26T04:30:00+00:00", 60)])
+
+    def test_partly_done_fills_from_the_start(self) -> None:
+        """45 minutes are 30 before midnight and 15 after."""
+        res = self.crossing_check_in("partly", 45)
+        self.assertEqual(res.json()["logged_minutes"], 45)
+        self.assertEqual([m for _, m in self.stamps()], [30, 15])
