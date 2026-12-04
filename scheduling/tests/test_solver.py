@@ -8,6 +8,7 @@ from itertools import count
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+from ortools.graph.python import min_cost_flow
 from ortools.sat.python import cp_model
 
 from scheduling.models import (
@@ -428,3 +429,51 @@ class PlanQualityTests(unittest.TestCase):
         result = solve_schedule(request, preferred_sessions=previous)
         self.assertEqual(result.status, SolveStatus.OPTIMAL)
         self.assertEqual(result.sessions, previous)
+
+
+# The real flow class, captured before any test patches the module.
+_REAL_FLOW = min_cost_flow.SimpleMinCostFlow
+
+
+class _BrokenFlow:
+    """A min-cost flow that reports a bad cost range and a short maximum flow.
+
+    It wraps and forwards to a real flow, and still runs the real solve so
+    OR-Tools never reads unsolved state, but reports what a failed solve
+    looks like: a non-OPTIMAL status and no flow carried.
+    """
+
+    def __init__(self) -> None:
+        """Wrap a real OR-Tools min-cost flow."""
+        self._flow = _REAL_FLOW()
+
+    def __getattr__(self, name: str) -> object:
+        """Forward everything not overridden to the real flow."""
+        return getattr(self._flow, name)
+
+    def solve_max_flow_with_min_cost(self) -> int:
+        """Solve, then fail the way OR-Tools does when costs overflow."""
+        self._flow.solve_max_flow_with_min_cost()
+        return int(self._flow.BAD_COST_RANGE)
+
+    def maximum_flow(self) -> int:
+        """Carry nothing, as a failed solve does."""
+        return 0
+
+
+class FlowStatusTests(unittest.TestCase):
+    """A flow that did not solve proves nothing; CP-SAT decides instead."""
+
+    def test_a_failed_flow_falls_through_to_cp_sat(self) -> None:
+        """A bad flow status is not reported as INFEASIBLE."""
+        request = ScheduleRequest(
+            start_date=date(2026, 11, 25),
+            timezone="America/New_York",
+            now=instant(14),
+            tasks=(Task("lab", instant(17), 60), Task("essay", instant(18), 90)),
+        )
+        with patch.object(min_cost_flow, "SimpleMinCostFlow", _BrokenFlow):
+            result = solve_schedule(request)
+        self.assertEqual(result.status, SolveStatus.FEASIBLE)
+        self.assertEqual(len(result.sessions), 5)
+        self.assertEqual(validate_schedule(request, result.sessions), ())

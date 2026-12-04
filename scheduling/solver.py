@@ -92,6 +92,10 @@ _FLOW_STATUS = "OPTIMAL"
 Assignment = dict[str, set[int]]
 
 
+class _FlowError(Exception):
+    """OR-Tools did not solve the min-cost flow to optimality."""
+
+
 class SolveStatus(StrEnum):
     """Outcome of a feasibility search and independent validation."""
 
@@ -194,24 +198,29 @@ def solve_schedule(
     hint: Assignment | None = None
     bound: int | None = None
     if -1 not in slots.days:
-        relaxed = _flow_assignment(request, slots, objective)
-        if relaxed is None:
-            return SolveResult(SolveStatus.INFEASIBLE, "INFEASIBLE")
-        hint, bound = relaxed
-        if any(task.prerequisite_ids for task in tasks):
-            hint = _best_hint(
-                request,
-                objective,
-                (
-                    _relabel(request, slots, hint, triage=triage),
-                    _repair(request, objective),
-                ),
-            )
-        if hint is not None and objective.value(hint) == bound:
-            status = (
-                SolveStatus.OPTIMAL if objective.retaining else SolveStatus.FEASIBLE
-            )
-            return _validated(request, objective, hint, status, _FLOW_STATUS)
+        try:
+            relaxed = _flow_assignment(request, slots, objective)
+        except _FlowError:
+            # A failed flow solve proves nothing; CP-SAT decides without it.
+            pass
+        else:
+            if relaxed is None:
+                return SolveResult(SolveStatus.INFEASIBLE, "INFEASIBLE")
+            hint, bound = relaxed
+            if any(task.prerequisite_ids for task in tasks):
+                hint = _best_hint(
+                    request,
+                    objective,
+                    (
+                        _relabel(request, slots, hint, triage=triage),
+                        _repair(request, objective),
+                    ),
+                )
+            if hint is not None and objective.value(hint) == bound:
+                status = (
+                    SolveStatus.OPTIMAL if objective.retaining else SolveStatus.FEASIBLE
+                )
+                return _validated(request, objective, hint, status, _FLOW_STATUS)
     if triage:
         # The relabelled flow hint can be beaten by a greedy one when
         # prerequisites bind; every triage candidate is a plan, so keep the
@@ -695,9 +704,11 @@ def _flow_assignment(
     """Solve the prerequisite-free relaxation as a min-cost flow.
 
     Returns None when the maximum flow cannot carry every required block,
-    which proves the request infeasible. Otherwise returns the assignment and
-    its cost, a lower bound on the full objective. Without prerequisites the
-    assignment is optimal. Requires every slot to lie within one local day.
+    which proves the request infeasible, and raises ``_FlowError`` when
+    OR-Tools does not report an optimal solve, which proves nothing. Otherwise
+    returns the assignment and its cost, a lower bound on the full objective.
+    Without prerequisites the assignment is optimal. Requires every slot to
+    lie within one local day.
     For triage each task's unplanned blocks bypass the slots straight to the
     sink at the task's ``skip`` cost, so the flow always carries everything.
     """
@@ -737,7 +748,10 @@ def _flow_assignment(
     total = sum(objective.caps[task.id] for task in tasks)
     flow.set_node_supply(source, total)
     flow.set_node_supply(sink, -total)
-    flow.solve_max_flow_with_min_cost()
+    if flow.solve_max_flow_with_min_cost() != flow.OPTIMAL:
+        # A failed solve (say, costs past OR-Tools' range) leaves a short or
+        # meaningless flow that proves nothing; CP-SAT decides instead.
+        raise _FlowError
     if int(flow.maximum_flow()) < total:
         return None
     assignment: Assignment = {}
