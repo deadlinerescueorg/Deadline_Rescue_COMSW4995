@@ -68,6 +68,36 @@ See the [evaluation protocol and results](../evaluation/intake/README.md) for ex
 
 PDF and calendar parsing runs in child processes (a 15 s wall-clock budget for PDFs and 10 s for calendars, each with 256 MiB of added memory). At most `slot_limit()` children run at once: the CPU count, clamped to 2-8. A request that finds every slot taken is refused immediately with "The server is busy. Retry in a moment." rather than queued, and the slot is always released afterwards.
 
+## Staged subtasks
+
+A confirmed task can list the tasks it comes after (`prerequisites`, stored in
+`intake_links`), and a large assignment can be split into ordered *stages*:
+ordinary tasks whose `parent` names the assignment. Stage order is the chain
+of links itself (each stage after the one before, the assignment's own final
+step after the last stage), so there is one source of truth;
+`GET /workspace` reports each stage's 1-based `stage` position.
+
+- `PATCH /tasks/{id}` takes `prerequisites` (a full list; `[]` clears it)
+  and/or `priority`, with an optional `revision` (409 when stale). Every
+  prerequisite must be another task in the same workspace and the links must
+  stay acyclic, otherwise 422. One PATCH bumps the revision once.
+- `POST /tasks/{id}/stages` adds a stage after the last one. It copies the
+  assignment's course, priority, zone and source, and its deadline unless an
+  earlier local `due` is given (a later one is a 422). Its minutes move out of
+  the assignment's estimate as far as it can spare them, keeping at least 30
+  minutes and its logged work, so splitting never doubles the work. A stage
+  cannot have stages; an assignment has at most 12.
+- `PUT /tasks/{id}/stages` rewrites the order in one transaction; the list
+  must be exactly the current stages (409 otherwise).
+- Deleting an assignment deletes its stages. Deleting any task re-stitches
+  the links around it (A → B → C without B is A → C). "Clear finished" keeps
+  an assignment while any of its stages is open.
+
+Stages count toward the workspace limits below like any task. Links are
+planning inputs: the scheduler orders work by them (see
+[scheduling](scheduling.md#how-the-planner-works)) and they join the plan
+fingerprint, so a change asks for a new plan.
+
 ## Limits
 
 | Limit | Value |
