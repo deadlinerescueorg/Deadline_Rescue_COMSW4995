@@ -66,7 +66,16 @@ MAX_TITLE = 200
 # e.g. "COMS W4111" or "HIST UN2001". Room numbers ("CSB 451") and standards
 # ("ISO 8601") share this shape, so a code only sets the course when it opens a
 # line (see COURSE_LINE).
-COURSE = re.compile(r"\b[A-Z]{2,6}\s{0,3}[A-Z]{0,2}\d{3,4}[A-Z]?\b")
+# All-caps layout words ("FALL 2026", "TOTAL 100%", "ROOM 1012", "PAGE 1234")
+# have the same shape, so they are refused as the department prefix.
+NOT_A_DEPARTMENT = (
+    "FALL|SPRING|SUMMER|WINTER|TERM|YEAR|JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP"
+    "|SEPT|OCT|NOV|DEC|JUNE|JULY|MARCH|APRIL|AUGUST|TOTAL|ROOM|PAGE|WEEK|UNIT"
+    "|DAY|GRADE|SCORE|POINTS|CLASS|LEVEL|TABLE|FIGURE|ITEM|STEP|PART"
+)
+COURSE = re.compile(
+    rf"\b(?!(?:{NOT_A_DEPARTMENT})\b)[A-Z]{{2,6}}\s{{0,3}}[A-Z]{{0,2}}\d{{3,4}}[A-Z]?\b"
+)
 COURSE_LINE = re.compile(rf"^{COURSE.pattern}")
 TASK = re.compile(
     r"\b(?:problem set|assignment|homework|lab|essay|report|project|quiz|exam"
@@ -84,9 +93,13 @@ MONTH = (
 )
 DATE = re.compile(
     rf"\b(?:\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}/\d{{1,2}}/\d{{4}}"
-    rf"|{MONTH}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?)(?![\dA-SU-Z])",
+    rf"|{MONTH}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?"
+    # "29 November 2026": the year is required so "Lab 3 Mar 12" keeps March 12.
+    rf"|\d{{1,2}}(?:st|nd|rd|th)?\s+{MONTH}\.?,?\s+\d{{4}})(?![\dA-SU-Z])",
     re.IGNORECASE,
 )
+# A numeric date with a two-digit year ("11/29/26"), which DATE does not read.
+SHORT_YEAR_DATE = re.compile(r"\b\d{1,2}/\d{1,2}/\d{2}(?![\d/])")
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # One clock time: "noon", "midnight", "5 PM", "11:59 p.m.", "12:00 noon" or a
 # bare "17:00". Groups are interpreted by clock().
@@ -99,13 +112,16 @@ TIME = (
 CLOCK = re.compile(
     rf"^[\s,]*(?:T|@|(?:at|by|before)\b)?\s*{TIME}(?![\w:])", re.IGNORECASE
 )
+# Abbreviations are case-sensitive, so "et al." is not Eastern Time; only the
+# spelled-out names ignore case. ``(?-i:...)`` and ``(?i:...)`` scope the flag
+# whatever the enclosing pattern uses.
 ZONE = (
-    r"\(?\s*(?:(?:UTC|GMT)(?:\s*[+-]\d{1,2}(?::?\d{2})?)?|Z|[ECMP][DS]?T"
-    r"|(?:Eastern|Central|Mountain|Pacific)(?:\s+(?:Standard|Daylight))?"
-    r"(?:\s+Time)?)\b\)?|[+-]\d{2}:?\d{2}"
+    r"\(?\s*(?:(?-i:(?:UTC|GMT)(?:\s*[+-]\d{1,2}(?::?\d{2})?)?|Z|[ECMP][DS]?T)"
+    r"|(?i:(?:Eastern|Central|Mountain|Pacific)(?:\s+(?:Standard|Daylight))?"
+    r"(?:\s+Time)?))\b\)?|[+-]\d{2}:?\d{2}"
 )
 # "5 PM ET" and "5 PM, Eastern" both name a zone.
-ZONE_SUFFIX = re.compile(rf"[\s,]*(?:{ZONE})", re.IGNORECASE)
+ZONE_SUFFIX = re.compile(rf"[\s,]*(?:{ZONE})")
 WEEKDAY = r"(?:Mon|Tues?|Wed(?:nes)?|Thu(?:rs?)?|Fri|Sat(?:ur)?|Sun)(?:day)?\.?"
 # A time right before the date: "11:59 PM on Nov 29", "by noon on Monday, ...".
 CLOCK_BEFORE = re.compile(
@@ -236,6 +252,13 @@ NOTE_MERIDIEM = (
 NOTE_MIDNIGHT = (
     "“Midnight” (12 AM) can mean the start or end of the day. "
     "Check the source before choosing a deadline."
+)
+NOTE_SHORT_YEAR = (
+    "The date has a two-digit year. Enter the full deadline with a four-digit year."
+)
+NOTE_TRUNCATED = (
+    f"Only the first {MAX_CANDIDATES} assignments were drafted. "
+    "Upload the rest as a separate section."
 )
 NOTE_VERIFY = "Verify the deadline in the selected time zone."
 NOTE_EFFORT = "Effort estimate taken from the source. Check it before confirming."
@@ -460,6 +483,13 @@ def convert(wall: datetime, text: str, workspace: ZoneInfo) -> datetime | None:
     return local.replace(tzinfo=None)
 
 
+def undated_note(dates: list[re.Match[str]], tail: str) -> str:
+    """Explain why ``tail`` does not hold exactly one readable date."""
+    if dates:
+        return NOTE_MULTIPLE
+    return NOTE_SHORT_YEAR if SHORT_YEAR_DATE.search(tail) else NOTE_MISSING
+
+
 def deadline(tail: str, workspace: ZoneInfo | None = None) -> tuple[str, str]:
     """Infer a local deadline from the text that follows a due cue.
 
@@ -474,7 +504,7 @@ def deadline(tail: str, workspace: ZoneInfo | None = None) -> tuple[str, str]:
     """
     dates = list(DATE.finditer(tail))
     if len(dates) != 1:
-        return "", NOTE_MULTIPLE if dates else NOTE_MISSING
+        return "", undated_note(dates, tail)
     found = dates[0]
     after = tail[found.end() :]
     time = CLOCK.match(after)
@@ -942,7 +972,7 @@ def extract(
             another zone are converted to it; without it they need review.
 
     Raises:
-        DocumentError: If the input is too long, yields too many candidates or
+        DocumentError: If the input is too long or
             ``timezone`` is not a known IANA zone.
     """
     if sum(map(len, pages)) > MAX_TEXT:
@@ -953,8 +983,11 @@ def extract(
         for raw in page.splitlines():
             scanner.feed(raw)
         scanner.finish()
-    if len(scanner.result) > MAX_CANDIDATES:
-        raise DocumentError(
-            f"More than {MAX_CANDIDATES} candidates. Upload one section at a time."
-        )
-    return scanner.result
+    found = scanner.result
+    if len(found) > MAX_CANDIDATES:
+        # Keep the first page of work and tell the student, on the notes that
+        # the review screen already shows, that the rest was left out.
+        found = found[:MAX_CANDIDATES]
+        for edge in (found[0], found[-1]):
+            edge["note"] = f"{edge['note']} {NOTE_TRUNCATED}".strip()
+    return found
