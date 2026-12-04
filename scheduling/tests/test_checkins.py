@@ -10,16 +10,16 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import Any
-from zoneinfo import ZoneInfo
+from typing import Any, Self
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 from httpx2 import Response
 
-from intake.api import COOKIE_NAME
+from intake.api import COOKIE_NAME, check_recorded, log_work_capped
 from scheduling.api import app, planning_time
 from scheduling.checkins import CheckIn, session_blocks, session_id_for
 from scheduling.models import Session
@@ -339,9 +339,9 @@ class CheckInDayTests(CheckInHarness):
             """A ``datetime`` whose ``now`` follows the movable server clock."""
 
             @classmethod
-            def now(cls, tz: Any = None) -> Any:
+            def now(cls, tz: tzinfo | None = None) -> Self:
                 """Return the harness clock in ``tz`` (or UTC)."""
-                return clock[0].astimezone(tz)
+                return cls.fromtimestamp(clock[0].timestamp(), tz or UTC)
 
         frozen = patch("intake.api.datetime", Frozen)
         frozen.start()
@@ -396,16 +396,16 @@ class CheckInDayTests(CheckInHarness):
 
     def test_log_work_capped_rejects_bad_stamps(self) -> None:
         """A naive stamp, or one outside the session window, is refused."""
-        from intake.api import log_work_capped
-
         block = self.block()
         window = (block.start, block.end)
+        naive = block.start.replace(tzinfo=None)
         with self.assertRaises(ValueError):
-            log_work_capped(self.owner, TASK_ID, "e1", 30, datetime(2026, 11, 25, 14))
+            log_work_capped(self.owner, TASK_ID, "e1", 30, naive)
         with self.assertRaises(ValueError):
-            log_work_capped(
-                self.owner, TASK_ID, "e2", 30, block.start - timedelta(days=1), window
-            )
+            check_recorded(naive, window)
+        with self.assertRaises(ValueError):
+            check_recorded(block.start - timedelta(days=1), window)
+        check_recorded(block.start, window)
         self.assertEqual(logged_minutes(self.owner), 0)
 
     def test_extreme_start_is_a_422_not_a_500(self) -> None:

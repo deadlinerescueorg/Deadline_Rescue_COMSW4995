@@ -564,13 +564,22 @@ def record_work(task_id: UUID, body: WorkEntry, owner: Owner) -> dict[str, int]:
     return {"logged_minutes": body.minutes}
 
 
+def check_recorded(recorded: datetime, within: tuple[datetime, datetime]) -> None:
+    """Refuse a work stamp outside the server-known ``within`` (start, end).
+
+    Stops a derived stamp from backdating work to an arbitrary day. Raises
+    ValueError when ``recorded`` is naive or outside the closed window.
+    """
+    if recorded.utcoffset() is None or not within[0] <= recorded <= within[1]:
+        raise ValueError("recorded must be an aware instant inside the session.")
+
+
 def log_work_capped(
     owner: str,
     task_id: str,
     entry_id: str,
     minutes: int,
     recorded: datetime | None = None,
-    within: tuple[datetime, datetime] | None = None,
 ) -> int:
     """Log up to ``minutes`` of work, never beyond the assignment's estimate.
 
@@ -582,16 +591,12 @@ def log_work_capped(
 
     ``recorded`` is the timezone-aware instant stamped on the entry, which
     decides the local day whose daily limit the work uses; it defaults to now.
-    Callers that derive it (a check-in stamps its session) also pass
-    ``within``, the server-known (start, end) it must lie inside, so a
-    backdated stamp cannot slip through. Raises ValueError for a naive or
-    out-of-window ``recorded``.
+    Callers that derive it should vet it with ``check_recorded`` first.
+    Raises ValueError for a naive ``recorded``.
     """
     stamp = datetime.now(UTC) if recorded is None else recorded
     if stamp.utcoffset() is None:
         raise ValueError("recorded must be timezone-aware.")
-    if within is not None and not within[0] <= stamp <= within[1]:
-        raise ValueError("recorded must lie within the session.")
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         entry = db.execute(
