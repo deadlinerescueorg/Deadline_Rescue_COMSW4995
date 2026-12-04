@@ -13,8 +13,10 @@ Two parts, both deterministic:
 * Rolling cases replan every morning for several weeks while the student
   does exactly the first day's plan, once with head starts and once the old
   way (work due after the window left out until it enters the window). Each
-  run reports the heaviest day, the mornings whose plan could not fit all of
-  the work in its window, and the minutes still unfinished at each deadline.
+  run keeps each morning's earlier blocks where it can, as a replan does,
+  and reports the heaviest day, the mornings whose plan could not fit all
+  of the work in its window, any morning with no validated plan, and the
+  minutes still unfinished at each deadline.
 """
 
 from collections import Counter
@@ -44,6 +46,7 @@ WINDOW_DAYS = 14
 # Local night hours, [23:00, 07:00), and the busiest day a head start may join.
 NIGHT_START, NIGHT_END = 23, 7
 SIX_HOURS_BLOCKS = 12
+PLANNED = (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL, SolveStatus.TRIAGE)
 # A study-hours end of 24 means the following local midnight.
 MIDNIGHT = 24
 Strategy = Literal["head_start", "exclude"]
@@ -97,6 +100,7 @@ class RollingResult:
     strategy: Strategy
     peak_day_minutes: int
     mornings_over_capacity: int
+    failed_mornings: int
     unfinished_minutes: int
     unfinished: tuple[tuple[str, int], ...]
 
@@ -379,7 +383,7 @@ def assess_head_start(
         for task in in_window.tasks
     )
     valid = (
-        result.status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL, SolveStatus.TRIAGE)
+        result.status in PLANNED
         and shares == request.head_start_targets()
         and not validate_schedule(request, sessions, partial=triage)
         and not check(capped, sessions, partial=True)
@@ -414,19 +418,29 @@ def assess_head_start(
 
 
 def _solve(
-    request: ScheduleRequest, *, time_limit_seconds: float, deterministic_limit: float
+    request: ScheduleRequest,
+    *,
+    time_limit_seconds: float,
+    deterministic_limit: float,
+    previous: Sequence[Session] = (),
 ) -> SolveResult:
-    """Plan everything if it fits, otherwise the best triage plan."""
+    """Plan everything if it fits, otherwise the best triage plan.
+
+    ``previous`` future blocks are kept where possible, as a replan does
+    (the solver never keeps head-start blocks).
+    """
     result = solve_schedule(
         request,
         time_limit_seconds=time_limit_seconds,
         deterministic_time_limit=deterministic_limit,
+        preferred_sessions=previous,
     )
     if result.status is SolveStatus.INFEASIBLE:
         result = solve_schedule(
             request,
             time_limit_seconds=time_limit_seconds,
             deterministic_time_limit=deterministic_limit,
+            preferred_sessions=previous,
             triage=True,
         )
     return result
@@ -439,15 +453,19 @@ def run_head_start(
     deterministic_limit: float,
 ) -> tuple[HeadStartResult, ...]:
     """Plan each case, and its in-window part alone, then score the plan."""
-    limits = {
-        "time_limit_seconds": time_limit_seconds,
-        "deterministic_limit": deterministic_limit,
-    }
+
+    def plan(request: ScheduleRequest) -> SolveResult:
+        return _solve(
+            request,
+            time_limit_seconds=time_limit_seconds,
+            deterministic_limit=deterministic_limit,
+        )
+
     return tuple(
         assess_head_start(
             case,
-            _solve(case.request, **limits),
-            _solve(_in_window(case.request, fair_share(case.request)), **limits),
+            plan(case.request),
+            plan(_in_window(case.request, fair_share(case.request))),
         )
         for case in cases
     )
@@ -462,13 +480,17 @@ def simulate(
 ) -> RollingResult:
     """Replan each morning and do exactly that day's planned blocks.
 
+    Each morning replans from the previous plan's remaining future blocks.
     ``exclude`` leaves out work due after each morning's window, as planning
     did before head starts. Work still left when its deadline passes counts
-    as unfinished; a morning whose plan is a triage plan was over capacity.
+    as unfinished; a morning whose plan is a triage plan was over capacity,
+    and one with no validated plan at all (unresolved, solver error or
+    invalid) is counted separately as failed and plans no work.
     """
     remaining = {task.id: task.remaining_minutes for task, _ in case.tasks}
     unfinished: dict[str, int] = {}
-    peak = over = 0
+    peak = over = failed = 0
+    previous: tuple[Session, ...] = ()
     for offset in range(case.days):
         today = case.first_day + timedelta(days=offset)
         start = _midnight(today, case.timezone)
@@ -489,10 +511,13 @@ def simulate(
             request,
             time_limit_seconds=time_limit_seconds,
             deterministic_limit=deterministic_limit,
+            previous=previous,
         )
         over += result.status is SolveStatus.TRIAGE
+        failed += result.status not in PLANNED
         tomorrow = _midnight(today + timedelta(days=1), case.timezone)
         done: list[Session] = [s for s in result.sessions if s.start < tomorrow]
+        previous = tuple(s for s in result.sessions if s.start >= tomorrow)
         peak = max(peak, len(done) * BLOCK_MINUTES)
         for session in done:
             # Each planned session is one 30-minute block.
@@ -509,6 +534,7 @@ def simulate(
         strategy,
         peak,
         over,
+        failed,
         sum(value for _, value in missed),
         missed,
     )
@@ -545,6 +571,7 @@ def head_start_summary(
             {
                 "peak_day_minutes": 0,
                 "mornings_over_capacity": 0,
+                "failed_mornings": 0,
                 "unfinished_minutes": 0,
             },
         )
@@ -552,6 +579,7 @@ def head_start_summary(
             totals["peak_day_minutes"], row.peak_day_minutes
         )
         totals["mornings_over_capacity"] += row.mornings_over_capacity
+        totals["failed_mornings"] += row.failed_mornings
         totals["unfinished_minutes"] += row.unfinished_minutes
     return {
         "cases": len(rows),

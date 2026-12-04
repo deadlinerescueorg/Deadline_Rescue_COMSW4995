@@ -58,6 +58,7 @@ class HeadStartEvaluationTests(unittest.TestCase):
                 old = results[(case.case_id, "exclude")]
                 self.assertEqual(paced.unfinished_minutes, 0)
                 self.assertEqual(paced.mornings_over_capacity, 0)
+                self.assertEqual((paced.failed_mornings, old.failed_mornings), (0, 0))
                 self.assertLessEqual(paced.peak_day_minutes, old.peak_day_minutes)
         crunch = results[("crunch", "exclude")]
         self.assertGreater(crunch.unfinished_minutes, 0)
