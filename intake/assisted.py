@@ -61,7 +61,10 @@ from .documents import (
     MAX_TEXT,
     MAX_TITLE,
     NOTE_EFFORT,
+    NOTE_MISSING,
+    NOTE_MULTIPLE,
     TOO_LONG,
+    ZONE_SUFFIX,
     Candidate,
     DocumentError,
     deadline,
@@ -307,6 +310,41 @@ class _Document:
         """Report whether normalized ``phrase`` occurs anywhere in the document."""
         return phrase in self.text
 
+    def due_spans(self, quote: str, due: str) -> list[tuple[int, int]]:
+        """Return where normalized ``due`` occurs inside an occurrence of ``quote``.
+
+        Only whole-token occurrences count (see :func:`_aligned`), so a due
+        phrase cut from the middle of a number ("1/25/2026" inside
+        "11/25/2026", "9 PM" inside "11:59 PM") points at nothing.
+        """
+        spans = []
+        for start in _occurrences(self.text, quote):
+            for offset in _occurrences(quote, due):
+                at = start + offset
+                if _aligned(self.text, at, at + len(due)):
+                    spans.append((at, at + len(due)))
+        return spans
+
+
+# Characters that join the parts of one date or time ("11/25", "11:59").
+_JOINERS = frozenset("/:")
+
+
+def _occurrences(text: str, part: str) -> list[int]:
+    """Return every start offset of ``part`` in ``text`` (overlaps included)."""
+    found, at = [], text.find(part)
+    while part and at >= 0:
+        found.append(at)
+        at = text.find(part, at + 1)
+    return found
+
+
+def _aligned(text: str, start: int, end: int) -> bool:
+    """Report whether ``text[start:end]`` starts and ends on token boundaries."""
+    before = text[start - 1] if start > 0 else " "
+    after = text[end] if end < len(text) else " "
+    return all(not (ch.isalnum() or ch in _JOINERS) for ch in (before, after))
+
 
 def prompt(pages: Sequence[str], source: str) -> list[Message]:
     """Build the two messages: the fixed system prompt and the fenced document.
@@ -363,20 +401,54 @@ class _Tally:
     invalid: int = 0
 
 
+def read_due(
+    due_text: str, quote: str, document: _Document, workspace: ZoneInfo | None
+) -> tuple[str, str]:
+    """Parse the document's own text at ``due_text`` with the built-in parser.
+
+    The text parsed is the document's (normalized) span, not the model's
+    string, plus a time zone that directly follows it in the document: a model
+    that leaves out "PST" after "11:59 PM", in ``due_text`` or by ending the
+    quote early, cannot turn a zoned deadline into a local one. A due phrase
+    that occurs only mid-token gives no date; one that occurs more than once
+    with different readings gives none either.
+    """
+    wanted = normalize(due_text)
+    if not wanted:
+        return deadline("", workspace)
+    spans = document.due_spans(normalize(quote), wanted)
+    if not spans:
+        return "", NOTE_MISSING
+    text = document.text
+    readings = {
+        deadline(text[start:end] + _zone_after(text[end:]), workspace)
+        for start, end in spans
+    }
+    return readings.pop() if len(readings) == 1 else ("", NOTE_MULTIPLE)
+
+
+def _zone_after(rest: str) -> str:
+    """Return the time-zone phrase at the start of ``rest`` ("" if none)."""
+    found = ZONE_SUFFIX.match(rest)
+    return found[0] if found else ""
+
+
 def when_due(
-    due_text: str, quote: str, title: str, workspace: ZoneInfo | None
+    item: _Item, title: str, document: _Document, workspace: ZoneInfo | None
 ) -> tuple[str, str]:
     """Compute ``(due, note)`` from grounded text with the built-in date parser.
 
-    ``due_text`` alone decides, except in the one layout the built-in table
-    rule also reads (:func:`intake.documents.table_candidates`): in a table row
-    (see :func:`intake.layout.row`) with exactly one date cell, the cell that
-    names this work with a due cue and no date after it ("Homework 1 due 11:59
-    pm") supplies the time for that date. ``due_text`` must point at that date
+    The due phrase decides (see :func:`read_due`), except in the one layout
+    the built-in table rule also reads
+    (:func:`intake.documents.table_candidates`): in a table row (see
+    :func:`intake.layout.row`) with exactly one date cell, the cell that names
+    this work with a due cue and no date after it ("Homework 1 due 11:59 pm")
+    supplies the time for that date. ``due_text`` must point at that date
     or time (see :func:`_points_at`). Prose, rows with two dates and rows where
     the due cue belongs to other work borrow nothing.
     """
-    result = deadline(due_text, workspace)
+    due_text, quote = item.due_text, item.source_quote or item.due_text
+    result = read_due(due_text, quote, document, workspace)
     cells = row(quote)
     if result[0] or not due_text or cells is None:
         return result
@@ -436,9 +508,7 @@ def _candidate(
     if page is None or due_text not in normalize(quote):
         tally.ungrounded += 1
         return None
-    when, note = when_due(
-        item.due_text, item.source_quote, title, workspace_zone(timezone)
-    )
+    when, note = when_due(item, title, document, workspace_zone(timezone))
     minutes = None
     estimate = item.estimate_text or ""
     if estimate and len(estimate) <= MAX_ESTIMATE_TEXT:

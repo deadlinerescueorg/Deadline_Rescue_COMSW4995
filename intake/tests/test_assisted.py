@@ -224,6 +224,54 @@ class DateSourceTests(unittest.TestCase):
         self.assertEqual(draft["due"], "")
         self.assertEqual(draft["note"], NOTE_AMBIGUOUS)
 
+    def test_a_zone_after_the_due_text_is_not_dropped(self) -> None:
+        """Leaving "PST" out of ``due_text`` or the quote cannot make it local."""
+        doc = "Essay due Feb 6, 2026 at 11:59 PM PST.\n"
+        for quote in (
+            "Essay due Feb 6, 2026 at 11:59 PM PST.",
+            "Essay due Feb 6, 2026 at 11:59 PM",
+        ):
+            with self.subTest(quote=quote):
+                reading, _ = read(
+                    reply(
+                        item(
+                            title="Essay",
+                            due_text="Feb 6, 2026 at 11:59 PM",
+                            source_quote=quote,
+                        )
+                    ),
+                    pages=[doc],
+                )
+                self.assertEqual(reading.candidates[0]["due"], "2026-02-07T02:59")
+                local, _ = read(
+                    reply(
+                        item(
+                            title="Essay",
+                            due_text="Feb 6, 2026 at 11:59 PM",
+                            source_quote=quote,
+                        )
+                    ),
+                    pages=[doc],
+                    timezone=None,
+                )
+                self.assertEqual(local.candidates[0]["due"], "")
+
+    def test_a_due_text_cut_from_inside_a_token_gives_no_date(self) -> None:
+        """A date inside "11/25/2026" or a time inside "11:59 PM" is refused."""
+        cases = (
+            ("Lab due 11/25/2026 at 5 PM", "1/25/2026 at 5 PM"),
+            ("Lab due 11:59 PM on Nov 29, 2026", "9 PM on Nov 29, 2026"),
+        )
+        for doc, due_text in cases:
+            with self.subTest(due_text=due_text):
+                reading, _ = read(
+                    reply(item(title="Lab", due_text=due_text, source_quote=doc)),
+                    pages=[doc],
+                )
+                [draft] = reading.candidates
+                self.assertEqual(draft["due"], "")
+                self.assertTrue(draft["needs_date_review"])
+
     def test_a_table_row_joins_its_date_cell_and_a_time_only_due_text(self) -> None:
         """As in the built-in table rule, the row's one date cell gives the day."""
         row = "| 9 | Feb 3 2025 | code and circuits | Homework 1 due 11:59 pm |"
