@@ -38,7 +38,10 @@ them. A triage result that leaves work unplanned has status ``TRIAGE`` and
 lists each task's shortfall; one that plans everything is an ordinary
 complete plan.
 
-Every returned schedule is checked by the independent validator first.
+Before release, each local day's unretained blocks are regrouped into one
+run per task (``_contiguous``), at the same objective value. Every returned
+schedule is checked by the independent validator first; a regrouped plan
+that fails is replaced by the plan as solved.
 """
 
 from bisect import bisect_right
