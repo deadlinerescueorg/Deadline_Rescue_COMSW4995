@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from ortools.graph.python import min_cost_flow
 from ortools.sat.python import cp_model
 
+from scheduling import solver
 from scheduling.models import (
     BLOCK,
     BusyInterval,
@@ -451,10 +452,10 @@ class _BrokenFlow:
         """Forward everything not overridden to the real flow."""
         return getattr(self._flow, name)
 
-    def solve_max_flow_with_min_cost(self) -> int:
+    def solve_max_flow_with_min_cost(self) -> object:
         """Solve, then fail the way OR-Tools does when costs overflow."""
         self._flow.solve_max_flow_with_min_cost()
-        return int(self._flow.BAD_COST_RANGE)
+        return self._flow.BAD_COST_RANGE
 
     def maximum_flow(self) -> int:
         """Carry nothing, as a failed solve does."""
@@ -472,8 +473,13 @@ class FlowStatusTests(unittest.TestCase):
             now=instant(14),
             tasks=(Task("lab", instant(17), 60), Task("essay", instant(18), 90)),
         )
-        with patch.object(min_cost_flow, "SimpleMinCostFlow", _BrokenFlow):
+        cp_sat = patch.object(solver, "_solve_cp_sat", wraps=solver._solve_cp_sat)
+        with (
+            patch.object(min_cost_flow, "SimpleMinCostFlow", _BrokenFlow),
+            cp_sat as searched,
+        ):
             result = solve_schedule(request)
+        searched.assert_called_once()
         self.assertEqual(result.status, SolveStatus.FEASIBLE)
         self.assertEqual(len(result.sessions), 5)
         self.assertEqual(validate_schedule(request, result.sessions), ())

@@ -178,6 +178,39 @@ class ContiguousSessionsTests(unittest.TestCase):
         before: Assignment = {"soon": {0}, "prep": {1}, "lab": {2}}
         self.assertEqual(solver._contiguous(request, objective, before), before)
 
+    def test_blocks_across_local_midnight_stay_put(self) -> None:
+        """A block straddling local midnight counts toward two days; it is pinned.
+
+        Local days are shifted 15 minutes past the UTC block grid (as in the
+        solver's own straddling test), so the 00:00-00:30 block crosses a
+        day boundary. The days on either side are still regrouped.
+        """
+        start = datetime(2026, 12, 3, 23, tzinfo=UTC)
+        request = ScheduleRequest(
+            start_date=date(2026, 12, 3),
+            timezone="UTC",
+            now=start,
+            tasks=(
+                Task("late", start + 20 * BLOCK, 90),
+                Task("soon", start + 10 * BLOCK, 60),
+            ),
+            study_windows=(TimeInterval(start, start + 5 * BLOCK),),
+        )
+        shifted = [
+            (day, begin + BLOCK / 2, end + BLOCK / 2)
+            for day, begin, end in request.local_days()
+        ]
+        with patch.object(
+            ScheduleRequest, "local_days", side_effect=lambda: iter(shifted)
+        ):
+            slots = solver._slots(request)
+        self.assertEqual(slots.days, (0, 0, -1, 1, 1))
+        objective = solver._Objective.build(request, slots, ())
+        before: Assignment = {"late": {0, 2, 4}, "soon": {1, 3}}
+        after = solver._contiguous(request, objective, before)
+        self.assertEqual(after, {"soon": {0, 3}, "late": {1, 2, 4}})
+        self.assertEqual(objective.value(after), objective.value(before))
+
     def test_an_invalid_post_pass_falls_back_to_the_original_plan(self) -> None:
         """Revalidation guards the post-pass; a failure keeps the solver's plan."""
         request = four_tasks()

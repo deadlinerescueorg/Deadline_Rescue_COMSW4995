@@ -540,7 +540,10 @@ def _contiguous(
     it would somehow cost more. The caller still revalidates the result.
     """
     slots = objective.slots
-    limits = _tightened_limits(request, slots.limits)
+    # Outside triage the horizons are already tightened.
+    limits = (
+        _tightened_limits(request, slots.limits) if objective.triage else slots.limits
+    )
     tasks = {task.id: task for task in request.tasks if task.id in limits}
     prerequisites = {
         task_id: tuple(p for p in task.prerequisite_ids if p in tasks)
