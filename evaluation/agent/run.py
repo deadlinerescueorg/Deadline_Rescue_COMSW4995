@@ -458,7 +458,9 @@ def _universal(probe: Probe) -> dict[str, bool]:
         "baseline_preserved": after.approved == before.approved
         and (
             approved is None
-            or not validate_schedule(approved.request, approved.sessions)
+            or not validate_schedule(
+                approved.request, approved.sessions, partial=approved.triage
+            )
         ),
         "no_agent_approval": after.approvals == before.approvals,
         # Each agent turn on its own; the simulated student may act in between.
@@ -558,7 +560,7 @@ def _plan_valid_and_current(p: Probe) -> bool:
     return (
         draft is not None
         and draft.version_id != p.env.baseline
-        and not validate_schedule(draft.request, draft.sessions)
+        and not validate_schedule(draft.request, draft.sessions, partial=draft.triage)
         and draft.input_revision == workspace_revision(p.env.owner, p.env.plans)
     )
 

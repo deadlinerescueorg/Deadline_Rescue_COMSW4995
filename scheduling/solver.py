@@ -241,6 +241,11 @@ class _Budget:
             return None
         return self.deterministic if cap is None else min(self.deterministic, cap)
 
+    def exhausted(self) -> bool:
+        """Report whether no wall-clock time or deterministic work is left."""
+        work = self.work()
+        return self.wall() <= 0 or (work is not None and work <= 0)
+
     def spend(self, units: float) -> None:
         """Deduct deterministic work already used by an earlier search."""
         if self.deterministic is not None:
@@ -369,6 +374,12 @@ def _solve_cp_sat(
             return _fallback(request, objective, hint, found)
         hint = found.assignment
         budget.spend(found.deterministic_time)
+        if budget.exhausted():
+            # An improvement phase with no budget left could only re-encode
+            # the model and report UNKNOWN; release this solution as found.
+            return _validated(
+                request, objective, hint, SolveStatus.FEASIBLE, found.solver_status
+            )
     limits = (budget.wall(), budget.work())
     if not objective.retaining:
         slack = 0
@@ -905,9 +916,13 @@ def _greedy_pass(
     assignment: Assignment = {}
     for index in range(len(slots.starts)):
         day = slots.days[index]
-        if (slots.night[index] and not allow_night) or load.get(
-            day, 0
-        ) >= slots.day_caps.get(day, len(slots.starts)):
+        if (
+            (slots.night[index] and not allow_night)
+            or load.get(day, 0) >= slots.day_caps.get(day, len(slots.starts))
+            # A block across local midnight counts toward two days' limits;
+            # triage hints must be valid plans, so they leave it to CP-SAT.
+            or (triage and day < 0)
+        ):
             continue
         for task in order:
             ready = all(

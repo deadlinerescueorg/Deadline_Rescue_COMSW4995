@@ -24,7 +24,14 @@ from scheduling.models import (
 )
 from scheduling.plan_store import PlanStore
 from scheduling.replan import replan_schedule
-from scheduling.solver import SolveStatus, solve_schedule
+from scheduling.solver import (
+    SolveStatus,
+    _Objective,
+    _Search,
+    _StopAtBound,
+    solve_schedule,
+)
+from scheduling.solver import _search as real_search
 from scheduling.validation import (
     TaskShortfall,
     ViolationCode,
@@ -318,6 +325,36 @@ class TriageSolverTests(unittest.TestCase):
                 self.assertEqual(result.status, SolveStatus.TRIAGE)
                 self.assertEqual(result.solver_status, "UNKNOWN")
                 self.assertTrue(result.sessions)
+
+    def test_a_spent_budget_skips_the_improvement_phase(self) -> None:
+        """The first search's plan is released when no budget is left."""
+        request = window(
+            3,
+            Task("read", instant(15, 30), 60),
+            Task("write", instant(15, 30), 60, prerequisite_ids=("read",)),
+        )
+        found: list[object] = []
+
+        def spend_everything(
+            request: ScheduleRequest,
+            objective: _Objective,
+            hint: dict[str, set[int]],
+            stopper: _StopAtBound,
+            limits: tuple[float, float | None],
+        ) -> _Search:
+            """Run the real search but report the whole budget as used."""
+            result = real_search(request, objective, hint, stopper, limits)
+            found.append(result)
+            return replace(result, deterministic_time=10.0)
+
+        with (
+            patch("scheduling.solver._relabel", return_value=None),
+            patch("scheduling.solver._search", side_effect=spend_everything),
+        ):
+            result = solve_schedule(request, deterministic_time_limit=1.0, triage=True)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(result.status, SolveStatus.TRIAGE)
+        self.assertNotEqual(result.solver_status, "UNKNOWN")
 
     def test_large_triage_respects_the_time_budget(self) -> None:
         """A two-week overload with a prerequisite chain finishes in budget."""
