@@ -6,8 +6,14 @@
  * to make it fit), and the week calendar. The parent remounts this component
  * (via its key) whenever the window or the saved inputs change, and learns
  * what is on screen through `onState` so the page summary can describe it.
+ *
+ * When the work cannot all fit, the student can ask for a "triage" plan: the
+ * most important work first, with every shortfall named. That draft is
+ * approved and exported like any other, but it is never described as
+ * covering everything, and later plans keep asking for triage until the
+ * student makes an ordinary one.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { json, requestCalendar, requestJson, saveCalendar } from "./api.js";
 import InfeasibleHelp from "./InfeasibleHelp.jsx";
 import { durationWords, plannedMinutes, studyDays } from "./plan.js";
@@ -44,13 +50,16 @@ class DraftFailure extends Error {
  * @param {object[]} sessions
  * @param {string} timeZone
  * @param {number} excluded Assignments outside the window.
+ * @param {boolean} [triage] Some work gets less time than it needs, so the
+ *   plan must not claim to cover every deadline.
  */
-function approvalSummary(sessions, timeZone, excluded) {
+function approvalSummary(sessions, timeZone, excluded, triage = false) {
   const minutes = plannedMinutes(sessions);
   if (!minutes) return "Plan approved.";
   const days = studyDays(sessions, timeZone);
-  const covered =
-    excluded > 0 ? "" : " Every deadline in these two weeks is covered.";
+  let covered = " Every deadline in these two weeks is covered.";
+  if (triage) covered = " The most important work comes first.";
+  else if (excluded > 0) covered = "";
   return `Plan approved: ${durationWords(minutes)} over ${days} day${days === 1 ? "" : "s"}.${covered}`;
 }
 
@@ -69,8 +78,13 @@ function approvalSummary(sessions, timeZone, excluded) {
  *   Report a new validated draft version.
  * @param {(busy: boolean) => void} [props.onBusy] Report a request in flight.
  * @param {(state: object) => void} [props.onState] Report what is on screen:
- *   `{phase, sessions, excluded, explanation}` where phase is one of
- *   none, working, draft, approved, stale, infeasible, failed.
+ *   `{phase, approved, sessions, excluded, explanation, shortfalls}` where
+ *   phase is one of none, working, draft, approved, triage (a plan that
+ *   leaves some work short, approved or not), stale, infeasible, failed.
+ * @param {boolean} [props.triageWanted] The last plan was a triage plan, so
+ *   the next one asks for triage too.
+ * @param {(triage: boolean) => void} [props.onTriage] Report whether the
+ *   plan just made was a triage plan.
  * @param {import("react").MutableRefObject} [props.controlsRef] Receives
  *   `{generate}` so the page summary can start a plan.
  * @param {(text: string) => void} [props.onAsk] Put a question in the
@@ -90,6 +104,8 @@ export default function ScheduleDraft({
   onState = () => {},
   controlsRef,
   onAsk,
+  triageWanted = false,
+  onTriage = () => {},
 }) {
   // The parent remounts this component (via its key) when the assistant
   // produces a new draft, so the initial value is the only one needed.
@@ -121,6 +137,13 @@ export default function ScheduleDraft({
       }))
     : tasks;
   const excluded = draft?.excluded_task_ids?.length ?? 0;
+  const shortfalls = useMemo(() => {
+    const list = draft ? draft.result?.shortfalls : restoredPlan?.shortfalls;
+    return Array.isArray(list) && !stale ? list : [];
+  }, [draft, restoredPlan, stale]);
+  const isTriage = shortfalls.length > 0;
+  // A plan on screen decides; otherwise remember what the last one was.
+  const wantsTriage = plan && !stale ? isTriage : triageWanted;
 
   useEffect(() => () => activeRequest.current?.abort(), []);
 
@@ -143,19 +166,31 @@ export default function ScheduleDraft({
   else if (error?.status === "infeasible") phase = "infeasible";
   else if (error && !plan) phase = "failed";
   else if (stale) phase = "stale";
+  else if (isTriage) phase = "triage";
   else if (approved) phase = "approved";
   else if (plan) phase = "draft";
+  const planExplanation = (draft ?? restoredPlan)?.explanation;
   const explanationText =
     error?.explanation ??
-    (draft && typeof draft.explanation === "string" ? draft.explanation : null);
+    (typeof planExplanation === "string" ? planExplanation : null);
   useEffect(() => {
     onState({
       phase,
+      approved,
       sessions: sessions ?? [],
       excluded,
       explanation: explanationText,
+      shortfalls,
     });
-  }, [phase, sessions, excluded, explanationText, onState]);
+  }, [
+    phase,
+    approved,
+    sessions,
+    excluded,
+    explanationText,
+    shortfalls,
+    onState,
+  ]);
 
   async function run(action, request, onSuccess) {
     if (activeRequest.current) return;
@@ -183,7 +218,7 @@ export default function ScheduleDraft({
     }
   }
 
-  function schedule(action) {
+  function schedule(action, triage = wantsTriage) {
     const endpoint =
       action === "replan"
         ? `/api/scheduling/versions/${encodeURIComponent(previousVersion)}/replan`
@@ -192,12 +227,20 @@ export default function ScheduleDraft({
       action,
       (signal) =>
         requestJson(endpoint, {
-          ...json({ start_date: startDate, timezone: timeZone }),
+          ...json({
+            start_date: startDate,
+            timezone: timeZone,
+            ...(triage ? { triage: true } : {}),
+          }),
           signal,
         }),
       (preview) => {
         const status = preview?.result?.status;
-        if (status !== "feasible" && status !== "optimal") {
+        if (
+          status !== "feasible" &&
+          status !== "optimal" &&
+          status !== "triage"
+        ) {
           throw new DraftFailure(
             OUTCOMES.get(status) ?? FAILED_DRAFT,
             typeof preview?.explanation === "string"
@@ -208,6 +251,7 @@ export default function ScheduleDraft({
         }
         setDraft(preview);
         setApprovedVersion(null);
+        onTriage(status === "triage");
         if (preview.version_id)
           onDraftVersion(preview.version_id, preview.history_entry);
       },
@@ -251,10 +295,17 @@ export default function ScheduleDraft({
 
   const locked = disabled || pending !== null;
   let draftStatus = approved
-    ? approvalSummary(sessions ?? [], plan?.timezone ?? timeZone, excluded)
+    ? approvalSummary(
+        sessions ?? [],
+        plan?.timezone ?? timeZone,
+        excluded,
+        isTriage,
+      )
     : draft?.restored
       ? "Your last draft, waiting for approval."
-      : "Draft ready. Look it over, then approve it.";
+      : isTriage
+        ? "Here’s the best plan that fits. Look it over, then approve it."
+        : "Draft ready. Look it over, then approve it.";
   if (stale) draftStatus = "Approved earlier, but your details changed since.";
   if (
     [pending, error?.action].some(
@@ -265,8 +316,19 @@ export default function ScheduleDraft({
       ? "Showing the previous approved plan."
       : "Showing the previous draft.";
   }
-  const explanation =
-    draft && typeof draft.explanation === "string" ? draft.explanation : null;
+  // A triage plan states its trade-off up front; later lines (what moved)
+  // stay folded away like any other explanation.
+  const [triageLine, ...otherLines] = (
+    typeof planExplanation === "string" && (draft || isTriage)
+      ? planExplanation
+      : ""
+  ).split("\n");
+  const explanation = isTriage
+    ? otherLines.join("\n").trim() || null
+    : draft && typeof draft.explanation === "string"
+      ? draft.explanation
+      : null;
+  const makeAgain = () => schedule(previousVersion ? "replan" : "generate");
   const canDownload = versionPath && approved && hasSessions && !stale;
   return (
     <div className="schedule-draft">
@@ -329,8 +391,27 @@ export default function ScheduleDraft({
         <InfeasibleHelp
           disabled={locked}
           onFixed={() => schedule(previousVersion ? "replan" : "generate")}
+          onTriage={() =>
+            schedule(previousVersion ? "replan" : "generate", true)
+          }
           onAsk={onAsk}
         />
+      )}
+      {isTriage && (
+        <div className="triage-summary">
+          <p className="explanation">
+            {triageLine.trim() ||
+              "Here’s the best plan that fits. Some work gets less time."}
+          </p>
+          <button
+            type="button"
+            className="secondary"
+            disabled={planningDisabled}
+            onClick={makeAgain}
+          >
+            Make the best plan again
+          </button>
+        </div>
       )}
       {explanation && (
         <details className="what-moved">

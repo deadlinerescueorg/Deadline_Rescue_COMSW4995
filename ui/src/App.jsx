@@ -117,6 +117,8 @@ export default function App() {
   const [agentDraft, setAgentDraft] = useState(null);
   // What the schedule panel shows, for the summary at the top.
   const [planState, setPlanState] = useState(NO_PLAN);
+  // The last plan left some work short, so the next one asks for triage too.
+  const [triageWanted, setTriageWanted] = useState(false);
   // Requests in flight elsewhere; any of them pauses conflicting edits.
   const [assistantBusy, setAssistantBusy] = useState(false);
   const [scheduleBusy, setScheduleBusy] = useState(false);
@@ -377,6 +379,21 @@ export default function App() {
     throw Error(`${what} is not available on this server.`);
   }
 
+  function setPriority(task, priority) {
+    return run(
+      `task:${task.id}`,
+      async () => {
+        await api(
+          `/tasks/${encodeURIComponent(task.id)}`,
+          json({ priority }, "PATCH"),
+        );
+        await refresh();
+        return "Priority saved. Make the plan again to use it.";
+      },
+      () => document.getElementById(`task-${task.id}-priority`),
+    );
+  }
+
   function removeTask(task) {
     const ok = window.confirm(
       `Remove “${task.title}”? Its logged progress is deleted too. ` +
@@ -451,6 +468,7 @@ export default function App() {
         setPreviousVersion(null);
         setPlanNotice("");
         setPlanState(NO_PLAN);
+        setTriageWanted(false);
         setGeneration((n) => n + 1);
         setWorkspaceRevision((n) => n + 1);
         setSaved(workspaceShape(await api("/workspace")));
@@ -800,6 +818,8 @@ export default function App() {
                       onDraftVersion={showManualDraft}
                       onBusy={setScheduleBusy}
                       onState={setPlanState}
+                      triageWanted={triageWanted}
+                      onTriage={setTriageWanted}
                       controlsRef={planControls}
                       onAsk={ask}
                     />
@@ -814,6 +834,8 @@ export default function App() {
                     disabled={busy || !ready}
                     onLog={logWork}
                     onRemove={removable.task ? removeTask : null}
+                    onPriority={setPriority}
+                    shortfalls={planState.shortfalls ?? []}
                     feedback={feedback}
                     headingRef={headings.checklist}
                   />

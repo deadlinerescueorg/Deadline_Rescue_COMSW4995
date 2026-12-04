@@ -53,7 +53,7 @@ export default function Hero({
   });
   const phase = planState?.phase;
   const next =
-    phase === "approved" || phase === "draft"
+    phase === "approved" || phase === "draft" || phase === "triage"
       ? nextBlock(planState.sessions, now)
       : null;
   const nextTask = next && tasks.find((t) => t.id === next.task_id);
