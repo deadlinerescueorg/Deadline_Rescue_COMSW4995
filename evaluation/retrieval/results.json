@@ -228,7 +228,7 @@
       "workspace": "sam",
       "type": "typo",
       "surface": "tasks",
-      "query": "Vritual Memory homework",
+      "query": "Virtual Memory homework",
       "gold": [
         "sam.os_hw2"
       ],
@@ -240,7 +240,7 @@
       "workspace": "sam",
       "type": "typo",
       "surface": "tasks",
-      "query": "Confidance intervals",
+      "query": "Confidence intervals",
       "gold": [
         "sam.st_hw3"
       ],
@@ -447,7 +447,7 @@
       "workspace": "priya",
       "type": "typo",
       "surface": "tasks",
-      "query": "Capaciters lab",
+      "query": "Capacitors lab",
       "gold": [
         "priya.ph_lab2"
       ],
@@ -459,7 +459,7 @@
       "workspace": "priya",
       "type": "typo",
       "surface": "tasks",
-      "query": "Equilibruim homework",
+      "query": "Equilibrium homework",
       "gold": [
         "priya.ch_hw4"
       ],
@@ -625,7 +625,7 @@
       "workspace": "marcus",
       "type": "typo",
       "surface": "tasks",
-      "query": "Minimun wage memo",
+      "query": "Minimum wage memo",
       "gold": [
         "marcus.ec_memo"
       ],
@@ -637,7 +637,7 @@
       "workspace": "marcus",
       "type": "typo",
       "surface": "tasks",
-      "query": "Regresion homework",
+      "query": "Regression homework",
       "gold": [
         "marcus.st_hw2"
       ],
