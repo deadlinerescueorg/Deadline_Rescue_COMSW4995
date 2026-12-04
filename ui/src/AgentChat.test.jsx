@@ -552,6 +552,19 @@ describe("AgentChat", () => {
     expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
   });
 
+  it("explains plainly when a proposal went stale after another was applied", async () => {
+    const stale =
+      "This task changed since you looked. Ask the assistant for a fresh suggestion.";
+    stub(
+      [{ ...EMPTY_HISTORY, proposals: [PROPOSAL] }, EMPTY_HISTORY],
+      reply(409, { detail: stale }),
+    );
+    renderChat();
+    await userEvent.click(await screen.findByRole("button", { name: "Apply" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(stale);
+    expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  });
+
   it("says when a change was saved but the page could not reload", async () => {
     stub(
       [{ ...EMPTY_HISTORY, proposals: [PROPOSAL] }, EMPTY_HISTORY],

@@ -58,7 +58,12 @@ from .pace_report import (
 from .pace_report import (
     pace_tasks as _pace_tasks,
 )
-from .plan_store import MAX_UNAPPROVED_DRAFTS, PlanStore, UnreadableVersionError
+from .plan_store import (
+    MAX_UNAPPROVED_DRAFTS,
+    PlanStore,
+    StaleConstraintsError,
+    UnreadableVersionError,
+)
 from .replan import PlanDiff, ReplanResult, replan_schedule
 from .solver import SolveResult, SolveStatus, solve_schedule
 from .validation import TaskShortfall, task_shortfalls, validate_schedule
@@ -921,22 +926,48 @@ def read_feed(
     return Response(body, media_type="text/calendar", headers=headers)
 
 
+class ConstraintsRecord(StudentConstraints):
+    """Limits plus the revision they were saved at (``/constraints``).
+
+    ``revision`` is 0 until the first save. A PUT that carries it is refused
+    with 409 when another tab saved since; omitting it replaces the limits
+    unconditionally.
+    """
+
+    revision: int | None = Field(default=None, ge=0)
+
+
+STALE_LIMITS = "Your limits changed in another tab. Here are the latest."
+
+
 @router.get("/constraints")
-def read_constraints(owner: Owner, store: PlanStorage) -> StudentConstraints:
-    """Return the limits this workspace declared, or none."""
-    return store.constraints(owner) or StudentConstraints()
+def read_constraints(owner: Owner, store: PlanStorage) -> ConstraintsRecord:
+    """Return the limits this workspace declared, or none, with their revision."""
+    current, revision = store.constraints_state(owner)
+    return ConstraintsRecord(**current.model_dump(), revision=revision)
 
 
 @router.put("/constraints")
 def save_constraints(
-    body: StudentConstraints, owner: Owner, store: PlanStorage
-) -> StudentConstraints:
+    body: ConstraintsRecord, owner: Owner, store: PlanStorage
+) -> ConstraintsRecord:
     """Replace this workspace's declared limits for future drafts and replans.
 
     Changing them alters the input fingerprint, so earlier drafts can no longer
     be approved or downloaded until the student replans.
+
+    Raises:
+        HTTPException: 409 when ``revision`` is given and the limits changed
+            since, so a stale tab cannot silently drop the newer change.
     """
-    return store.save_constraints(owner, body)
+    limits = StudentConstraints.model_validate(body.model_dump(exclude={"revision"}))
+    try:
+        saved, revision = store.update_constraints(
+            owner, lambda _: limits, expected_revision=body.revision
+        )
+    except StaleConstraintsError:
+        raise HTTPException(409, STALE_LIMITS) from None
+    return ConstraintsRecord(**saved.model_dump(), revision=revision)
 
 
 app = FastAPI(title="Deadline Rescue · Scheduling preview")

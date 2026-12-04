@@ -14,7 +14,7 @@ from intake.api import COOKIE_NAME
 from scheduling.api import app, planning_time
 from scheduling.constraints import BlockedTime, StudentConstraints, apply_constraints
 from scheduling.models import BusyInterval, ScheduleRequest, Task
-from scheduling.plan_store import PlanStore
+from scheduling.plan_store import PlanStore, StaleConstraintsError
 from scheduling.solver import SolveResult, solve_schedule
 
 ZONE = "America/New_York"
@@ -128,6 +128,28 @@ class ConstraintStoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.save_constraints(" ", saved)
 
+    def test_update_reads_and_writes_in_one_transaction(self) -> None:
+        """A change function sees the latest saved limits and bumps the revision."""
+        with tempfile.TemporaryDirectory() as folder:
+            store = PlanStore(Path(folder) / "plans.sqlite3")
+            self.assertEqual(store.constraints_revision("alice"), 0)
+            store.save_constraints("alice", StudentConstraints(daily_max_minutes=60))
+            _, revision = store.update_constraints(
+                "alice",
+                lambda now: StudentConstraints(
+                    daily_max_minutes=now.daily_max_minutes,
+                    blocked=(BlockedTime.model_validate(EVENING),),
+                ),
+            )
+            self.assertEqual(revision, 2)
+            saved = store.constraints("alice")
+            assert saved is not None
+            self.assertEqual(saved.daily_max_minutes, 60)
+            self.assertEqual(len(saved.blocked), 1)
+            with self.assertRaises(StaleConstraintsError):
+                store.update_constraints("alice", lambda now: now, expected_revision=1)
+            self.assertEqual(store.constraints_revision("alice"), 2)
+
 
 class ConstraintApiTests(unittest.TestCase):
     """Exercise declared constraints through the combined HTTP app."""
@@ -178,8 +200,25 @@ class ConstraintApiTests(unittest.TestCase):
                 "blocked": [],
                 "study_start": None,
                 "study_end": None,
+                "revision": 0,
             },
         )
+
+    def test_stale_limits_save_is_refused_and_keeps_the_newer_edit(self) -> None:
+        """Two tabs saving from the same revision: the second gets a calm 409."""
+        first = self.client.put(CONSTRAINTS, json={"daily_max_minutes": 120})
+        self.assertEqual(first.json()["revision"], 1)
+        # Tab A and tab B both loaded revision 1; A saves, then B tries.
+        tab_a = self.client.put(
+            CONSTRAINTS, json={"daily_max_minutes": 90, "revision": 1}
+        )
+        self.assertEqual(tab_a.json()["revision"], 2)
+        tab_b = self.client.put(CONSTRAINTS, json={"blocked": [EVENING], "revision": 1})
+        self.assertEqual(tab_b.status_code, 409, tab_b.text)
+        self.assertIn("changed in another tab", tab_b.json()["detail"])
+        latest = self.client.get(CONSTRAINTS).json()
+        self.assertEqual((latest["daily_max_minutes"], latest["blocked"]), (90, []))
+        self.assertEqual(latest["revision"], 2)
 
     def test_invalid_constraints_are_rejected(self) -> None:
         """Malformed bodies return 422 and leave stored constraints unchanged."""
