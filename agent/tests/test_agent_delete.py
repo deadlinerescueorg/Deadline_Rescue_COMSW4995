@@ -50,6 +50,7 @@ PLAN_COUNTS = {
     "workspace_constraints": (
         "SELECT COUNT(*) FROM workspace_constraints WHERE owner=?"
     ),
+    "session_checkins": "SELECT COUNT(*) FROM session_checkins WHERE owner=?",
 }
 AGENT_COUNTS = {
     "agent_messages": "SELECT COUNT(*) FROM agent_messages WHERE owner=?",
