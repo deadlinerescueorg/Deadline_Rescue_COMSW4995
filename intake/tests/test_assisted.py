@@ -420,11 +420,11 @@ class UntrustedInputTests(unittest.TestCase):
 
 
 Handler = Callable[[httpx2.Request], httpx2.Response]
-KEY = "test-key-for-assisted-extraction-0001"
+SENTINEL = "SENTINEL-assisted-extraction-test-value"
 HEADERS = {
     PROVIDER_HEADER: "openrouter",
     MODEL_HEADER: "vendor/model:free",
-    KEY_HEADER: KEY,
+    KEY_HEADER: SENTINEL,
 }
 
 
@@ -487,7 +487,7 @@ class EndpointTests(unittest.TestCase):
         self.assertNotIn("X-Intake-Fallback", res.headers)
         [request] = self.requests
         self.assertEqual(str(request.url), OPENROUTER_URL)
-        self.assertEqual(request.headers["Authorization"], f"Bearer {KEY}")
+        self.assertEqual(request.headers["Authorization"], f"Bearer {SENTINEL}")
         payload = json.loads(request.content)
         self.assertNotIn("tools", payload)
         self.assertEqual(payload["model"], "vendor/model:free")

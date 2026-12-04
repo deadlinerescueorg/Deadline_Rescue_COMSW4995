@@ -199,7 +199,7 @@ class ReplayTests(unittest.TestCase):
 class ModelRunTests(unittest.TestCase):
     """``--extractor llm`` reads through the BYOK headers with a mock provider."""
 
-    KEY = "eval-sentinel-key-never-recorded-0042"
+    SENTINEL = "SENTINEL-eval-replies-must-never-be-recorded"
 
     def run_llm(self, answer: str, *extra: str) -> tuple[int, str, str]:
         """Run bundle 1 with a provider that always replies ``answer``."""
@@ -219,7 +219,7 @@ class ModelRunTests(unittest.TestCase):
                 app.dependency_overrides,
                 {model_transport: lambda: httpx2.MockTransport(handle)},
             ),
-            patch.dict(os.environ, {"EVAL_TEST_KEY": self.KEY}),
+            patch.dict(os.environ, {"EVAL_TEST_KEY": self.SENTINEL}),
             redirect_stdout(stdout),
             redirect_stderr(stderr),
         ):
@@ -260,7 +260,7 @@ class ModelRunTests(unittest.TestCase):
         )
         code, out, _ = self.run_llm(answer)
         self.assertEqual(code, 0)
-        self.assertNotIn(self.KEY, out)
+        self.assertNotIn(self.SENTINEL, out)
         report = json.loads(out)
         bundle = report["bundles"][0]
         self.assertEqual(bundle["reader"], "assistant")
@@ -338,7 +338,7 @@ class ModelRunTests(unittest.TestCase):
             "choices": [
                 {
                     "message": {
-                        "content": f"echo {self.KEY}",
+                        "content": f"echo {self.SENTINEL}",
                         "reasoning": "long thoughts",
                         "reasoning_details": [{"text": "more"}],
                     }
@@ -350,7 +350,7 @@ class ModelRunTests(unittest.TestCase):
         request = httpx2.Request(
             "POST",
             "https://example.invalid",
-            headers={"Authorization": f"Bearer {self.KEY}"},
+            headers={"Authorization": f"Bearer {self.SENTINEL}"},
         )
         with patch.object(
             run, "send_within_deadline", return_value=httpx2.Response(200, json=body)
@@ -358,7 +358,7 @@ class ModelRunTests(unittest.TestCase):
             answer = log.handle(request)
         self.assertEqual(answer.status_code, 200)
         saved = json.dumps(log.replies)
-        self.assertNotIn(self.KEY, saved)
+        self.assertNotIn(self.SENTINEL, saved)
         self.assertNotIn("long thoughts", saved)
         self.assertEqual(
             log.replies["7"][0]["body"]["choices"][0]["message"]["content"],

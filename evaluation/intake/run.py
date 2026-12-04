@@ -120,7 +120,7 @@ TRANSIENT = frozenset(
 )
 RETRY_WAIT_SECONDS = 20.0
 # Stands in for the key when saved replies are replayed; it reaches no network.
-REPLAY_KEY = "replay-only-key-no-network-0000"
+REPLAY_KEY = "REPLAY-PLACEHOLDER-reaches-no-network"
 BEARER = "Bearer "
 
 
