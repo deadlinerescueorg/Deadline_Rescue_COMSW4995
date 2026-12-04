@@ -346,7 +346,7 @@ class SchemaTests(ApiTestCase):
     """Versioned schema migrations."""
 
     def test_legacy_database_is_upgraded_in_place(self) -> None:
-        """A pre-versioning database (user_version 0) keeps its rows and gains tables."""
+        """A pre-versioning database (version 0) keeps its rows and gains tables."""
         with closing(sqlite3.connect(self.db)) as db, db:
             db.execute(
                 "CREATE TABLE intake_tasks (owner TEXT, id TEXT, title TEXT,"
