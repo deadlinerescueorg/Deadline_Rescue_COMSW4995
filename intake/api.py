@@ -162,6 +162,8 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " SELECT owner,MAX(revision) FROM intake_tasks GROUP BY owner",
         # A real character count for listings (``size`` stays the UTF-8 byte
         # count the storage limit uses). Older rows are counted from their chunks.
+        "CREATE INDEX IF NOT EXISTS intake_documents_pending"
+        " ON intake_documents(saved,created)",
         "ALTER TABLE intake_documents ADD COLUMN characters INTEGER NOT NULL DEFAULT 0",
         "UPDATE intake_documents SET characters=COALESCE((SELECT SUM(LENGTH(text))"
         " FROM intake_document_chunks c WHERE c.owner=intake_documents.owner"
@@ -176,6 +178,7 @@ TASK_WEIGHTS = (0.0, 3.0, 2.0, 1.0)
 WORKSPACE_DELETES = (
     "DELETE FROM intake_work WHERE owner=?",
     "DELETE FROM intake_links WHERE owner=?",
+    "DELETE FROM intake_revisions WHERE owner=?",
     "DELETE FROM intake_tasks WHERE owner=?",
     "DELETE FROM intake_busy WHERE owner=?",
     "DELETE FROM intake_calendars WHERE owner=?",
@@ -1077,9 +1080,13 @@ def save_tasks(owner: str, items: Sequence[tuple[Task, str]]) -> Confirmed:
         check_capacity(db, owner)
         # Keep the text of each document a confirmed draft came from, once.
         # A document that does not fit never fails the confirmation.
+        # Only a draft being confirmed (no revision) keeps text: re-saving a
+        # saved task (pace apply, an agent update) must not make a pending copy
+        # of its document durable.
         courses: dict[str, str] = {}
+        library.purge_expired(db, utc_now())
         for task, _ in items:
-            if task.document:
+            if task.document and task.revision is None:
                 courses.setdefault(task.document, task.course)
         kept = sum(library.keep(db, owner, d, c, utc_now()) for d, c in courses.items())
     return {

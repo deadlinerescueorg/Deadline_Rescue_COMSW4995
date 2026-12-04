@@ -130,7 +130,9 @@ def purge_expired(db: sqlite3.Connection, now: datetime) -> None:
 
     Not scoped to one owner on purpose: an owner who never uploads again would
     otherwise keep their pending text forever. Runs inside :func:`stage` and
-    :func:`keep`, so it happens whenever any workspace uploads or confirms.
+    once per confirmation (``intake.api.save_tasks``), so it happens whenever
+    any workspace uploads or confirms; ``intake_documents_pending`` keeps it
+    an index range scan.
     """
     cutoff = (now - timedelta(hours=PENDING_HOURS)).isoformat()
     db.execute(
@@ -227,7 +229,6 @@ def keep(
     staged more than :data:`PENDING_HOURS` ago, or would exceed the owner's
     limits.
     """
-    purge_expired(db, now)
     row = db.execute(
         "SELECT saved,size,created FROM intake_documents WHERE owner=? AND id=?",
         (owner, document),
@@ -236,6 +237,9 @@ def keep(
         return False
     if row[0]:
         return True
+    if row[2] < (now - timedelta(hours=PENDING_HOURS)).isoformat():
+        _forget(db, owner, [document])
+        return False
     count, used = db.execute(
         "SELECT COUNT(*),COALESCE(SUM(size),0) FROM intake_documents"
         " WHERE owner=? AND saved=1",

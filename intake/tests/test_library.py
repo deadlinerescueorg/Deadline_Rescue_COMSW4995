@@ -249,6 +249,34 @@ class PendingStagingTests(LibraryCase):
         self.assertEqual((text.status_code, pdf.status_code), (403, 403))
         self.assertEqual(self.rows("intake_documents"), 0)
 
+    def test_resaving_a_task_does_not_keep_a_pending_document(self) -> None:
+        """An edit that carries a revision never makes pending text durable."""
+        drafts = self.parse()
+        self.confirm(drafts)
+        (saved,) = self.documents()
+        self.client.delete(f"{BASE}/documents/{saved['id']}").raise_for_status()
+        self.parse()  # The same text is pending again.
+        (task,) = self.client.get(BASE + "/workspace").json()["tasks"][:1]
+        edit = {**drafts[0], "id": task["id"], "minutes": 70, "due": "2026-12-10T17:00"}
+        res = self.client.post(
+            BASE + "/confirm",
+            json={
+                "timezone": "UTC",
+                "tasks": [edit | {"revision": task["revision"]}],
+            },
+            headers={"X-Requested-With": "deadline-rescue"},
+        )
+        res.raise_for_status()
+        self.assertEqual(self.documents(), [])
+
+    def test_workspace_delete_clears_the_revision_counter(self) -> None:
+        """Erasing a workspace leaves no row for its owner id."""
+        self.confirm(self.parse())
+        self.client.delete(BASE + "/workspace").raise_for_status()
+        with closing(sqlite3.connect(self.path)) as db:
+            (left,) = db.execute("SELECT COUNT(*) FROM intake_revisions").fetchone()
+        self.assertEqual(left, 0)
+
     def test_stage_takes_the_write_lock_first(self) -> None:
         """The pending count is read under ``BEGIN IMMEDIATE``."""
         statements: list[str] = []
