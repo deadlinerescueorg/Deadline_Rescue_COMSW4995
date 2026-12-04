@@ -1,0 +1,3 @@
+# Canonical author names for `git log`/`git shortlog` (%aN, %aE).
+# Earlier commits were made with the short name "Kaitlyn".
+Kaitlyn Bassford <kaitlynbassford@gmail.com>
