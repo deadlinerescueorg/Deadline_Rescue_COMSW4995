@@ -37,7 +37,13 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
-from intake.api import import_calendar, planning_inputs, search_tasks
+from intake.api import (
+    attach_document,
+    document_pieces,
+    import_calendar,
+    planning_inputs,
+    search_tasks,
+)
 from intake.documents import Candidate, DocumentError, extract, pdf_pages
 from scheduling.api import (
     PreviewRequest,
@@ -535,7 +541,9 @@ def search_documents(ctx: ToolContext, args: DocumentSearchArgs) -> str:
     """Find passages of the student's own documents that answer a question."""
     ctx.searched_documents = True
     found = search_passages(
-        planning_inputs(ctx.owner)["tasks"], args.query, args.course
+        document_pieces(ctx.owner, args.course),
+        args.query,
+        first_id=len(ctx.passages) + 1,
     )
     if not found:
         return (
@@ -607,6 +615,8 @@ def _candidates(
     except DocumentError as error:
         raise ToolError(str(error), retryable=False) from error
     _flag_untrusted(ctx, "\n".join(pages), source)
+    # Stage the text so confirming these drafts keeps the whole document.
+    attach_document(ctx.owner, source, pages, found)
     ctx.candidates.extend(found)
     view = [
         {

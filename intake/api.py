@@ -8,6 +8,9 @@ Confirmed tasks and busy intervals are stored per *workspace* in SQLite:
 * ``intake_busy`` - half-open UTC intervals keyed by (owner, source file).
 * ``intake_calendars`` - the 14-day window and zone of each imported file.
 * ``intake_work`` - completed-work entries keyed by (owner, retry UUID).
+* ``intake_documents`` and ``intake_document_chunks`` - the full text of the
+  documents assignments came from, in searchable chunks (see
+  :mod:`intake.library` for when text is kept, the limits and deletion).
 * ``intake_plans`` - legacy intake-only plan snapshots. Nothing writes them any
   more (scheduling keeps plan versions in its own store); they are still read
   into plan history and deleted with the workspace.
@@ -18,6 +21,7 @@ the team app is expected to override with its authenticated user identifier.
 """
 
 import json
+import logging
 import os
 import re
 import secrets
@@ -52,11 +56,12 @@ from starlette.types import Message
 # response schemas from TypedDict return annotations.
 from typing_extensions import TypedDict
 
-from . import lexical
+from . import lexical, library
 from .assisted import Reading, StudentReader, read_document, reader_for
 from .calendars import BusyInterval, CalendarError, busy_intervals, zone
 from .documents import Candidate, DocumentError, pdf_pages
 
+LOG = logging.getLogger(__name__)
 # Unfinished assignments due in the future that one workspace may hold. Finished
 # and past-due tasks are history and do not count, so a student is not blocked
 # mid-semester by work that no longer needs planning.
@@ -104,6 +109,17 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " version INTEGER PRIMARY KEY, owner TEXT, request TEXT, recorded TEXT,"
         " sessions TEXT, UNIQUE(owner,request))",
     ),
+    (
+        # Full document text (see intake.library): the id of the document an
+        # assignment came from, the documents, and their searchable chunks.
+        "ALTER TABLE intake_tasks ADD COLUMN document TEXT",
+        "CREATE TABLE IF NOT EXISTS intake_documents ("
+        " owner TEXT, id TEXT, name TEXT, course TEXT, pages INTEGER,"
+        " size INTEGER, saved INTEGER, created TEXT, PRIMARY KEY(owner,id))",
+        "CREATE TABLE IF NOT EXISTS intake_document_chunks ("
+        " owner TEXT, document TEXT, seq INTEGER, page INTEGER, text TEXT,"
+        " PRIMARY KEY(owner,document,seq))",
+    ),
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 # bm25 weights for the search table's columns (id, title, course, excerpt):
@@ -116,6 +132,8 @@ WORKSPACE_DELETES = (
     "DELETE FROM intake_busy WHERE owner=?",
     "DELETE FROM intake_calendars WHERE owner=?",
     "DELETE FROM intake_plans WHERE owner=?",
+    "DELETE FROM intake_document_chunks WHERE owner=?",
+    "DELETE FROM intake_documents WHERE owner=?",
 )
 CALENDAR_DELETES = (
     "DELETE FROM intake_calendars WHERE owner=? AND source=?",
@@ -305,6 +323,8 @@ class Task(BaseModel):
     source: Short
     page: int = Field(ge=1, le=50)
     excerpt: str = Field(max_length=80_000)
+    # Id of the staged document this draft was read from (see intake.library).
+    document: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @field_validator("due", mode="before")
     @classmethod
@@ -392,9 +412,16 @@ class PlanningInputs(TypedDict):
 
 
 class Confirmed(TypedDict):
-    """Result of ``POST /confirm``."""
+    """Result of ``POST /confirm``.
+
+    ``documents_kept`` counts documents whose full text was saved by this
+    request and ``documents_skipped`` those that could not be (expired or over
+    the library limits); their assignments still saved, using excerpts.
+    """
 
     confirmed: int
+    documents_kept: int
+    documents_skipped: int
 
 
 class Imported(TypedDict):
@@ -437,12 +464,36 @@ def respond(reading: Reading, response: Response) -> list[Candidate]:
     return reading.candidates
 
 
-# Parsing writes nothing, but it can spend the student's model key, so it is
-# tied to a workspace like every other route: in sign-in mode a request
-# without a valid identity is refused before any model call.
-@router.post("/parse/text", dependencies=[Depends(workspace)])
+def attach_document(
+    owner: str, name: str, pages: list[str], candidates: list[Candidate]
+) -> None:
+    """Stage the parsed text and tag each draft with the staged document's id.
+
+    Nothing is kept until the student confirms a draft from it (see
+    :mod:`intake.library`). Staging is best effort: if the database cannot
+    take it the drafts are returned without an id and Q&A uses excerpts. The
+    text is never logged.
+    """
+    if not candidates:
+        return
+    try:
+        with database() as db:
+            document = library.stage(db, owner, name, pages, utc_now())
+    except sqlite3.Error as exc:
+        LOG.warning("Could not stage a parsed document: %s", type(exc).__name__)
+        return
+    if document is not None:
+        for candidate in candidates:
+            candidate["document"] = document
+
+
+# Parsing can spend the student's model key, so it is tied to a workspace like
+# every other route: in sign-in mode a request without a valid identity is
+# refused before any model call. It stages the parsed text as a pending
+# document (see ``attach_document``) but saves no assignment.
+@router.post("/parse/text")
 def parse_text(
-    body: Instructions, chosen: ChosenReader, response: Response
+    body: Instructions, chosen: ChosenReader, response: Response, owner: Owner
 ) -> list[Candidate]:
     """Extract editable candidates from pasted instructions.
 
@@ -459,6 +510,7 @@ def parse_text(
         )
     except DocumentError as exc:
         raise HTTPException(422, str(exc)) from exc
+    attach_document(owner, "Pasted instructions", [body.text], reading.candidates)
     return respond(reading, response)
 
 
@@ -481,11 +533,12 @@ def filename(file: UploadFile) -> str:
     return (file.filename or "Upload").replace("\\", "/").split("/")[-1][:200]
 
 
-@router.post("/parse/pdf", dependencies=[Depends(workspace)])
+@router.post("/parse/pdf")
 def parse_pdf(
     file: Annotated[UploadFile, File()],
     chosen: ChosenReader,
     response: Response,
+    owner: Owner,
     tz_name: Annotated[str | None, Form(alias="timezone", max_length=100)] = None,
 ) -> list[Candidate]:
     """Extract candidates, with page numbers, from a selectable-text PDF.
@@ -500,8 +553,9 @@ def parse_pdf(
             raise HTTPException(422, str(exc)) from exc
     data = upload_bytes(file, ".pdf", MAX_PDF_BYTES)
     try:
+        pages = pdf_pages(data)
         reading = read_document(
-            pdf_pages(data),
+            pages,
             filename(file),
             tz_name,
             chosen.model,
@@ -509,6 +563,7 @@ def parse_pdf(
         )
     except DocumentError as exc:
         raise HTTPException(422, str(exc)) from exc
+    attach_document(owner, filename(file), pages, reading.candidates)
     return respond(reading, response)
 
 
@@ -783,6 +838,7 @@ def confirm(body: Confirmation, owner: Owner) -> Confirmed:
                 task.source,
                 task.page,
                 task.excerpt,
+                task.document,
             )
         )
     with database() as db:
@@ -799,8 +855,8 @@ def confirm(body: Confirmation, owner: Owner) -> Confirmed:
             raise HTTPException(409, "Estimate is below the work already completed.")
         db.executemany(
             "INSERT OR REPLACE INTO intake_tasks(owner,id,title,course,due,"
-            "timezone,minutes,priority,source,page,excerpt)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "timezone,minutes,priority,source,page,excerpt,document)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             records,
         )
         # Count after the upsert so a re-confirmed task is not counted twice;
@@ -828,7 +884,18 @@ def confirm(body: Confirmation, owner: Owner) -> Confirmed:
                 f"A workspace stores up to {MAX_STORED_TASKS} assignments. "
                 "Clear finished assignments first.",
             )
-    return {"confirmed": len(records)}
+        # Keep the text of each document a confirmed draft came from, once.
+        # A document that does not fit never fails the confirmation.
+        courses: dict[str, str] = {}
+        for task in body.tasks:
+            if task.document:
+                courses.setdefault(task.document, task.course)
+        kept = sum(library.keep(db, owner, d, c) for d, c in courses.items())
+    return {
+        "confirmed": len(records),
+        "documents_kept": kept,
+        "documents_skipped": len(courses) - kept,
+    }
 
 
 @router.post("/calendar")
@@ -985,6 +1052,47 @@ def delete_task(task_id: UUID, owner: Owner) -> None:
         if not deleted:
             raise HTTPException(404, "Assignment not found.")
         detach_work(db, owner, str(task_id))
+
+
+DocumentId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
+@router.get("/documents")
+def list_documents(owner: Owner) -> list[library.SavedDocument]:
+    """List this workspace's saved documents (names and sizes, never text)."""
+    with database() as db:
+        return library.listing(db, owner)
+
+
+@router.delete("/documents/{document_id}", status_code=204)
+def delete_document(document_id: DocumentId, owner: Owner) -> None:
+    """Delete one saved document's text; assignments keep their excerpts.
+
+    Raises:
+        HTTPException: 404 when the document is not saved in this workspace.
+    """
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not library.remove(db, owner, document_id):
+            raise HTTPException(404, "Document not found.")
+
+
+def document_pieces(owner: str, course: str = "") -> list[library.Piece]:
+    """Return every searchable piece of this owner's documents.
+
+    Saved documents come first. Assignments whose document was not saved (work
+    confirmed before documents were kept, or a document that did not fit) fall
+    back to their source excerpts. Only ``owner``'s rows are read.
+    """
+    with database() as db:
+        found = library.pieces(db, owner, course)
+        saved = library.saved_ids(db, owner)
+        rows = db.execute(
+            "SELECT course,source,page,excerpt,document FROM intake_tasks"
+            " WHERE owner=? ORDER BY due,title",
+            (owner,),
+        )
+        return found + library.excerpt_pieces(map(dict, rows), course, saved)
 
 
 @router.delete("/calendars/{source}", status_code=204)
