@@ -5,6 +5,11 @@
  * Uses the seeded "missed" workspace, which already has an approved plan.
  */
 import { expect, test } from "@playwright/test";
+import { freezeBrowserClock } from "./clock.js";
+
+test.beforeEach(async ({ page }) => {
+  await freezeBrowserClock(page);
+});
 
 test("a student subscribes, the public feed serves the plan, and Turn off ends it", async ({
   page,
