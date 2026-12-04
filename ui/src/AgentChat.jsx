@@ -17,6 +17,8 @@
  * with red lines.
  */
 import { useEffect, useId, useRef, useState } from "react";
+import Citations from "./Citations.jsx";
+import { citationList } from "./citations.js";
 import {
   json,
   modelHeaders,
@@ -305,6 +307,7 @@ export default function AgentChat({
         content: String(turn.reply ?? ""),
         outcome: turn.outcome,
         explanation: turn.explanation,
+        citations: citationList(turn.citations),
         download: safeDownload(turn.download_url),
         blockedStep: turn.blocked_step,
       });
@@ -440,6 +443,7 @@ export default function AgentChat({
               <p>{m.content}</p>
             )}
             {m.explanation && <p className="explanation">{m.explanation}</p>}
+            <Citations citations={m.citations} />
             {m.blockedStep === KEY_REJECTED && (
               <button
                 type="button"

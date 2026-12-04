@@ -58,6 +58,12 @@ from scheduling.validation import validate_schedule
 from .explain import STATUS_TEXT, explain_changes, explain_infeasible
 from .guardrails import clip, fence, injection_signals
 from .memory import AgentStore, Proposal
+from .sources import (
+    Citation,
+    Passage,
+    search_passages,
+    validate_quote,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +116,11 @@ class ToolContext:
     download_url: str | None = None
     flags: list[str] = field(default_factory=list)
     superseded: list[Proposal] = field(default_factory=list)
+    # Document Q&A: passages shown to the model this turn, by id, and the
+    # quotes that passed verbatim validation (the only ones the UI shows).
+    passages: dict[str, Passage] = field(default_factory=dict)
+    citations: list[Citation] = field(default_factory=list)
+    searched_documents: bool = False
 
     @property
     def window(self) -> PreviewRequest:
@@ -157,6 +168,26 @@ class SearchArgs(_Args):
 
     query: Annotated[Text, StringConstraints(max_length=200)]
     course: Annotated[str, StringConstraints(max_length=200)] = ""
+
+
+class DocumentSearchArgs(_Args):
+    """A question about the student's own documents, as search keywords."""
+
+    query: Annotated[Text, StringConstraints(max_length=200)]
+    course: Annotated[str, StringConstraints(max_length=200)] = ""
+
+
+class Quote(_Args):
+    """One verbatim quote and the passage it was copied from."""
+
+    passage: Annotated[Text, StringConstraints(max_length=20)]
+    quote: Annotated[Text, StringConstraints(max_length=1000)]
+
+
+class CiteArgs(_Args):
+    """Verbatim quotes that support the answer, for the server to check."""
+
+    quotes: Annotated[list[Quote], Field(min_length=1, max_length=5)]
 
 
 class ParseArgs(_Args):
@@ -497,6 +528,70 @@ def search_memory(ctx: ToolContext, args: SearchArgs) -> str:
         + fence(matches, source="saved assignments and excerpts")
         + "\nEarlier decisions:\n"
         + fence(decisions, source="decision log")
+    )
+
+
+def search_documents(ctx: ToolContext, args: DocumentSearchArgs) -> str:
+    """Find passages of the student's own documents that answer a question."""
+    ctx.searched_documents = True
+    found = search_passages(
+        planning_inputs(ctx.owner)["tasks"], args.query, args.course
+    )
+    if not found:
+        return (
+            "No passage in the student's documents matches. Tell the student "
+            "you could not find it in their documents. Do not answer from "
+            "general knowledge."
+        )
+    for passage in found:
+        ctx.passages[passage.id] = passage
+        _flag_untrusted(ctx, passage.text, f"Document passage from {passage.source}")
+    view = [
+        {
+            "passage": p.id,
+            "document": p.source,
+            "page": p.page,
+            "course": p.course,
+            "text": p.text,
+        }
+        for p in found
+    ]
+    return (
+        "Passages from the student's documents:\n"
+        + fence(view, source="document passages")
+        + "\nNow call cite_quotes with exact quotes from these passages "
+        "that answer the question."
+    )
+
+
+def cite_quotes(ctx: ToolContext, args: CiteArgs) -> str:
+    """Keep only quotes that appear verbatim in the cited document."""
+    kept = dropped = 0
+    for item in args.quotes:
+        passage = ctx.passages.get(item.passage.strip().lower())
+        if passage is None or not validate_quote(passage, item.quote):
+            dropped += 1
+            continue
+        citation = Citation(
+            source=passage.source,
+            page=passage.page,
+            course=passage.course,
+            quote=" ".join(item.quote.split()),
+        )
+        if citation not in ctx.citations:
+            ctx.citations.append(citation)
+        kept += 1
+    if not ctx.citations:
+        return (
+            f"No quote was verified ({dropped} dropped: not found word for word "
+            "in the document). Retry with exact text copied from a passage, or "
+            "tell the student you could not find it. Do not answer from "
+            "general knowledge."
+        )
+    return (
+        f"{kept} quote(s) verified and shown to the student with their source, "
+        f"{dropped} dropped. Answer using only what the verified quotes say, "
+        "briefly, and do not repeat the quotes in full."
     )
 
 
@@ -1042,6 +1137,23 @@ TOOLS: dict[str, Tool] = {
             "decisions by keyword, optionally within one course.",
             SearchArgs,
             search_memory,
+        ),
+        Tool(
+            "search_documents",
+            "Answer a question about a course policy or document (late policy, "
+            "grading, exam coverage) by finding passages in the student's own "
+            "uploaded documents, optionally within one course. Use this for "
+            "questions about what a document says, then call cite_quotes.",
+            DocumentSearchArgs,
+            search_documents,
+        ),
+        Tool(
+            "cite_quotes",
+            "After search_documents, give up to 5 exact quotes copied from the "
+            "returned passages that answer the question. The server checks "
+            "each one word for word and drops any that do not match.",
+            CiteArgs,
+            cite_quotes,
         ),
         Tool(
             "parse_instructions",

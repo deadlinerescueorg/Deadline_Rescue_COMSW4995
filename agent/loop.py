@@ -52,6 +52,7 @@ from .llm import (
     ToolCall,
 )
 from .memory import ActionEntry, ActionKind, ActionStatus, ChatMessage, Proposal
+from .sources import NOT_FOUND_REPLY, Citation
 from .tools import (
     NoArgs,
     ToolContext,
@@ -116,6 +117,7 @@ class TurnResult(BaseModel):
     blocked_step: str | None = None
     plan: SchedulePreview | None = None
     explanation: str | None = None
+    citations: list[Citation] = []
     proposals: list[Proposal] = []
     candidates: list[Candidate] = []
     download_url: str | None = None
@@ -425,6 +427,7 @@ def _finish(
         blocked_step=blocked_step,
         plan=ctx.plan,
         explanation=ctx.explanation,
+        citations=ctx.citations,
         proposals=ctx.proposals,
         candidates=ctx.candidates,
         download_url=ctx.download_url,
@@ -523,6 +526,10 @@ def _final(turn: _Turn, text: str) -> TurnResult:
         return _finish(turn, "blocker", text, f"tool:{next(reversed(outstanding))}")
     if ctx.planned and all(s is SolveStatus.UNRESOLVED for s in ctx.planned):
         return _finish(turn, "blocker", text, "solver:unresolved")
+    if ctx.searched_documents and not ctx.citations:
+        # A document question with nothing verified: the model's own words
+        # cannot stand in for a quote, so the answer is the fixed "not found".
+        return _finish(turn, "answer", NOT_FOUND_REPLY)
     return _finish(turn, "plan" if ctx.plan is not None else "answer", text)
 
 
