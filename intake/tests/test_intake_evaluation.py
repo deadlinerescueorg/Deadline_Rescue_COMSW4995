@@ -6,6 +6,7 @@ scoring rules on synthetic drafts and replay only a small subset end to end.
 
 import io
 import json
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -13,7 +14,10 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
+import httpx2
+
 from evaluation.intake import run
+from intake.api import app, model_transport
 
 
 def draft(course: str, title: str, due: str = "", page: int = 1) -> dict[str, Any]:
@@ -190,6 +194,114 @@ class ReplayTests(unittest.TestCase):
             run.main(["--help"])
         self.assertEqual(exit_info.exception.code, 0)
         self.assertIn("--output", stdout.getvalue())
+
+
+class ModelRunTests(unittest.TestCase):
+    """``--extractor llm`` reads through the BYOK headers with a mock provider."""
+
+    KEY = "eval-sentinel-key-never-recorded-0042"
+
+    def run_llm(self, answer: str, *extra: str) -> tuple[int, str, str]:
+        """Run bundle 1 with a provider that always replies ``answer``."""
+        cases = [c for c in run.load_bundles() if c["bundle"] == 1]
+        requests: list[httpx2.Request] = []
+
+        def handle(request: httpx2.Request) -> httpx2.Response:
+            requests.append(request)
+            body = {"choices": [{"message": {"content": answer}}]}
+            return httpx2.Response(200, json=body)
+
+        self.requests = requests
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            patch.object(run, "load_bundles", return_value=cases),
+            patch.dict(
+                app.dependency_overrides,
+                {model_transport: lambda: httpx2.MockTransport(handle)},
+            ),
+            patch.dict(os.environ, {"EVAL_TEST_KEY": self.KEY}),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            code = run.main(
+                [
+                    "--extractor",
+                    "llm",
+                    "--provider",
+                    "openrouter",
+                    "--api-key-env",
+                    "EVAL_TEST_KEY",
+                    "--model",
+                    "vendor/model:free",
+                    "--pause",
+                    "0",
+                    *extra,
+                ]
+            )
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_a_model_run_records_how_drafts_were_read(self) -> None:
+        """Bundle 1 read by the model; the key never appears in the report."""
+        case = next(c for c in run.load_bundles() if c["bundle"] == 1)
+        gold = case["tasks"][0]
+        line = next(ln for ln in case["document"].splitlines() if gold["title"] in ln)
+        answer = json.dumps(
+            {
+                "items": [
+                    {
+                        "title": gold["title"],
+                        "course": gold["course"],
+                        "due_text": line,
+                        "source_quote": line,
+                    },
+                    {"title": "Invented", "due_text": "", "source_quote": "not there"},
+                ]
+            }
+        )
+        code, out, _ = self.run_llm(answer)
+        self.assertEqual(code, 0)
+        self.assertNotIn(self.KEY, out)
+        report = json.loads(out)
+        bundle = report["bundles"][0]
+        self.assertEqual(bundle["reader"], "assistant")
+        self.assertEqual(bundle["model_requests"], 1)
+        self.assertEqual(bundle["dropped_ungrounded"], 1)
+        self.assertEqual(report["extractor"]["model"], "vendor/model:free")
+        self.assertEqual(report["extractor"]["prompt_sha256"], run.prompt_hash())
+        summary = report["summary"]["development"]
+        self.assertEqual(summary["model_requests"], 1)
+        self.assertEqual(summary["fallbacks"], 0)
+        self.assertEqual(len(self.requests), 1)
+
+    def test_a_fallback_is_counted(self) -> None:
+        """Invalid output is scored as the built-in reader's drafts."""
+        code, out, _ = self.run_llm("no json here")
+        self.assertEqual(code, 0)
+        summary = json.loads(out)["summary"]["development"]
+        self.assertEqual(summary["fallbacks"], 1)
+        self.assertEqual(summary["deadline_recall"]["percent"], 100.0)
+
+    def test_a_missing_key_names_the_variable_only(self) -> None:
+        """Without the variable the run stops before any request."""
+        stderr = io.StringIO()
+        with patch.dict(os.environ, {}, clear=True), redirect_stderr(stderr):
+            code = run.main(["--extractor", "llm", "--api-key-env", "ABSENT_KEY"])
+        self.assertEqual(code, 2)
+        self.assertIn("ABSENT_KEY is unavailable", stderr.getvalue())
+
+    def test_a_rules_run_has_no_model_fields(self) -> None:
+        """The default report shape is unchanged (CI compares it)."""
+        cases = [c for c in run.load_bundles() if c["bundle"] == 1]
+        stdout = io.StringIO()
+        with (
+            patch.object(run, "load_bundles", return_value=cases),
+            redirect_stdout(stdout),
+        ):
+            run.main([])
+        report = json.loads(stdout.getvalue())
+        self.assertNotIn("extractor", report)
+        self.assertNotIn("reader", report["bundles"][0])
+        self.assertNotIn("model_requests", report["summary"]["development"])
 
 
 if __name__ == "__main__":

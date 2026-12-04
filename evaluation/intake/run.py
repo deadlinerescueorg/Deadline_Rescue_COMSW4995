@@ -25,14 +25,29 @@ Per-bundle counts (see :class:`BundleResult`):
 * ``round_trip_tasks``/``round_trip_calendar`` are persistence round-trip
   checks: the reviewed gold records and the calendar oracle must be read back
   unchanged. They do not measure extraction.
+
+``--extractor llm`` sends the bring-your-own-key headers with every parse
+request, so the same routes read each document with a real model through
+:mod:`intake.assisted` (grounded extraction). The key is read from the
+environment variable named by ``--api-key-env`` (default: the provider's) and
+is never written to the report. Model runs add per-bundle and per-split
+``model_requests``, ``fallbacks`` (bundles the built-in reader handled after a
+model failure), ``dropped_ungrounded`` and ``dropped_invalid`` counts and an
+``extractor`` block naming the provider, model and a hash of the frozen prompt.
+The default ``--extractor rules`` output is unchanged, so CI can keep
+comparing it with ``results.json``.
 """
 
 import argparse
+import hashlib
 import json
+import os
 import sys
 import tempfile
+import time
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict, cast
@@ -42,7 +57,15 @@ from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 
+from agent.byok import KEY_HEADER, MODEL_HEADER, PROVIDER_HEADER
+from agent.providers import (
+    UnknownProviderError,
+    add_provider_arguments,
+    api_key_for,
+    selected_provider,
+)
 from intake.api import app
+from intake.assisted import EXTRACTION_MAX_TOKENS, SYSTEM_PROMPT, Fallback
 
 ROOT = Path(__file__).resolve().parent
 BASE = "/api/intake"
@@ -74,6 +97,14 @@ BUSY: dict[str, list[tuple[str, str]]] = {
         ("2026-12-06T04:00", "2026-12-06T05:00"),
     ],
 }
+
+
+# Model fallbacks worth one more try after a pause (``--retries``); the
+# others (a refused key, invalid output) would fail the same way again.
+TRANSIENT = frozenset(
+    {Fallback.TIMEOUT, Fallback.RATE_LIMITED, Fallback.UNAVAILABLE, Fallback.MALFORMED}
+)
+RETRY_WAIT_SECONDS = 20.0
 
 
 # Gold-label annotations that describe the source text but are not part of the
@@ -131,6 +162,12 @@ class BundleResult(TypedDict):
     pages_correct: int
     round_trip_tasks: bool
     round_trip_calendar: bool
+    # Present only for ``--extractor llm`` runs.
+    reader: NotRequired[str]
+    fallback: NotRequired[str | None]
+    model_requests: NotRequired[int]
+    dropped_ungrounded: NotRequired[int]
+    dropped_invalid: NotRequired[int]
 
 
 class Rate(TypedDict):
@@ -155,6 +192,22 @@ class SplitSummary(TypedDict):
     page_attribution: Rate
     round_trip_tasks: Rate
     round_trip_calendar: Rate
+    # Present only for ``--extractor llm`` runs.
+    model_requests: NotRequired[int]
+    fallbacks: NotRequired[int]
+    dropped_ungrounded: NotRequired[int]
+    dropped_invalid: NotRequired[int]
+
+
+class ExtractorInfo(TypedDict):
+    """What produced a model run's drafts; never includes the key."""
+
+    extractor: str
+    provider: str
+    model: str
+    prompt_sha256: str
+    max_output_tokens: int
+    run_date: str
 
 
 class Report(TypedDict):
@@ -162,6 +215,30 @@ class Report(TypedDict):
 
     summary: dict[str, SplitSummary]
     bundles: list[BundleResult]
+    extractor: NotRequired[ExtractorInfo]
+
+
+@dataclass(frozen=True)
+class Extractor:
+    """How the parse routes are asked to read: rules (no headers) or a model.
+
+    ``headers`` carry the BYOK provider, model and key; they are excluded from
+    ``repr`` so the key cannot reach a log or traceback. ``pause`` seconds
+    pass before each model parse, and a transient fallback is retried up to
+    ``retries`` times after :data:`RETRY_WAIT_SECONDS`.
+    """
+
+    headers: Mapping[str, str] = field(default_factory=dict, repr=False)
+    pause: float = 0.0
+    retries: int = 0
+
+    @property
+    def assisted(self) -> bool:
+        """Report whether a model reads the documents."""
+        return bool(self.headers)
+
+
+RULES = Extractor()
 
 
 Key = tuple[str, str]
@@ -260,7 +337,52 @@ def score(
     return counts, paired
 
 
-def replay(case: Bundle, client: TestClient) -> BundleResult:
+def parse_drafts(
+    case: Bundle, client: TestClient, extractor: Extractor
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Parse the bundle's document through its route, with any model headers.
+
+    Returns:
+        The drafts and, for model runs, how they were read (see
+        :class:`BundleResult`); the second item is empty for rule runs.
+    """
+    requests = 0
+    for attempt in range(extractor.retries + 1):
+        if extractor.assisted:
+            time.sleep(extractor.pause if attempt == 0 else RETRY_WAIT_SECONDS)
+        if case["format"] == "pdf":
+            source = pdf_name(case)
+            response = client.post(
+                BASE + "/parse/pdf",
+                files={"file": (source, (ROOT / source).read_bytes())},
+                headers=dict(extractor.headers),
+            )
+        else:
+            response = client.post(
+                BASE + "/parse/text",
+                json={"text": case["document"]},
+                headers=dict(extractor.headers),
+            )
+        response.raise_for_status()
+        requests += int(response.headers.get("X-Intake-Model-Requests", "0"))
+        fallback = response.headers.get("X-Intake-Fallback")
+        if fallback not in TRANSIENT:
+            break
+    rows = cast("list[dict[str, Any]]", response.json())
+    if not extractor.assisted:
+        return rows, {}
+    return rows, {
+        "reader": response.headers.get("X-Intake-Reader", ""),
+        "fallback": fallback,
+        "model_requests": requests,
+        "dropped_ungrounded": int(response.headers.get("X-Intake-Dropped", "0")),
+        "dropped_invalid": int(response.headers.get("X-Intake-Dropped-Invalid", "0")),
+    }
+
+
+def replay(
+    case: Bundle, client: TestClient, extractor: Extractor = RULES
+) -> BundleResult:
     """Score raw predictions first, then replay human-reviewed gold records."""
 
     def call(
@@ -273,15 +395,8 @@ def replay(case: Bundle, client: TestClient) -> BundleResult:
         result.raise_for_status()
         return cast("object", result.json())
 
-    source = "Pasted instructions"
-    if case["format"] == "pdf":
-        source = pdf_name(case)
-        drafts = call(
-            "/parse/pdf", files={"file": (source, (ROOT / source).read_bytes())}
-        )
-    else:
-        drafts = call("/parse/text", {"text": case["document"]})
-    rows = cast("list[dict[str, Any]]", drafts)
+    source = pdf_name(case) if case["format"] == "pdf" else "Pasted instructions"
+    rows, reading = parse_drafts(case, client, extractor)
     counts, candidates = score(case, rows)
 
     reviewed = [
@@ -328,7 +443,7 @@ def replay(case: Bundle, client: TestClient) -> BundleResult:
 
     spans = [(b["start"], b["end"]) for b in state["busy"]]
     oracle = [(a + ":00+00:00", b + ":00+00:00") for a, b in BUSY[calendar]]
-    return {
+    result: BundleResult = {
         "bundle": case["bundle"],
         "split": case["split"],
         "tp": counts["tp"],
@@ -348,6 +463,8 @@ def replay(case: Bundle, client: TestClient) -> BundleResult:
         "round_trip_calendar": spans == oracle
         and all(b["source"] == fname for b in state["busy"]),
     }
+    result.update(cast("BundleResult", reading))
+    return result
 
 
 def rate(correct: int, n: int) -> Rate:
@@ -382,17 +499,64 @@ def summarize(results: Sequence[BundleResult]) -> dict[str, SplitSummary]:
             "round_trip_tasks": rate(total("round_trip_tasks"), len(rows)),
             "round_trip_calendar": rate(total("round_trip_calendar"), len(rows)),
         }
+        if all("reader" in r for r in rows):
+            summary[split].update(
+                {
+                    "model_requests": total("model_requests"),
+                    "fallbacks": sum(bool(r.get("fallback")) for r in rows),
+                    "dropped_ungrounded": total("dropped_ungrounded"),
+                    "dropped_invalid": total("dropped_invalid"),
+                }
+            )
     return summary
 
 
-def evaluate(cases: Sequence[Bundle]) -> Report:
+def evaluate(cases: Sequence[Bundle], extractor: Extractor = RULES) -> Report:
     """Replay ``cases`` against a throwaway database and summarize them."""
     with (
         tempfile.TemporaryDirectory() as directory,
         patch.dict("os.environ", DEADLINE_DB=str(Path(directory) / "eval.db")),
     ):
-        results = [replay(c, TestClient(app)) for c in cases]
+        results = [replay(c, TestClient(app), extractor) for c in cases]
     return {"summary": summarize(results), "bundles": results}
+
+
+def prompt_hash() -> str:
+    """Return the SHA-256 of the extraction system prompt, to pin a frozen run."""
+    return hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()
+
+
+def model_extractor(
+    args: argparse.Namespace, environ: Mapping[str, str]
+) -> tuple[Extractor, ExtractorInfo] | str:
+    """Build the model extractor from the command line, or say what is missing.
+
+    The message names the environment variable, never its value.
+    """
+    try:
+        provider = selected_provider(environ, args.provider)
+    except UnknownProviderError as error:
+        return str(error)
+    key = api_key_for(provider, environ, args.api_key_env)
+    if not key:
+        return f"{args.api_key_env or provider.key_env} is unavailable."
+    model = (
+        args.model
+        or environ.get("DEADLINE_AGENT_MODEL", "").strip()
+        or provider.default_model
+    )
+    if not model:
+        return f"No {provider.label} model was requested; pass --model."
+    headers = {PROVIDER_HEADER: provider.name, MODEL_HEADER: model, KEY_HEADER: key}
+    info: ExtractorInfo = {
+        "extractor": "llm",
+        "provider": provider.name,
+        "model": model,
+        "prompt_sha256": prompt_hash(),
+        "max_output_tokens": EXTRACTION_MAX_TOKENS,
+        "run_date": datetime.now(UTC).date().isoformat(),
+    }
+    return Extractor(headers, pause=args.pause, retries=max(0, args.retries)), info
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -413,6 +577,29 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="only evaluate this split (repeatable), e.g. development, "
         "held-out or stress",
     )
+    parser.add_argument(
+        "--extractor",
+        choices=("rules", "llm"),
+        default="rules",
+        help="rules: the built-in reader (default, offline); llm: grounded "
+        "extraction with a real model on --provider's key",
+    )
+    parser.add_argument(
+        "--model", help="model ID for --extractor llm (default: $DEADLINE_AGENT_MODEL)"
+    )
+    add_provider_arguments(parser)
+    parser.add_argument(
+        "--pause",
+        type=float,
+        default=3.0,
+        help="seconds to wait before each model request (default 3)",
+    )
+    parser.add_argument(
+        "--retries",
+        type=int,
+        default=0,
+        help="retries per bundle after a timeout, 429 or outage (default 0)",
+    )
     return parser.parse_args(argv)
 
 
@@ -425,7 +612,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not cases:
             print(f"No bundles in split(s): {', '.join(args.split)}", file=sys.stderr)
             return 2
-    text = json.dumps(evaluate(cases), indent=2) + "\n"
+    extractor, info = RULES, None
+    if args.extractor == "llm":
+        built = model_extractor(args, os.environ)
+        if isinstance(built, str):
+            print(built, file=sys.stderr)
+            return 2
+        extractor, info = built
+    report = evaluate(cases, extractor)
+    if info is not None:
+        report["extractor"] = info
+    text = json.dumps(report, indent=2) + "\n"
     if args.output:
         args.output.write_text(text)
     else:
