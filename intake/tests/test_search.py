@@ -18,9 +18,10 @@ Row = tuple[str, str, str]  # (title, course, excerpt)
 def _seed(owner: str, rows: list[Row]) -> dict[str, str]:
     """Confirm ``rows`` for ``owner``; return a map of title to task id."""
     client = TestClient(app, cookies={COOKIE_NAME: owner})
+    keys = {title: str(uuid4()) for title, _, _ in rows}
     tasks = [
         {
-            "id": str(uuid4()),
+            "id": keys[title],
             "title": title,
             "course": course,
             "due": f"2027-03-{i + 1:02d}T23:59:00",
@@ -34,7 +35,7 @@ def _seed(owner: str, rows: list[Row]) -> dict[str, str]:
     ]
     response = client.post(BASE + "/confirm", json={"timezone": "UTC", "tasks": tasks})
     assert response.is_success, response.text
-    return {t["title"]: t["id"] for t in tasks}
+    return keys
 
 
 @pytest.fixture
@@ -70,3 +71,43 @@ def test_course_name_is_indexed(ids: dict[str, str]) -> None:
     """A query naming only the course finds that course's assignments."""
     found = search_tasks(OWNER, "operating systems")
     assert set(found) == {ids["Homework 1"], ids["Midterm Exam"]}
+
+
+def test_partial_match_is_enough(ids: dict[str, str]) -> None:
+    """A filler word absent from the record no longer empties the result."""
+    assert search_tasks(OWNER, "Indexing Benchmark for my lab") == [
+        ids["Indexing Benchmark"]
+    ]
+
+
+def test_more_matching_words_rank_first(ids: dict[str, str]) -> None:
+    """Records matching more of the query outrank those matching one word."""
+    found = search_tasks(OWNER, "homework survey")
+    assert found[0] == ids["Homework 2"]
+    assert found[1] == ids["Homework 1"]
+
+
+@pytest.mark.usefixtures("ids")
+def test_unrelated_and_filler_only_queries_stay_empty() -> None:
+    """The coverage floor and stopwords keep nonsense queries from matching."""
+    assert search_tasks(OWNER, "tax return deadline") == []
+    assert search_tasks(OWNER, "organic chemistry") == []
+    assert search_tasks(OWNER, "the my about") == []
+    assert search_tasks(OWNER, "!!!") == []
+
+
+@pytest.mark.usefixtures("ids")
+def test_one_weak_word_among_many_is_below_the_floor() -> None:
+    """Matching one of four content words is not a result."""
+    assert search_tasks(OWNER, "homework taxes visa passport") == []
+
+
+@pytest.mark.usefixtures("ids")
+def test_other_owners_data_is_never_returned() -> None:
+    """Search is scoped to the caller; a second student's rows stay hidden."""
+    other = "p" * 43
+    theirs = _seed(other, [("Homework 9", "COMS W4118 Operating Systems", "Secret.")])
+    assert theirs["Homework 9"] not in search_tasks(OWNER, "operating systems")
+    assert search_tasks(OWNER, "secret") == []
+    assert search_tasks(other, "operating systems") == [theirs["Homework 9"]]
+    assert search_tasks("q" * 43, "operating systems") == []

@@ -11,7 +11,6 @@ instead of relying on raw chat history.
 import hashlib
 import json
 import math
-import re
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
@@ -21,6 +20,8 @@ from typing import Annotated, Any, Literal, NamedTuple
 from uuid import uuid4
 
 from pydantic import BaseModel, BeforeValidator, Field
+
+from intake import lexical
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS agent_messages (
@@ -54,6 +55,8 @@ CREATE TABLE IF NOT EXISTS agent_seen_findings (
 # Columns added after the first release, created on older databases in place.
 _MIGRATIONS = (("agent_proposals", "claimed", "TEXT"),)
 # A proposal claimed for applying longer ago than this is assumed abandoned.
+# bm25 weights for the decision lookup columns (turn, kind, text, created).
+DECISION_WEIGHTS = (0.0, 1.0, 2.0, 0.0)
 STALE_CLAIM = timedelta(minutes=10)
 
 Role = Literal["user", "assistant"]
@@ -236,30 +239,36 @@ class AgentStore:
     def search_decisions(
         self, owner: str, query: str, limit: int = 5
     ) -> list[Decision]:
-        """Rank the owner's decisions by literal words in ``query``.
+        """Rank the owner's decisions against ``query``, best first.
 
-        Words are quoted and OR-ed so student text never reaches the FTS query
-        language, and the temporary index only ever holds this owner's rows.
+        Uses :func:`intake.lexical.ranked_rowids` (OR-matching with a relevance
+        floor), so student text never reaches the FTS query language and the
+        temporary index only ever holds this owner's rows.
         """
-        words = list(dict.fromkeys(re.findall(r"\w+", query[:200].lower())))[:12]
-        if not words:
+        if not lexical.terms(query):
             return []
         with self._database() as database:
             database.execute(
-                "CREATE VIRTUAL TABLE temp.decision_lookup"
-                " USING fts5(turn UNINDEXED, kind, text, created UNINDEXED)"
+                "CREATE VIRTUAL TABLE temp.lookup USING fts5("
+                "turn UNINDEXED, kind, text, created UNINDEXED,"
+                f"tokenize='{lexical.TOKENIZER}')"
             )
             database.execute(
-                "INSERT INTO decision_lookup SELECT turn, kind, text, created"
+                "INSERT INTO lookup SELECT turn, kind, text, created"
                 " FROM agent_decisions WHERE owner=?",
                 (owner,),
             )
-            rows = database.execute(
-                "SELECT turn, kind, text, created FROM decision_lookup"
-                " WHERE decision_lookup MATCH ? ORDER BY rank LIMIT ?",
-                (" OR ".join(f'"{word}"' for word in words), limit),
-            ).fetchall()
-        return [Decision.model_validate(dict(row)) for row in rows]
+            rowids = lexical.ranked_rowids(database, query, DECISION_WEIGHTS, limit)
+            rows = {
+                r["rowid"]: r
+                for r in database.execute(
+                    "SELECT rowid, turn, kind, text, created FROM lookup"
+                )
+            }
+        return [
+            Decision(**{k: rows[i][k] for k in ("turn", "kind", "text", "created")})
+            for i in rowids
+        ]
 
     def add_proposal(self, owner: str, proposal: Proposal) -> Proposal:
         """Store a pending proposal and return it."""
