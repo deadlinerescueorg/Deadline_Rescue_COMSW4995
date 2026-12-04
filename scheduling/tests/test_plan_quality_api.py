@@ -146,6 +146,24 @@ class PlanQualityApiTests(unittest.TestCase):
         self.assertEqual(body["result"]["status"], "infeasible")
         self.assertEqual(body["at_risk"], [OTHER_ID, TASK_ID])
 
+    def test_infeasible_preview_survives_a_failed_at_risk_ranking(self) -> None:
+        """The advisory ranking never hides the infeasible answer."""
+        self.confirm(task(due="2026-11-25T10:00:00", minutes=120))
+        real = solve_schedule
+
+        def flaky(request: ScheduleRequest, *, triage: bool = False) -> SolveResult:
+            if triage:
+                raise RuntimeError("solver crashed")
+            return real(request)
+
+        with (
+            patch("scheduling.api.solve_schedule", side_effect=flaky),
+            self.assertLogs("scheduling.api", level="ERROR"),
+        ):
+            body = self.preview()
+        self.assertEqual(body["result"]["status"], "infeasible")
+        self.assertEqual(body["at_risk"], [])
+
     def test_feasible_preview_has_nothing_at_risk(self) -> None:
         """No task is singled out when the work fits."""
         self.confirm(task())

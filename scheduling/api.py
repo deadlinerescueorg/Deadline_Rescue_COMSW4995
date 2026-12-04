@@ -415,7 +415,12 @@ def _at_risk(request: ScheduleRequest, result: SolveResult) -> tuple[str, ...]:
     """
     if result.status != SolveStatus.INFEASIBLE:
         return ()
-    triage = solve_schedule(request, triage=True)
+    try:
+        triage = solve_schedule(request, triage=True)
+    except Exception:
+        # Advisory only: never lose the infeasible answer the student asked for.
+        logger.exception("Could not rank the at-risk assignments")
+        return ()
     due = {task.id: task.due for task in request.tasks}
     ranked = sorted(
         (item for item in triage.shortfalls if item.missing_minutes > 0),
