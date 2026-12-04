@@ -100,9 +100,14 @@ function restorableDraft(plans, approved, start, tz, now = Date.now()) {
     return null;
   return {
     version_id: latest.version,
-    start_date: start,
-    timezone: tz,
-    result: { status: "feasible", sessions },
+    start_date: latest.start_date ?? start,
+    timezone: latest.timezone ?? tz,
+    result: {
+      status: latest.shortfalls?.length ? "triage" : "feasible",
+      sessions,
+      shortfalls: latest.shortfalls ?? [],
+    },
+    explanation: latest.explanation,
     restored: true,
   };
 }
@@ -235,6 +240,8 @@ export default function App() {
         );
         if (draft) {
           setAgentDraft(draft);
+          setStart(draft.start_date);
+          setTz(draft.timezone);
           setPreviousVersion(draft.version_id);
         }
         setReady(true);
@@ -746,6 +753,27 @@ export default function App() {
     },
     [showDraftVersion],
   );
+  /** Use an earlier schedule as the baseline while respecting today's inputs. */
+  function replanFromHistory(plan) {
+    return run("history", async () => {
+      const preview = await requestJson(
+        `/api/scheduling/versions/${encodeURIComponent(plan.version)}/replan`,
+        json({
+          start_date: start,
+          timezone: tz,
+          triage: Boolean(plan.shortfalls?.length),
+        }),
+      );
+      if (!preview.version_id)
+        throw new Error(
+          preview.explanation || "This schedule could not be restored.",
+        );
+      showAgentPlan(preview);
+      setTab("plan");
+      closeSettings();
+    });
+  }
+
   /** A draft made in the plan panel replaces any assistant draft. */
   const showManualDraft = useCallback(
     (version, entry) => {
@@ -1177,6 +1205,7 @@ export default function App() {
           <CalendarFeed key={generation} />
           <section aria-labelledby="history-title" className="panel">
             <h2 id="history-title">Plan history</h2>
+            <SectionStatus section="history" feedback={feedback} />
             {saved.plans.length ? (
               saved.plans.map((plan, i) => (
                 <details key={plan.version}>
@@ -1191,6 +1220,16 @@ export default function App() {
                       </li>
                     ))}
                   </ol>
+                  {plan.start_date && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy || !ready}
+                      onClick={() => replanFromHistory(plan)}
+                    >
+                      Make a new draft from this plan
+                    </button>
+                  )}
                 </details>
               ))
             ) : (

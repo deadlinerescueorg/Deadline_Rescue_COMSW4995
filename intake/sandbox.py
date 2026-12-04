@@ -194,13 +194,21 @@ def _run_child(func: Callable[[Arg], Result], arg: Arg, budget: Budget) -> Resul
     The caller holds a concurrency slot; see :func:`bounded` for the errors.
     """
     receiver, sender = _CONTEXT.Pipe(duplex=False)
-    process = _CONTEXT.Process(
-        target=child,
-        args=(sender, func, arg, budget.error, budget.memory_bytes),
-        daemon=True,
-    )
+    args = (sender, func, arg, budget.error, budget.memory_bytes)
+    process = _CONTEXT.Process(target=child, args=args, daemon=True)
     try:
-        process.start()
+        try:
+            process.start()
+        except PermissionError:
+            # A restricted host can allow subprocesses while denying the
+            # local socket used by forkserver. Spawn keeps the same isolated
+            # parser, memory budget, timeout and concurrency slot.
+            if _CONTEXT.get_start_method() != "forkserver":
+                raise
+            process = multiprocessing.get_context("spawn").Process(
+                target=child, args=args, daemon=True
+            )
+            process.start()
     # Out of processes raises OSError; a dead fork server raises EOFError.
     except (OSError, EOFError) as exc:
         receiver.close()

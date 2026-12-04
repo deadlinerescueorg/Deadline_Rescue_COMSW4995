@@ -159,6 +159,16 @@ class BoundedTests(unittest.TestCase):
         budget = Budget(5, BoomError, "timed out", "failed", memory_bytes=16 << 20)
         self.assertEqual(bounded(allocate, 4 << 20, budget), 4 << 20)
 
+    @unittest.skipUnless(
+        "forkserver" in multiprocessing.get_all_start_methods(), "POSIX"
+    )
+    def test_denied_forkserver_can_use_an_isolated_spawn_child(self) -> None:
+        """A host denying forkserver sockets still parses in a bounded child."""
+        with patch.object(
+            sandbox._CONTEXT.Process, "start", side_effect=PermissionError
+        ):
+            self.assertEqual(bounded(math.sqrt, 9.0, BUDGET), 3.0)
+
     def test_child_start_failure_is_a_safe_error(self) -> None:
         """Running out of processes shows a retry message, not a server error."""
         # A dead fork server surfaces as EOFError rather than OSError.

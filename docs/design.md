@@ -8,7 +8,7 @@ full detail, including API contracts, walkthroughs and per-module tests:
 
 - [Appendix A: intake and memory](intake.md) (Person 1, Trisha Raji Srikanth), with the
   [intake README](../intake/README.md) and the
-  [34-bundle evaluation](../evaluation/intake/README.md)
+  [67-bundle evaluation](../evaluation/intake/README.md)
 - [Appendix B: scheduling, replanning and export](scheduling.md) (Person 2, Yicheng Liu)
 - [Appendix C: chat agent, tools, guardrails and identity](agent.md) (Person 3, Kaitlyn Bassford)
 
@@ -393,7 +393,7 @@ and for three real models (section 8).
 | Ambiguous dates, time-zone conflicts and deadline changes require confirmation | Intake flags missing, relative or conflicting deadlines, and converts explicitly zoned ones to the workspace zone only when the zone is unambiguous for that date; DST-skipped or repeated local times are refused; agent deadline changes are proposals | Implemented |
 | Fixed commitments and daily limits stay hard constraints unless the user changes them | Busy and blocked time are hard constraints in the solver and the validator; limit changes are proposals | Implemented |
 | Exports require validation and approval | Download route checks latest approval, input fingerprint and independent validation | Implemented |
-| Versioned records support rollback | Plan versions are immutable and the last approval survives failed turns and replans | Partial: there is no route to restore an arbitrary earlier version |
+| Versioned records support rollback | Plan versions are immutable and the last approval survives failed turns and replans | Settings → Plan history can rebuild a draft from a retained scheduling version with current inputs. The student must approve the new draft. |
 | Sessions isolate student data | Owner from an HTTP-only cookie, or from the HMAC of a proxy-authenticated identity | Implemented; 5 isolation scenarios |
 | Users can delete uploads | Raw uploaded files are never stored; the extracted text of a document is kept only after the student confirms assignments from it, and `GET /api/intake/documents` and `DELETE /api/intake/documents/{id}` (Settings → Saved documents) list and delete it. `DELETE /api/intake/tasks/{id}` and `/api/intake/calendars/{source}` delete confirmed tasks or a calendar's busy times; `DELETE /api/intake/workspace` ("Delete all my data") deletes the workspace's agent memory, plan versions, approvals, study limits, calendar feed link and intake records, then expires the cookie; `DELETE /api/agent/history` forgets agent memory only | Implemented, except chat-turn rate-limit timestamps (no content), which are kept. In sign-in mode the owner stays the same, so deleting cannot reset that user's turn allowance; a cookie workspace gets a new owner and a fresh allowance anyway (as it does when a client drops its cookie), which `DEADLINE_AGENT_DAILY_TURNS` bounds |
 | Parser failures, malformed model responses and API limits preserve the last valid plan and name the blocked step | Blockers such as `tool:parse_attachment`, `model:timeout`, `model:rate_limited`, `turn_timeout` | Implemented; malformed and timeout scenarios |
@@ -403,7 +403,7 @@ and for three real models (section 8).
 
 | Proposal promise | Where it is implemented | Status |
 | --- | --- | --- |
-| Source-linked task records (course, deadline, effort, priority, dependencies) | `intake/documents.py`, `intake/api.py` | Course, deadline, effort, priority and source evidence are stored. Prerequisites are supported by the solver and validator (`scheduling/models.py`) but intake does not yet capture them. |
+| Source-linked task records (course, deadline, effort, priority, dependencies) | `intake/documents.py`, `intake/api.py` | Course, deadline, effort, priority and source evidence are stored. Students can set prerequisites and split assignments into ordered stages. Intake rejects cycles and the scheduler and validator enforce the links. |
 | Calendar events normalized to the chosen zone | `intake/calendars.py` | Implemented (recurrence, exceptions, all-day, floating and transparent events) |
 | SQLite memory of records, availability, progress, plan versions and decisions | Three stores in section 5 | Implemented |
 | Retrieval with filters plus full-text search over excerpts and prior decisions | `intake.api.search_tasks`, `agent.memory` decision search | Implemented |
@@ -415,14 +415,14 @@ and for three real models (section 8).
 | Decision flow ending in a plan, clarification or blocker | `agent/loop.py` | Implemented, plus an `answer` outcome for replies that need no planning |
 | Infeasible cases explained; timeouts reported as unresolved | `agent/explain.py`, solver statuses | Implemented with deterministic explanations |
 | React UI: one-sentence summary, guided steps, week time grid (agenda on phones), source-linked deadlines, Markdown chat, grouped action log, highlighted moves, one-click fixes for plans that do not fit, Settings drawer | `ui/src` | Implemented |
-| Solver favors existing sessions and student priorities | `scheduling/replan.py`, `scheduling/solver.py` | Existing sessions: implemented; after keeping them, the objective spreads heavy days and avoids night blocks. Priorities: stored but not yet used by the objective. |
-| Model through OpenRouter (or Gemini) with a free-model configuration | `agent/llm.py`, `agent/providers.py`, `DEADLINE_AGENT_MODEL` | Implemented; the team's configuration is `nvidia/nemotron-3-ultra-550b-a55b:free` with `google/gemma-4-31b-it:free` as the fallback (section 4). Smoke-checked, one transcript recorded, and a partial real-model evaluation (section 8). |
+| Solver favors existing sessions and student priorities | `scheduling/replan.py`, `scheduling/solver.py` | Existing sessions: implemented; after keeping them, the objective spreads heavy days and avoids night blocks. Priorities weight shortfalls when a full plan cannot fit and break ties for head starts beyond the window. |
+| Model through OpenRouter (or Gemini) with a free-model configuration | `agent/llm.py`, `agent/providers.py`, `DEADLINE_AGENT_MODEL` | Implemented; the team's configuration is `nvidia/nemotron-3-ultra-550b-a55b:free` with `google/gemma-4-31b-it:free` as the fallback (section 4). Smoke checks, two five-turn transcripts and repeated real-model evaluations are recorded in section 8. |
 | Cached parsing and rate-limited evaluation | Not needed for parsing (deterministic, offline). The scheduling baseline harness makes one request per case. | Not implemented as separate features |
 | 67 annotated document/calendar bundles: 12 development, 12 held out, a 10-bundle stress split, a 15-bundle development split of real, openly licensed syllabus excerpts (`real_dev`) and an 18-bundle held-out split of such excerpts (`real_heldout`) | `evaluation/intake/` | Implemented |
 | 20 development and 40 held-out planning scenarios, plus 12 open-horizon stress cases | `evaluation/scheduling/cases.py` | Implemented |
 | Single-shot LLM planner baseline | `python -m evaluation.scheduling --baseline-model ...` | Harness implemented; real-model held-out run recorded 2026-12-02 (section 8) |
 | Adversarial tests (injection, malformed files, conflicting dates, timeouts, cross-session retrieval) | `evaluation/agent/run.py` | Implemented with a compromised scripted model; real-model runs 2026-12-01 (9 of 20) and 2026-12-03 (20 of 20; 19 passed, section 8) |
-| Design document, diagrams, transcripts, reproducible code package | This document; [`evaluation/transcripts/`](../evaluation/transcripts/README.md); [README](../README.md); `requirements.lock` | One real-model transcript recorded (2026-12-01) |
+| Design document, diagrams, transcripts, reproducible code package | This document; [`evaluation/transcripts/`](../evaluation/transcripts/README.md); [README](../README.md); `requirements.lock` | Two five-turn model recordings (Dec 1 and Dec 3), a separate one-turn smoke transcript and an upload/clarification trace. |
 
 ## 8. Results
 
@@ -570,7 +570,7 @@ Caveats:
   ignore them. Triage optimality is checked only on 18 small cases.
   Stages of work due after the window move one at a time (only the first
   open stage gets a head start), so a long chain can start slowly.
-- Deleting confirmed tasks and calendar imports is not yet available on `main`.
+- Deleting a saved source document leaves confirmed tasks in place. Students can separately delete tasks, calendar imports or the whole workspace.
 - A crash between claiming and finishing a proposal leaves it `applying`,
   which needs manual cleanup.
 - The chat assistant needs the student's own model key, and that key passes through the server for each request; there is no server-held key.
