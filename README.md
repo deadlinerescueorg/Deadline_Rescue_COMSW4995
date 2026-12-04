@@ -325,6 +325,7 @@ python -m evaluation.agent --model --provider gemini --api-key-env GEMINI_API_KE
 | [evaluation/intake/README.md](evaluation/intake/README.md) | Intake evaluation protocol and results |
 | [docs/scheduling.md](docs/scheduling.md) | Scheduling handoff: solver, API, replanning walkthrough, evaluation |
 | [docs/agent.md](docs/agent.md) | Agent handoff: decision flow, tools, guardrails, identity, adversarial evaluation |
+| [docs/contributions.md](docs/contributions.md) | Who built what, with commit counts |
 | [evaluation/transcripts/README.md](evaluation/transcripts/README.md) | How conversation transcripts are recorded |
 
 ## Repository map
