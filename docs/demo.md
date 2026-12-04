@@ -69,7 +69,7 @@ Open `http://127.0.0.1:8000/?demo=fresh`. Heading: **Let’s get you a plan.**
    America/New_York. Verify the deadline." Open **See where this came from** to
    show the source line. Select **Save 4 assignments**.
 4. Hero reads **You have 17 hours of work before Fri, Dec 11.** Select **Make my plan**.
-   Expected: **Here’s your plan: 17 hours over 5 days.** and a week grid.
+   Expected: **Here’s your plan: 17 hours over 5 days.** (6 late in the evening) and a week grid.
    Say: "Every session is validated independently; nothing is approved yet."
 5. Select **Approve this plan**. Expected: **Plan approved: 17 hours over 5
    days. Every deadline in these two weeks is covered.** and hero **You’re on
