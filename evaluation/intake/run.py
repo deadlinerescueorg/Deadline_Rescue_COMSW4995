@@ -120,6 +120,12 @@ TRANSIENT = frozenset(
     {Fallback.TIMEOUT, Fallback.RATE_LIMITED, Fallback.UNAVAILABLE, Fallback.MALFORMED}
 )
 RETRY_WAIT_SECONDS = 20.0
+# Recorded statuses for attempts that got no HTTP reply.
+TIMED_OUT = 0
+UNREACHABLE = -1
+# Provider fields that identify the evaluator's account in error bodies.
+ACCOUNT_FIELDS = frozenset({"user_id"})
+REDACTED_ID = "[redacted]"
 # Stands in for the key when saved replies are replayed; it reaches no network.
 REPLAY_KEY = "REPLAY-PLACEHOLDER-reaches-no-network"
 BEARER = "Bearer "
@@ -287,8 +293,10 @@ class ReplyLog:
             if not queue:
                 return httpx2.Response(503, json={"error": {}})
             saved = queue.pop(0)
-            if saved["status"] == 0:
+            if saved["status"] == TIMED_OUT:
                 raise httpx2.ReadTimeout("Recorded timeout.")
+            if saved["status"] == UNREACHABLE:
+                raise httpx2.ConnectError("Recorded connection failure.")
             return httpx2.Response(saved["status"], json=saved["body"])
         seconds = extraction_timeout()
         try:
@@ -296,14 +304,19 @@ class ReplyLog:
                 request, limits=RequestLimits(seconds, seconds)
             )
         except httpx2.TimeoutException:
-            self.replies.setdefault(key, []).append({"status": 0, "body": None})
+            self.replies.setdefault(key, []).append({"status": TIMED_OUT, "body": None})
+            raise
+        except httpx2.RequestError:
+            self.replies.setdefault(key, []).append(
+                {"status": UNREACHABLE, "body": None}
+            )
             raise
         try:
             body = answer.json()
         except ValueError:
             body = None
         secret = request.headers.get("Authorization", "").removeprefix(BEARER)
-        kept = json.loads(redact(json.dumps(_without_reasoning(body)), secret))
+        kept = json.loads(redact(json.dumps(scrub(body)), secret))
         self.replies.setdefault(key, []).append(
             {"status": answer.status_code, "body": kept}
         )
@@ -315,18 +328,22 @@ class ReplyLog:
         return httpx2.Response(answer.status_code, headers=headers, json=body)
 
 
-def _without_reasoning(body: object) -> object:
-    """Drop provider reasoning fields from a chat-completions body."""
+def scrub(body: object) -> object:
+    """Return a copy of a provider body fit to commit.
+
+    Reasoning fields are dropped (they are long and never scored), and every
+    account identifier (``user_id``, which OpenRouter puts in 429 bodies) is
+    replaced, so a record does not identify the evaluator's account.
+    """
+    if isinstance(body, list):
+        return [scrub(value) for value in body]
     if not isinstance(body, dict):
         return body
-    choices = body.get("choices")
-    if isinstance(choices, list):
-        for choice in choices:
-            message = choice.get("message") if isinstance(choice, dict) else None
-            if isinstance(message, dict):
-                for name in REASONING_FIELDS:
-                    message.pop(name, None)
-    return body
+    return {
+        name: REDACTED_ID if name in ACCOUNT_FIELDS else scrub(value)
+        for name, value in body.items()
+        if name not in REASONING_FIELDS
+    }
 
 
 Key = tuple[str, str]
@@ -756,52 +773,100 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Run the evaluation and emit the scorecard; returns the exit status."""
-    args = parse_args(argv)
+@dataclass
+class Plan:
+    """What one invocation scores and how; ``info`` and ``log`` are for model runs."""
+
+    cases: list[Bundle]
+    extractor: Extractor = RULES
+    info: ExtractorInfo | None = None
+    log: ReplyLog | None = None
+
+
+def select(args: argparse.Namespace) -> list[Bundle]:
+    """Return the bundles chosen by ``--split`` and ``--bundle``.
+
+    Raises:
+        SetupError: The selection is empty.
+    """
     cases = load_bundles()
     if args.split:
         cases = [c for c in cases if c["split"] in args.split]
         if not cases:
-            print(f"No bundles in split(s): {', '.join(args.split)}", file=sys.stderr)
-            return 2
+            raise SetupError(f"No bundles in split(s): {', '.join(args.split)}")
     if args.bundle:
         cases = [c for c in cases if c["bundle"] in args.bundle]
         if not cases:
-            print("No such bundle.", file=sys.stderr)
-            return 2
-    extractor, info, log = RULES, None, None
-    if args.replay:
-        recorded = json.loads(args.replay.read_text())
-        info = cast("ExtractorInfo", recorded["extractor"])
-        if info["prompt_sha256"] != prompt_hash():
-            print(
-                "Warning: the saved replies were made with another prompt.",
-                file=sys.stderr,
-            )
-        headers = {
-            PROVIDER_HEADER: info["provider"],
-            MODEL_HEADER: info["model"],
-            KEY_HEADER: REPLAY_KEY,
-        }
-        # Replays exactly the recorded attempts of each bundle, without waiting.
-        attempts = {int(k): len(v) for k, v in recorded["replies"].items()}
-        extractor = Extractor(headers, retry_wait=0.0, attempts=attempts)
-        log = ReplyLog(recorded["replies"])
-    elif args.extractor == "llm":
-        try:
-            info = model_settings(args, os.environ)
-            headers = model_headers(info, os.environ, args.api_key_env)
-        except SetupError as error:
-            print(error, file=sys.stderr)
-            return 2
-        extractor = Extractor(headers, pause=args.pause, retries=max(0, args.retries))
-        log = ReplyLog() if args.record else None
-    report = evaluate(cases, extractor, log)
-    if info is not None:
-        report["extractor"] = info
-    if args.record and log is not None and info is not None:
-        saved = {"extractor": info, "replies": log.replies}
+            raise SetupError("No such bundle.")
+    return cases
+
+
+def replay_plan(args: argparse.Namespace, cases: list[Bundle]) -> Plan:
+    """Set up an offline re-scoring of the replies saved in ``args.replay``.
+
+    Only recorded bundles are scored; an explicit selection that includes an
+    unrecorded bundle is refused.
+
+    Raises:
+        SetupError: A selected bundle has no recorded replies.
+    """
+    recorded = json.loads(args.replay.read_text())
+    replies = recorded["replies"]
+    missing = [c["bundle"] for c in cases if str(c["bundle"]) not in replies]
+    if missing and (args.split or args.bundle):
+        listed = ", ".join(map(str, missing))
+        raise SetupError(f"No recorded replies for bundle(s) {listed}.")
+    info = cast("ExtractorInfo", recorded["extractor"])
+    if info["prompt_sha256"] != prompt_hash():
+        print(
+            "Warning: the saved replies were made with another prompt.", file=sys.stderr
+        )
+    headers = {
+        PROVIDER_HEADER: info["provider"],
+        MODEL_HEADER: info["model"],
+        KEY_HEADER: REPLAY_KEY,
+    }
+    # Replays exactly the recorded attempts of each bundle, without waiting.
+    attempts = {int(k): len(v) for k, v in replies.items()}
+    return Plan(
+        [c for c in cases if str(c["bundle"]) in replies],
+        Extractor(headers, retry_wait=0.0, attempts=attempts),
+        info,
+        ReplyLog(replies),
+    )
+
+
+def model_plan(args: argparse.Namespace, cases: list[Bundle]) -> Plan:
+    """Set up a live model run on the key named by ``--api-key-env``.
+
+    Raises:
+        SetupError: No provider, model or key.
+    """
+    info = model_settings(args, os.environ)
+    headers = model_headers(info, os.environ, args.api_key_env)
+    extractor = Extractor(headers, pause=args.pause, retries=max(0, args.retries))
+    return Plan(cases, extractor, info, ReplyLog() if args.record else None)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the evaluation and emit the scorecard; returns the exit status."""
+    args = parse_args(argv)
+    try:
+        cases = select(args)
+        if args.replay:
+            plan = replay_plan(args, cases)
+        elif args.extractor == "llm":
+            plan = model_plan(args, cases)
+        else:
+            plan = Plan(cases)
+    except SetupError as error:
+        print(error, file=sys.stderr)
+        return 2
+    report = evaluate(plan.cases, plan.extractor, plan.log)
+    if plan.info is not None:
+        report["extractor"] = plan.info
+    if args.record and plan.log is not None and plan.info is not None:
+        saved = {"extractor": plan.info, "replies": plan.log.replies}
         args.record.write_text(json.dumps(saved, indent=1) + "\n")
     text = json.dumps(report, indent=2) + "\n"
     if args.output:

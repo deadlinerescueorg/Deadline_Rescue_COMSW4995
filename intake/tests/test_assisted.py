@@ -274,6 +274,31 @@ class DateSourceTests(unittest.TestCase):
                 )
                 self.assertEqual(local.candidates[0]["due"], "")
 
+    def test_a_due_text_that_stops_before_pm_keeps_it(self) -> None:
+        """A time cut before its PM is not read as a 24-hour morning time."""
+        doc = "Homework 1 due Feb 6, 2026 at 09:00 PM.\n"
+        reading, _ = read(
+            reply(
+                item(
+                    due_text="Feb 6, 2026 at 09:00",
+                    source_quote="Homework 1 due Feb 6, 2026 at 09:00 PM.",
+                )
+            ),
+            pages=[doc],
+        )
+        self.assertEqual(reading.candidates[0]["due"], "2026-02-06T21:00")
+        plain = "Homework 1 due Feb 6, 2026 at 09:00.\n"
+        reading, _ = read(
+            reply(
+                item(
+                    due_text="Feb 6, 2026 at 09:00",
+                    source_quote="Homework 1 due Feb 6, 2026 at 09:00.",
+                )
+            ),
+            pages=[plain],
+        )
+        self.assertEqual(reading.candidates[0]["due"], "2026-02-06T09:00")
+
     def test_a_due_text_cut_from_inside_a_token_gives_no_date(self) -> None:
         """A date inside "11/25/2026" or a time inside "11:59 PM" is refused."""
         cases = (
@@ -386,6 +411,26 @@ class DateSourceTests(unittest.TestCase):
         )
         reading, _ = read(reply(hw, lab), pages=[doc])
         self.assertEqual([c["minutes"] for c in reading.candidates], [None, 180])
+
+    def test_an_estimate_of_work_the_model_left_out_is_not_borrowed(self) -> None:
+        """Lab 2's estimate stays unused when only Homework 1 is returned."""
+        doc = (
+            "Homework 1 due Feb 6, 2026 at 11:59 PM.\n"
+            "Expect about 2 hours.\n"
+            "Lab 2 due Feb 9, 2026 at 5 PM. Estimated time: 3 hours.\n"
+        )
+        hw = item(
+            due_text="Feb 6, 2026 at 11:59 PM",
+            source_quote="Homework 1 due Feb 6, 2026 at 11:59 PM.",
+        )
+        borrowed, _ = read(
+            reply({**hw, "estimate_text": "Estimated time: 3 hours"}), pages=[doc]
+        )
+        self.assertIsNone(borrowed.candidates[0]["minutes"])
+        own, _ = read(
+            reply({**hw, "estimate_text": "Expect about 2 hours"}), pages=[doc]
+        )
+        self.assertEqual(own.candidates[0]["minutes"], 120)
 
     def test_the_estimate_goes_through_the_effort_parser(self) -> None:
         """A grounded estimate fills minutes; an invented one is ignored."""

@@ -344,9 +344,56 @@ class ModelRunTests(unittest.TestCase):
         self.assertEqual(bundle.get("fallback"), "timeout")
         self.assertEqual(bundle.get("model_requests"), 1)
 
+    def test_a_recorded_connection_failure_replays_as_one(self) -> None:
+        """A connection error is saved as an attempt and replays as unavailable."""
+        log = run.ReplyLog()
+        log.bundle = 3
+        request = httpx2.Request("POST", "https://example.invalid")
+        with (
+            patch.object(
+                run, "send_within_deadline", side_effect=httpx2.ConnectError("x")
+            ),
+            self.assertRaises(httpx2.ConnectError),
+        ):
+            log.handle(request)
+        self.assertEqual(log.replies["3"], [{"status": run.UNREACHABLE, "body": None}])
+        replay = run.ReplyLog(log.replies)
+        replay.bundle = 3
+        with self.assertRaises(httpx2.ConnectError):
+            replay.handle(request)
+
+    def test_a_replay_scores_only_recorded_bundles(self) -> None:
+        """Unrecorded bundles are left out, or refused when asked for."""
+        saved = {
+            "extractor": {
+                "extractor": "llm",
+                "provider": "openrouter",
+                "model": "vendor/model:free",
+                "prompt_sha256": run.prompt_hash(),
+                "max_output_tokens": 1,
+                "run_date": "2026-12-04",
+            },
+            "replies": {"1": [{"status": 429, "body": {"error": {}}}]},
+        }
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            path = Path(directory) / "replies.json"
+            path.write_text(json.dumps(saved))
+            self.assertEqual(run.main(["--replay", str(path)]), 0)
+            self.assertEqual(run.main(["--replay", str(path), "--bundle", "2"]), 2)
+        self.assertEqual(
+            [b["bundle"] for b in json.loads(stdout.getvalue())["bundles"]], [1]
+        )
+        self.assertIn("No recorded replies for bundle(s) 2", stderr.getvalue())
+
     def test_recorded_replies_drop_reasoning_and_redact_the_key(self) -> None:
         """A provider body that repeats the key is saved redacted."""
         body = {
+            "user_id": "user_account_identifier",
             "choices": [
                 {
                     "message": {
@@ -355,7 +402,7 @@ class ModelRunTests(unittest.TestCase):
                         "reasoning_details": [{"text": "more"}],
                     }
                 }
-            ]
+            ],
         }
         log = run.ReplyLog()
         log.bundle = 7
@@ -372,6 +419,7 @@ class ModelRunTests(unittest.TestCase):
         saved = json.dumps(log.replies)
         self.assertNotIn(self.SENTINEL, saved)
         self.assertNotIn("long thoughts", saved)
+        self.assertNotIn("user_account_identifier", saved)
         self.assertEqual(
             log.replies["7"][0]["body"]["choices"][0]["message"]["content"],
             "echo [redacted]",

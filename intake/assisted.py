@@ -38,6 +38,7 @@ those of :mod:`agent.byok` and :mod:`agent.llm`.
 import json
 import logging
 import os
+import re
 import unicodedata
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
@@ -341,6 +342,8 @@ class _Document:
         return [raw for line, raw in self.lines if quote in line]
 
 
+# An AM/PM marker right after a time ("09:00 PM", "9 p.m.").
+MERIDIEM = re.compile(r" ?[ap]\.? ?m\b\.?", re.IGNORECASE)
 # Characters that join the parts of one date or time ("11/25", "11:59").
 _JOINERS = frozenset("/:")
 
@@ -436,16 +439,22 @@ def read_due(
         return "", NOTE_MISSING
     text = document.text
     readings = {
-        deadline(text[start:end] + _zone_after(text[end:]), workspace)
+        deadline(text[start:end] + _clock_tail(text[end:]), workspace)
         for start, end in spans
     }
     return readings.pop() if len(readings) == 1 else ("", NOTE_MULTIPLE)
 
 
-def _zone_after(rest: str) -> str:
-    """Return the time-zone phrase at the start of ``rest`` ("" if none)."""
-    found = ZONE_SUFFIX.match(rest)
-    return found[0] if found else ""
+def _clock_tail(rest: str) -> str:
+    """Return an AM/PM marker and a time zone at the start of ``rest``, if any.
+
+    A due phrase that stops before "PM" in "09:00 PM" would otherwise read as
+    the 24-hour 09:00, and one that stops before "PST" as a local time.
+    """
+    meridiem = MERIDIEM.match(rest)
+    tail = meridiem[0] if meridiem else ""
+    zone = ZONE_SUFFIX.match(rest[len(tail) :])
+    return tail + (zone[0] if zone else "")
 
 
 def when_due(
@@ -575,16 +584,20 @@ def _candidate(
 def _add_estimate(found: _Grounded, document: _Document, starts: list[int]) -> None:
     """Fill ``minutes`` from a stated estimate that belongs to this work.
 
-    The estimate must occur in the document between this item's quote and the
-    next grounded item's quote, at most :data:`ESTIMATE_REACH` characters past
-    the quote, so another assignment's estimate is never borrowed. It goes
+    The estimate must occur in the document from this item's quote up to the
+    first of: the next grounded item's quote, the next due cue or date after
+    the quote (where the document itself starts other work, even if the
+    model left that work out), and :data:`ESTIMATE_REACH` characters past the
+    quote. So another assignment's estimate is never borrowed. It goes
     through the built-in effort parser.
     """
     estimate = normalize(found.item.estimate_text or "")
     if not estimate or len(estimate) > MAX_ESTIMATE_TEXT:
         return
     later = [at for at in starts if at > found.start]
-    limit = min([*later, found.end + ESTIMATE_REACH])
+    window = document.text[found.end : found.end + ESTIMATE_REACH]
+    cues = [m.start() for m in (DUE.search(window), DATE.search(window)) if m]
+    limit = min([*later, found.end + min([*cues, ESTIMATE_REACH])])
     if estimate not in document.text[found.start : limit]:
         return
     minutes = effort(estimate)

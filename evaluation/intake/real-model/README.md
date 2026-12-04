@@ -13,8 +13,10 @@ Each run has two files:
   `model_requests`, `fallbacks`, `dropped_ungrounded` and `dropped_invalid`
   per bundle and split, and an `extractor` block with the provider, model,
   output-token cap, run date and the SHA-256 of the frozen system prompt.
-- `*.replies.json` holds every provider reply (HTTP status and JSON body),
-  with reasoning fields removed and the key redacted. Anyone can re-score a
+- `*.replies.json` holds every provider reply (HTTP status and JSON body;
+  status 0 is a timeout and -1 a connection failure), with reasoning fields
+  removed, the key redacted and the account's `user_id` in 429 bodies
+  replaced. Anyone can re-score a
   run offline, with no key and no network, through the same HTTP routes:
 
   ```sh
@@ -136,8 +138,9 @@ did not exercise, and they were fixed: the date is parsed from the document's
 own text at the due phrase, keeping a time zone that follows it; a due phrase
 cut from inside a number gives no date; a quote must lie within one page; the
 table-row rule reads the document's own line, not the model's quote (which
-could add tab "cells" or join two rows); an estimate must lie between its
-item's quote and the next item's; a title that is not part of its quote gets a
-note asking the student to check it; and a replay serves exactly the recorded
-attempts. The prompt did not change. Re-scoring all three records from their
+could add tab "cells" or join two rows); a due phrase that stops before "PM"
+keeps it; an estimate must lie before the next item's quote and before the
+next due cue or date in the document; a title that is not part of its quote
+gets a note asking the student to check it; and a replay serves exactly the
+recorded attempts of the recorded bundles. The prompt did not change. Re-scoring all three records from their
 saved replies with the final code reproduces every number above exactly.
