@@ -1406,7 +1406,8 @@ def clear_finished(owner: Owner) -> dict[str, int]:
         waiting = {
             r[0]
             for r in db.execute(
-                "SELECT parent,id FROM intake_tasks WHERE owner=? AND parent IS NOT NULL",
+                "SELECT parent,id FROM intake_tasks"
+                " WHERE owner=? AND parent IS NOT NULL",
                 (owner,),
             )
             if r[1] not in finished

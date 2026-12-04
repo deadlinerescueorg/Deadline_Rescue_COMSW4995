@@ -5,9 +5,11 @@ Uses the throwaway database and frozen clock of ``test_storage.StorageCase``.
 
 import sqlite3
 from contextlib import closing
+from itertools import pairwise
 from typing import Any
 
 from fastapi.testclient import TestClient
+from httpx2 import Response
 
 from intake import api
 from intake.stages import MAX_STAGES, StageRow, stage_positions, without
@@ -22,14 +24,18 @@ class LinkCase(StorageCase):
         saved = self.client.get(BASE + "/workspace").json()["tasks"]
         return {item["id"]: item for item in saved}
 
-    def link(self, item: dict[str, Any], *before: dict[str, Any], **extra: Any) -> Any:
+    def link(
+        self, item: dict[str, Any], *before: dict[str, Any], **extra: object
+    ) -> Response:
         """PATCH ``item`` to come after ``before``."""
         return self.client.patch(
             f"{BASE}/tasks/{item['id']}",
             json={"prerequisites": [b["id"] for b in before], **extra},
         )
 
-    def add_stage(self, parent: dict[str, Any], title: str, **extra: Any) -> Any:
+    def add_stage(
+        self, parent: dict[str, Any], title: str, **extra: object
+    ) -> Response:
         """Add a stage to ``parent``."""
         body = {"title": title, "minutes": extra.pop("minutes", 60), **extra}
         return self.client.post(f"{BASE}/tasks/{parent['id']}/stages", json=body)
@@ -148,7 +154,7 @@ class StageTests(LinkCase):
         )
         self.assertEqual([s["stage"] for s in stages], [1, 2, 3, 4])
         self.assertEqual(stages[0]["prerequisites"], [])
-        for earlier, later in zip(stages, stages[1:], strict=False):
+        for earlier, later in pairwise(stages):
             self.assertEqual(later["prerequisites"], [earlier["id"]])
         paper = self.tasks()[self.paper["id"]]
         self.assertEqual(paper["prerequisites"], [stages[-1]["id"]])
