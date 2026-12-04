@@ -44,6 +44,11 @@ function shortfallNote(shortfall) {
  *   finished assignment at once; null hides "Clear finished".
  * @param {((task: object, priority: string) => void)|null} [props.onPriority]
  *   Save a new priority; null shows it as text only.
+ * @param {((task: object, step: {title: string, minutes: number, due: string}) => Promise<boolean>)|null} [props.onAddStage]
+ *   Split an assignment into a new step; resolves true when saved. Null hides
+ *   "Break into steps".
+ * @param {((parent: object, order: string[], movedId: string) => void)|null} [props.onMoveStages]
+ *   Save a new step order; null hides Move up / Move down.
  * @param {object[]} [props.shortfalls] Tasks the current plan cuts short.
  * @param {string} [props.startDate] First day of the planning window.
  * @param {string|null} [props.versionId] The plan on screen, for the
@@ -59,6 +64,8 @@ export default function Checklist({
   onRemove,
   onClearFinished = null,
   onPriority = null,
+  onAddStage = null,
+  onMoveStages = null,
   shortfalls = [],
   startDate = "",
   versionId = null,
@@ -67,9 +74,17 @@ export default function Checklist({
 }) {
   const titleId = useId();
   const colors = colorSlots(tasks);
-  const ordered = [...tasks].sort(
-    (a, b) => (Date.parse(a.due) || 0) - (Date.parse(b.due) || 0),
-  );
+  const ids = new Set(tasks.map((t) => t.id));
+  // Steps nest under their assignment; a step whose assignment is missing is
+  // listed like any other task.
+  const isStep = (t) => t.parent != null && ids.has(t.parent);
+  const ordered = tasks
+    .filter((t) => !isStep(t))
+    .sort((a, b) => (Date.parse(a.due) || 0) - (Date.parse(b.due) || 0));
+  const stagesOf = (id) =>
+    tasks
+      .filter((t) => t.parent === id)
+      .sort((a, b) => (a.stage ?? 0) - (b.stage ?? 0));
   const finished = tasks.filter((t) => !(Number(t.minutes) > 0)).length;
   return (
     <section aria-labelledby={titleId} className="panel">
@@ -94,26 +109,57 @@ export default function Checklist({
         <p>No assignments saved yet.</p>
       ) : (
         <ul className="assignments">
-          {ordered.map((t) => (
-            <Assignment
-              key={t.id}
-              task={t}
-              color={colors.get(t.id) ?? 0}
-              timeZone={timeZone}
-              disabled={disabled}
-              onLog={onLog}
-              onRemove={onRemove}
-              onPriority={onPriority}
-              shortfall={shortfalls.find((s) => s.task_id === t.id)}
-              startDate={startDate}
-              versionId={versionId}
-              feedback={feedback}
-            />
-          ))}
+          {ordered.map((t) => {
+            const stages = stagesOf(t.id);
+            const shared = {
+              timeZone,
+              disabled,
+              onLog,
+              onRemove,
+              startDate,
+              versionId,
+              feedback,
+            };
+            const view = (task, extra = {}) => (
+              <Assignment
+                key={task.id}
+                task={task}
+                color={colors.get(task.id) ?? 0}
+                shortfall={shortfalls.find((s) => s.task_id === task.id)}
+                {...shared}
+                {...extra}
+              />
+            );
+            return view(t, {
+              onPriority,
+              onAddStage: t.stage == null ? onAddStage : null,
+              stages: stages.map((st, i) =>
+                view(st, {
+                  stepNumber: st.stage ?? i + 1,
+                  onMoveUp:
+                    onMoveStages && i > 0
+                      ? () => onMoveStages(t, swapped(stages, i, i - 1), st.id)
+                      : null,
+                  onMoveDown:
+                    onMoveStages && i < stages.length - 1
+                      ? () => onMoveStages(t, swapped(stages, i, i + 1), st.id)
+                      : null,
+                  showMove: Boolean(onMoveStages),
+                }),
+              ),
+            });
+          })}
         </ul>
       )}
     </section>
   );
+}
+
+/** Ids of `stages` with positions `a` and `b` swapped. */
+function swapped(stages, a, b) {
+  const order = stages.map((s) => s.id);
+  [order[a], order[b]] = [order[b], order[a]];
+  return order;
 }
 
 function Assignment({
@@ -124,6 +170,12 @@ function Assignment({
   onLog,
   onRemove,
   onPriority,
+  onAddStage = null,
+  stages = [],
+  stepNumber = null,
+  showMove = false,
+  onMoveUp = null,
+  onMoveDown = null,
   shortfall,
   startDate,
   versionId,
@@ -138,10 +190,38 @@ function Assignment({
   return (
     <li className="assignment" aria-labelledby={taskHeadingId(t)}>
       <div className="assignment-head">
-        <h3 id={taskHeadingId(t)} tabIndex={-1}>
-          {cleanTitle(t.title)}
-        </h3>
+        {stepNumber == null ? (
+          <h3 id={taskHeadingId(t)} tabIndex={-1}>
+            {cleanTitle(t.title)}
+          </h3>
+        ) : (
+          <h4 id={taskHeadingId(t)} tabIndex={-1}>
+            Step {stepNumber}: {cleanTitle(t.title)}
+          </h4>
+        )}
         <div className="actions">
+          {showMove && (
+            <>
+              <button
+                type="button"
+                className="link"
+                disabled={disabled || !onMoveUp}
+                aria-label={`Move up ${t.title}`}
+                onClick={onMoveUp}
+              >
+                Move up
+              </button>
+              <button
+                type="button"
+                className="link"
+                disabled={disabled || !onMoveDown}
+                aria-label={`Move down ${t.title}`}
+                onClick={onMoveDown}
+              >
+                Move down
+              </button>
+            </>
+          )}
           {left > 0 && (
             <button
               type="button"
@@ -171,7 +251,7 @@ function Assignment({
         {t.course}, due {formatInstant(t.due, timeZone)}
         {!onPriority && t.priority === "high" ? ", high priority" : ""}
       </p>
-      {onPriority && (
+      {onPriority && stepNumber == null && (
         <label className="priority-pick">
           <span>Priority</span>
           <select
@@ -233,6 +313,19 @@ function Assignment({
           disabled={disabled}
           onLog={onLog}
           max={left}
+        />
+      )}
+      {stages.length > 0 && (
+        <ul className="stages" aria-label={`Steps for ${t.title}`}>
+          {stages}
+        </ul>
+      )}
+      {onAddStage && (
+        <StepForm
+          task={t}
+          stepCount={stages.length}
+          disabled={disabled}
+          onAdd={onAddStage}
         />
       )}
       <SectionStatus section={`task:${t.id}`} feedback={feedback} />
@@ -299,5 +392,81 @@ function LogForm({ id, task: t, disabled, onLog, max }) {
         </div>
       </fieldset>
     </form>
+  );
+}
+
+/**
+ * "Break into steps": a collapsed form that adds one ordered step to an
+ * assignment. Time is entered in hours (like the review form) and sent as
+ * minutes; an empty due date means the step shares the assignment's deadline.
+ */
+function StepForm({ task: t, stepCount, disabled, onAdd }) {
+  const [title, setTitle] = useState("");
+  const [hours, setHours] = useState("");
+  const [due, setDue] = useState("");
+  const id = useId();
+  return (
+    <details className="step-form">
+      <summary>Break into steps</summary>
+      <p className="hint">
+        Steps are planned in order, before the assignment’s final step.
+      </p>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const minutes = Math.round(Number(hours) * 60);
+          if (await onAdd(t, { title: title.trim(), minutes, due })) {
+            setTitle("");
+            setHours("");
+            setDue("");
+          }
+        }}
+      >
+        <fieldset disabled={disabled}>
+          <legend className="visually-hidden">
+            Add a step to {t.title}
+            {stepCount ? ` (after ${stepCount})` : ""}
+          </legend>
+          <div className="field">
+            <label htmlFor={`task-${t.id}-step-name`}>Step name</label>
+            <input
+              id={`task-${t.id}-step-name`}
+              required
+              maxLength={200}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor={`${id}-hours`}>Time needed (hours)</label>
+            <input
+              id={`${id}-hours`}
+              type="number"
+              required
+              min={0.5}
+              max={336}
+              step={0.5}
+              inputMode="decimal"
+              value={hours}
+              onChange={(e) => setHours(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor={`${id}-due`}>Due (optional)</label>
+            <input
+              id={`${id}-due`}
+              type="datetime-local"
+              aria-describedby={`${id}-due-note`}
+              value={due}
+              onChange={(e) => setDue(e.target.value)}
+            />
+            <span className="field-note" id={`${id}-due-note`}>
+              Leave empty to share the assignment’s deadline.
+            </span>
+          </div>
+          <button>Add step</button>
+        </fieldset>
+      </form>
+    </details>
   );
 }
