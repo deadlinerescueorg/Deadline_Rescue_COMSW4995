@@ -291,7 +291,7 @@ From the repository root, with the quickstart environment active:
 python -m evaluation.intake.run > /tmp/intake-results.json
 python -m scripts.compare_results evaluation/intake/results.json /tmp/intake-results.json
 
-# Scheduling: 72 scenarios plus 18 triage, 8 head-start and 8 staged cases with the CP-SAT planner
+# Scheduling: 72 scenarios plus 18 triage, 8 head-start and 9 staged cases with the CP-SAT planner
 python -m evaluation.scheduling --output /tmp/scheduling.json
 python -m scripts.compare_results evaluation/scheduling/results.json /tmp/scheduling.json
 

@@ -200,6 +200,18 @@ def staged_cases() -> tuple[StagedCase, ...]:
             busy=_weekday_classes(),
         ),
         StagedCase(
+            "finished_step_drops_out",
+            "Work logged on a far-off assignment used up its own estimate while "
+            "its long stage is open, under a three-hour daily limit: the stage "
+            "still gets a head start instead of having to fit now.",
+            (
+                Step("long_stage", _local(60, 17), 3000),
+                Step("assignment", _local(60, 17), 0, ("long_stage",)),
+            ),
+            "planned",
+            daily_max_minutes=180,
+        ),
+        StagedCase(
             "later_step_feeds_quiz",
             "Reading due later must still finish before quiz prep due this week.",
             (

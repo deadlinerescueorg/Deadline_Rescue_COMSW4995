@@ -122,68 +122,53 @@ def linked_tasks(
     """Attach saved links to in-scope tasks and hold back work that must wait.
 
     Links to tasks outside ``tasks`` (due before the window) are dropped.
-    A task with remaining work that is due inside the window must finish in
-    it, and so must every unfinished step before it: those keep their links
-    and the solver orders them. Work due after the window would otherwise be
-    a soft head start, which only an unlinked task can get
-    (``ScheduleRequest.head_start_targets``), so one stage at a time moves:
+    Finished tasks (no remaining work) drop out of the links too: they keep
+    none, and their dependents come after their prerequisites instead, just
+    as when "Clear finished" deletes them. Then:
 
-    * a later task whose earlier steps are all finished keeps no links and
-      gets its head start;
-    * a later task with an unfinished earlier step waits: it is left out of
-      this plan and reported with the nearest such step, and is planned
-      once that step is done.
+    * unfinished work due inside the window must finish in it, and so must
+      every step before it: those keep their links and the solver orders
+      them;
+    * work due after the window would otherwise be a soft head start, which
+      only an unlinked task can get (``ScheduleRequest.head_start_targets``),
+      so one stage at a time moves: a later task with no earlier steps left
+      gets its head start, and a later task with an unfinished earlier step
+      *waits*. It is left out of this plan and reported with its nearest such
+      step, and is planned once that step is done.
 
     Returns:
         The tasks to plan, in input order, and the waiting (task, step) pairs.
     """
     by_id = {task.id: task for task in tasks}
     graph = {
-        task.id: tuple(sorted(p for p in links.get(task.id, ()) if p in by_id))
+        task.id: {p for p in links.get(task.id, ()) if p in by_id and p != task.id}
         for task in tasks
     }
+    # Stitch finished tasks out: their dependents inherit their prerequisites.
+    for task in tasks:
+        if not task.required_blocks:
+            inherited = graph.pop(task.id)
+            for prerequisites in graph.values():
+                if task.id in prerequisites:
+                    prerequisites.discard(task.id)
+                    prerequisites.update(inherited)
     # Unfinished work due in the window, and every step before it.
     required: set[str] = set()
-    stack = [t.id for t in tasks if t.required_blocks and t.due <= window_end]
+    stack = [t.id for t in tasks if t.id in graph and t.due <= window_end]
     while stack:
         task_id = stack.pop()
         if task_id not in required:
             required.add(task_id)
             stack.extend(graph[task_id])
-
-    def unfinished_before(task_id: str) -> list[str]:
-        """Return the unfinished steps anywhere before ``task_id``."""
-        seen: set[str] = set()
-        found: list[str] = []
-        stack = list(graph[task_id])
-        while stack:
-            step = stack.pop()
-            if step not in seen:
-                seen.add(step)
-                if by_id[step].required_blocks:
-                    found.append(step)
-                stack.extend(graph[step])
-        return found
-
-    waiting: list[tuple[str, str]] = []
-    unlinked: set[str] = set()
-    for task in tasks:
-        if task.id in required or not task.required_blocks or not graph[task.id]:
-            continue
-        if blockers := unfinished_before(task.id):
-            direct = [p for p in graph[task.id] if p in blockers]
-            waiting.append((task.id, (direct or sorted(blockers))[0]))
-        else:
-            unlinked.add(task.id)
+    waiting = tuple(
+        (task.id, min(graph[task.id]))
+        for task in tasks
+        if task.id in graph and task.id not in required and graph[task.id]
+    )
     held = {task_id for task_id, _ in waiting}
     planned = tuple(
-        replace(
-            task,
-            prerequisite_ids=()
-            if task.id in unlinked
-            else tuple(p for p in graph[task.id] if p not in held),
-        )
+        replace(task, prerequisite_ids=tuple(sorted(graph.get(task.id, ()))))
         for task in tasks
         if task.id not in held
     )
-    return planned, tuple(waiting)
+    return planned, waiting

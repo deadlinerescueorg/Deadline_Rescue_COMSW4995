@@ -96,6 +96,34 @@ class LinkedTasksTests(unittest.TestCase):
         self.assertEqual([t.id for t in planned], ["outline"])
         self.assertEqual(waiting, (("draft", "outline"),))
 
+    def test_finished_tasks_hold_no_links(self) -> None:
+        """A finished assignment does not pin its open stage into the window.
+
+        The finished task drops out of the links, so the open stage before
+        it gets a head start instead of having to fit entirely now.
+        """
+        tasks = [Task("stage", at(90), 3000), Task("paper", at(90), 0)]
+        planned, waiting = linked_tasks(tasks, {"paper": ["stage"]}, WINDOW_END)
+        self.assertEqual([t.prerequisite_ids for t in planned], [(), ()])
+        self.assertEqual(waiting, ())
+        request = ScheduleRequest(START, ZONE, NOW, planned, daily_max_minutes=180)
+        self.assertIn("stage", request.head_start_targets())
+        result = solve_schedule(request)
+        self.assertIn(result.status, (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL))
+
+    def test_links_pass_through_finished_steps(self) -> None:
+        """R -> F (finished) -> L behaves like R -> L, as after clearing F."""
+        tasks = [
+            Task("r", at(28), 120),
+            Task("f", at(40), 0),
+            Task("l", at(90), 600),
+        ]
+        links = {"f": ["r"], "l": ["f"]}
+        planned, waiting = linked_tasks(tasks, links, WINDOW_END)
+        self.assertEqual([t.id for t in planned], ["r", "f"])
+        self.assertEqual(planned[1].prerequisite_ids, ())
+        self.assertEqual(waiting, (("l", "r"),))
+
 
 class StagedPlanTests(unittest.TestCase):
     """Plans keep stage order and the validator enforces it."""
