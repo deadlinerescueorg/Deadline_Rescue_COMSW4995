@@ -3,19 +3,25 @@
 Reading a report is free of side effects on estimates: it only records what
 intake currently holds (so the first estimate of every task is remembered) and
 computes optional suggestions. Applying a suggestion re-confirms the task
-through the intake handler, which keeps its own checks.
+through the intake handler, which keeps its own checks. Every suggestion
+carries the task's revision; applying is refused with 409 (``StaleTask``) when
+the task, or the suggestion for it, has moved since the student saw it.
 """
 
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from fastapi import HTTPException
-
 # Pydantic needs typing_extensions.TypedDict on Python < 3.12 to build
 # response schemas from TypedDict return annotations.
 from typing_extensions import TypedDict
 
-from intake.api import Confirmation, PlanningInputs, Task, confirm, planning_inputs
+from intake.api import (
+    PlanningInputs,
+    StaleTask,
+    Task,
+    planning_inputs,
+    save_tasks,
+)
 
 from .pace import (
     MIN_FINISHED,
@@ -28,6 +34,8 @@ from .pace import (
 )
 from .plan_store import PaceTask, PlanStore
 
+STALE_SUGGESTION = "This task changed since you looked. Here's the updated suggestion."
+
 
 class Suggestion(TypedDict):
     """One optional change to a task's estimate."""
@@ -37,6 +45,7 @@ class Suggestion(TypedDict):
     course: str
     from_minutes: int
     to_minutes: int
+    revision: int
     ratio: float
     percent: int
     basis: Basis
@@ -126,6 +135,7 @@ def _suggestions(owner: str, store: PlanStore, pace: Pace) -> list[Suggestion]:
                 "course": task["course"],
                 "from_minutes": int(task["estimated_minutes"]),
                 "to_minutes": total,
+                "revision": int(task["revision"]),
                 "ratio": round(ratio, 3),
                 "percent": percent,
                 "basis": basis,
@@ -136,27 +146,33 @@ def _suggestions(owner: str, store: PlanStore, pace: Pace) -> list[Suggestion]:
 
 
 def apply_suggestions(
-    owner: str, store: PlanStore, wanted: dict[str, tuple[int, int]]
+    owner: str, store: PlanStore, wanted: dict[str, tuple[int, int, int]]
 ) -> list[str]:
-    """Apply the current suggestion for each task whose estimate is unchanged.
+    """Apply the suggestion the student saw for each task, or refuse (409).
 
-    ``wanted`` maps task ids to the (current, suggested) estimates the student
-    saw. A task whose estimate or suggestion has since moved, or that no longer
-    has a suggestion, is skipped, so only the change shown is ever applied.
-    Returns the ids changed, in the order given.
+    ``wanted`` maps task ids to the (current estimate, suggested estimate,
+    revision) the student saw. If any task has since been edited, deleted or
+    given a different suggestion, nothing is written and ``StaleTask`` is
+    raised so the page can refresh and re-offer. All the writes go through one
+    intake transaction that repeats the revision check, so an edit landing
+    between the check and the write rejects the whole batch with nothing
+    applied. Returns the ids changed, in the order given.
     """
     report = build_report(owner, store)
     by_id = {s["task_id"]: s for s in report["suggestions"]}
     saved = {t["id"]: t for t in planning_inputs(owner)["tasks"]}
-    applied: list[str] = []
-    for task_id, (seen, offered) in wanted.items():
+    for task_id, (seen, offered, revision) in wanted.items():
         suggestion = by_id.get(task_id)
         if (
             suggestion is None
+            or task_id not in saved
+            or saved[task_id]["revision"] != revision
             or suggestion["from_minutes"] != seen
             or suggestion["to_minutes"] != offered
         ):
-            continue
+            raise StaleTask(STALE_SUGGESTION)
+    items: list[tuple[Task, str]] = []
+    for task_id, (_, _, revision) in wanted.items():
         row = saved[task_id]
         zone = ZoneInfo(row["timezone"])
         due = datetime.fromisoformat(row["due"]).astimezone(zone).replace(tzinfo=None)
@@ -166,17 +182,20 @@ def apply_suggestions(
                 "title": row["title"],
                 "course": row["course"],
                 "due": due,
-                "minutes": suggestion["to_minutes"],
+                "minutes": by_id[task_id]["to_minutes"],
                 "priority": row["priority"],
                 "source": row["source"],
                 "page": row["page"],
                 "excerpt": row["excerpt"],
+                "revision": revision,
             }
         )
-        try:
-            confirm(Confirmation(tasks=[task], timezone=row["timezone"]), owner)
-        except HTTPException:
-            continue
+        items.append((task, row["timezone"]))
+    try:
+        save_tasks(owner, items)
+    except StaleTask:
+        raise StaleTask(STALE_SUGGESTION) from None
+    applied = list(wanted)
+    for task_id in applied:
         store.mark_pace_adjusted(owner, task_id)
-        applied.append(task_id)
     return applied

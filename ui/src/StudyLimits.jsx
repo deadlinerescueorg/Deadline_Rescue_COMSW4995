@@ -2,7 +2,11 @@
  * "Study limits": the workspace's hard planning constraints.
  *
  * Edits `GET/PUT /api/scheduling/constraints`:
- * `{daily_max_minutes: int|null, blocked: [{start, end, label}]}` where the
+ * `{daily_max_minutes: int|null, blocked: [{start, end, label}], revision}`
+ * where `revision` counts saves. The PUT sends back the revision it loaded; a
+ * 409 means another tab saved first, so the editor reloads the latest limits
+ * and asks the student to review them instead of overwriting. The daily limit
+ * is
  * daily limit is a multiple of 30 minutes (0..1440) and blocked periods are
  * aware ISO datetimes. Servers that also return `study_start`/`study_end`
  * ("HH:MM" or null) get study-hour inputs; otherwise those keys are never
@@ -46,8 +50,12 @@ function toForm(data) {
   };
 }
 
-/** Build the PUT body from form state. */
-function toBody(form) {
+/** Shown after a save lost a race with another tab; the editor is reloaded. */
+const CHANGED_ELSEWHERE =
+  "Your limits changed in another tab — here’s the latest. Check them and save again if you still want to.";
+
+/** Build the PUT body from form state; `revision` is the one last loaded. */
+function toBody(form, revision) {
   const body = {
     daily_max_minutes: form.daily === "" ? null : Number(form.daily),
     blocked: form.blocked.map(({ start, end, label }) => ({
@@ -60,6 +68,7 @@ function toBody(form) {
     body.study_start = form.studyStart || null;
     body.study_end = form.studyEnd || null;
   }
+  if (Number.isInteger(revision)) body.revision = revision;
   return body;
 }
 
@@ -85,6 +94,8 @@ export default function StudyLimits({
   const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [form, setForm] = useState(() => toForm(null));
+  // Revision of the limits the form was loaded from (undefined: server has none).
+  const [revision, setRevision] = useState(undefined);
 
   useEffect(() => {
     let active = true;
@@ -92,6 +103,7 @@ export default function StudyLimits({
       (data) => {
         if (!active) return;
         setForm(toForm(data));
+        setRevision(data?.revision);
         setState("ready");
       },
       (e) => {
@@ -117,12 +129,23 @@ export default function StudyLimits({
   const fieldId = (b, field) => `limits-${b.key}-${field}`;
 
   function save() {
-    const body = toBody(form);
+    const body = toBody(form, revision);
     return run(
       "limits",
       async () => {
-        const saved = await requestJson(CONSTRAINTS, json(body, "PUT"));
+        let saved;
+        try {
+          saved = await requestJson(CONSTRAINTS, json(body, "PUT"));
+        } catch (e) {
+          if (e?.status !== 409) throw e;
+          // Another tab saved first: show its limits rather than overwrite.
+          const latest = await requestJson(CONSTRAINTS);
+          setForm(toForm(latest));
+          setRevision(latest?.revision);
+          throw new Error(CHANGED_ELSEWHERE, { cause: e });
+        }
         setForm(toForm(saved ?? body));
+        setRevision(saved?.revision);
         await onSaved();
         return "Limits saved. Your next plan will follow them.";
       },

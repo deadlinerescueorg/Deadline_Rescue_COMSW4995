@@ -967,7 +967,10 @@ def propose_task_update(ctx: ToolContext, args: TaskUpdateArgs) -> str:
     if args.total_minutes is None and args.due_local is None:
         raise ToolError("Give a new total estimate, a new deadline, or both.")
     parts: list[str] = []
-    payload: dict[str, Any] = {"task_id": str(args.task_id)}
+    payload: dict[str, Any] = {
+        "task_id": str(args.task_id),
+        "revision": task["revision"],
+    }
     if args.total_minutes is not None:
         if args.total_minutes < task["completed_minutes"]:
             raise ToolError(

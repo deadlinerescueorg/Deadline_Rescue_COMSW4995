@@ -25,7 +25,7 @@ from agent.loop import MAX_MEMORY_CHARS
 from agent.memory import AgentStore, Proposal
 from agent.proposals import apply_proposal
 from agent.tools import ToolError
-from intake.api import COOKIE_NAME, planning_inputs
+from intake.api import COOKIE_NAME, Confirmation, Confirmed, confirm, planning_inputs
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time, preview_schedule, replan_version
 from scheduling.models import ScheduleRequest
@@ -456,6 +456,52 @@ class AgentApiTests(AgentHarness):
         self.assertEqual(response.json()["plan"]["result"]["status"], "feasible")
         (task,) = planning_inputs(self.owner())["tasks"]
         self.assertEqual(task["estimated_minutes"], 120)
+        self.assertEqual(task["due"], "2026-11-27T22:00:00+00:00")
+
+    def _propose_update(self) -> dict[str, Any]:
+        """Confirm the lab and have the agent propose a 120-minute estimate."""
+        self.confirm()
+        self.script(
+            call("propose_task_update", {"task_id": TASK_ID, "total_minutes": 120}),
+            say("Apply to update it."),
+        )
+        (proposal,) = self.chat("It needs 2 hours")["proposals"]
+        proposal_dict: dict[str, Any] = proposal
+        return proposal_dict
+
+    def test_proposal_rejects_an_edit_made_after_it_was_shown(self) -> None:
+        """An edit between proposing and applying is kept, not overwritten."""
+        proposal = self._propose_update()
+        # Another tab moves the deadline to Friday 5pm.
+        self.confirm(assignment(due="2026-11-27T17:00:00"))
+        response = self.client.post(
+            f"/api/agent/proposals/{proposal['id']}/apply", json=WINDOW
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("changed since you looked", response.json()["detail"])
+        (task,) = planning_inputs(self.owner())["tasks"]
+        self.assertEqual(task["estimated_minutes"], 90)
+        self.assertEqual(task["due"], "2026-11-27T22:00:00+00:00")
+        # The stale proposal is retired so the student asks for a fresh one.
+        history = self.client.get("/api/agent/history").json()
+        self.assertEqual(history["proposals"], [])
+
+    def test_proposal_rejects_an_edit_landing_while_it_applies(self) -> None:
+        """An edit between reading the task and writing it is not lost."""
+        proposal = self._propose_update()
+
+        def edit_then_confirm(body: Confirmation, owner: str) -> Confirmed:
+            """Let another tab edit the task just before the write lands."""
+            self.confirm(assignment(due="2026-11-27T17:00:00"))
+            return confirm(body, owner)
+
+        with patch("agent.proposals.confirm", edit_then_confirm):
+            response = self.client.post(
+                f"/api/agent/proposals/{proposal['id']}/apply", json=WINDOW
+            )
+        self.assertEqual(response.status_code, 409, response.text)
+        (task,) = planning_inputs(self.owner())["tasks"]
+        self.assertEqual(task["estimated_minutes"], 90)
         self.assertEqual(task["due"], "2026-11-27T22:00:00+00:00")
 
     def test_failed_apply_and_dismiss(self) -> None:

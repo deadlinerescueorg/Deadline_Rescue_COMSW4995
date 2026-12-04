@@ -16,6 +16,8 @@ from uuid import NAMESPACE_URL, uuid5
 
 from fastapi.testclient import TestClient
 
+from intake.api import PlanningInputs, planning_inputs
+from scheduling import pace_report
 from scheduling.api import app
 from scheduling.pace import (
     MAX_RATIO,
@@ -26,6 +28,7 @@ from scheduling.pace import (
     ratio_for,
     scaled_total,
 )
+from scheduling.pace_report import PaceReport
 from scheduling.plan_store import PaceTask, PlanStore
 
 ZONE = "America/New_York"
@@ -279,15 +282,7 @@ class PaceApiTests(unittest.TestCase):
             self.finish(IDS[n], 60, 90)
         self.confirm(task(IDS[5], 100))
         (suggestion,) = self.pace()["suggestions"]
-        body = {
-            "tasks": [
-                {
-                    "task_id": IDS[5],
-                    "from_minutes": 100,
-                    "to_minutes": suggestion["to_minutes"],
-                }
-            ]
-        }
+        body = self._accept(suggestion)
         first = self.client.post(
             "/api/scheduling/pace/apply", json=body, headers=HEADERS
         )
@@ -298,48 +293,167 @@ class PaceApiTests(unittest.TestCase):
             next(t for t in tasks if t["id"] == IDS[5])["estimated_minutes"],
             suggestion["to_minutes"],
         )
+        # A repeat of the same accept is stale: the task has moved on.
         again = self.client.post(
             "/api/scheduling/pace/apply", json=body, headers=HEADERS
         )
-        self.assertEqual(again.json()["applied"], [])
+        self.assertEqual(again.status_code, 409)
         self.assertEqual(self.pace()["suggestions"], [])
 
-    def test_apply_skips_stale_suggestions(self) -> None:
+    def test_apply_rejects_a_changed_estimate(self) -> None:
         """If the estimate moved since the student saw it, nothing changes."""
-        for n in range(3):
-            self.finish(IDS[n], 60, 90)
-        self.confirm(task(IDS[5], 100))
-        self.pace()
+        suggestion = self._offer()
         self.confirm(task(IDS[5], 120))
-        body = {"tasks": [{"task_id": IDS[5], "from_minutes": 100, "to_minutes": 130}]}
+        result = self.client.post(
+            "/api/scheduling/pace/apply",
+            json=self._accept(suggestion),
+            headers=HEADERS,
+        )
+        self.assertEqual(result.status_code, 409)
+        tasks = self.client.get("/api/intake/workspace").json()["tasks"]
+        self.assertEqual(
+            next(t for t in tasks if t["id"] == IDS[5])["estimated_minutes"], 120
+        )
+
+    def test_apply_rejects_when_the_offer_moved(self) -> None:
+        """A target the student did not see is never applied."""
+        suggestion = self._offer()
+        body = self._accept(suggestion)
+        body["tasks"][0]["to_minutes"] += 5
         result = self.client.post(
             "/api/scheduling/pace/apply", json=body, headers=HEADERS
         )
-        self.assertEqual(result.json()["applied"], [])
+        self.assertEqual(result.status_code, 409)
 
-    def test_apply_skips_when_the_offer_moved(self) -> None:
-        """A target the student did not see is never applied."""
+    def test_apply_rejects_a_deleted_task(self) -> None:
+        """A task cleared since the student looked is refused, not a 500."""
+        suggestion = self._offer()
+        self.client.delete(f"/api/intake/tasks/{IDS[5]}").raise_for_status()
+        result = self.client.post(
+            "/api/scheduling/pace/apply",
+            json=self._accept(suggestion),
+            headers=HEADERS,
+        )
+        self.assertEqual(result.status_code, 409)
+
+    def _offer(self) -> dict[str, Any]:
+        """Return the one suggestion shown for a 100-minute task."""
         for n in range(3):
             self.finish(IDS[n], 60, 90)
         self.confirm(task(IDS[5], 100))
         (suggestion,) = self.pace()["suggestions"]
+        offer: dict[str, Any] = suggestion
+        return offer
+
+    @staticmethod
+    def _accept(suggestion: dict[str, Any]) -> dict[str, Any]:
+        """The apply body for a suggestion exactly as it was shown."""
+        return {
+            "tasks": [
+                {
+                    "task_id": suggestion["task_id"],
+                    "from_minutes": suggestion["from_minutes"],
+                    "to_minutes": suggestion["to_minutes"],
+                    "revision": suggestion["revision"],
+                }
+            ]
+        }
+
+    def _due(self) -> str:
+        """The stored deadline of the pace task."""
+        tasks = self.client.get("/api/intake/workspace").json()["tasks"]
+        return str(next(t for t in tasks if t["id"] == IDS[5])["due"])
+
+    def test_apply_rejects_a_task_edited_after_the_suggestion(self) -> None:
+        """A deadline change in another tab makes the suggestion stale (409)."""
+        offer = self._offer()
+        edited = task(IDS[5], 100) | {"due": "2026-12-22T23:00:00"}
+        self.confirm(edited)
+        result = self.client.post(
+            "/api/scheduling/pace/apply", json=self._accept(offer), headers=HEADERS
+        )
+        self.assertEqual(result.status_code, 409, result.text)
+        self.assertIn("changed since you looked", result.json()["detail"])
+        self.assertEqual(self._due(), "2026-12-23T04:00:00+00:00")
+        # Re-offered against the new revision, and that one can be accepted.
+        fresh = self.pace()["suggestions"][0]
+        self.assertGreater(fresh["revision"], offer["revision"])
+        again = self.client.post(
+            "/api/scheduling/pace/apply", json=self._accept(fresh), headers=HEADERS
+        )
+        self.assertEqual(again.json()["applied"], [IDS[5]])
+
+    def test_apply_rejects_an_edit_landing_while_it_applies(self) -> None:
+        """An edit between reading the task and writing it is not overwritten."""
+        offer = self._offer()
+        self._edit_after_check(IDS[5])
+        result = self.client.post(
+            "/api/scheduling/pace/apply", json=self._accept(offer), headers=HEADERS
+        )
+        self.assertEqual(result.status_code, 409, result.text)
+        self.assertEqual(self._due(), "2026-12-23T04:00:00+00:00")
+
+    def test_apply_is_all_or_nothing_when_a_later_item_goes_stale(self) -> None:
+        """An edit landing on the second task leaves the first one unchanged."""
+        for n in range(3):
+            self.finish(IDS[n], 60, 90)
+        self.confirm(task(IDS[5], 100))
+        self.confirm(task(IDS[6], 100))
+        offers = self.pace()["suggestions"]
+        self.assertEqual(len(offers), 2)
+        body = {"tasks": [self._accept(o)["tasks"][0] for o in offers]}
+        self._edit_after_check(body["tasks"][-1]["task_id"])
+        result = self.client.post(
+            "/api/scheduling/pace/apply", json=body, headers=HEADERS
+        )
+        self.assertEqual(result.status_code, 409, result.text)
+        estimates = {
+            t["id"]: t["estimated_minutes"]
+            for t in self.client.get("/api/intake/workspace").json()["tasks"]
+        }
+        self.assertEqual(estimates[IDS[5]], 100)
+        self.assertEqual(estimates[IDS[6]], 100)
+
+    def _edit_after_check(self, task_id: str) -> None:
+        """Make another tab edit ``task_id`` right after apply's staleness check.
+
+        Deterministic: the report build arms a one-shot hook, and the next read
+        of the saved tasks (apply's own) returns its snapshot and then edits.
+        """
+        armed = [False]
+        real_report, real_inputs = pace_report.build_report, planning_inputs
+
+        def report(owner: str, store: PlanStore) -> PaceReport:
+            """Arm the hook once the suggestions have been read."""
+            result = real_report(owner, store)
+            armed[0] = True
+            return result
+
+        def inputs(owner: str) -> PlanningInputs:
+            """Return the snapshot, then land the edit behind it."""
+            snapshot = real_inputs(owner)
+            if armed[0]:
+                armed[0] = False
+                self.confirm(task(task_id, 100) | {"due": "2026-12-22T23:00:00"})
+            return snapshot
+
+        for name, fake in (("build_report", report), ("planning_inputs", inputs)):
+            patcher = patch.object(pace_report, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_apply_needs_the_csrf_header(self) -> None:
+        """A bare cross-site style write is refused."""
         body = {
             "tasks": [
                 {
                     "task_id": IDS[5],
                     "from_minutes": 100,
-                    "to_minutes": suggestion["to_minutes"] + 5,
+                    "to_minutes": 130,
+                    "revision": 1,
                 }
             ]
         }
-        result = self.client.post(
-            "/api/scheduling/pace/apply", json=body, headers=HEADERS
-        )
-        self.assertEqual(result.json()["applied"], [])
-
-    def test_apply_needs_the_csrf_header(self) -> None:
-        """A bare cross-site style write is refused."""
-        body = {"tasks": [{"task_id": IDS[5], "from_minutes": 100, "to_minutes": 130}]}
         self.assertEqual(
             self.client.post("/api/scheduling/pace/apply", json=body).status_code, 403
         )

@@ -355,3 +355,85 @@ class LogWorkCappedTests(StorageCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RevisionTests(StorageCase):
+    """Optimistic concurrency: a write based on an older read is refused."""
+
+    def saved(self) -> dict[str, Any]:
+        """Return the one saved task as the workspace endpoint shows it."""
+        (saved,) = self.client.get(BASE + "/workspace").json()["tasks"]
+        result: dict[str, Any] = saved
+        return result
+
+    def test_every_write_to_the_fields_bumps_the_revision(self) -> None:
+        """Confirm and priority edits count; logged work does not."""
+        item = task()
+        self.confirm(item)
+        self.assertEqual(self.saved()["revision"], 1)
+        self.confirm(item | {"minutes": 70})
+        self.assertEqual(self.saved()["revision"], 2)
+        self.client.patch(f"{BASE}/tasks/{item['id']}", json={"priority": "high"})
+        self.assertEqual(self.saved()["revision"], 3)
+        self.log(item, 10)
+        self.assertEqual(self.saved()["revision"], 3)
+
+    def test_confirm_with_an_old_revision_is_refused(self) -> None:
+        """A save based on a stale read changes nothing and answers 409."""
+        item = task()
+        self.confirm(item)
+        self.confirm(item | {"minutes": 70})  # Another tab edits first.
+        res = self.confirm(item | {"minutes": 80, "revision": 1})
+        self.assertEqual(res.status_code, 409)
+        self.assertIn("changed since you looked", res.json()["detail"])
+        self.assertEqual(self.saved()["estimated_minutes"], 70)
+        self.assertEqual(
+            self.confirm(item | {"minutes": 80, "revision": 2}).status_code, 200
+        )
+        self.assertEqual(self.saved()["estimated_minutes"], 80)
+
+    def test_priority_edit_with_an_old_revision_is_refused(self) -> None:
+        """The priority route honors the revision when one is sent."""
+        item = task()
+        self.confirm(item)
+        self.confirm(item | {"minutes": 70})
+        url = f"{BASE}/tasks/{item['id']}"
+        stale = self.client.patch(url, json={"priority": "high", "revision": 1})
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(self.saved()["priority"], "normal")
+        fresh = self.client.patch(url, json={"priority": "high", "revision": 2})
+        self.assertEqual(fresh.status_code, 200)
+
+    def test_parallel_edits_from_one_revision_let_only_one_win(self) -> None:
+        """Simultaneous saves of the same revision cannot both apply."""
+        item = task()
+        self.confirm(item)
+        browsers = [self.browser() for _ in range(THREADS)]
+        statuses = self.parallel(
+            [
+                partial(
+                    self.confirm, item | {"minutes": 61 + n, "revision": 1}, client=b
+                )
+                for n, b in enumerate(browsers)
+            ]
+        )
+        self.assertEqual(sorted(statuses), [200] + [409] * (THREADS - 1))
+        self.assertEqual(self.saved()["revision"], 2)
+
+    def test_migration_gives_existing_tasks_revision_one(self) -> None:
+        """A database from before revisions upgrades in place."""
+        old = self.db.with_name("old.db")
+        with closing(sqlite3.connect(old)) as db, db:
+            for step in api.MIGRATIONS[:2]:
+                for statement in step:
+                    db.execute(statement)
+            db.execute("PRAGMA user_version = 2")
+            db.execute(
+                "INSERT INTO intake_tasks(owner,id,title,course,due,timezone,minutes,"
+                "priority,source,page,excerpt) VALUES ('o','t','T','C',"
+                "'2026-12-10T00:00:00+00:00','UTC',30,'normal','s.pdf',1,'old')"
+            )
+        with closing(sqlite3.connect(old)) as db:
+            api.migrate(db)
+            revision = db.execute("SELECT revision FROM intake_tasks").fetchone()[0]
+        self.assertEqual(revision, 1)

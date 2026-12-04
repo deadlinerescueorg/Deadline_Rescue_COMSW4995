@@ -5,12 +5,13 @@ have changed since. Each payload is validated again here and applied through
 the same intake and scheduling handlers the UI uses, so their checks
 (remaining minutes, DST-ambiguous deadlines, constraint schema) still hold.
 
-Known limitation: limit changes and task edits read the current record and
-write the merged result back in separate transactions, because the constraint
-store belongs to ``scheduling.plan_store`` and confirmation to ``intake``.
-Claiming a proposal stops it from racing itself, but an edit made in another
-tab between the read and the write can be overwritten. Closing that gap needs
-a read-modify-write API in those packages.
+Task edits are optimistic: the payload carries the task revision the student
+saw when the proposal was made, and the write is refused (``StaleTask``, 409)
+if the task has been edited since, including by another tab landing between
+the read and the write. Limit changes still read and write the constraint
+store (``scheduling.plan_store``) in separate steps, which that store owns.
+Logging progress is not an edit of the task's fields: it is capped against the
+remaining minutes inside one transaction, so it cannot overwrite anything.
 """
 
 from datetime import datetime
@@ -51,6 +52,8 @@ class TaskUpdatePayload(_Payload):
     task_id: UUID
     total_minutes: int | None = Field(default=None, gt=0, le=20_160)
     due_local: datetime | None = None
+    # Revision the student saw; absent only on proposals made before revisions.
+    revision: int | None = Field(default=None, ge=1)
 
 
 class ConstraintPayload(_Payload):
@@ -96,6 +99,8 @@ def _update_task(owner: str, proposal: Proposal) -> None:
             "source": saved["source"],
             "page": saved["page"],
             "excerpt": saved["excerpt"],
+            # Legacy proposals without a revision still close the read-write gap.
+            "revision": payload.revision or saved["revision"],
         }
     )
     confirm(Confirmation(tasks=[task], timezone=saved["timezone"]), owner)
@@ -110,21 +115,22 @@ def _set_constraints(owner: str, proposal: Proposal, plans: PlanStore) -> None:
     as study hours, are kept.
     """
     payload = ConstraintPayload.model_validate(proposal.payload)
-    current = plans.constraints(owner) or StudentConstraints()
-    daily = current.daily_max_minutes
-    if payload.clear_daily_max:
-        daily = None
-    elif payload.daily_max_minutes is not None:
-        daily = payload.daily_max_minutes
-    blocked = () if payload.clear_blocked else current.blocked
-    # BlockedTime is frozen and hashable; dict keys keep the first of each.
-    merged = tuple(dict.fromkeys((*blocked, *payload.add_blocked)))
-    plans.save_constraints(
-        owner,
-        StudentConstraints.model_validate(
+
+    def merge(current: StudentConstraints) -> StudentConstraints:
+        """Merge into the limits read inside the store's write transaction."""
+        daily = current.daily_max_minutes
+        if payload.clear_daily_max:
+            daily = None
+        elif payload.daily_max_minutes is not None:
+            daily = payload.daily_max_minutes
+        blocked = () if payload.clear_blocked else current.blocked
+        # BlockedTime is frozen and hashable; dict keys keep the first of each.
+        merged = tuple(dict.fromkeys((*blocked, *payload.add_blocked)))
+        return StudentConstraints.model_validate(
             current.model_dump() | {"daily_max_minutes": daily, "blocked": merged}
-        ),
-    )
+        )
+
+    plans.update_constraints(owner, merge)
 
 
 def apply_proposal(owner: str, proposal: Proposal, plans: PlanStore) -> None:
