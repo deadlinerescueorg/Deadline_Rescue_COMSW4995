@@ -461,7 +461,7 @@ export default function ScheduleDraft({
       )}
       {explanation && (
         <details className="what-moved">
-          <summary>Why sessions moved</summary>
+          <summary>About this plan</summary>
           <p className="explanation">{explanation}</p>
         </details>
       )}

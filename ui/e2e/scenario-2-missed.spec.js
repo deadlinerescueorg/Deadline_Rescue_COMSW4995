@@ -52,7 +52,7 @@ test("scenario 2: replan after a missed session", async ({ page }) => {
   await expect(
     page.getByText("Draft ready. Look it over, then approve it."),
   ).toBeVisible();
-  await page.getByText("Why sessions moved").click();
+  await page.getByText("About this plan").click();
   // The missed work comes back as "added" lines at any hour. Whether one
   // session also "moved from ... because other changes needed that time"
   // depends on the time of day (docs/demo.md, "If something looks off").

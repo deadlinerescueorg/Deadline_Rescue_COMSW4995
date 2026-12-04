@@ -45,9 +45,10 @@ follows the proposal (section 1):
 | Student-supplied data | Effort estimates, deadline corrections and explicit confirmation of every task |
 | Agent actions | Plan, record progress (via proposals), explain changes, offer export of an approved plan |
 
-Out of scope, as proposed: scanned documents, live LMS integrations, automatic
-submission, and tasks due outside the planning window (the scheduler reports
-them as `excluded_task_ids`).
+Out of scope, as proposed: scanned documents, live LMS integrations and
+automatic submission. Tasks due before the planning window are reported as
+`excluded_task_ids`; tasks due after it get a fair-share head start (see
+[scheduling](scheduling.md)).
 
 ## 3. Architecture
 

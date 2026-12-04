@@ -311,8 +311,8 @@ class PlanQualityApiTests(unittest.TestCase):
             titles=dict(previous.titles),
             input_revision=previous.input_revision,
         )
-        # Moving the prerequisite out of the window drops it from the request.
-        self.confirm(task(OTHER_ID, due="2026-12-20T11:00:00", minutes=30))
+        # Moving the prerequisite before the window drops it from the request.
+        self.confirm(task(OTHER_ID, due="2026-11-24T11:00:00", minutes=30))
         with self.assertRaises(HTTPException) as caught:
             replan_request(
                 self.owner,

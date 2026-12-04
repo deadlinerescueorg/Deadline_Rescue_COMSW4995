@@ -38,7 +38,13 @@ from .checkins import (
     split_by_local_day,
 )
 from .constraints import StudentConstraints, apply_constraints
-from .explain import STATUS_TEXT, explain_changes, explain_infeasible, explain_triage
+from .explain import (
+    STATUS_TEXT,
+    explain_changes,
+    explain_head_starts,
+    explain_infeasible,
+    explain_triage,
+)
 from .export import StoredPlanVersion, export_feed_ics, export_plan_ics
 from .feed import (
     FEED_PATH,
@@ -103,9 +109,12 @@ class SchedulePreview:
       the combination of ordering, limits and busy time fails.
     * ``feasible``/``optimal`` replans with changes: one line per moved,
       added or removed future block, joined with newlines. None when the
-      replan changed nothing and for first drafts.
+      replan changed nothing and for first drafts without head starts.
     * ``triage``: a calm summary of what fits, each task cut short or
       skipped (``result.shortfalls``) and why, followed by any change lines.
+    * Planned outcomes (``feasible``, ``optimal``, ``triage``) also say, for
+      each assignment due after the window, how much of its fair share is
+      planned now as a head start, ahead of any change lines.
     * ``unresolved``, ``solver_error``, ``invalid_plan``: the status text,
       which says the search is not proof that the work cannot fit and that
       nothing was changed.
@@ -383,7 +392,9 @@ def _explanation(
     if status == SolveStatus.INFEASIBLE:
         return explain_infeasible(request, titles)
     if status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL, SolveStatus.TRIAGE):
-        lines = explain_changes(changes, request, titles) if changes else []
+        lines = explain_head_starts(request, result.sessions, titles)
+        if changes:
+            lines.extend(explain_changes(changes, request, titles))
         if status == SolveStatus.TRIAGE:
             lines.insert(0, explain_triage(request, result.shortfalls, titles))
         return "\n".join(lines) or None

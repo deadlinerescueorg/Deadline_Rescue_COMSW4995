@@ -50,7 +50,11 @@ class IntakeAdapterTests(unittest.TestCase):
     """Check local deadline boundaries and real intake workspaces."""
 
     def test_filters_deadlines_using_local_midnights_across_dst(self) -> None:
-        """The fourteenth day can end later in UTC after the clock changes."""
+        """The fourteenth day can end later in UTC after the clock changes.
+
+        Only work due before the window is excluded; work due as it ends must
+        fit in it, and work due after it gets a head start.
+        """
         start = date(2026, 10, 31)
         now = datetime(2026, 10, 31, 4, tzinfo=UTC)
         inputs: PlanningInputs = {
@@ -65,11 +69,14 @@ class IntakeAdapterTests(unittest.TestCase):
             "calendars": [],
         }
         adapted = request_from_intake(inputs, start_date=start, timezone=ZONE, now=now)
-        self.assertEqual(adapted.excluded_task_ids, ("before", "at-end"))
+        self.assertEqual(adapted.excluded_task_ids, ("before",))
         self.assertEqual(
-            [task.id for task in adapted.request.tasks], ["at-start", "last-day"]
+            [task.id for task in adapted.request.tasks],
+            ["at-start", "last-day", "at-end"],
         )
-        last_task = adapted.request.tasks[-1]
+        # Work due exactly as the window ends must fit in it, as before.
+        self.assertEqual(adapted.request.head_start_targets(), {})
+        last_task = adapted.request.tasks[1]
         self.assertEqual(last_task.remaining_minutes, 31)
         self.assertEqual(last_task.required_blocks, 2)
         self.assertEqual(len(inputs["tasks"]), 4)

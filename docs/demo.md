@@ -101,7 +101,7 @@ refresh.**
    across a reload; after one, use **Replan, keeping what I can**, which is
    the same replan and is shown whenever the plan needs a refresh.
 4. Expected: status **Draft ready. Look it over, then approve it.** Most
-   upcoming sessions are unchanged; open **Why sessions moved**: one line moves
+   upcoming sessions are unchanged; open **About this plan**: one line moves
    a session ("Final Presentation: moved from ... because other changes needed
    that time.") and the rest are "added" lines for the missed work.
    The grid highlights the changes.

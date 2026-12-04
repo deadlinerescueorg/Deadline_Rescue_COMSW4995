@@ -193,8 +193,9 @@ class ToolContextTests(unittest.TestCase):
 
     def test_window_conflicts_and_excluded_tasks(self) -> None:
         """Route rejections are tool errors; out-of-window work is named."""
-        late = saved_task(id=str(uuid4()), title="Final", due="2026-12-20T09:00:00")
-        self.confirm(saved_task(), late)
+        # Work due before the window is out of it; work due after gets a head start.
+        outside = saved_task(id=str(uuid4()), title="Final", due="2026-11-20T09:00:00")
+        self.confirm(saved_task(), outside)
         report = generate_plan(self.ctx, NoArgs())
         self.assertIn('"outside_window": ["Final"]', report)
         bad = replace(self.ctx, timezone="Mars/Base")
