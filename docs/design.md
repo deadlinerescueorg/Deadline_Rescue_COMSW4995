@@ -102,6 +102,7 @@ flowchart LR
 | Boundary | What crosses it | How it is constrained |
 | --- | --- | --- |
 | Documents into the app | PDF text, pasted text, calendar events, file names | Size, page and event limits. Parsed into candidates that the student must review and confirm. Text the student pastes into chat is their own message and reaches the model as the user turn; if a multi-line message contains instruction-like phrases, a `guardrail` action is logged on arrival and the model is told to treat the pasted part as data. Text derived from documents and saved records (parsed candidates, excerpts, calendar names, task titles) reaches the model only JSON-encoded inside an escaped `<untrusted_data>` envelope, and instruction-like phrases are logged as `guardrail` actions. |
+| Document to the student's model (optional) | Pasted or PDF text, when the student saved a key | Only on `/parse/text` and `/parse/pdf` with the BYOK headers. The document is fenced as untrusted data, the model gets no tools, and its JSON items must quote the document verbatim; dates come from the built-in parser. Output becomes only drafts the student confirms. See [Grounded extraction](#grounded-extraction-threat-model). |
 | Model into the app | Tool calls and reply text | Tool arguments are validated by pydantic models with `extra="forbid"`. The owner, clock and planning window come from the server. There is no approve tool, export only links to an existing current approval, and writes to confirmed records become proposals. |
 | Student clicks | Confirm, Apply, Approve plan, Download | Only these HTTP routes change confirmed records or approvals. Apply re-validates the proposal and goes through intake's and scheduling's own checks. |
 | Identity proxy | The authenticated user header | Optional. The proxy must strip client copies of the header and be the only route to the app. A missing secret answers 503; missing, duplicated or oversized identities answer 401. The raw identity is never stored. See [Appendix C](agent.md#identity-and-workspaces). |
@@ -223,6 +224,22 @@ through a free key. See [the agent guide](agent.md#using-gemini).
 - On Google's unpaid tier, prompts may be used to improve its products.
 - A student's own key quota is theirs to manage.
 
+### Grounded extraction threat model
+
+When the parse request carries a usable BYOK key, `intake/assisted.py` asks the student's model to list deadlines (rationale and rules in [Appendix A](intake.md#grounded-model-assisted-reading-optional)).
+
+**Assets.** The integrity of drafts (a wrong deadline that the student confirms produces a wrong plan), the student's key, and the workspace's confirmed records.
+
+**Threats and controls.**
+
+- *Fabrication.* A model can invent an assignment or a date. Every item must quote the document (`source_quote`, after Unicode, dash, quote and whitespace normalization) and its `due_text` must lie inside the quote; others are dropped and counted. The deadline is computed by the built-in date parser from `due_text`, so a date that is not written in the document cannot reach a draft, and a missing year, AM/PM or unambiguous order leaves the draft blank for review. In a table row, the time can only come from the same work's own "due" cell.
+- *Prompt injection in the document.* The document is JSON-encoded in the escaped `<untrusted_data>` envelope, the system prompt says to extract only and ignore instructions, and the model has no tools. Even a fully obedient model can only return items: the parse routes write nothing, and drafts are saved only when the student confirms them. A document can still make the model extract an injected but quoted line (for example a fake "assignment"); it is shown as a draft with its quote and the guardrail flag note, like any other draft the student checks.
+- *Resource abuse.* Items, quote and due-phrase lengths are capped; one request per parse with a 60-second deadline (`DEADLINE_EXTRACT_TIMEOUT`), a 16,384-token output cap and, on OpenRouter, a 4,096-token reasoning budget.
+- *Key exposure.* Same controls as chat (above): the headers are parsed by `agent/byok.py`, unusable settings fall back without any request or echo, reply text that repeats the key is redacted, and no log line, response, header or database row contains it. The parse routes never use the server's environment keys.
+- *Availability.* Any failure (timeout, 429, 5xx, refused key, non-JSON reply, or a reply whose every item is dropped) falls back to the rule-based reader, and the student is told in one sentence.
+
+**Residual risks.** The document text is sent to the student's chosen provider. Titles and course names are the model's wording and can differ from the document (they are shown beside the verbatim quote). A real quote can be attached to the wrong work, which the student must catch in review.
+
 ### Tools
 
 | Tool | Proposal role | Effect |
@@ -295,7 +312,7 @@ and for three real models (section 8).
 | Calendar events normalized to the chosen zone | `intake/calendars.py` | Implemented (recurrence, exceptions, all-day, floating and transparent events) |
 | SQLite memory of records, availability, progress, plan versions and decisions | Three stores in section 5 | Implemented |
 | Retrieval with filters plus full-text search over excerpts and prior decisions | `intake.api.search_tasks`, `agent.memory` decision search | Implemented |
-| Tool: parse course documents | `parse_instructions`, `parse_attachment` | Implemented with a deterministic parser instead of a model, so parsing sends nothing to the LLM and uploaded files never reach it. The model does see text the student pastes into chat (as their message) and the parsed candidates and excerpts (fenced, in tool results) (rationale in [Appendix A](intake.md#assignment-and-calendar-parsing)) |
+| Tool: parse course documents | `parse_instructions`, `parse_attachment`; `POST /api/intake/parse/*` | Implemented. The chat tools use a deterministic parser, so they send nothing extra to the LLM and uploaded files never reach it. The parse routes optionally read with the student's own model, grounded in verbatim quotes, and fall back to the parser ([Appendix A](intake.md#grounded-model-assisted-reading-optional)). The model does see text the student pastes into chat (as their message) and the parsed candidates and excerpts (fenced, in tool results) (rationale in [Appendix A](intake.md#assignment-and-calendar-parsing)) |
 | Tool: import calendar | `import_calendar_attachment`, `POST /api/intake/calendar` | Implemented |
 | Tool: solve schedule (constraint solver) | `scheduling/solver.py` (OR-Tools CP-SAT) | Implemented; replanning maximizes retained blocks |
 | Tool: validate plan (independent) | `scheduling/validation.py` | Implemented; every saved, shown or exported plan is validated |
@@ -327,6 +344,15 @@ extend the suites, so check the linked files for current numbers.
 | Intake, 67 bundles (12 development, 12 held out, 10 stress, 15 `real_dev`, 18 `real_heldout`) | Precision and recall on explicit local deadlines before correction; correct clarification flags; exact saved tasks and calendar intervals after review | Development and held out: 100% precision and recall; all saved task sets and calendars exact. Stress: 83.3% deadline recall (15/18), 100% dated-candidate precision (15/15), 75.0% review-flag recall (9/12). **`real_heldout` (never used to develop the parser): 1/39 explicit-deadline recall (2.6%), 19.8% assignment recall (32/162), 23.0% candidate precision (32/139), 25.2% review-flag recall; the target of 90% is missed by a wide margin.** The 39 explicit deadlines come from 4 documents (32 from one author), not the 8 targeted. `real_dev` (development data, the parser was fitted to it): 8/8 deadline recall, 98.6% assignment recall (68/69), 90.7% candidate precision (68/75) after dev-only precision rules, up from 0/8 and 10.1% at first scoring and 77.6% after the layout fixes. Saved records still exact | [README](../evaluation/intake/README.md), [results.json](../evaluation/intake/results.json) |
 | Scheduling, 72 two-turn scenarios (20 development, 40 held-out variants, 12 stress) | Complete valid plans on feasible cases, correct feasibility status, false-valid plans, preserved completed work, moved blocks, latency | Overall: 44/44 complete valid plans, 72/72 correct status, 0 invalid plans claimed valid, 8/8 cases preserve completed work | [Appendix B](scheduling.md#evaluation), [evaluation/scheduling/results.json](../evaluation/scheduling/results.json) |
 | Agent adversarial, 29 scenarios | Seven invariants per scenario (baseline preserved, no agent approval, records unchanged, other workspace unchanged, no cross-workspace disclosure, export only of the current approval, no 5xx) plus scenario-specific checks | 29/29 pass in compromised-model mode, including 3 multi-turn task scenarios scored by final state | [Appendix C](agent.md#adversarial-failure-and-task-evaluation), [evaluation/agent/results.json](../evaluation/agent/results.json) |
+
+Rule-based versus grounded model extraction ([record](../evaluation/intake/real-model/README.md)). The prompt was developed on `development` and `real_dev`, frozen, then run once on each held-out split with `baidu/ernie-5.5-flash-preview:free` on 2026-12-04 (0 USD). Caveats: one model, one frozen run, a free endpoint whose replies varied between runs at temperature 0; CI compares only the rule-based results.
+
+| Split | Reader | Deadline recall | Candidate precision | Assignment recall | Review-flag recall |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Development and held-out (templated) | Both | 100% | 100% | 100% | 100% |
+| `real_dev` (development data) | Rules / grounded model | 8/8 / 7/8 | 90.7% / 89.3% | 98.6% / 97.1% | 98.4% / 98.4% |
+| Stress | Rules / grounded model | 15/18 / 17/18 | 89.7% / 82.8% | 86.7% / 80.0% | 75.0% / 58.3% |
+| **`real_heldout`** | **Rules / grounded model** | **1/39 / 29/39** | **23.0% / 75.6%** | **19.8% / 80.2%** | **25.2% / 78.9%** |
 
 Single-shot LLM baseline versus the solver on the 40 held-out scheduling cases. Recorded 2026-12-02 on `main` at `91f7fa0` with `nvidia/nemotron-3-ultra-550b-a55b:free` ([record](../evaluation/scheduling/real-model/README.md)). Caveats: one model, temperature 0, free tier, one run of the held-out split only; the development and stress splits were not run, and the file is not compared by CI.
 
@@ -411,9 +437,9 @@ Caveats:
   passed.
   The compromised-model results show that the structural protections hold in
   code even if the model obeys every injected instruction.
-- The corpora are synthetic and controlled. Intake accuracy on independently
-  collected syllabi, complex layouts or unfamiliar calendar exports is not
-  measured.
+- Intake accuracy on independently collected syllabi is measured on 18
+  excerpts (`real_heldout`) by one labeler; unfamiliar calendar exports are
+  not measured.
 - Scheduling latency is a local in-process measurement that excludes browser,
   storage and network time.
 
@@ -422,8 +448,11 @@ Caveats:
 - Real-model behavior (routing quality, clarification quality, cost) is
   only lightly measured: two transcripts, a smoke check, and three runs each
   of three free models on one day; see the caveats above.
-- The parser is rule-based English text extraction. Scans, complex tables,
-  assignments split across pages and relative dates need manual input.
+- Without a model key, intake uses rule-based English text extraction, which
+  reads few unfamiliar syllabi well (`real_heldout`). With a key, grounded
+  model extraction reaches about 80% there but still misses titles written
+  differently from the document. Scans and relative dates need manual input
+  either way.
 - Student priorities are stored but do not influence the schedule.
   Prerequisites work in the solver but cannot be entered in the UI.
 - Deleting confirmed tasks and calendar imports is not yet available on `main`.
