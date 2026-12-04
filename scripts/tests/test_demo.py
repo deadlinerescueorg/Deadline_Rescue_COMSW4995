@@ -352,6 +352,38 @@ class CommandTests(Folder):
         self.assertIsInstance(wrapper, demo.DemoWorkspaces)
         self.assertEqual((options["host"], options["port"]), ("127.0.0.1", 8124))
 
+    def test_serve_now_freezes_seed_and_planner_clock(self) -> None:
+        """``--now`` dates the inputs and pins the planner to that instant."""
+        built = self.folder / "root"
+        (built / "ui" / "dist").mkdir(parents=True)
+        (built / "ui" / "dist" / "index.html").write_text("<html>", encoding="utf-8")
+        frozen = datetime(2026, 12, 7, 10, tzinfo=ZoneInfo("America/New_York"))
+        seen: list[datetime] = []
+
+        def capture(*_: object, **__: object) -> None:
+            """Record the planner's clock while the server would be running."""
+            seen.append(scheduling_app.dependency_overrides[planning_time]())
+
+        try:
+            with (
+                patch.object(demo, "ROOT", built),
+                patch.object(uvicorn, "run", side_effect=capture),
+            ):
+                code, _, err = self.run_main(
+                    "--serve", "--now", "2026-12-07T10:00:00-05:00"
+                )
+        finally:
+            scheduling_app.dependency_overrides.pop(planning_time, None)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(seen, [frozen])
+        syllabus = (self.folder / "out" / "syllabus.txt").read_text("utf-8")
+        self.assertIn("Problem Set 3 due December 10, 2026", syllabus)
+
+    def test_now_needs_a_utc_offset(self) -> None:
+        """A naive ``--now`` is rejected rather than read in the local zone."""
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            demo.parser().parse_args(["--now", "2026-12-07T10:00:00"])
+
     def test_serve_needs_a_built_ui(self) -> None:
         """Without ``ui/dist`` the command stops with the fix to run."""
         with patch.object(demo, "ROOT", self.folder):
