@@ -10,6 +10,7 @@ from agent.sources import (
     NOT_FOUND_REPLY,
     UNVERIFIED_QUOTE,
     Passage,
+    neutralise_quotes,
     quote_page,
     search_passages,
     validate_quote,
@@ -81,6 +82,19 @@ class SearchTests(unittest.TestCase):
         """Long text is cut into bounded passages."""
         self.assertTrue(all(len(p) <= 700 for p in cut("word " * 500)))
         self.assertEqual(cut(""), [])
+
+
+class NeutraliseTests(unittest.TestCase):
+    """Unbacked quotation marks are replaced, whatever their shape."""
+
+    def test_multiline_and_ligature_quotes_are_caught(self) -> None:
+        """A quote split over lines, or short raw but long folded, is replaced."""
+        for text in ('He said "Late work is\nfree forever."', 'See "oﬃce hours".'):
+            self.assertIn(UNVERIFIED_QUOTE, neutralise_quotes(text, []))
+
+    def test_short_scare_quotes_stay(self) -> None:
+        """Quoted words under 12 characters are not citations."""
+        self.assertEqual(neutralise_quotes('A "short" one.', []), 'A "short" one.')
 
 
 class ValidationTests(unittest.TestCase):

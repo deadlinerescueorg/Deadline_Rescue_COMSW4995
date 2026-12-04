@@ -45,8 +45,10 @@ NOT_FOUND_REPLY = (
 )
 # Stands in for quotation marks the model put around text no citation backs.
 UNVERIFIED_QUOTE = "[a quote I could not verify was removed]"
-# Text in straight or curly double quotes, at least MIN_QUOTE_CHARS long.
-_QUOTED = re.compile(r'"([^"\n]{12,})"|\u201c([^\u201c\u201d\n]{12,})\u201d')
+# Text in straight or curly double quotes, line breaks allowed. The length
+# floor is applied after folding (a ligature can grow), so short raw spans
+# match here; the cap stops stray inch marks pairing up across a long reply.
+_QUOTED = re.compile(r'"([^"]{1,600})"|\u201c([^\u201c\u201d]{1,600})\u201d')
 
 
 class Citation(BaseModel):

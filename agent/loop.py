@@ -528,6 +528,8 @@ def _final(turn: _Turn, text: str) -> TurnResult:
     student sees that the search timed out rather than proved infeasibility.
     """
     ctx, outstanding = turn.ctx, turn.outstanding
+    # Quotation marks in any reply must be backed by a verified citation.
+    text = neutralise_quotes(text, ctx.citations)
     if outstanding:
         return _finish(turn, "blocker", text, f"tool:{next(reversed(outstanding))}")
     if ctx.planned and all(s is SolveStatus.UNRESOLVED for s in ctx.planned):
@@ -548,8 +550,7 @@ def _final(turn: _Turn, text: str) -> TurnResult:
             outcome,
             f"{NOT_FOUND_CORE} Meanwhile, this turn: " + "; ".join(done) + ".",
         )
-    # Quotation marks in the reply must be backed by a verified citation.
-    return _finish(turn, outcome, neutralise_quotes(text, ctx.citations))
+    return _finish(turn, outcome, text)
 
 
 def _report_side_effects(turn: _Turn) -> None:

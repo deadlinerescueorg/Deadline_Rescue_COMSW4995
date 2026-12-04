@@ -114,7 +114,9 @@ describe("PaceSuggestions", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Not now for Lab report" }),
     );
-    expect(document.activeElement?.textContent).toMatch(/estimates stay/);
+    expect(document.activeElement).toBe(
+      screen.getByText("Okay, your estimates stay as they are."),
+    );
   });
 
   it("falls back to the previous suggestion when the last is dismissed", async () => {
