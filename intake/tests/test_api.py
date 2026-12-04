@@ -26,7 +26,9 @@ from httpx2 import Response
 from starlette.types import Message
 
 from intake import api
-from intake.api import COOKIE_NAME, app, planning_inputs, save_validated_plan
+from intake.api import COOKIE_NAME, app, planning_inputs
+from intake.tests.inline_sandbox import use_inline_sandbox
+from intake.tests.legacy_plans import write_legacy_plan
 
 BASE = "/api/intake"
 NY = "America/New_York"
@@ -63,6 +65,7 @@ class ApiTestCase(unittest.TestCase):
 
     def setUp(self) -> None:
         """Create a temporary database and two independent browser clients."""
+        use_inline_sandbox(self)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.db = Path(tmp.name) / "data.db"
@@ -193,7 +196,7 @@ class DeleteWorkspaceTests(ApiTestCase):
         )
         self.upload(self.client)
         owner = self.client.cookies[COOKIE_NAME]
-        save_validated_plan(owner, uuid4(), [])
+        write_legacy_plan(owner, uuid4(), [])
         self.confirm(self.other, task())
         res = self.client.delete(BASE + "/workspace")
         self.assertEqual((res.status_code, res.content), (204, b""))
@@ -343,7 +346,7 @@ class SchemaTests(ApiTestCase):
     """Versioned schema migrations."""
 
     def test_legacy_database_is_upgraded_in_place(self) -> None:
-        """A Week 1 database (user_version 0) keeps its rows and gains tables."""
+        """A pre-versioning database (user_version 0) keeps its rows and gains tables."""
         with closing(sqlite3.connect(self.db)) as db, db:
             db.execute(
                 "CREATE TABLE intake_tasks (owner TEXT, id TEXT, title TEXT,"

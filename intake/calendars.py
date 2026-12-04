@@ -21,7 +21,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import recurring_ical_events
-from icalendar import Calendar
+from icalendar import Calendar, Component
 
 # Pydantic needs typing_extensions.TypedDict on Python < 3.12 to build
 # response schemas from TypedDict return annotations.
@@ -229,6 +229,33 @@ def _window(start: date, tz: tzinfo) -> tuple[datetime, datetime]:
         raise CalendarError("Choose a start date within the supported range.") from exc
 
 
+def is_free(item: Component) -> bool:
+    """Return whether an event leaves the student free.
+
+    That is a cancelled event, one marked transparent (``TRANSP``) or shown as
+    free by Outlook (``X-MICROSOFT-CDO-BUSYSTATUS:FREE``), and an invitation
+    the student declined. An export does not say which attendee is the
+    student, so ``PARTSTAT=DECLINED`` counts only when every guest other than
+    the organizer declined; a mixed reply stays busy, the safe side.
+    """
+    if (
+        str(item.get("STATUS", "")).upper() == "CANCELLED"
+        or str(item.get("TRANSP", "")).upper() == "TRANSPARENT"
+        or str(item.get("X-MICROSOFT-CDO-BUSYSTATUS", "")).upper() == "FREE"
+    ):
+        return True
+    organizer = str(item.get("ORGANIZER", "")).lower()
+    guests = item.get("ATTENDEE", [])
+    if not isinstance(guests, list):
+        guests = [guests]
+    replies = [
+        str(guest.params.get("PARTSTAT", "")).upper()
+        for guest in guests
+        if str(guest).lower() != organizer
+    ]
+    return bool(replies) and all(reply == "DECLINED" for reply in replies)
+
+
 def expand(job: tuple[bytes | str, date, str]) -> list[BusyInterval]:
     """Expand a calendar in-process; :func:`busy_intervals` bounds the call.
 
@@ -250,10 +277,7 @@ def expand(job: tuple[bytes | str, date, str]) -> list[BusyInterval]:
         # Date bounds cover floating, all-day and far-offset events near the
         # window edges; exact clipping happens below.
         for item in recurring_ical_events.of(cal).between(first, last):
-            if (
-                str(item.get("STATUS", "")).upper() == "CANCELLED"
-                or str(item.get("TRANSP", "")).upper() == "TRANSPARENT"
-            ):
+            if is_free(item):
                 continue
             begin = item.decoded("DTSTART")
             finish = (

@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from icalendar import Calendar, Event
 
 from intake.api import COOKIE_NAME
+from intake.tests.inline_sandbox import use_inline_sandbox
 from scheduling.api import app, planning_time
 from scheduling.models import Session, TimeInterval
 from scheduling.plan_store import PlanStore
@@ -54,6 +55,7 @@ class PreviewApiTests(unittest.TestCase):
 
     def setUp(self) -> None:
         """Use a fixed server clock and a database created for each test."""
+        use_inline_sandbox(self)
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.plan_path = Path(self.folder.name) / "plans.sqlite3"

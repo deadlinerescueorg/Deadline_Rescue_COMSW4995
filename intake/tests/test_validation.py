@@ -23,6 +23,7 @@ from pypdf import PageObject, PdfWriter
 from intake.api import app
 from intake.calendars import busy_intervals
 from intake.documents import extract, pdf_pages, read_pdf
+from intake.tests.inline_sandbox import use_inline_sandbox
 
 BASE = "/api/intake"
 NY = "America/New_York"
@@ -68,6 +69,7 @@ class ApiValidationTests(unittest.TestCase):
 
     def setUp(self) -> None:
         """Point the API at a throwaway SQLite database."""
+        use_inline_sandbox(self)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         env = patch.dict(os.environ, DEADLINE_DB=str(Path(tmp.name) / "data.db"))
@@ -128,10 +130,13 @@ class ApiValidationTests(unittest.TestCase):
         self.assertEqual(res.status_code, 422)
 
     def test_workspace_task_limit(self) -> None:
-        """A workspace stores at most 30 confirmed tasks across batches."""
-        self.assertEqual(self.confirm(*(task() for _ in range(30))).status_code, 200)
-        res = self.confirm(task())
+        """A workspace holds at most 30 unfinished upcoming tasks."""
+        far = task(due="2099-01-01T09:00")
+        batch = [dict(far, id=str(uuid4())) for _ in range(31)]
+        self.assertEqual(self.confirm(*batch[:30]).status_code, 200)
+        res = self.confirm(batch[30])
         self.assertEqual(res.status_code, 422)
+        self.assertIn("30 unfinished", res.json()["detail"])
         self.assertEqual(len(self.client.get(BASE + "/workspace").json()["tasks"]), 30)
 
     def test_zone_like_names_are_client_errors(self) -> None:

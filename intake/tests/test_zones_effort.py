@@ -26,6 +26,7 @@ from intake.documents import (
     extract,
     source_zone,
 )
+from intake.tests.inline_sandbox import use_inline_sandbox
 
 SYLLABUS = (
     "COMS W4111 Introduction to Databases, Fall 2026\n"
@@ -232,6 +233,7 @@ class ParseApiTests(unittest.TestCase):
 
     def setUp(self) -> None:
         """Use a temporary database."""
+        use_inline_sandbox(self)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         database = str(Path(folder.name) / "intake.db")

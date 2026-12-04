@@ -470,6 +470,29 @@ export default function App() {
     );
   }
 
+  function clearFinished(count) {
+    const ok = window.confirm(
+      `Remove ${count} finished assignment${count === 1 ? "" : "s"}? ` +
+        "Their logged progress is deleted too. This cannot be undone.",
+    );
+    if (!ok) return;
+    return run(
+      "checklist",
+      async () => {
+        let result;
+        try {
+          result = await api("/tasks/clear-finished", { method: "POST" });
+        } catch (e) {
+          deleteFailure(e, "task", "Removing assignments");
+        }
+        await refresh();
+        const n = result.removed;
+        return `Removed ${n} finished assignment${n === 1 ? "" : "s"}.`;
+      },
+      () => headings.checklist.current,
+    );
+  }
+
   function removeCalendar(source) {
     const ok = window.confirm(
       `Remove the busy times imported from ${source}? You can import the ` +
@@ -886,6 +909,7 @@ export default function App() {
                     disabled={busy || !ready}
                     onLog={logWork}
                     onRemove={removable.task ? removeTask : null}
+                    onClearFinished={removable.task ? clearFinished : null}
                     onPriority={setPriority}
                     shortfalls={planState.shortfalls ?? []}
                     startDate={start}

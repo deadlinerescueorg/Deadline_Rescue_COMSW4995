@@ -576,13 +576,13 @@ def title_of(lines: list[str]) -> str:
     (``Homework 1: Read the syllabus and ...``).
     """
     first = next((ln for ln in lines if not BARE_DUE.fullmatch(plain(ln))), lines[0])
-    cells = row(first)
-    if cells:
+    fields = row(first)
+    if fields:
         # The cell with the due cue names the work; failing that, the first
         # cell with an assignment noun.
         first = next(
-            (c for c in cells if DUE.search(c) and TASK.search(c)),
-            next((c for c in cells if TASK.search(c) and not REVIEW.search(c)), first),
+            (c for c in fields if DUE.search(c) and TASK.search(c)),
+            next((c for c in fields if TASK.search(c) and not REVIEW.search(c)), first),
         )
     title = DUE.split(plain(first), maxsplit=1)[0]
     dated = DATE.search(title)
@@ -707,7 +707,7 @@ def candidate(
 
 
 def table_candidates(
-    cells: list[str],
+    row_cells: list[str],
     line: str,
     table: Table,
     origin: Origin,
@@ -719,18 +719,18 @@ def table_candidates(
     topic, a room, a second date) cannot change it. A row with an empty work
     cell lists no assignment.
     """
-    if max(table.work, table.date) >= len(cells):
+    if max(table.work, table.date) >= len(row_cells):
         return []
-    work = cells[table.work]
+    work = row_cells[table.work]
     if CANCELLED.search(work) or REVIEW.search(work):
         return []
     names = [n.strip(JUNK) for n in plain(work).split(";")]
     names = [n for n in names if not ADMIN.search(n)]
-    result = deadline(cells[table.date], workspace)
+    result = deadline(row_cells[table.date], workspace)
     cue = DUE.search(work)
     if not result[0] and cue and not DATE.search(work[cue.end() :]):
         # "Homework 1 due 11:59 pm" under a Date column supplies the time.
-        result = deadline(f"{cells[table.date]} {work[cue.end() :]}", workspace)
+        result = deadline(f"{row_cells[table.date]} {work[cue.end() :]}", workspace)
     return [build(name, line, result, origin) for name in names if name]
 
 
@@ -794,12 +794,14 @@ class Scanner:
         self.heading = False
 
     @staticmethod
-    def course_of(line: str, text: str, starts: bool) -> str | None:
+    def course_of(line: str, text: str, opens_assignment: bool) -> str | None:
         """Return the course a line names, or ``None`` if it is not a heading.
 
         A line that opens with a course code names it. So does ``Course: ...``
         (the code alone when one follows) and a Markdown heading containing a
         code after an institution prefix (``# UBC CPSC 330: Machine Learning``).
+        ``opens_assignment`` says the line starts an assignment, so a code
+        buried in a Markdown heading is part of its title, not a course.
         """
         match = COURSE_LINE.search(text)
         heading = HEADING.fullmatch(text)
@@ -810,7 +812,7 @@ class Scanner:
             return named[0] if named else heading[1].strip()
         found = (
             None
-            if starts or not LEAD_HASH.match(line.lstrip())
+            if opens_assignment or not LEAD_HASH.match(line.lstrip())
             else COURSE.search(text)
         )
         return found[0] if found else None
@@ -955,13 +957,13 @@ def names_work(text: str, dated_cue: bool) -> bool:
     will``), so policy prose such as "To turn in each lab, run ..." or "There
     is no final exam" is not drafted.
     """
-    cells = row(text)
-    if not cells and is_sentence(text, dated_cue):
+    fields = row(text)
+    if not fields and is_sentence(text, dated_cue):
         return False
     if dated_cue:
         return True
-    if cells:
-        return any(names_work(cell, dated_cue) for cell in cells)
+    if fields:
+        return any(names_work(cell, dated_cue) for cell in fields)
     task = TASK.search(text)
     if not task or POLICY.search(text):
         return False

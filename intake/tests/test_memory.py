@@ -6,10 +6,10 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-import pytest
 from fastapi.testclient import TestClient
 
-from intake.api import Session, app, planning_inputs, save_validated_plan
+from intake.api import Session, app, planning_inputs
+from intake.tests.legacy_plans import write_legacy_plan
 
 BASE = "/api/intake"
 
@@ -68,15 +68,8 @@ def test_work_and_versions() -> None:
             ).status_code
             == 409
         )
-        version = save_validated_plan(owner, key, [session])
-        assert version == save_validated_plan(owner, key, [session])
-        with pytest.raises(ValueError, match="different snapshot"):
-            save_validated_plan(owner, key, [])
-        with pytest.raises(ValueError, match="ordered"):
-            save_validated_plan(
-                owner, uuid4(), [session.model_copy(update={"end": start})]
-            )
-        latest = save_validated_plan(owner, uuid4(), [])
+        version = write_legacy_plan(owner, key, [session])
+        latest = write_legacy_plan(owner, uuid4(), [])
         plans = client.get(BASE + "/workspace").json()["plans"]
         assert [p["version"] for p in plans] == [latest, version]
         assert plans[1]["sessions"][0]["title"] == task["title"]

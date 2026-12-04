@@ -40,6 +40,8 @@ function shortfallNote(shortfall) {
  * @param {boolean} props.disabled Lock every control (page busy).
  * @param {(task: object, entryId: string, minutes: number, input: HTMLInputElement) => void} props.onLog
  * @param {((task: object) => void)|null} props.onRemove Null hides "Remove".
+ * @param {((count: number) => void)|null} [props.onClearFinished] Remove every
+ *   finished assignment at once; null hides "Clear finished".
  * @param {((task: object, priority: string) => void)|null} [props.onPriority]
  *   Save a new priority; null shows it as text only.
  * @param {object[]} [props.shortfalls] Tasks the current plan cuts short.
@@ -55,6 +57,7 @@ export default function Checklist({
   disabled,
   onLog,
   onRemove,
+  onClearFinished = null,
   onPriority = null,
   shortfalls = [],
   startDate = "",
@@ -67,6 +70,7 @@ export default function Checklist({
   const ordered = [...tasks].sort(
     (a, b) => (Date.parse(a.due) || 0) - (Date.parse(b.due) || 0),
   );
+  const finished = tasks.filter((t) => !(Number(t.minutes) > 0)).length;
   return (
     <section aria-labelledby={titleId} className="panel">
       <div className="panel-head">
@@ -74,6 +78,16 @@ export default function Checklist({
           Your assignments
         </h2>
         <span className="hint">{tasks.length} saved</span>
+        {onClearFinished && finished > 0 && (
+          <button
+            type="button"
+            className="link"
+            disabled={disabled}
+            onClick={() => onClearFinished(finished)}
+          >
+            Clear finished ({finished})
+          </button>
+        )}
       </div>
       <SectionStatus section="checklist" feedback={feedback} />
       {tasks.length === 0 ? (
