@@ -203,22 +203,45 @@ def suggest(
     return due or when.isoformat(), note + (NOTE_NUMERIC if found["nmonth"] else "")
 
 
+def suggest_draft(
+    draft: Candidate,
+    text: str,
+    today: date | None,
+    workspace: ZoneInfo | None,
+    focus: str | None = None,
+) -> None:
+    """Fill ``suggested_due`` and extend the note, in place, when one applies.
+
+    Args:
+        draft: A draft; nothing happens when it already has a ``due``.
+        text: The whole document.
+        today: The upload date, or ``None`` when unknown.
+        workspace: The student's zone.
+        focus: The text to read the date from instead of the draft's whole
+            excerpt (the grounded reader's own due phrase and what follows
+            it), so another date in the quote is never offered.
+    """
+    if draft["due"]:
+        return
+    result = suggest(
+        draft["excerpt"] if focus is None else focus, text, today, workspace
+    )
+    if result is not None:
+        draft["suggested_due"], note = result
+        draft["note"] = f"{draft['note']} {note}".strip()
+
+
 def add_suggestions(
     drafts: Iterable[Candidate],
     pages: Iterable[str],
     today: date | None,
     workspace: ZoneInfo | None,
 ) -> None:
-    """Fill ``suggested_due`` on drafts with no ``due``, in place.
+    """Run :func:`suggest_draft` on each draft, reading its whole excerpt.
 
     ``due`` and ``needs_date_review`` are never changed. Drafts that already
     have a deadline keep ``suggested_due`` empty.
     """
     text = "\n".join(pages)
     for draft in drafts:
-        if draft["due"]:
-            continue
-        result = suggest(draft["excerpt"], text, today, workspace)
-        if result is not None:
-            draft["suggested_due"], note = result
-            draft["note"] = f"{draft['note']} {note}".strip()
+        suggest_draft(draft, text, today, workspace)

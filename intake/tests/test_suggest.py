@@ -147,8 +147,16 @@ class FakeModel:
 
     name = "fake"
 
-    def __init__(self) -> None:
-        """Start with no recorded calls."""
+    def __init__(
+        self, quote: str = "Project 2 due Nov 29", due: str = "Nov 29"
+    ) -> None:
+        """Propose one item quoting ``quote`` with the due phrase ``due``."""
+        self.item = {
+            "title": "Project 2",
+            "course": "",
+            "due_text": due,
+            "source_quote": quote,
+        }
         self.calls: list[tuple[Sequence[Message], Sequence[Message]]] = []
 
     def complete(
@@ -156,13 +164,7 @@ class FakeModel:
     ) -> ModelReply:
         """Record the call and return one grounded item."""
         self.calls.append((messages, tools))
-        item = {
-            "title": "Project 2",
-            "course": "",
-            "due_text": "Nov 29",
-            "source_quote": "Project 2 due Nov 29",
-        }
-        return ModelReply(content=json.dumps({"items": [item]}))
+        return ModelReply(content=json.dumps({"items": [self.item]}))
 
 
 @patch("intake.assisted.upload_date", new=lambda: TODAY)
@@ -188,6 +190,21 @@ class ReaderTests(unittest.TestCase):
         self.assertTrue(found["needs_date_review"])
         self.assertEqual(found["suggested_due"], "2026-11-29")
         self.assertIn("Fall 2026 term", found["note"])
+
+    def test_a_grounded_suggestion_ignores_other_dates_in_the_quote(self) -> None:
+        """The due phrase "Friday" has no date, so Nov 29 is not offered."""
+        doc = "Fall 2026\nOn Nov 29 we start; Project 2 due Friday\n"
+        model = FakeModel("On Nov 29 we start; Project 2 due Friday", "Friday")
+        [found] = read_document([doc], "x", None, model).candidates
+        self.assertEqual((found["due"], found["suggested_due"]), ("", ""))
+
+    def test_a_grounded_suggestion_keeps_a_zone_after_the_phrase(self) -> None:
+        """A quote that stops before "PST" still converts the zoned time."""
+        doc = "Fall 2026\nProject 2 due Nov 29 at 11:59 PM PST\n"
+        model = FakeModel("Project 2 due Nov 29 at 11:59 PM", "Nov 29 at 11:59 PM")
+        reading = read_document([doc], "x", "America/New_York", model)
+        [found] = reading.candidates
+        self.assertEqual(found["suggested_due"], "2026-11-30T02:59")
 
 
 if __name__ == "__main__":

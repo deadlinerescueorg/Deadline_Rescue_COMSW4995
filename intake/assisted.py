@@ -43,6 +43,7 @@ import unicodedata
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from enum import StrEnum
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -74,7 +75,7 @@ from .documents import (
     workspace_zone,
 )
 from .layout import row
-from .suggest import add_suggestions, upload_date
+from .suggest import add_suggestions, suggest_draft, upload_date
 
 LOG = logging.getLogger(__name__)
 
@@ -588,6 +589,25 @@ def _candidate(
     return _Grounded(item, draft, starts[0], starts[0] + len(quote))
 
 
+def _suggest(
+    found: _Grounded,
+    document: _Document,
+    workspace: ZoneInfo | None,
+    today: date | None,
+) -> None:
+    """Suggest a year from the document's own text at the item's due phrase.
+
+    Only one distinct reading of the phrase counts, and the text that directly
+    follows it (AM/PM, a time zone) comes along, as in :func:`read_due`.
+    """
+    quote = normalize(found.item.source_quote or found.item.due_text)
+    spans = document.due_spans(quote, normalize(found.item.due_text))
+    text = document.text
+    readings = {text[start:end] + _clock_tail(text[end:]) for start, end in spans}
+    if len(readings) == 1:
+        suggest_draft(found.draft, text, today, workspace, readings.pop())
+
+
 def _add_estimate(found: _Grounded, document: _Document, starts: list[int]) -> None:
     """Fill ``minutes`` from a stated estimate that belongs to this work.
 
@@ -618,8 +638,13 @@ def ground(
     pages: Sequence[str],
     source: str,
     timezone: str | None,
+    today: date | None = None,
 ) -> tuple[list[Candidate], _Tally]:
     """Validate raw model items against the document and build drafts.
+
+    A draft left without a deadline because its due phrase has no year gets a
+    ``suggested_due`` (see :mod:`intake.suggest`), read only from that phrase
+    in the document and dated against ``today``.
 
     Returns:
         The drafts, in the model's order without exact duplicates, and the
@@ -636,6 +661,7 @@ def ground(
             continue
         found = _candidate(item, document, source, timezone, tally)
         if found is not None:
+            _suggest(found, document, workspace_zone(timezone), today)
             grounded.append(found)
     starts = sorted({found.start for found in grounded})
     drafts: list[Candidate] = []
@@ -686,12 +712,11 @@ def read_document(
             built-in reader finds too many candidates.
     """
     reading = _read(pages, source, timezone, model, unusable)
-    add_suggestions(
-        reading.candidates,
-        pages,
-        upload_date(),
-        workspace_zone(timezone),
-    )
+    if reading.reader is Reader.BUILT_IN:
+        # Grounded drafts were handled in ground(), from their own due phrase.
+        add_suggestions(
+            reading.candidates, pages, upload_date(), workspace_zone(timezone)
+        )
     return reading
 
 
@@ -719,7 +744,7 @@ def _read(
         items = parse_reply(answer.content)
     except InvalidOutputError:
         return _built_in(request, Fallback.INVALID_OUTPUT)
-    drafts, tally = ground(items, pages, source, timezone)
+    drafts, tally = ground(items, pages, source, timezone, upload_date())
     if not drafts and (tally.ungrounded or tally.invalid):
         return _built_in(request, Fallback.INVALID_OUTPUT, tally)
     return Reading(
