@@ -134,8 +134,9 @@ assignments. Details: [docs/scheduling.md](docs/scheduling.md#pace-learning).
 A large assignment can be split into ordered steps: open **Break into steps**
 under it on the checklist and add, say, "Pick topic", "Outline", "Draft" and
 "Revise", each with its own time and, if you like, its own earlier due date.
-Each step's time moves out of the assignment's estimate (which keeps at least
-30 minutes for its final step), so the total stays the same. Steps show under
+Each step's time moves out of the assignment's estimate as far as it can
+spare it, so splitting doesn't double your work; the assignment keeps at least
+30 minutes (and any time already logged) for its final step. Steps show under
 their assignment and **Move up** / **Move down** reorders them. The plan never
 starts a step before the one before it is planned to finish, and says so. For
 work due after the two-week window, the first open step gets a head start and

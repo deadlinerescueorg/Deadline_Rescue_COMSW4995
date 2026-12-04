@@ -536,12 +536,17 @@ export default function App() {
           await refresh();
           return e.message;
         }
-        await refresh();
+        // Saved: clear the form now, so a failed reload can't lead to a
+        // second, duplicate step.
         saved = true;
+        await refresh();
         const moved = Number(result?.moved_minutes) || 0;
-        return moved > 0
-          ? `Moved ${durationShort(moved)} from ${cleanTitle(parent.title)}’s estimate, so your total stays the same.`
-          : "Step added.";
+        const name = cleanTitle(parent.title);
+        if (moved <= 0) return "Step added.";
+        if (moved >= minutes)
+          return `Moved ${durationShort(moved)} from ${name}’s estimate, so your total stays the same.`;
+        const kept = Number(result?.parent_minutes) || 0;
+        return `Moved ${durationShort(moved)} from ${name}’s estimate; it keeps ${durationShort(kept)} for its final step.`;
       },
       (e) =>
         document.getElementById(

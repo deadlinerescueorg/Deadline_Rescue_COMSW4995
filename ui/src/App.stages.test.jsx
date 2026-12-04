@@ -174,6 +174,38 @@ describe("staged subtasks", () => {
     expect(calls(fetchMock, WORKSPACE)).toHaveLength(2);
   });
 
+  it("says the assignment keeps time when it can't spare it all", async () => {
+    serve({
+      [WORKSPACE]: ok({ tasks: [PAPER], busy: [] }),
+      "POST /api/intake/tasks/paper/stages": () =>
+        reply(201, { id: "s1", moved_minutes: 30, parent_minutes: 30 }),
+    });
+    await open();
+    await fillStep("Pick topic", "2");
+    await screen.findByText(
+      "Moved 30 min from Research paper’s estimate; it keeps 30 min for its final step.",
+    );
+  });
+
+  it("clears the form once saved, even if the reload fails", async () => {
+    const fetchMock = serve({
+      [WORKSPACE]: [
+        ok({ tasks: [PAPER], busy: [] }),
+        () => reply(503, { detail: "Try again." }),
+      ],
+      "POST /api/intake/tasks/paper/stages": () =>
+        reply(201, { id: "s1", moved_minutes: 0, parent_minutes: 60 }),
+    });
+    await open();
+    await fillStep("Pick topic", "1");
+    await waitFor(() => expect(calls(fetchMock, WORKSPACE)).toHaveLength(2));
+    await waitFor(() =>
+      expect(
+        within(item("Research paper")).getByLabelText("Step name").value,
+      ).toBe(""),
+    );
+  });
+
   it("omits the due date when left empty", async () => {
     const fetchMock = serve({
       [WORKSPACE]: ok({ tasks: [PAPER], busy: [] }),
