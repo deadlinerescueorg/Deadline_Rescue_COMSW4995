@@ -78,7 +78,17 @@ sentence about where you stand and follows three steps:
    then **Approve this plan** and **Download calendar (.ics)**.
 
 Time zone, the first day of the two-week window, study limits, imported
-calendars, plan history and deleting your data are under **Settings**.
+calendars, plan history, the calendar subscription and deleting your data are
+under **Settings**.
+
+**Subscribe instead of downloading.** Under **Settings → Calendar**, select
+**Subscribe in your calendar app** to get a private link for Google, Apple or
+Outlook Calendar. Every plan you approve then appears there by itself (apps
+refresh on their own schedule, often within a few hours). The link is a
+secret: anyone who has it can see your study-session titles and times. **Get a
+new link** replaces it, **Turn off** stops it, and **Delete all my data** also
+removes it. Details: [calendar feed](docs/scheduling.md#calendar-subscription-feed).
+No new environment variables are involved.
 
 The server needs no model key to run. The chat assistant is bring-your-own-key:
 each student pastes their own Gemini or OpenRouter key under **Settings →

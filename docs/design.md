@@ -105,6 +105,7 @@ flowchart LR
 | Model into the app | Tool calls and reply text | Tool arguments are validated by pydantic models with `extra="forbid"`. The owner, clock and planning window come from the server. There is no approve tool, export only links to an existing current approval, and writes to confirmed records become proposals. |
 | Student clicks | Confirm, Apply, Approve plan, Download | Only these HTTP routes change confirmed records or approvals. Apply re-validates the proposal and goes through intake's and scheduling's own checks. |
 | Identity proxy | The authenticated user header | Optional. The proxy must strip client copies of the header and be the only route to the app. A missing secret answers 503; missing, duplicated or oversized identities answer 401. The raw identity is never stored. See [Appendix C](agent.md#identity-and-workspaces). |
+| Calendar apps and the open internet | One public read route, `GET /api/scheduling/feed/<token>.ics` | A bearer token in the URL is the only credential. Only a hash is stored; unknown tokens are a uniform 404; reads are rate limited; the body is the latest approved plan and nothing else. See [Calendar feed threat model](#calendar-feed-threat-model). |
 | Workspaces | Rows in all three stores | Every query is keyed by the server-derived owner. The adversarial evaluation checks that another workspace's records cannot be read, changed or disclosed. |
 
 ## 4. Agent decision flow
@@ -226,6 +227,32 @@ through a free key. See [the agent guide](agent.md#using-gemini).
 - On Google's unpaid tier, prompts may be used to improve its products.
 - A student's own key quota is theirs to manage.
 
+### Calendar feed threat model
+
+**Asset.** The titles and times of a student's approved study sessions ("Chem lab report", "Tuesday 7 pm"). They say which courses the student takes and when they are free.
+
+**Trust boundary.** The feed is the one route that answers without a cookie or sign-in, because calendar apps cannot send either. Whoever holds the URL is, for that route, the student.
+
+**Who might attack it.** Someone who guesses or enumerates URLs; someone who learns a URL (shared screen, chat, browser history, a log, a calendar app's sharing); someone who steals a database or backup; someone who floods the route; a hostile web page.
+
+**Controls.**
+
+- *Guessing.* 256-bit tokens from `secrets.token_urlsafe`, so enumeration is infeasible. Unknown, malformed and revoked tokens return the same plain 404, so the response does not reveal whether a token ever existed; lookup is by SHA-256 digest through an index, so timing carries nothing about the token's characters, and the digest match is confirmed with `hmac.compare_digest`. A global budget for unknown tokens bounds guessing, and valid fetches do not draw on it.
+- *Database theft.* Only the SHA-256 of a token is stored. A fast unsalted hash is adequate because the input is 256 random bits, not a password; stolen hashes cannot be reversed into URLs.
+- *Leakage by exposure.* The page warns that anyone with the link sees titles and times. "Get a new link" revokes the old one at once, "Turn off" removes it, and "Delete all my data" removes it with everything else. The token is shown once and never returned by `GET /feed`. Responses are `Cache-Control: private, no-cache`, `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`, so shared caches, referrers and crawlers keep nothing. Access-log lines are redacted by a logging filter on `uvicorn.access` and `gunicorn.access`; the application itself logs no token or owner on this route.
+- *Minimal content.* The body is built only from the owner's latest approved plan. Drafts, other versions, source excerpts, other workspaces and identifiers are never included, and the event UIDs are derived (UUIDv5) from the workspace, task and block start, so they do not reveal the workspace id.
+- *CSRF and write abuse.* Creating and revoking need the `X-Requested-With` header and the owner's own session; the public route accepts only GET and HEAD.
+- *Denial of service.* Sliding-window limits per token, for unknown tokens, and overall (429 with `Retry-After`); the per-token table is bounded; a feed render is one indexed lookup and a short validation. The unknown-token and overall limits are shared, so a flood can make the feed answer 429 to everyone for a while. Calendar apps keep their last copy and retry later, which is why the limits are generous and the plan is cheap to build.
+
+**Residual risks.**
+
+- Possession is authorization. Anyone who gets the URL can read the plan until it is rotated or turned off; calendar services also hold the URL (and, for Google, fetch the URL from their servers and keep a copy of the events).
+- A revoked link is not recalled from events a calendar app already downloaded; they remain there until the student removes the subscription.
+- Rate limits are per process, so with several workers the effective ceilings are multiplied.
+- A reverse proxy or CDN in front can log the path. Configure it to drop or mask `/api/scheduling/feed/` URLs, and do not cache it publicly.
+- In sign-in mode the proxy must exempt this one path from authentication; everything else stays protected.
+- The approved plan is served even when the student's inputs have since changed, by design (see [the scheduling guide](scheduling.md#calendar-subscription-feed)).
+
 ### Tools
 
 | Tool | Proposal role | Effect |
@@ -321,7 +348,7 @@ and for three real models (section 8).
 | Exports require validation and approval | Download route checks latest approval, input fingerprint and independent validation | Implemented |
 | Versioned records support rollback | Plan versions are immutable and the last approval survives failed turns and replans | Partial: there is no route to restore an arbitrary earlier version |
 | Sessions isolate student data | Owner from an HTTP-only cookie, or from the HMAC of a proxy-authenticated identity | Implemented; 5 isolation scenarios |
-| Users can delete uploads | Raw uploads are never stored (only reviewed records and excerpts). `DELETE /api/intake/tasks/{id}` and `/api/intake/calendars/{source}` delete confirmed tasks or a calendar's busy times; `DELETE /api/intake/workspace` ("Delete all my data") deletes the workspace's agent memory, plan versions, approvals, study limits and intake records, then expires the cookie; `DELETE /api/agent/history` forgets agent memory only | Implemented, except chat-turn rate-limit timestamps (no content), which are kept. In sign-in mode the owner stays the same, so deleting cannot reset that user's turn allowance; a cookie workspace gets a new owner and a fresh allowance anyway (as it does when a client drops its cookie), which `DEADLINE_AGENT_DAILY_TURNS` bounds |
+| Users can delete uploads | Raw uploads are never stored (only reviewed records and excerpts). `DELETE /api/intake/tasks/{id}` and `/api/intake/calendars/{source}` delete confirmed tasks or a calendar's busy times; `DELETE /api/intake/workspace` ("Delete all my data") deletes the workspace's agent memory, plan versions, approvals, study limits, calendar feed link and intake records, then expires the cookie; `DELETE /api/agent/history` forgets agent memory only | Implemented, except chat-turn rate-limit timestamps (no content), which are kept. In sign-in mode the owner stays the same, so deleting cannot reset that user's turn allowance; a cookie workspace gets a new owner and a fresh allowance anyway (as it does when a client drops its cookie), which `DEADLINE_AGENT_DAILY_TURNS` bounds |
 | Parser failures, malformed model responses and API limits preserve the last valid plan and name the blocked step | Blockers such as `tool:parse_attachment`, `model:timeout`, `model:rate_limited`, `turn_timeout` | Implemented; malformed and timeout scenarios |
 | Tool errors receive at most two retries | `MAX_TOOL_RETRIES = 2`, `MAX_MODEL_RETRIES = 2` (timeouts: `MAX_TIMEOUT_RETRIES = 1`) in `agent/loop.py` | Implemented |
 
