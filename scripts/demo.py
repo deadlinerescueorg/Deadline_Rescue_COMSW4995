@@ -104,6 +104,8 @@ CALENDAR_DAYS: Final = 14
 
 API: Final = "/api/scheduling"
 INTAKE: Final = "/api/intake"
+# Writes carry the app's own CSRF header, as the pages do.
+CSRF: Final = {"X-Requested-With": "deadline-rescue"}
 # Demo workspaces, by the ``?demo=`` name that opens each one.
 WORKSPACES: Final = ("fresh", "loaded", "missed")
 DEFAULT_WORKSPACE: Final = "fresh"
@@ -332,7 +334,7 @@ def parse_text(client: TestClient, text: str) -> list[JSON]:
     """Extract candidates from pasted text, as "Find assignments" does."""
     body = {"text": text, "timezone": TIMEZONE}
     candidates: list[JSON] = reply(
-        client.post(f"{INTAKE}/parse/text", json=body)
+        client.post(f"{INTAKE}/parse/text", json=body, headers=CSRF)
     ).json()
     return candidates
 
@@ -343,6 +345,7 @@ def parse_pdf(client: TestClient, path: Path) -> list[JSON]:
         f"{INTAKE}/parse/pdf",
         files={"file": (path.name, path.read_bytes(), "application/pdf")},
         data={"timezone": TIMEZONE},
+        headers=CSRF,
     )
     candidates: list[JSON] = reply(response).json()
     return candidates

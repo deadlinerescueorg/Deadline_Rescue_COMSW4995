@@ -152,6 +152,23 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " owner TEXT, task TEXT, prerequisite TEXT,"
         " PRIMARY KEY(owner,task,prerequisite))",
     ),
+    (
+        # Revisions come from one per-owner counter that only goes up, so a
+        # task deleted and saved again under the same id never repeats a
+        # revision a stale tab still holds (no ABA). Seeded from what exists.
+        "CREATE TABLE IF NOT EXISTS intake_revisions ("
+        " owner TEXT PRIMARY KEY, last INTEGER NOT NULL)",
+        "INSERT INTO intake_revisions(owner,last)"
+        " SELECT owner,MAX(revision) FROM intake_tasks GROUP BY owner",
+        # A real character count for listings (``size`` stays the UTF-8 byte
+        # count the storage limit uses). Older rows are counted from their chunks.
+        "CREATE INDEX IF NOT EXISTS intake_documents_pending"
+        " ON intake_documents(saved,created)",
+        "ALTER TABLE intake_documents ADD COLUMN characters INTEGER NOT NULL DEFAULT 0",
+        "UPDATE intake_documents SET characters=COALESCE((SELECT SUM(LENGTH(text))"
+        " FROM intake_document_chunks c WHERE c.owner=intake_documents.owner"
+        " AND c.document=intake_documents.id),0)",
+    ),
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 # bm25 weights for the search table's columns (id, title, course, excerpt):
@@ -161,6 +178,7 @@ TASK_WEIGHTS = (0.0, 3.0, 2.0, 1.0)
 WORKSPACE_DELETES = (
     "DELETE FROM intake_work WHERE owner=?",
     "DELETE FROM intake_links WHERE owner=?",
+    "DELETE FROM intake_revisions WHERE owner=?",
     "DELETE FROM intake_tasks WHERE owner=?",
     "DELETE FROM intake_busy WHERE owner=?",
     "DELETE FROM intake_calendars WHERE owner=?",
@@ -246,6 +264,27 @@ def migrate(conn: sqlite3.Connection) -> None:
                 conn.execute(statement)
         # PRAGMA values cannot be bound parameters; SCHEMA_VERSION is an int.
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION:d}")
+
+
+def next_revisions(db: sqlite3.Connection, owner: str, count: int) -> list[int]:
+    """Reserve ``count`` fresh revisions from the owner's ever-increasing counter.
+
+    Call inside a ``BEGIN IMMEDIATE`` transaction. The counter outlives the
+    tasks it numbered (it is kept when a task is deleted), so a re-created task
+    never lands on a revision someone already saw. ``MAX(revision)`` guards a
+    row written before the counter existed.
+    """
+    (last,) = db.execute(
+        "SELECT MAX(COALESCE((SELECT last FROM intake_revisions WHERE owner=?),0),"
+        " COALESCE((SELECT MAX(revision) FROM intake_tasks WHERE owner=?),0))",
+        (owner, owner),
+    ).fetchone()
+    db.execute(
+        "INSERT INTO intake_revisions(owner,last) VALUES (?,?)"
+        " ON CONFLICT(owner) DO UPDATE SET last=excluded.last",
+        (owner, last + count),
+    )
+    return list(range(last + 1, last + count + 1))
 
 
 @contextmanager
@@ -488,10 +527,13 @@ class SavedTask(TypedDict):
     source: str
     page: int
     excerpt: str
-
+    # Id of the saved document the task came from (None for older work); callers
+    # that re-save a task must pass it back so the link survives.
+    document: str | None
     completed_minutes: int
     estimated_minutes: int
-    # Counts writes to the task's own fields (not logged work); see StaleTask.
+    # Unique per write of the task's own fields (not logged work), and never
+    # reused for the owner, even after a delete; see StaleTask.
     revision: int
     # The tasks this one comes after, the assignment it is a stage of, and its
     # 1-based place among that assignment's stages (see intake.stages).
@@ -600,6 +642,19 @@ def respond(reading: Reading, response: Response) -> list[Candidate]:
     return reading.candidates
 
 
+def require_csrf_header(request: Request) -> None:
+    """Refuse a bulk write that lacks the app's own ``X-Requested-With`` header.
+
+    The workspace cookie is ``SameSite=Strict``; the header is a second guard
+    because a cross-site form cannot set it without a CORS preflight.
+
+    Raises:
+        HTTPException: 403 when the header is missing or has another value.
+    """
+    if request.headers.get(CSRF_HEADER) != CSRF_VALUE:
+        raise HTTPException(403, f"Send the {CSRF_HEADER}: {CSRF_VALUE} header.")
+
+
 def attach_document(
     owner: str, name: str, pages: list[str], candidates: list[Candidate]
 ) -> None:
@@ -626,8 +681,9 @@ def attach_document(
 # Parsing can spend the student's model key, so it is tied to a workspace like
 # every other route: in sign-in mode a request without a valid identity is
 # refused before any model call. It stages the parsed text as a pending
-# document (see ``attach_document``) but saves no assignment.
-@router.post("/parse/text")
+# document (see ``attach_document``), which can evict an older pending one, so
+# it carries the same CSRF header guard as other state-changing routes.
+@router.post("/parse/text", dependencies=[Depends(require_csrf_header)])
 def parse_text(
     body: Instructions, chosen: ChosenReader, response: Response, owner: Owner
 ) -> list[Candidate]:
@@ -669,7 +725,7 @@ def filename(file: UploadFile) -> str:
     return (file.filename or "Upload").replace("\\", "/").split("/")[-1][:200]
 
 
-@router.post("/parse/pdf")
+@router.post("/parse/pdf", dependencies=[Depends(require_csrf_header)])
 def parse_pdf(
     file: Annotated[UploadFile, File()],
     chosen: ChosenReader,
@@ -711,7 +767,7 @@ def planning_inputs(owner: str) -> PlanningInputs:
             "SELECT id,title,course,due,timezone,t.minutes AS estimated_minutes,"
             " COALESCE(w.done,0) AS completed_minutes, t.revision AS revision,"
             " MAX(0,t.minutes-COALESCE(w.done,0)) AS minutes,priority,source,"
-            " page,excerpt,parent FROM intake_tasks t LEFT JOIN"
+            " page,excerpt,document,parent FROM intake_tasks t LEFT JOIN"
             " (SELECT task,SUM(minutes) AS done FROM intake_work WHERE owner=?"
             " GROUP BY task) w ON t.id=w.task WHERE t.owner=? ORDER BY due,title",
             (owner, owner),
@@ -962,7 +1018,7 @@ def save_tasks(owner: str, items: Sequence[tuple[Task, str]]) -> Confirmed:
     Raises:
         HTTPException: as for :func:`confirm`.
     """
-    records = []
+    records: list[tuple[Any, ...]] = []
     for task, timezone in items:
         records.append(
             (
@@ -1001,15 +1057,22 @@ def save_tasks(owner: str, items: Sequence[tuple[Task, str]]) -> Confirmed:
         )
         if any(r[6] < completed.get(r[1], 0) for r in records):
             raise HTTPException(409, "Estimate is below the work already completed.")
+        records = [
+            (*record, revision)
+            for record, revision in zip(
+                records, next_revisions(db, owner, len(records)), strict=True
+            )
+        ]
         db.executemany(
             "INSERT INTO intake_tasks(owner,id,title,course,due,"
-            "timezone,minutes,priority,source,page,excerpt,document)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
+            "timezone,minutes,priority,source,page,excerpt,document,revision)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
             " ON CONFLICT(owner,id) DO UPDATE SET title=excluded.title,"
             "course=excluded.course,due=excluded.due,timezone=excluded.timezone,"
             "minutes=excluded.minutes,priority=excluded.priority,"
             "source=excluded.source,page=excluded.page,excerpt=excluded.excerpt,"
-            "document=excluded.document,revision=intake_tasks.revision+1",
+            "document=COALESCE(excluded.document,intake_tasks.document),"
+            "revision=excluded.revision",
             records,
         )
         # Count after the upsert so a re-confirmed task is not counted twice;
@@ -1017,9 +1080,13 @@ def save_tasks(owner: str, items: Sequence[tuple[Task, str]]) -> Confirmed:
         check_capacity(db, owner)
         # Keep the text of each document a confirmed draft came from, once.
         # A document that does not fit never fails the confirmation.
+        # Only a draft being confirmed (no revision) keeps text: re-saving a
+        # saved task (pace apply, an agent update) must not make a pending copy
+        # of its document durable.
         courses: dict[str, str] = {}
+        library.purge_expired(db, utc_now())
         for task, _ in items:
-            if task.document:
+            if task.document and task.revision is None:
                 courses.setdefault(task.document, task.course)
         kept = sum(library.keep(db, owner, d, c, utc_now()) for d, c in courses.items())
     return {
@@ -1153,7 +1220,7 @@ def update_task(task_id: UUID, body: TaskUpdate, owner: Owner) -> TaskLinks:
 
     Both are part of the planning fingerprint, so drafts made before the
     change can no longer be approved until the student replans. The task's
-    revision goes up by one however much changed.
+    revision changes once however much changed.
 
     Raises:
         HTTPException: 404 when the task is not in this workspace, 409
@@ -1179,10 +1246,10 @@ def update_task(task_id: UUID, body: TaskUpdate, owner: Owner) -> TaskLinks:
             relink(db, owner, graph, after)
             graph = after
         priority: Priority = body.priority or row[1]
+        (revision,) = next_revisions(db, owner, 1)
         db.execute(
-            "UPDATE intake_tasks SET priority=?,revision=revision+1"
-            " WHERE owner=? AND id=?",
-            (priority, owner, task),
+            "UPDATE intake_tasks SET priority=?,revision=? WHERE owner=? AND id=?",
+            (priority, revision, owner, task),
         )
     return {"priority": priority, "prerequisites": sorted(graph.get(task, ()))}
 
@@ -1213,9 +1280,15 @@ def relink(
 
 def bump_revisions(db: sqlite3.Connection, owner: str, tasks: Iterable[str]) -> None:
     """Give each of ``tasks`` a new revision, so older reads of them get 409."""
+    ordered = sorted(set(tasks))
     db.executemany(
-        "UPDATE intake_tasks SET revision=revision+1 WHERE owner=? AND id=?",
-        [(owner, task) for task in sorted(set(tasks))],
+        "UPDATE intake_tasks SET revision=? WHERE owner=? AND id=?",
+        [
+            (revision, owner, task)
+            for task, revision in zip(
+                ordered, next_revisions(db, owner, len(ordered)), strict=True
+            )
+        ],
     )
 
 
@@ -1303,12 +1376,13 @@ def add_stage(task_id: UUID, body: StageDraft, owner: Owner) -> AddedStage:
         spare = max(0, found.minutes - max(30, int(done)))
         moved = min(spare, body.minutes)
         stage = str(uuid4())
+        (first,) = next_revisions(db, owner, 1)
         db.execute(
             "INSERT INTO intake_tasks(owner,id,title,course,due,timezone,minutes,"
-            "priority,source,page,excerpt,document,parent)"
+            "priority,source,page,excerpt,document,parent,revision)"
             " SELECT owner,?,?,course,?,timezone,?,priority,source,page,excerpt,"
-            "document,id FROM intake_tasks WHERE owner=? AND id=?",
-            (stage, body.title, due, body.minutes, owner, parent),
+            "document,id,? FROM intake_tasks WHERE owner=? AND id=?",
+            (stage, body.title, due, body.minutes, first, owner, parent),
         )
         db.execute(
             "UPDATE intake_tasks SET minutes=minutes-? WHERE owner=? AND id=?",
@@ -1350,19 +1424,6 @@ def reorder_stages(
         after = stages.chain(graph, parent, order)
         bump_revisions(db, owner, relink(db, owner, graph, after) | {parent})
     return {"order": order}
-
-
-def require_csrf_header(request: Request) -> None:
-    """Refuse a bulk write that lacks the app's own ``X-Requested-With`` header.
-
-    The workspace cookie is ``SameSite=Strict``; the header is a second guard
-    because a cross-site form cannot set it without a CORS preflight.
-
-    Raises:
-        HTTPException: 403 when the header is missing or has another value.
-    """
-    if request.headers.get(CSRF_HEADER) != CSRF_VALUE:
-        raise HTTPException(403, f"Send the {CSRF_HEADER}: {CSRF_VALUE} header.")
 
 
 def detach_work(db: sqlite3.Connection, owner: str, task_id: str) -> None:

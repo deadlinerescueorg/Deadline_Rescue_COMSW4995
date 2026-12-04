@@ -132,7 +132,9 @@ class FullDocumentTests(AgentHarness):
         """Parse the syllabus and confirm its drafts, as the browser does."""
         client = client or self.client
         drafts: list[dict[str, Any]] = client.post(
-            "/api/intake/parse/text", json={"text": SYLLABUS, "timezone": "UTC"}
+            "/api/intake/parse/text",
+            json={"text": SYLLABUS, "timezone": "UTC"},
+            headers={"X-Requested-With": "deadline-rescue"},
         ).json()
         tasks = [
             {

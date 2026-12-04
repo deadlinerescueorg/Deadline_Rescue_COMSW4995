@@ -100,6 +100,7 @@ def _update_task(owner: str, proposal: Proposal) -> None:
             "source": saved["source"],
             "page": saved["page"],
             "excerpt": saved["excerpt"],
+            "document": saved["document"],
             # Proposals made before revisions existed (a short window on
             # 2026-12-04) carry none. They are applied against the current
             # revision, so the read-write gap is closed but a change made since

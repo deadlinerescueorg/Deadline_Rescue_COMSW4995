@@ -49,6 +49,7 @@ class IntakeTests(unittest.TestCase):
         rows: list[dict[str, Any]] = self.client.post(
             BASE + "/parse/text",
             json={"text": (EXAMPLES / "assignments.txt").read_text()},
+            headers={"X-Requested-With": "deadline-rescue"},
         ).json()
         return rows
 
@@ -113,13 +114,19 @@ class IntakeTests(unittest.TestCase):
         rows = self.client.post(
             url,
             files={"file": ("course.pdf", (EXAMPLES / "assignments.pdf").read_bytes())},
+            headers={"X-Requested-With": "deadline-rescue"},
         ).json()
         self.assertEqual(
             (rows[0]["source"], rows[0]["page"], rows[0]["due"]),
             ("course.pdf", 1, "2026-11-29T17:00"),
         )
         self.assertEqual(
-            self.client.post(url, files={"file": ("fake.pdf", b"bad")}).status_code, 422
+            self.client.post(
+                url,
+                files={"file": ("fake.pdf", b"bad")},
+                headers={"X-Requested-With": "deadline-rescue"},
+            ).status_code,
+            422,
         )
 
     def test_partial_conflicting_and_zoned_deadlines(self) -> None:

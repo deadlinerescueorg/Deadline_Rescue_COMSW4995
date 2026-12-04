@@ -24,6 +24,7 @@ def test_work_and_versions() -> None:
         draft = client.post(
             BASE + "/parse/text",
             json={"text": "COMS W4995\nLab due Dec 1, 2026 at 2 PM"},
+            headers={"X-Requested-With": "deadline-rescue"},
         ).json()[0]
         task = dict(draft, minutes=90)
         assert client.post(
