@@ -129,6 +129,20 @@ still checks it. The estimate is a shrunk average of actual-to-estimated
 minutes, clamped to 0.5 to 2.0 and never offered before three finished
 assignments. Details: [docs/scheduling.md](docs/scheduling.md#pace-learning).
 
+### Steps for big assignments
+
+A large assignment can be split into ordered steps: open **Break into steps**
+under it on the checklist and add, say, "Pick topic", "Outline", "Draft" and
+"Revise", each with its own time and, if you like, its own earlier due date.
+Each step's time moves out of the assignment's estimate as far as it can
+spare it, so splitting doesn't double your work; the assignment keeps at least
+30 minutes (and any time already logged) for its final step. Steps show under
+their assignment and **Move up** / **Move down** reorders them. The plan never
+starts a step before the one before it is planned to finish, and says so. For
+work due after the two-week window, the first open step gets a head start and
+later steps wait their turn until you finish it. Details:
+[docs/intake.md](docs/intake.md#staged-subtasks).
+
 ### Progress and replanning
 
 Log completed minutes on the remaining-work checklist, or tell the assistant.
@@ -278,7 +292,7 @@ From the repository root, with the quickstart environment active:
 python -m evaluation.intake.run > /tmp/intake-results.json
 python -m scripts.compare_results evaluation/intake/results.json /tmp/intake-results.json
 
-# Scheduling: 72 scenarios plus 18 triage and 8 head-start cases with the CP-SAT planner
+# Scheduling: 72 scenarios plus 18 triage, 8 head-start and 9 staged cases with the CP-SAT planner
 python -m evaluation.scheduling --output /tmp/scheduling.json
 python -m scripts.compare_results evaluation/scheduling/results.json /tmp/scheduling.json
 

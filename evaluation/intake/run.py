@@ -547,6 +547,9 @@ def replay(
             estimated_minutes=90,
             completed_minutes=0,
             revision=1,
+            prerequisites=[],
+            parent=None,
+            stage=None,
         )
         return saved.get(task["id"]) == want
 

@@ -564,7 +564,8 @@ Caveats:
 - Student priorities only matter when the work cannot all fit: they weigh
   what a triage plan cuts (low 1, normal 3, high 9 per block); complete plans
   ignore them. Triage optimality is checked only on 18 small cases.
-  Prerequisites work in the solver but cannot be entered in the UI.
+  Stages of work due after the window move one at a time (only the first
+  open stage gets a head start), so a long chain can start slowly.
 - Deleting confirmed tasks and calendar imports is not yet available on `main`.
 - A crash between claiming and finishing a proposal leaves it `applying`,
   which needs manual cleanup.

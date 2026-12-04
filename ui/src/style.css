@@ -1770,3 +1770,34 @@ a.button:hover {
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+
+/* ---------- Staged subtasks ---------- */
+
+.assignments .stages {
+  list-style: none;
+  margin: 0.75rem 0 0.5rem;
+  padding: 0 0 0 1rem;
+  border-left: 2px solid var(--line);
+}
+
+.assignment h4 {
+  font-size: 0.98rem;
+  overflow-wrap: anywhere;
+}
+
+.step-form {
+  margin: 0.5rem 0;
+}
+
+.step-form summary {
+  cursor: pointer;
+}
+
+.step-form fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0.5rem 0 0;
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+}
