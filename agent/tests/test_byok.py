@@ -7,7 +7,8 @@ endpoint in the ``Authorization`` header and nowhere else: not in log records
 at any level, responses, the SQLite files, the action log, chat history or
 exception text. They also pin down the refusals: no key, an unknown provider,
 a malformed model or key, a cross-site request, and a key-test endpoint that
-is rate limited.
+is rate limited. The intake parse routes, which use the same headers for
+grounded extraction (``intake.assisted``), get the same checks.
 """
 
 import io
@@ -41,6 +42,9 @@ from agent.byok import (
 )
 from agent.llm import ChatCompletionsModel, ModelError, ModelErrorKind
 from agent.providers import GEMINI, GEMINI_URL, OPENROUTER, OPENROUTER_URL
+from evaluation.intake.make_pdfs import render
+from intake.api import app as intake_app
+from intake.api import model_transport
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time
 
@@ -506,6 +510,114 @@ class ExtensionKeyTests(ByokHarness):
         )
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.provider.requests, [])
+
+
+SYLLABUS = "CS 101\nHomework 1 due Friday, Feb 6, 2026 at 11:59 PM.\n"
+EXTRACTED = json.dumps(
+    {
+        "items": [
+            {
+                "title": "Homework 1",
+                "course": "CS 101",
+                "due_text": "Friday, Feb 6, 2026 at 11:59 PM",
+                "source_quote": "Homework 1 due Friday, Feb 6, 2026 at 11:59 PM.",
+            }
+        ]
+    }
+)
+
+
+class ParseKeyTests(ByokHarness):
+    """Grounded extraction on the parse routes keeps every key guarantee."""
+
+    def setUp(self) -> None:
+        """Route the intake app's model calls to the same mock provider."""
+        super().setUp()
+        overrides = patch.dict(
+            intake_app.dependency_overrides,
+            {model_transport: lambda: httpx2.MockTransport(self.provider)},
+        )
+        overrides.start()
+        self.addCleanup(overrides.stop)
+        self.provider.handler = lambda _request: completion(EXTRACTED)
+
+    def parse_text(self, headers: dict[str, str] | None = None) -> httpx2.Response:
+        """Post the syllabus to ``/parse/text`` through the full app."""
+        response = self.client.post(
+            "/api/intake/parse/text",
+            json={"text": SYLLABUS, "timezone": "America/New_York"},
+            headers={**CSRF, **(GEMINI_HEADERS if headers is None else headers)},
+        )
+        self.responses.append(response)
+        return response
+
+    def parse_pdf(self) -> httpx2.Response:
+        """Post the syllabus as a PDF to ``/parse/pdf`` through the full app."""
+        response = self.client.post(
+            "/api/intake/parse/pdf",
+            files={"file": ("syllabus.pdf", render(SYLLABUS))},
+            data={"timezone": "America/New_York"},
+            headers={**CSRF, **GEMINI_HEADERS},
+        )
+        self.responses.append(response)
+        return response
+
+    def test_the_key_reaches_only_the_fixed_endpoint_from_both_routes(self) -> None:
+        """Each parse sends the key once, as a Bearer token, to Gemini's URL."""
+        for response in (self.parse_text(), self.parse_pdf()):
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.headers["X-Intake-Reader"], "assistant")
+            self.assertEqual(response.json()[0]["due"], "2026-02-06T23:59")
+        self.assertEqual(len(self.provider.requests), 2)
+        for request in self.provider.requests:
+            self.assertEqual(str(request.url), GEMINI_URL)
+            self.assertEqual(request.headers["Authorization"], f"Bearer {SENTINEL}")
+            self.assertNotIn(SENTINEL, request.content.decode())
+        self.assert_never_leaked()
+
+    def test_server_keys_in_the_environment_are_never_used(self) -> None:
+        """Without the student's key, parsing makes no model call at all."""
+        server = {
+            "OPENROUTER_API_KEY": "server-openrouter-key",
+            "GEMINI_API_KEY": "server-gemini-key",
+            "DEADLINE_AGENT_PROVIDER": "gemini",
+            "DEADLINE_AGENT_MODEL": "gemini-3-flash-preview",
+        }
+        with patch.dict(os.environ, server):
+            response = self.parse_text({})
+        self.assertEqual(response.headers["X-Intake-Reader"], "built-in")
+        self.assertEqual(self.provider.requests, [])
+
+    def test_malformed_headers_are_not_echoed_or_sent(self) -> None:
+        """A key pasted as the model name falls back without any call."""
+        response = self.parse_text({**GEMINI_HEADERS, MODEL_HEADER: SENTINEL})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["X-Intake-Fallback"], "settings")
+        self.assertEqual(self.provider.requests, [])
+        self.assert_never_leaked()
+
+    def test_upstream_errors_and_replies_that_echo_the_key_never_surface(self) -> None:
+        """Failures fall back to the built-in reader with nothing leaked."""
+
+        def explode(_request: httpx2.Request) -> httpx2.Response:
+            raise httpx2.ConnectError(f"cannot connect with {SENTINEL}")
+
+        for handler in (
+            explode,
+            status(401, {"error": {"message": f"bad key {SENTINEL}"}}),
+            status(500, {"error": {"message": f"bad key {SENTINEL}"}}),
+            lambda _request: completion(f"not json {SENTINEL}"),
+        ):
+            self.provider.handler = handler
+            response = self.parse_text()
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["X-Intake-Reader"], "built-in")
+            self.assertIn("X-Intake-Fallback", response.headers)
+        echoed = EXTRACTED.replace('"Homework 1",', f'"Homework 1 {SENTINEL}",')
+        self.provider.handler = lambda _request: completion(echoed)
+        response = self.parse_text()
+        self.assertEqual(response.json()[0]["title"], "Homework 1 [redacted]")
+        self.assert_never_leaked()
 
 
 class UnitTests(unittest.TestCase):

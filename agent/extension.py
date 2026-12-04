@@ -266,10 +266,43 @@ _DATE_LIKE = re.compile(
     r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|\b\d{4}-\d{2}-\d{2}\b|"
     r"\b\d{1,2}:\d{2}\b|\b\d{1,2}\s?(?:[AaPp]\.?[Mm]\.?)(?!\w)|"
     r"\b(?:Mon|Tues?|Wed(?:nes)?|Thu(?:rs)?|Fri|Sat(?:ur)?|Sun)(?:day)?\b|"
-    r"\b(?:19|20)\d{2}\b"
+    r"\b(?:19|20)\d{2}\b|\b\d{1,2}(?:st|nd|rd|th)\b"
 )
+_NUMBER_WORDS = {
+    word: str(value)
+    for value, word in enumerate(
+        [
+            "zero",
+            "one",
+            "two",
+            "three",
+            "four",
+            "five",
+            "six",
+            "seven",
+            "eight",
+            "nine",
+            "ten",
+            "eleven",
+            "twelve",
+        ]
+    )
+}
+_NUMBER = r"\d+(?:\.\d+)?|" + "|".join(_NUMBER_WORDS)
+# A count of hours or minutes ("10 hours", "ten hours", "90 min") and a count
+# of days, weeks or months ("two weeks", "3 days"), in digits or words.
 _QUANTITY = re.compile(
-    r"\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h|minutes?|mins?|m)\b", re.IGNORECASE
+    rf"\b({_NUMBER})\s*(?:hours?|hrs?|h|minutes?|mins?|m)\b", re.IGNORECASE
+)
+_SPAN = re.compile(
+    rf"\b({_NUMBER})[\s-]*(?:(?:more|extra|additional)\s+)?(?:days?|weeks?|months?)\b",
+    re.IGNORECASE,
+)
+# "a few days", "a week": a length of time with no number to check.
+_VAGUE_SPAN = re.compile(
+    r"\b(?:a|an|few|several|couple|some|many)\s+(?:[A-Za-z]+\s+)?"
+    r"(?:days?|weeks?|months?)\b",
+    re.IGNORECASE,
 )
 _MARKUP = re.compile(r"[<>\[\]{}`]|\*\*|__|\]\(|https?:|www\.|@")
 _LIST_LINE = re.compile(r"^\s*(?:[-*+•#>]|\d+[.)])\s", re.MULTILINE)
@@ -330,19 +363,111 @@ def _is_symbol(char: str) -> bool:
     return unicodedata.category(char) in ("So", "Cs", "Co")
 
 
+_MONTH_NAMES = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+]
+_WEEKDAY_NAMES = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+]
+
+
+def _moment_patterns(moment: datetime, timezone: str) -> tuple[re.Pattern[str], ...]:
+    """Regexes for one instant as people write it: (date and time, date alone).
+
+    The weekday is optional but, when present, must be this day's. The month
+    may be full or 3 letters, the day may carry an ordinal suffix (27th),
+    the year and zone are optional, and the time may read ``9 AM``,
+    ``9:00 AM`` or ``9:00 a.m.``. A different day, hour or minute does not
+    match, so it stays behind for the date check to reject.
+    """
+    local = moment.astimezone(ZoneInfo(timezone))
+    weekday = _WEEKDAY_NAMES[local.weekday()]
+    month = _MONTH_NAMES[local.month - 1]
+    date = (
+        rf"(?:(?:{weekday}|{weekday[:3]})\.?,?\s+)?"
+        rf"(?:{month}|{month[:3]})\.?\s+0?{local.day}(?:st|nd|rd|th)?"
+        rf"(?:,?\s+{local.year})?"
+    )
+    minute = f":{local:%M}" if local.minute else "(?::00)?"
+    letter = local.strftime("%p")[0]
+    meridiem = rf"[{letter}{letter.lower()}]\.?[Mm]\.?"
+    hour = int(local.strftime("%I"))
+    time = rf",?\s+(?:(?:at|by)\s+)?0?{hour}{minute}\s?{meridiem}"
+    zone = rf"(?:\s+{re.escape(local.strftime('%Z'))})?"
+    return (
+        re.compile(rf"\b{date}{time}{zone}(?!\w)"),
+        re.compile(rf"\b{date}(?!\w)"),
+    )
+
+
+def _weekday_pattern(facts: Facts) -> re.Pattern[str]:
+    """Regex for a bare weekday name that is the day of either deadline."""
+    zone = ZoneInfo(facts.timezone)
+    days = {facts.due.astimezone(zone).weekday()}
+    if facts.new_due:
+        days.add(facts.new_due.astimezone(zone).weekday())
+    names = "|".join(f"{_WEEKDAY_NAMES[d]}|{_WEEKDAY_NAMES[d][:3]}" for d in days)
+    return re.compile(rf"\b(?:{names})(?:'s)?\b\.?")
+
+
+def allowed_days(facts: Facts) -> set[str]:
+    """Day and week counts a reply may state: the length of the extension."""
+    if facts.new_due is None:
+        return set()
+    zone = ZoneInfo(facts.timezone)
+    start, end = (m.astimezone(zone).date() for m in (facts.due, facts.new_due))
+    gap = (end - start).days
+    return {str(gap)} | ({str(gap // 7)} if gap % 7 == 0 else set())
+
+
+def _digits(figure: str) -> str:
+    """A number written as a word becomes digits; digits stay as written."""
+    return _NUMBER_WORDS.get(figure.lower(), figure)
+
+
 def _agrees_with(paragraph: str, facts: Facts) -> bool:
-    """Whether every name, date, time and duration in the text is a known fact."""
+    """Whether every name, date, time and duration in the text is a known fact.
+
+    Either deadline may be written in any ordinary form of the same instant
+    (:func:`_moment_patterns`) and a bare weekday may name either deadline's
+    day. The new deadline must appear with its time. Any other date, time,
+    weekday or duration is rejected.
+    """
     if facts.title.casefold() not in paragraph.casefold():
         return False
-    if facts.new_due_text and facts.new_due_text not in paragraph:
+    leftovers = re.sub(re.escape(facts.title), " ", paragraph, flags=re.IGNORECASE)
+    if facts.new_due:
+        with_time, date_only = _moment_patterns(facts.new_due, facts.timezone)
+        if not with_time.search(leftovers):
+            return False
+        leftovers = date_only.sub(" ", with_time.sub(" ", leftovers))
+    with_time, date_only = _moment_patterns(facts.due, facts.timezone)
+    leftovers = date_only.sub(" ", with_time.sub(" ", leftovers))
+    leftovers = _weekday_pattern(facts).sub(" ", leftovers)
+    if _DATE_LIKE.search(leftovers) or _VAGUE_SPAN.search(leftovers):
         return False
-    leftovers = paragraph.replace(facts.due_text, " ").replace(facts.title, " ")
-    if facts.new_due_text:
-        leftovers = leftovers.replace(facts.new_due_text, " ")
-    if _DATE_LIKE.search(leftovers):
+    days = allowed_days(facts)
+    if any(_digits(n) not in days for n in _SPAN.findall(leftovers)):
         return False
-    allowed = allowed_numbers(facts)
-    return all(match in allowed for match in _QUANTITY.findall(leftovers))
+    hours = allowed_numbers(facts)
+    return all(_digits(n) in hours for n in _QUANTITY.findall(leftovers))
 
 
 def check_paragraph(text: str, facts: Facts) -> str | None:

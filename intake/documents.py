@@ -262,6 +262,10 @@ NOTE_TRUNCATED = (
 )
 NOTE_VERIFY = "Verify the deadline in the selected time zone."
 NOTE_EFFORT = "Effort estimate taken from the source. Check it before confirming."
+TOO_LONG = "Inputs are limited to 80,000 characters."
+# Which reader produced a draft: this module's rules, or the grounded model
+# path in :mod:`intake.assisted`.
+BUILT_IN = "built-in"
 
 
 class Origin(NamedTuple):
@@ -282,6 +286,8 @@ class Candidate(TypedDict):
     ``due`` is a naive local ISO datetime (``YYYY-MM-DDTHH:MM``) or ``""`` when
     the student must supply it. ``minutes`` is ``None`` unless the source states
     an effort estimate (see :func:`effort`); the student can always change it.
+    ``reader`` is ``"built-in"`` for these rules and ``"assistant"`` for a
+    draft read by the student's model (see :mod:`intake.assisted`).
     """
 
     id: str
@@ -295,6 +301,7 @@ class Candidate(TypedDict):
     excerpt: str
     note: str
     needs_date_review: bool
+    reader: str
 
 
 def pdf_pages(data: bytes) -> list[str]:
@@ -653,6 +660,7 @@ def build(
         "excerpt": excerpt,
         "note": note,
         "needs_date_review": not bool(when),
+        "reader": BUILT_IN,
     }
 
 
@@ -976,7 +984,7 @@ def extract(
             ``timezone`` is not a known IANA zone.
     """
     if sum(map(len, pages)) > MAX_TEXT:
-        raise DocumentError("Inputs are limited to 80,000 characters.")
+        raise DocumentError(TOO_LONG)
     scanner = Scanner(source, workspace_zone(timezone))
     for number, page in enumerate(pages, 1):
         scanner.page = number

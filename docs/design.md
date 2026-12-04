@@ -102,9 +102,11 @@ flowchart LR
 | Boundary | What crosses it | How it is constrained |
 | --- | --- | --- |
 | Documents into the app | PDF text, pasted text, calendar events, file names | Size, page and event limits. Parsed into candidates that the student must review and confirm. Text the student pastes into chat is their own message and reaches the model as the user turn; if a multi-line message contains instruction-like phrases, a `guardrail` action is logged on arrival and the model is told to treat the pasted part as data. Text derived from documents and saved records (parsed candidates, excerpts, calendar names, task titles) reaches the model only JSON-encoded inside an escaped `<untrusted_data>` envelope, and instruction-like phrases are logged as `guardrail` actions. |
+| Document to the student's model (optional) | Pasted or PDF text, when the student saved a key | Only on `/parse/text` and `/parse/pdf` with the BYOK headers. The document is fenced as untrusted data, the model gets no tools, and its JSON items must quote the document verbatim; dates come from the built-in parser. Output becomes only drafts the student confirms. See [Grounded extraction](#grounded-extraction-threat-model). |
 | Model into the app | Tool calls and reply text | Tool arguments are validated by pydantic models with `extra="forbid"`. The owner, clock and planning window come from the server. There is no approve tool, export only links to an existing current approval, and writes to confirmed records become proposals. |
 | Student clicks | Confirm, Apply, Approve plan, Download | Only these HTTP routes change confirmed records or approvals. Apply re-validates the proposal and goes through intake's and scheduling's own checks. |
 | Identity proxy | The authenticated user header | Optional. The proxy must strip client copies of the header and be the only route to the app. A missing secret answers 503; missing, duplicated or oversized identities answer 401. The raw identity is never stored. See [Appendix C](agent.md#identity-and-workspaces). |
+| Calendar apps and the open internet | One public read route, `GET /api/scheduling/feed/<token>.ics` | A bearer token in the URL is the only credential. Only a hash is stored; unknown tokens are a uniform 404; reads are rate limited; the body is the latest approved plan and nothing else. See [Calendar feed threat model](#calendar-feed-threat-model). |
 | Workspaces | Rows in all three stores | Every query is keyed by the server-derived owner. The adversarial evaluation checks that another workspace's records cannot be read, changed or disclosed. |
 
 ## 4. Agent decision flow
@@ -226,6 +228,49 @@ through a free key. See [the agent guide](agent.md#using-gemini).
 - On Google's unpaid tier, prompts may be used to improve its products.
 - A student's own key quota is theirs to manage.
 
+### Grounded extraction threat model
+
+When the parse request carries a usable BYOK key, `intake/assisted.py` asks the student's model to list deadlines (rationale and rules in [Appendix A](intake.md#grounded-model-assisted-reading-optional)).
+
+**Assets.** The integrity of drafts (a wrong deadline that the student confirms produces a wrong plan), the student's key, and the workspace's confirmed records.
+
+**Threats and controls.**
+
+- *Fabrication.* A model can invent an assignment or a date. Every item must quote one page of the document (`source_quote`, after Unicode, dash, quote and whitespace normalization) and its `due_text` must lie inside the quote on whole tokens; others are dropped and counted. The deadline is computed by the built-in date parser from the document's own text at `due_text`, plus an AM/PM marker or time zone that follows it, so a date that is not written in the document cannot reach a draft, leaving out a zone cannot make a deadline local, and a missing year, AM/PM or unambiguous order leaves the draft blank for review. In a table row (read from the document's own line), the time can only come from the same work's own "due" cell. Estimates must lie after the item's quote and before the next item's quote or the next due cue or date. Titles are the model's wording: one that is not part of its quote carries a note asking the student to check it.
+- *Prompt injection in the document.* The document is JSON-encoded in the escaped `<untrusted_data>` envelope, the system prompt says to extract only and ignore instructions, and the model has no tools. Even a fully obedient model can only return items: the parse routes write nothing, and drafts are saved only when the student confirms them. A document can still make the model extract an injected but quoted line (for example a fake "assignment"); it is shown as a draft with its quote and the guardrail flag note, like any other draft the student checks.
+- *Resource abuse.* Items, quote and due-phrase lengths are capped; one request per parse with a 60-second deadline (`DEADLINE_EXTRACT_TIMEOUT`), a 16,384-token output cap and, on OpenRouter, a 4,096-token reasoning budget.
+- *Anonymous spending.* The parse routes resolve the workspace like every other route, so in sign-in mode a request without a valid identity is refused (401, or 503 when misconfigured) before any model call. Another site cannot make a student's browser spend the key: it lives in browser storage and travels only in custom `X-Model-*` headers, which a cross-site request can carry only after a CORS preflight this app never grants.
+- *Key exposure.* Same controls as chat (above): the headers are parsed by `agent/byok.py`, unusable settings fall back without any request or echo, reply text that repeats the key is redacted, and no log line, response, header or database row contains it. The parse routes never use the server's environment keys.
+- *Availability.* Any failure (timeout, 429, 5xx, refused key, non-JSON reply, or a reply whose every item is dropped) falls back to the rule-based reader, and the student is told in one sentence.
+
+**Residual risks.** The document text is sent to the student's chosen provider. Titles and course names are the model's wording and can differ from the document (they are shown beside the verbatim quote). A real quote can be attached to the wrong work, which the student must catch in review.
+
+### Calendar feed threat model
+
+**Asset.** The titles and times of a student's approved study sessions ("Chem lab report", "Tuesday 7 pm"). They say which courses the student takes and when they are free.
+
+**Trust boundary.** The feed is the one route that answers without a cookie or sign-in, because calendar apps cannot send either. Whoever holds the URL is, for that route, the student.
+
+**Who might attack it.** Someone who guesses or enumerates URLs; someone who learns a URL (shared screen, chat, browser history, a log, a calendar app's sharing); someone who steals a database or backup; someone who floods the route; a hostile web page.
+
+**Controls.**
+
+- *Guessing.* 256-bit tokens from `secrets.token_urlsafe`, so enumeration is infeasible. Unknown, malformed and revoked tokens return the same plain 404, so the response does not reveal whether a token ever existed; lookup is by SHA-256 digest through an index, so timing carries nothing about the token's characters, and the digest match is confirmed with `hmac.compare_digest`. A global budget for unknown tokens bounds guessing, and valid fetches do not draw on it.
+- *Database theft.* Only the SHA-256 of a token is stored. A fast unsalted hash is adequate because the input is 256 random bits, not a password; stolen hashes cannot be reversed into URLs.
+- *Leakage by exposure.* The page warns that anyone with the link sees titles and times. "Get a new link" revokes the old one at once, "Turn off" removes it, and "Delete all my data" removes it with everything else. The token is shown once and never returned by `GET /feed`. Responses are `Cache-Control: private, no-cache`, `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`, so shared caches, referrers and crawlers keep nothing. Access-log lines are redacted by a logging filter on `uvicorn.access` and `gunicorn.access`; the application itself logs no token or owner on this route.
+- *Minimal content.* The body is built only from the owner's latest approved plan. Drafts, other versions, source excerpts, other workspaces and identifiers are never included, and the event UIDs are derived (UUIDv5) from the workspace, task and block start, so they do not reveal the workspace id.
+- *CSRF and write abuse.* Creating and revoking need the `X-Requested-With` header and the owner's own session; the public route accepts only GET and HEAD.
+- *Denial of service.* Sliding-window limits per token, for unknown tokens, overall, and on link creation per workspace (429 with `Retry-After`); the per-token table is bounded and only real tokens enter it; a feed render is one indexed lookup and a short validation. The overall limit is shared, so a determined client that mints many workspaces (a cookie workspace is free) and polls each feed at its limit can make the feed answer 429 to everyone for a while; the limit is set far above honest use (calendar apps poll about once an hour) and is only a backstop, and per-client limits belong at the proxy. Calendar apps keep their last copy and retry later. Each request, even a refused one, costs one SQLite lookup; the web server's own connection limits are the backstop for that.
+
+**Residual risks.**
+
+- Possession is authorization. Anyone who gets the URL can read the plan until it is rotated or turned off; calendar services also hold the URL (and, for Google, fetch the URL from their servers and keep a copy of the events).
+- A revoked link is not recalled from events a calendar app already downloaded; they remain there until the student removes the subscription.
+- Rate limits are per process, so with several workers the effective ceilings are multiplied.
+- A reverse proxy or CDN in front can log the path. Configure it to drop or mask `/api/scheduling/feed/` URLs, and do not cache it publicly.
+- In sign-in mode the proxy must exempt this one path from authentication; everything else stays protected.
+- The approved plan is served even when the student's inputs have since changed, by design (see [the scheduling guide](scheduling.md#calendar-subscription-feed)).
+
 ### Extension email
 
 When the work does not fit, a student can ask for a draft email to their
@@ -343,7 +388,7 @@ and for three real models (section 8).
 | Exports require validation and approval | Download route checks latest approval, input fingerprint and independent validation | Implemented |
 | Versioned records support rollback | Plan versions are immutable and the last approval survives failed turns and replans | Partial: there is no route to restore an arbitrary earlier version |
 | Sessions isolate student data | Owner from an HTTP-only cookie, or from the HMAC of a proxy-authenticated identity | Implemented; 5 isolation scenarios |
-| Users can delete uploads | Raw uploads are never stored (only reviewed records and excerpts). `DELETE /api/intake/tasks/{id}` and `/api/intake/calendars/{source}` delete confirmed tasks or a calendar's busy times; `DELETE /api/intake/workspace` ("Delete all my data") deletes the workspace's agent memory, plan versions, approvals, study limits and intake records, then expires the cookie; `DELETE /api/agent/history` forgets agent memory only | Implemented, except chat-turn rate-limit timestamps (no content), which are kept. In sign-in mode the owner stays the same, so deleting cannot reset that user's turn allowance; a cookie workspace gets a new owner and a fresh allowance anyway (as it does when a client drops its cookie), which `DEADLINE_AGENT_DAILY_TURNS` bounds |
+| Users can delete uploads | Raw uploads are never stored (only reviewed records and excerpts). `DELETE /api/intake/tasks/{id}` and `/api/intake/calendars/{source}` delete confirmed tasks or a calendar's busy times; `DELETE /api/intake/workspace` ("Delete all my data") deletes the workspace's agent memory, plan versions, approvals, study limits, calendar feed link and intake records, then expires the cookie; `DELETE /api/agent/history` forgets agent memory only | Implemented, except chat-turn rate-limit timestamps (no content), which are kept. In sign-in mode the owner stays the same, so deleting cannot reset that user's turn allowance; a cookie workspace gets a new owner and a fresh allowance anyway (as it does when a client drops its cookie), which `DEADLINE_AGENT_DAILY_TURNS` bounds |
 | Parser failures, malformed model responses and API limits preserve the last valid plan and name the blocked step | Blockers such as `tool:parse_attachment`, `model:timeout`, `model:rate_limited`, `turn_timeout` | Implemented; malformed and timeout scenarios |
 | Tool errors receive at most two retries | `MAX_TOOL_RETRIES = 2`, `MAX_MODEL_RETRIES = 2` (timeouts: `MAX_TIMEOUT_RETRIES = 1`) in `agent/loop.py` | Implemented |
 
@@ -355,7 +400,7 @@ and for three real models (section 8).
 | Calendar events normalized to the chosen zone | `intake/calendars.py` | Implemented (recurrence, exceptions, all-day, floating and transparent events) |
 | SQLite memory of records, availability, progress, plan versions and decisions | Three stores in section 5 | Implemented |
 | Retrieval with filters plus full-text search over excerpts and prior decisions | `intake.api.search_tasks`, `agent.memory` decision search | Implemented |
-| Tool: parse course documents | `parse_instructions`, `parse_attachment` | Implemented with a deterministic parser instead of a model, so parsing sends nothing to the LLM and uploaded files never reach it. The model does see text the student pastes into chat (as their message) and the parsed candidates and excerpts (fenced, in tool results) (rationale in [Appendix A](intake.md#assignment-and-calendar-parsing)) |
+| Tool: parse course documents | `parse_instructions`, `parse_attachment`; `POST /api/intake/parse/*` | Implemented. The chat tools use a deterministic parser, so they send nothing extra to the LLM and uploaded files never reach it. The parse routes optionally read with the student's own model, grounded in verbatim quotes, and fall back to the parser ([Appendix A](intake.md#grounded-model-assisted-reading-optional)). The model does see text the student pastes into chat (as their message) and the parsed candidates and excerpts (fenced, in tool results) (rationale in [Appendix A](intake.md#assignment-and-calendar-parsing)) |
 | Tool: import calendar | `import_calendar_attachment`, `POST /api/intake/calendar` | Implemented |
 | Tool: solve schedule (constraint solver) | `scheduling/solver.py` (OR-Tools CP-SAT) | Implemented; replanning maximizes retained blocks. When the work cannot fit, a triage solve minimizes priority-weighted unplanned work before retention and quality ([Appendix B](scheduling.md#how-the-planner-works)) |
 | Tool: validate plan (independent) | `scheduling/validation.py` | Implemented; every saved, shown or exported plan is validated |
@@ -401,6 +446,17 @@ Retrieval before and after the keyword-search changes, recall@5 per query type a
 | `decision` | 5 | 0.60 to 0.80 | 6 | 0.67 to 0.50 | 0.67 to 0.50 |
 | **all positive** | 40 | 0.35 to 0.97 | 28 | 0.32 to 0.89 | 0.32 to 0.89 |
 | `negative` (false positives) | 3 | 0.00 to 0.00 | 3 | 0.00 to 0.00 | n/a |
+
+Rule-based versus grounded model extraction ([record](../evaluation/intake/real-model/README.md)). The prompt was developed on `development` and `real_dev`, frozen, then run once on each held-out split with `baidu/ernie-5.5-flash-preview:free` on 2026-12-04 (0 USD). Caveats: one model, one frozen run, a free endpoint whose replies varied between runs at temperature 0; CI compares only the rule-based results.
+
+| Split | Reader | Deadline recall | Candidate precision | Assignment recall | Review-flag recall |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Development and held-out (templated) | Both | 100% | 100% | 100% | 100% |
+| `real_dev` (development data) | Rules / grounded model | 8/8 / 7/8 | 90.7% / 89.3% | 98.6% / 97.1% | 98.4% / 98.4% |
+| Stress | Rules / grounded model | 15/18 / 17/18 | 89.7% / 82.8% | 86.7% / 80.0% | 75.0% / 58.3% |
+| **`real_heldout`** | **Rules / grounded model** | **1/39 / 29/39** | **23.0% / 75.6%** | **19.8% / 80.2%** | **25.2% / 78.9%** |
+
+With the same frozen prompt, `nvidia/nemotron-3-ultra-550b-a55b:free` on `real_heldout` only: 33/39 deadlines, 70.6% candidate precision, 78.4% assignment recall, 73.2% review-flag recall.
 
 Single-shot LLM baseline versus the solver on the 40 held-out scheduling cases. Recorded 2026-12-02 on `main` at `91f7fa0` with `nvidia/nemotron-3-ultra-550b-a55b:free` ([record](../evaluation/scheduling/real-model/README.md)). Caveats: one model, temperature 0, free tier, one run of the held-out split only; the development and stress splits were not run, and the file is not compared by CI.
 
@@ -485,9 +541,9 @@ Caveats:
   passed.
   The compromised-model results show that the structural protections hold in
   code even if the model obeys every injected instruction.
-- The corpora are synthetic and controlled. Intake accuracy on independently
-  collected syllabi, complex layouts or unfamiliar calendar exports is not
-  measured.
+- Intake accuracy on independently collected syllabi is measured on 18
+  excerpts (`real_heldout`) by one labeler; unfamiliar calendar exports are
+  not measured.
 - Scheduling latency is a local in-process measurement that excludes browser,
   storage and network time.
 
@@ -496,8 +552,12 @@ Caveats:
 - Real-model behavior (routing quality, clarification quality, cost) is
   only lightly measured: two transcripts, a smoke check, and three runs each
   of three free models on one day; see the caveats above.
-- The parser is rule-based English text extraction. Scans, complex tables,
-  assignments split across pages and relative dates need manual input.
+- Without a model key, intake uses rule-based English text extraction, which
+  reads few unfamiliar syllabi well (`real_heldout`). With a key, grounded
+  model extraction reaches 80.2% assignment recall and 75.6% candidate
+  precision there but still misses titles written differently from the
+  labels. Scans and relative dates need manual input
+  either way.
 - Student priorities only matter when the work cannot all fit: they weigh
   what a triage plan cuts (low 1, normal 3, high 9 per block); complete plans
   ignore them. Triage optimality is checked only on 18 small cases.
