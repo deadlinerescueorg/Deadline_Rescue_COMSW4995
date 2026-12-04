@@ -31,7 +31,13 @@ import os
 import re
 import secrets
 import sqlite3
-from collections.abc import Callable, Collection, Coroutine, Generator, Sequence
+from collections.abc import (
+    Callable,
+    Coroutine,
+    Generator,
+    Iterable,
+    Sequence,
+)
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -1169,6 +1175,7 @@ def update_task(task_id: UUID, body: TaskUpdate, owner: Owner) -> TaskLinks:
         if body.prerequisites is not None:
             after = {k: set(v) for k, v in graph.items()}
             after[task] = {str(p) for p in body.prerequisites}
+            # Only this task's links change; the write below bumps it once.
             relink(db, owner, graph, after)
             graph = after
         priority: Priority = body.priority or row[1]
@@ -1185,10 +1192,10 @@ def relink(
     owner: str,
     before: stages.Graph,
     after: stages.Graph,
-    *,
-    bump: Collection[str] = (),
-) -> None:
-    """Check and save new links, bumping the revision of each task in ``bump``.
+) -> set[str]:
+    """Check and save new links; return the tasks whose prerequisites changed.
+
+    Callers bump those tasks' revisions (see :func:`bump_revisions`).
 
     Raises:
         HTTPException: 422 when a link names a task outside this workspace or
@@ -1201,10 +1208,14 @@ def relink(
         stages.check_graph({k: v for k, v in after.items() if v}, known)
     except stages.LinkError as exc:
         raise HTTPException(422, str(exc)) from exc
-    stages.save_graph(db, owner, before, {k: v for k, v in after.items() if v})
+    return stages.save_graph(db, owner, before, {k: v for k, v in after.items() if v})
+
+
+def bump_revisions(db: sqlite3.Connection, owner: str, tasks: Iterable[str]) -> None:
+    """Give each of ``tasks`` a new revision, so older reads of them get 409."""
     db.executemany(
         "UPDATE intake_tasks SET revision=revision+1 WHERE owner=? AND id=?",
-        [(owner, task) for task in sorted(bump)],
+        [(owner, task) for task in sorted(set(tasks))],
     )
 
 
@@ -1304,13 +1315,8 @@ def add_stage(task_id: UUID, body: StageDraft, owner: Owner) -> AddedStage:
             (moved, owner, parent),
         )
         graph = stages.load_graph(db, owner)
-        relink(
-            db,
-            owner,
-            graph,
-            stages.chain(graph, parent, [*found.stages, stage]),
-            bump={parent},
-        )
+        after = stages.chain(graph, parent, [*found.stages, stage])
+        bump_revisions(db, owner, relink(db, owner, graph, after) | {parent})
         check_capacity(db, owner)
     return {
         "id": stage,
@@ -1326,7 +1332,7 @@ def reorder_stages(
     """Put an assignment's stages in a new order, all at once.
 
     ``order`` must list exactly the current stages. The assignment and every
-    stage whose place changed get a new revision.
+    task whose links changed get a new revision.
 
     Raises:
         HTTPException: 404, 409 and 422 as for :func:`stage_parent`; 409 when
@@ -1342,10 +1348,7 @@ def reorder_stages(
             raise StaleTask("These stages changed since you looked. Here they are now.")
         graph = stages.load_graph(db, owner)
         after = stages.chain(graph, parent, order)
-        moved = {
-            task for task in (*order, parent) if graph.get(task) != after.get(task)
-        }
-        relink(db, owner, graph, after, bump=moved | {parent})
+        bump_revisions(db, owner, relink(db, owner, graph, after) | {parent})
     return {"order": order}
 
 
@@ -1430,10 +1433,7 @@ def remove_tasks(db: sqlite3.Connection, owner: str, ids: Sequence[str]) -> None
     graph = stages.load_graph(db, owner)
     after = stages.without(graph, ids)
     changed = stages.save_graph(db, owner, graph, after)
-    db.executemany(
-        "UPDATE intake_tasks SET revision=revision+1 WHERE owner=? AND id=?",
-        [(owner, task) for task in sorted(changed - set(ids))],
-    )
+    bump_revisions(db, owner, changed - set(ids))
 
 
 @router.delete("/tasks/{task_id}", status_code=204)

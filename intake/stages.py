@@ -150,9 +150,10 @@ def stage_positions(
 ) -> dict[str, int]:
     """Number each parent's stages 1, 2, ... in their linked order.
 
-    The chain decides the order; stages the links leave unordered (only
-    possible after direct ``PATCH`` edits) fall back to due date, then title,
-    then id, so the numbering is always deterministic.
+    The links decide the order, including links through tasks outside the
+    group (a stage after a task that comes after another stage); stages the
+    links leave unordered (only possible after direct ``PATCH`` edits) fall
+    back to due date, then title, then id, so the numbering is deterministic.
     """
     groups: dict[str, list[StageRow]] = {}
     for stage in stages:
@@ -160,7 +161,7 @@ def stage_positions(
     positions: dict[str, int] = {}
     for members in groups.values():
         rank = {s.id: (s.due, s.title, s.id) for s in members}
-        waiting = {s.id: set(graph.get(s.id, ())) & set(rank) for s in members}
+        waiting = {s.id: ancestors(graph, s.id) & set(rank) for s in members}
         # Kahn's algorithm, always taking the best-ranked stage that is ready.
         # Links are acyclic (checked on every write), so every stage is taken.
         ready = [rank[task] for task, before in waiting.items() if not before]
@@ -176,3 +177,15 @@ def stage_positions(
                     if not before:
                         heapq.heappush(ready, rank[later])
     return positions
+
+
+def ancestors(graph: Mapping[str, Collection[str]], task: str) -> set[str]:
+    """Return every task that ``task`` comes after, directly or not."""
+    found: set[str] = set()
+    stack = list(graph.get(task, ()))
+    while stack:
+        earlier = stack.pop()
+        if earlier not in found:
+            found.add(earlier)
+            stack.extend(graph.get(earlier, ()))
+    return found

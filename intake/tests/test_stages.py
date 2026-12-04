@@ -184,6 +184,33 @@ class StageTests(LinkCase):
         missing = self.add_stage(task(), "Nowhere")
         self.assertEqual(missing.status_code, 404)
 
+    def test_every_stage_whose_links_change_gets_a_new_revision(self) -> None:
+        """Rebuilding the chain bumps a stage it relinks, so stale edits 409."""
+        first = self.add_stage(self.paper, "A").json()["id"]
+        second = self.add_stage(self.paper, "B").json()["id"]
+        self.link({"id": second})  # Clear B's link to A.
+        seen = self.tasks()[second]["revision"]
+        self.add_stage(self.paper, "C")  # Rebuilds B after A.
+        saved = self.tasks()
+        self.assertEqual(saved[second]["prerequisites"], [first])
+        self.assertEqual(saved[second]["revision"], seen + 1)
+        stale = self.link({"id": second}, revision=seen)
+        self.assertEqual(stale.status_code, 409)
+
+    def test_order_follows_links_through_other_tasks(self) -> None:
+        """B -> X -> A numbers B before A even with A's earlier title."""
+        a = self.add_stage(self.paper, "A").json()["id"]
+        b = self.add_stage(self.paper, "B").json()["id"]
+        outside = task(title="Library visit")
+        self.confirm(outside)
+        self.link({"id": b})
+        self.link(outside, {"id": b})
+        self.link({"id": a}, outside)
+        self.assertEqual([s["title"] for s in self.stages()], ["B", "A"])
+        # Adding a stage keeps that order instead of looping.
+        self.assertEqual(self.add_stage(self.paper, "C").status_code, 201)
+        self.assertEqual([s["title"] for s in self.stages()], ["B", "A", "C"])
+
     def test_stage_count_is_capped(self) -> None:
         """An assignment holds at most MAX_STAGES stages."""
         for number in range(MAX_STAGES):
