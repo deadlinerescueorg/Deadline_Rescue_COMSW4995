@@ -83,9 +83,13 @@ BASELINE_PHASE_TIMEOUT_SECONDS = 30
 # reasoning models need minutes, so this is generous; it is recorded in the
 # report as ``total_timeout_seconds``.
 BASELINE_TOTAL_TIMEOUT_SECONDS = 180
-# Deterministic CP-SAT work units per case, and a generous wall-clock guard.
+# Deterministic CP-SAT work units per case, which with one worker fix every
+# result, and a wall-clock guard that is only a safety net. The longest search
+# (a chained-prerequisite stress replan) takes seconds, but a guard of two
+# minutes is within reach of a heavily loaded machine, where it would cut that
+# search short and change its plan, so the guard is an hour.
 EVALUATION_DETERMINISTIC_LIMIT = 10.0
-EVALUATION_WALL_LIMIT_SECONDS = 120.0
+EVALUATION_WALL_LIMIT_SECONDS = 3600.0
 BASELINE_PROMPT = """Create a complete schedule for the revised confirmed inputs.
 Return one JSON object with status (feasible, infeasible, or unresolved) and
 sessions. Each session has task_id, start, and end as timezone-aware ISO
