@@ -268,6 +268,33 @@ class ScheduleRequest:
         object.__setattr__(self, "window_end", boundaries[-1])
         object.__setattr__(self, "_day_boundaries", boundaries)
 
+    def free_block_starts(self) -> tuple[datetime, ...]:
+        """Return the starts of every whole free 30-minute block, in order.
+
+        A free block starts no earlier than ``now``, lies inside the planning
+        window and a study window (when there are any), and overlaps no busy
+        interval. The solver plans in exactly these blocks and the
+        infeasibility explanation counts them.
+        """
+        windows = self.study_windows
+        free: list[datetime] = []
+        start = self.window_start
+        while (end := start + BLOCK) <= self.window_end:
+            if (
+                start >= self.now
+                and all(end <= busy.start or busy.end <= start for busy in self.busy)
+                and (
+                    windows is None
+                    or any(
+                        window.start <= start and end <= window.end
+                        for window in windows
+                    )
+                )
+            ):
+                free.append(start)
+            start = end
+        return tuple(free)
+
     def local_days(self) -> Iterator[tuple[date, datetime, datetime]]:
         """Yield each local date and its corresponding UTC start and end."""
         for offset, (start, end) in enumerate(pairwise(self._day_boundaries)):

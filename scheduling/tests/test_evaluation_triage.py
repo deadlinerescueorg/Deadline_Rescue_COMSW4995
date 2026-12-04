@@ -19,6 +19,7 @@ from evaluation.scheduling.triage import (
 )
 from scheduling.models import (
     IMPORTANCE_WEIGHTS,
+    BusyInterval,
     Importance,
     ScheduleRequest,
     Session,
@@ -29,13 +30,21 @@ from scheduling.validation import validate_schedule, weighted_shortfall
 FIRST = datetime(2026, 12, 8, 21, tzinfo=UTC)
 
 
-def tiny(*tasks: Task, daily_max_minutes: int | None = None) -> ScheduleRequest:
-    """Build a request whose window has only six open blocks (21:00-24:00 UTC)."""
+def tiny(
+    *tasks: Task,
+    daily_max_minutes: int | None = None,
+    busy: tuple[BusyInterval, ...] = (),
+) -> ScheduleRequest:
+    """Build a request whose window has only six open blocks (21:00-24:00 UTC).
+
+    ``busy`` intervals close some of those blocks.
+    """
     return ScheduleRequest(
         date(2026, 11, 25),
         "UTC",
         FIRST,
         tasks,
+        busy=busy,
         daily_max_minutes=daily_max_minutes,
     )
 
@@ -46,15 +55,28 @@ def at(blocks: int) -> datetime:
 
 
 def naive_optimum(request: ScheduleRequest) -> int:
-    """Try every assignment, keeping those the oracle's checker accepts."""
+    """Try every assignment, keeping those the oracle's checker accepts.
+
+    Each slot may only hold a task whose deadline it meets, and assignments
+    that give a task more blocks than it needs are skipped before the (slow)
+    checker runs; the checker rejects both anyway, so the optimum is the same.
+    """
     slots = _open_slots(request)
+    blocks = {task.id: -(-task.remaining_minutes // 30) for task in request.tasks}
     needs = {
-        task.id: -(-task.remaining_minutes // 30) * IMPORTANCE_WEIGHTS[task.importance]
+        task.id: blocks[task.id] * IMPORTANCE_WEIGHTS[task.importance]
         for task in request.tasks
     }
     best = sum(needs.values())
     weights = {task.id: IMPORTANCE_WEIGHTS[task.importance] for task in request.tasks}
-    for choice in product([None, *weights], repeat=len(slots)):
+    due = {task.id: task.due for task in request.tasks}
+    options = [
+        [None, *(task_id for task_id in weights if start + HALF_HOUR <= due[task_id])]
+        for start in slots
+    ]
+    for choice in product(*options):
+        if any(choice.count(task_id) > count for task_id, count in blocks.items()):
+            continue
         sessions = [
             Session(task_id, start, start + HALF_HOUR)
             for task_id, start in zip(choice, slots, strict=True)
@@ -70,8 +92,15 @@ class TriageOracleTests(unittest.TestCase):
     """The memoized search agrees with plain enumeration and both checkers."""
 
     def test_matches_plain_enumeration(self) -> None:
-        """Deadlines, limits, priorities and prerequisites all agree."""
+        """Deadlines, limits, priorities, busy time and prerequisites all agree.
+
+        Plain enumeration tries (tasks + 1) ** blocks assignments, so the
+        three-task cases close one block with a busy interval: five open
+        blocks keep them to 1,024 assignments each instead of 4,096.
+        """
         high, low = Importance.HIGH, Importance.LOW
+        # Closes the third open block (22:00-22:30 UTC).
+        meeting = (BusyInterval(at(2), at(3)),)
         requests = {
             "priorities": tiny(
                 Task("a", at(6), 120, importance=low),
@@ -84,11 +113,13 @@ class TriageOracleTests(unittest.TestCase):
                 Task("p", at(6), 120, importance=low),
                 Task("d", at(4), 60, ("p",), importance=high),
                 Task("x", at(2), 60),
+                busy=meeting,
             ),
             "chain": tiny(
                 Task("a", at(6), 60),
                 Task("b", at(6), 90, ("a",), importance=high),
                 Task("c", at(5), 60, ("b",), importance=low),
+                busy=meeting,
             ),
         }
         for name, request in requests.items():

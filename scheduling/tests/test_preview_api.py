@@ -16,6 +16,7 @@ from icalendar import Calendar, Event
 from intake.api import COOKIE_NAME
 from intake.tests.inline_sandbox import use_inline_sandbox
 from scheduling.api import app, planning_time
+from scheduling.checkins import session_blocks
 from scheduling.models import Session, TimeInterval
 from scheduling.plan_store import PlanStore
 from scheduling.solver import SolveResult, SolveStatus
@@ -116,7 +117,7 @@ class PreviewApiTests(unittest.TestCase):
         )
         self.assertEqual(
             [(event.decoded("DTSTART"), event.decoded("DTEND")) for event in events],
-            [(session.start, session.end) for session in expected],
+            [(s.start, s.end) for s in session_blocks(expected)],
         )
         return events
 
@@ -291,7 +292,7 @@ class PreviewApiTests(unittest.TestCase):
         assert plan is not None
         self.assertEqual(
             [(event.decoded("DTSTART"), event.decoded("DTEND")) for event in events],
-            [(session.start, session.end) for session in plan.sessions],
+            [(s.start, s.end) for s in session_blocks(plan.sessions)],
         )
         self.assertNotIn(b"Private source passage", response.content)
 
@@ -347,7 +348,7 @@ class PreviewApiTests(unittest.TestCase):
             self.assertEqual(response.json(), {"plan": None})
 
     def test_restore_revalidates_saved_sessions(self) -> None:
-        """Do not show an approved snapshot that fails validation."""
+        """Flag, rather than reject, an approved snapshot that fails validation."""
         revision = self.draft()
         self.client.post(
             f"/api/scheduling/versions/{revision}/approve"
@@ -357,8 +358,15 @@ class PreviewApiTests(unittest.TestCase):
             return_value=(Violation(ViolationCode.BUSY, ASSIGNMENT_ID),),
         ):
             response = self.client.get(LATEST_APPROVAL)
-        self.assertEqual(response.status_code, 409)
-        self.assertIn("validation", response.json()["detail"])
+        self.assertEqual(response.status_code, 200)
+        plan = response.json()["plan"]
+        self.assertEqual(plan["version_id"], revision)
+        self.assertFalse(plan["valid"])
+        self.assertTrue(plan["inputs_changed"])
+        self.assertIn("no longer fits", plan["invalid_reason"])
+        healthy = self.client.get(LATEST_APPROVAL).json()["plan"]
+        self.assertTrue(healthy["valid"])
+        self.assertIsNone(healthy["invalid_reason"])
 
     def test_download_rejects_approved_version_after_workspace_edit(self) -> None:
         """A change to saved input blocks export of the stale approval."""
@@ -440,10 +448,14 @@ class PreviewApiTests(unittest.TestCase):
         self.assertEqual(self.client.get(new_path + "/calendar.ics").status_code, 409)
         self.client.post(new_path + "/approve").raise_for_status()
         revised_events = self.exported_events(new_path, stored.sessions)
-        self.assertEqual(
-            {event["UID"] for event in events}
-            & {event["UID"] for event in revised_events},
-            {event["UID"] for event in events[1:]},
+        # 14:00-15:00 and 15:30-16:00 become one session from 14:30, so no
+        # event keeps its UID (start changed or merged into a longer event).
+        self.assertEqual(len(events), 2)
+        self.assertEqual(len(revised_events), 1)
+        self.assertTrue(
+            {event["UID"] for event in events}.isdisjoint(
+                {event["UID"] for event in revised_events}
+            )
         )
         restored = self.client.get(LATEST_APPROVAL).json()["plan"]
         self.assertEqual(restored["version_id"], current["version_id"])
@@ -526,7 +538,7 @@ class PreviewApiTests(unittest.TestCase):
         current = versions + second["version_id"]
         self.client.post(current + "/approve").raise_for_status()
         self.assertEqual(
-            self.client.get(current + "/calendar.ics").content.count(b"BEGIN:VEVENT"), 2
+            self.client.get(current + "/calendar.ics").content.count(b"BEGIN:VEVENT"), 1
         )
         self.client.post(
             work_url, json={"entry_id": str(uuid4()), "minutes": 55}

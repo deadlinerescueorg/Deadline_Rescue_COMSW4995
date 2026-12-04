@@ -53,8 +53,17 @@ from .providers import (
 LOG = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
-# Upper bound on generated tokens per reply; tool calls and short replies fit.
-MAX_OUTPUT_TOKENS = 2048
+# Upper bound on generated tokens per reply. Reasoning models count their
+# hidden thinking against it: Gemini 3 Flash used all of a 2,048 cap thinking
+# and cut every extension email mid-sentence (``finish_reason: length``); with
+# 8,192, 3 of 3 replies were complete. Chat turns and the extension draft share
+# this budget; document extraction asks for more (``intake.assisted``).
+MAX_OUTPUT_TOKENS = 8192
+# OpenRouter's separate reasoning cap, so a model that thinks at length still
+# leaves half of ``MAX_OUTPUT_TOKENS`` for the visible answer. Sent to
+# OpenRouter only; Gemini's OpenAI-compatible endpoint has no such field and
+# the request would be refused.
+CHAT_REASONING_TOKENS = 4096
 SERVER_ERROR = 500
 BAD_REQUEST = 400
 UNAUTHORIZED = 401
@@ -187,6 +196,8 @@ class ModelErrorKind(StrEnum):
     UNAVAILABLE = "unavailable"
     REJECTED = "rejected"
     MALFORMED = "malformed"
+    # The reply hit the output cap (``finish_reason: length``) and is cut off.
+    TRUNCATED = "token_limit"
 
 
 RETRYABLE = frozenset(
@@ -326,6 +337,7 @@ class _Message(BaseModel):
 
 class _Choice(BaseModel):
     message: _Message
+    finish_reason: str | None = None
 
 
 class _Usage(BaseModel):
@@ -338,6 +350,8 @@ class _Completion(BaseModel):
     usage: _Usage | None = None
 
 
+# Student-facing text for a reply that hit the output cap.
+CUT_OFF = "The model's reply was cut off — try again or pick another model."
 REDACTED = "[redacted]"
 
 
@@ -375,7 +389,11 @@ class ChatCompletionsModel:
         self._timeout = timeout_seconds
         self._transport = transport
         self.max_output_tokens = MAX_OUTPUT_TOKENS
-        self.extra_body: dict[str, Any] = {}
+        self.extra_body: dict[str, Any] = (
+            {"reasoning": {"max_tokens": CHAT_REASONING_TOKENS}}
+            if provider is OPENROUTER
+            else {}
+        )
 
     def __repr__(self) -> str:
         """Name the provider and model, never the key."""
@@ -427,6 +445,10 @@ class ChatCompletionsModel:
             # ``__context__`` holds the transport error, whose request carries
             # the key in its headers and whose text could repeat it.
             raise completion
+        if completion.choices[0].finish_reason == "length":
+            # Cut off at the output cap: the text (or tool-call JSON) stops
+            # mid-way, so it must never be used as if it were complete.
+            raise ModelError(ModelErrorKind.TRUNCATED, CUT_OFF)
         message = completion.choices[0].message
         usage = completion.usage
         key = self._api_key

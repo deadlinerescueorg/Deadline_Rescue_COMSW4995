@@ -37,7 +37,7 @@ flowchart LR
    - `generate_plan`, `generate_triage_plan` and `replan` run at most twice per turn (`MAX_PLANNING_CALLS`). Calls rejected before running (unknown tool, invalid arguments) do not count.
    - Model failures are retried: HTTP 429/5xx and malformed or empty replies at most twice, timeouts (including HTTP 408) once (`MAX_TIMEOUT_RETRIES`), because a provider that timed out once usually times out again and each attempt can take the full 30 s per-call timeout (a true total deadline, see below). No retry starts with less than 30 s of the turn budget left (`RETRY_FLOOR_SECONDS`, the default per-call timeout), so a retry that also times out still ends inside the budget. A turn whose model keeps timing out now gives up after about 60 s instead of about 90 s. The attempts of one call are one action-log entry named `model`: an error ("No usable reply after 2 attempts: …") if the call gave up, or an `ok` note ("Answered after 2 failed attempts (rate limited).") if a retry answered. The provider's model ID goes only to the server log, never to the action log or the reply. A 429 waits for the provider's `Retry-After` (seconds or HTTP date), capped at 30 s, or else 1 s and then 2 s. A retry after a malformed reply adds a short corrective system message instead of repeating the identical request. Rejected requests, such as a bad key, stop at once. The waits are synchronous: chat turns run in FastAPI's threadpool, so two capped 30 s `Retry-After` waits hold one worker for about a minute. That is acceptable at course scale; a busier deployment should lower `MAX_RETRY_AFTER_SECONDS` or move the turn loop to async.
    - A turn has at most eight model steps and a 90-second budget (`MAX_TURN_SECONDS`). The budget is checked before each model step and each tool call, and retries need `RETRY_FLOOR_SECONDS` of it left. A call already in flight can still run to its own timeout (30 s by default, at most 120 s), so a turn can last up to about 90 s plus one model timeout plus one solver run. The per-call timeout is a total deadline: `agent.llm.post_within_deadline` runs the exchange in a worker thread that streams the reply and checks a monotonic clock after every chunk, while the caller waits at most the deadline and then reports a timeout, so a provider that keeps the connection alive by trickling bytes while the model thinks (as OpenRouter does) cannot stretch a call past it. An httpx `timeout=` alone limits connect, read and write separately and the read timer restarts with every byte, so it would not. The phase timeouts still apply, capped at the deadline. A worker blocked in a silent read cannot be interrupted, so it is abandoned: the caller returns on time and the worker closes its connection when its phase timeout expires.
-   - Requests set `max_tokens` to 2,048 (`MAX_OUTPUT_TOKENS`).
+   - Requests set `max_tokens` to 8,192 (`MAX_OUTPUT_TOKENS`) and, to OpenRouter only, `reasoning: {"max_tokens": 4096}` (`CHAT_REASONING_TOKENS`) so hidden thinking cannot use the whole budget. Gemini's endpoint gets no `reasoning` field. Reasoning models count their thinking against `max_tokens`: Gemini 3 Flash used all of a 2,048 cap and cut every reply mid-sentence. A reply with `finish_reason: length` is never shown as an answer: the client raises `ModelErrorKind.TRUNCATED` (value `token_limit`) (not retried, since the same request would be cut again) and the turn ends in a `model:token_limit` blocker reading "The model's reply was cut off — try again or pick another model." The chat and the extension draft share the 8,192 budget; document extraction uses 16,384 (see `docs/intake.md`).
    - An unexpected exception inside a tool is logged on the server and reported to the model as a failed call; a failure while reading workspace memory ends the turn with a `memory` blocker. Neither becomes an HTTP 500.
 4. **End.** The turn ends in exactly one of these states:
 
@@ -158,7 +158,8 @@ more time?" email. The model never supplies a fact.
    contain the proposed deadline verbatim, and contain no other date, weekday,
    time or duration than the server's. Otherwise it is replaced by the
    template. `reason` says why: `no_key`, `flagged`, `busy` (turn allowance),
-   `model_error`, `rejected` or `no_date`.
+   `model_error`, `token_limit` (the reply was cut off at the output cap),
+   `rejected` or `no_date`.
    Either deadline may be written in any ordinary form of the same instant
    (full or short month and weekday, `27th`, `9 AM`, `9:00 a.m.`, year and
    zone optional), a bare weekday may name either deadline's day, and hours
@@ -173,8 +174,8 @@ more time?" email. The model never supplies a fact.
    mid-sentence with `finish_reason: length`: its hidden reasoning spends the
    2048-token output cap, so the visible text stops before the new deadline
    and is correctly rejected. With a cap of 8192 three Gemini replies were
-   all accepted. Until the extension call raises its output cap, Gemini
-   falls back to the template. Caveats: a handful of samples per model, one
+   all accepted, so the extension call now uses an 8,192 cap and a cut-off
+   reply falls back to the template with reason `token_limit`. Caveats: a handful of samples per model, one
    workspace shape, free OpenRouter models (spend 0).
 6. **Key hygiene.** It reuses `user_model_settings`, the allowlisted provider
    and `ChatCompletionsModel`, so the key is redacted and never stored or
@@ -239,7 +240,7 @@ In the app, a student picks Gemini in Settings → Assistant and pastes their ow
 - **Free-tier data note.** On Google's unpaid tier, prompts and responses may be used to improve Google's products and read by human reviewers. Do not send sensitive or personal data: no real student records, and use the demo data. A paid key does not use content that way.
 - **Evaluations.** `python -m evaluation.agent --model`, `python -m evaluation.scheduling --baseline-model` and `python -m evaluation.smoke.run` accept `--provider {openrouter,gemini}` and `--api-key-env NAME` (a variable name such as `GEMINI_API_KEY_3`, to choose one of several keys). The report records the provider; it never records a key or the variable that held it.
 
-Requests use temperature 0, `tool_choice: auto` and `max_tokens: 2048`. Tool schemas are inlined without `$ref` so more providers accept them. Replies whose `content` is a list of text parts are joined.
+Requests use temperature 0, `tool_choice: auto` and `max_tokens: 8192`. Tool schemas are inlined without `$ref` so more providers accept them. Replies whose `content` is a list of text parts are joined.
 
 For the evaluation scripts, keep the key and model in a `.env` file, which `.gitignore` already excludes, and load it into the shell with `set -a; . ./.env; set +a`. Nothing loads `.env` automatically, and the server does not need it.
 

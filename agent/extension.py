@@ -62,6 +62,8 @@ class Reason(StrEnum):
     FLAGGED = "flagged"
     BUSY = "busy"
     MODEL_ERROR = "model_error"
+    # The reply was cut off at the output cap, so it is never used.
+    TRUNCATED = "token_limit"
     REJECTED = "rejected"
     NO_DATE = "no_date"
 

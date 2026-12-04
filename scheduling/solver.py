@@ -38,11 +38,15 @@ them. A triage result that leaves work unplanned has status ``TRIAGE`` and
 lists each task's shortfall; one that plans everything is an ordinary
 complete plan.
 
-Every returned schedule is checked by the independent validator first.
+Before release, each local day's unretained blocks are regrouped into one
+run per task (``_contiguous``), at the same objective value. Every returned
+schedule is checked by the independent validator first; a regrouped plan
+that fails is replaced by the plan as solved.
 """
 
 from bisect import bisect_right
-from collections.abc import Iterator, Mapping, Sequence
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -90,6 +94,10 @@ _NIGHT_COST = _WAIT_SPAN + len(LOAD_TIERS) * _TIER_COST + 1
 _FLOW_STATUS = "OPTIMAL"
 
 Assignment = dict[str, set[int]]
+
+
+class _FlowError(Exception):
+    """OR-Tools did not solve the min-cost flow to optimality."""
 
 
 class SolveStatus(StrEnum):
@@ -194,24 +202,29 @@ def solve_schedule(
     hint: Assignment | None = None
     bound: int | None = None
     if -1 not in slots.days:
-        relaxed = _flow_assignment(request, slots, objective)
-        if relaxed is None:
-            return SolveResult(SolveStatus.INFEASIBLE, "INFEASIBLE")
-        hint, bound = relaxed
-        if any(task.prerequisite_ids for task in tasks):
-            hint = _best_hint(
-                request,
-                objective,
-                (
-                    _relabel(request, slots, hint, triage=triage),
-                    _repair(request, objective),
-                ),
-            )
-        if hint is not None and objective.value(hint) == bound:
-            status = (
-                SolveStatus.OPTIMAL if objective.retaining else SolveStatus.FEASIBLE
-            )
-            return _validated(request, objective, hint, status, _FLOW_STATUS)
+        try:
+            relaxed = _flow_assignment(request, slots, objective)
+        except _FlowError:
+            # A failed flow solve proves nothing; CP-SAT decides without it.
+            pass
+        else:
+            if relaxed is None:
+                return SolveResult(SolveStatus.INFEASIBLE, "INFEASIBLE")
+            hint, bound = relaxed
+            if any(task.prerequisite_ids for task in tasks):
+                hint = _best_hint(
+                    request,
+                    objective,
+                    (
+                        _relabel(request, slots, hint, triage=triage),
+                        _repair(request, objective),
+                    ),
+                )
+            if hint is not None and objective.value(hint) == bound:
+                status = (
+                    SolveStatus.OPTIMAL if objective.retaining else SolveStatus.FEASIBLE
+                )
+                return _validated(request, objective, hint, status, _FLOW_STATUS)
     if triage:
         # The relabelled flow hint can be beaten by a greedy one when
         # prerequisites bind; every triage candidate is a plan, so keep the
@@ -455,6 +468,27 @@ def _validated(
     status: SolveStatus,
     solver_status: str,
 ) -> SolveResult:
+    """Regroup a slot assignment into contiguous sessions and validate it.
+
+    ``_contiguous`` first gives each task one run per local day where the
+    rules allow, at the same objective value. If that plan fails independent
+    validation, the assignment as solved is checked and released instead.
+    """
+    contiguous = _contiguous(request, objective, assignment)
+    if contiguous != assignment:
+        result = _checked(request, objective, contiguous, status, solver_status)
+        if result.status is not SolveStatus.INVALID_PLAN:
+            return result
+    return _checked(request, objective, assignment, status, solver_status)
+
+
+def _checked(
+    request: ScheduleRequest,
+    objective: "_Objective",
+    assignment: Assignment,
+    status: SolveStatus,
+    solver_status: str,
+) -> SolveResult:
     """Turn a slot assignment into sessions and release it only if it validates.
 
     A triage plan that leaves work unplanned is checked as a partial plan and
@@ -485,36 +519,137 @@ def _validated(
     return SolveResult(status, solver_status, sessions)
 
 
-def _free_block_starts(request: ScheduleRequest) -> Iterator[datetime]:
-    """Yield whole blocks inside study windows and clear of fixed commitments."""
-    windows = request.study_windows
-    start = request.window_start
-    while (end := start + BLOCK) <= request.window_end:
+def _contiguous(
+    request: ScheduleRequest, objective: "_Objective", assignment: Assignment
+) -> Assignment:
+    """Regroup each local day's unretained blocks into one run per task.
+
+    The objective depends only on which slots are used (their soft costs and
+    each day's load), how many blocks each task gets (the triage shortfall)
+    and which (task, slot) pairs keep a previous block. So within one local
+    day the blocks that keep nothing can change hands at no cost, as long as
+    each task keeps as many of them on that day: per-task, per-day counts and
+    the set of used slots are unchanged, so are the daily limits, study
+    windows and triage shortfalls.
+
+    Each day's such blocks are dealt out in time order as runs, one task at a
+    time, earliest (tightened) horizon first among the tasks whose same-day
+    prerequisites have had their run. Ranking uses horizons tightened for
+    prerequisites even in triage, so a prerequisite is not crowded out by
+    unrelated work its dependent is waiting on. Retained blocks and blocks
+    across local midnight stay put. A day whose regrouping would end a block
+    after its task's deadline or put a dependent block before a prerequisite
+    block, or that would not leave the day with fewer sessions (a run can
+    straddle a gap in the used blocks), keeps its blocks as solved, and the
+    whole regrouping is dropped if it would somehow cost more. The caller
+    still revalidates the result.
+    """
+    slots = objective.slots
+    # Outside triage the horizons are already tightened.
+    limits = (
+        _tightened_limits(request, slots.limits) if objective.triage else slots.limits
+    )
+    tasks = {task.id: task for task in request.tasks if task.id in limits}
+    prerequisites = {
+        task_id: tuple(p for p in task.prerequisite_ids if p in tasks)
+        for task_id, task in tasks.items()
+    }
+    owner = {
+        index: task_id for task_id, indexes in assignment.items() for index in indexes
+    }
+    by_day: dict[int, list[int]] = {}
+    # Every used slot of each day, pinned or not, to count its sessions.
+    used: dict[int, list[int]] = {}
+    for index in sorted(owner):
+        day = slots.days[index]
+        if day < 0:
+            continue
+        used.setdefault(day, []).append(index)
+        if not objective.retained(owner[index], index):
+            by_day.setdefault(day, []).append(index)
+    result = {task_id: set(indexes) for task_id, indexes in assignment.items()}
+    for day, indexes in by_day.items():
+        counts = Counter(owner[index] for index in indexes)
+        free = iter(indexes)
+        trial = {
+            task_id: chosen.difference(indexes) for task_id, chosen in result.items()
+        }
+        while counts:
+            ready = [
+                task_id
+                for task_id in counts
+                if not any(p in counts for p in prerequisites[task_id])
+            ]
+            task_id = min(ready, key=lambda key: (limits[key], tasks[key].due, key))
+            trial[task_id].update(next(free) for _ in range(counts.pop(task_id)))
+        if _keeps_rules(slots, tasks, prerequisites, trial) and _sessions(
+            slots, trial, used[day]
+        ) < _sessions(slots, result, used[day]):
+            result = trial
+    if objective.value(result) > objective.value(assignment):
+        return assignment
+    return result
+
+
+def _sessions(slots: _Slots, assignment: Assignment, indexes: Sequence[int]) -> int:
+    """Count sessions (runs of back-to-back blocks of one task) among slots.
+
+    ``indexes`` are used slots in chronological order; a session ends when
+    the task changes or the next block does not start as this one ends.
+    """
+    members = set(indexes)
+    owner = {
+        index: task_id
+        for task_id, chosen in assignment.items()
+        for index in chosen & members
+    }
+    count = 0
+    before: int | None = None
+    for index in indexes:
         if (
-            start >= request.now
-            and all(end <= busy.start or busy.end <= start for busy in request.busy)
-            and (
-                windows is None
-                or any(
-                    window.start <= start and end <= window.end for window in windows
-                )
-            )
+            before is None
+            or owner[before] != owner[index]
+            or slots.starts[before] + BLOCK != slots.starts[index]
         ):
-            yield start
-        start = end
+            count += 1
+        before = index
+    return count
+
+
+def _keeps_rules(
+    slots: _Slots,
+    tasks: Mapping[str, Task],
+    prerequisites: Mapping[str, Sequence[str]],
+    assignment: Assignment,
+) -> bool:
+    """Check the deadline and prerequisite order of a regrouped assignment.
+
+    Slots are chronological and never overlap, so a prerequisite's last slot
+    index below the dependent's first means its blocks all end first.
+    """
+    for task_id, indexes in assignment.items():
+        if not indexes:
+            continue
+        if slots.starts[max(indexes)] + BLOCK > tasks[task_id].due:
+            return False
+        first = min(indexes)
+        if any(
+            max(assignment.get(p, ()), default=-1) >= first
+            for p in prerequisites[task_id]
+        ):
+            return False
+    return True
 
 
 def _slots(request: ScheduleRequest, *, triage: bool = False) -> _Slots:
     """Collect free blocks, their soft costs, local days and task horizons."""
-    starts = tuple(_free_block_starts(request))
-    zone = ZoneInfo(request.timezone)
+    starts = request.free_block_starts()
     days = [(start, end) for _, start, end in request.local_days()]
     night: list[bool] = []
     costs: list[int] = []
     day_index: list[int] = []
     for start in starts:
-        hour = start.astimezone(zone).hour
-        dark = hour >= NIGHT_START_HOUR or hour < NIGHT_END_HOUR
+        dark = is_night(start, request.timezone)
         night.append(dark)
         costs.append((start - request.window_start) // _HOUR + dark * _NIGHT_COST)
         day_index.append(
@@ -695,9 +830,11 @@ def _flow_assignment(
     """Solve the prerequisite-free relaxation as a min-cost flow.
 
     Returns None when the maximum flow cannot carry every required block,
-    which proves the request infeasible. Otherwise returns the assignment and
-    its cost, a lower bound on the full objective. Without prerequisites the
-    assignment is optimal. Requires every slot to lie within one local day.
+    which proves the request infeasible, and raises ``_FlowError`` when
+    OR-Tools does not report an optimal solve, which proves nothing. Otherwise
+    returns the assignment and its cost, a lower bound on the full objective.
+    Without prerequisites the assignment is optimal. Requires every slot to
+    lie within one local day.
     For triage each task's unplanned blocks bypass the slots straight to the
     sink at the task's ``skip`` cost, so the flow always carries everything.
     """
@@ -737,7 +874,10 @@ def _flow_assignment(
     total = sum(objective.caps[task.id] for task in tasks)
     flow.set_node_supply(source, total)
     flow.set_node_supply(sink, -total)
-    flow.solve_max_flow_with_min_cost()
+    if flow.solve_max_flow_with_min_cost() != flow.OPTIMAL:
+        # A failed solve (say, costs past OR-Tools' range) leaves a short or
+        # meaningless flow that proves nothing; CP-SAT decides instead.
+        raise _FlowError
     if int(flow.maximum_flow()) < total:
         return None
     assignment: Assignment = {}
@@ -764,10 +904,7 @@ def _relabel(
     many blocks as the relaxation gave it. Returns None when some slot cannot
     be used; for triage that slot is left empty instead.
     """
-    order = sorted(
-        (task for task in request.tasks if task.required_blocks),
-        key=lambda task: (slots.limits[task.id], task.due, task.id),
-    )
+    order = _edf_order(request, slots)
     owner = {
         index: task_id for task_id, indexes in relaxed.items() for index in indexes
     }
@@ -1079,19 +1216,37 @@ def _quality(encoding: _Encoding) -> cp_model.LinearExpr:
 
 
 def _add_daily_limits(encoding: _Encoding, request: ScheduleRequest) -> None:
-    """Constrain future work to remaining capacity on each local day."""
-    for _, day_start, day_end, limit_seconds in request.daily_capacity():
+    """Constrain future work to remaining capacity on each local day.
+
+    A slot inside one local day (``slots.days``) spends a whole block of that
+    day's budget; one straddling local midnight (day -1) spends the seconds
+    it overlaps each day. A day is only constrained when the work that could
+    land on it exceeds its remaining budget.
+    """
+    slots = encoding.slots
+    local_days = [(start, end) for _, start, end in request.local_days()]
+    offsets = {start: offset for offset, (start, _) in enumerate(local_days)}
+    # Per local day, in slot order: each overlapping slot and its seconds there.
+    overlaps: dict[int, list[tuple[int, int]]] = {}
+    for index, day in enumerate(slots.days):
+        if day >= 0:
+            overlaps.setdefault(day, []).append((index, _BLOCK_SECONDS))
+            continue
+        start = slots.starts[index]
+        for offset, (day_start, day_end) in enumerate(local_days):
+            seconds = (min(day_end, start + BLOCK) - max(day_start, start)) // SECOND
+            if seconds > 0:
+                overlaps.setdefault(offset, []).append((index, seconds))
+    for _, day_start, _, limit_seconds in request.daily_capacity():
+        overlapping = overlaps.get(offsets[day_start], [])
         variables: list[cp_model.IntVar] = []
         weights: list[int] = []
         for row in encoding.choices.values():
-            for index, selected in enumerate(row):
-                start = encoding.slots.starts[index]
-                seconds = (
-                    min(day_end, start + BLOCK) - max(day_start, start)
-                ) // SECOND
-                if seconds > 0:
-                    variables.append(selected)
-                    weights.append(seconds)
+            for index, seconds in overlapping:
+                if index >= len(row):
+                    break
+                variables.append(row[index])
+                weights.append(seconds)
         if sum(weights) > limit_seconds:
             encoding.model.add(
                 cp_model.LinearExpr.weighted_sum(variables, weights) <= limit_seconds

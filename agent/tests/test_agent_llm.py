@@ -8,13 +8,14 @@ from unittest.mock import patch
 import httpx2
 
 from agent.llm import (
+    CHAT_REASONING_TOKENS,
     MAX_OUTPUT_TOKENS,
     ChatCompletionsModel,
     ModelError,
     ModelErrorKind,
     model_from_env,
 )
-from agent.providers import OPENROUTER_URL
+from agent.providers import GEMINI, GEMINI_URL, OPENROUTER_URL
 
 REQUEST = httpx2.Request("POST", OPENROUTER_URL)
 TOOLS = [{"type": "function", "function": {"name": "get_workspace", "parameters": {}}}]
@@ -256,3 +257,70 @@ class NullFieldTests(unittest.TestCase):
         with patch("agent.llm.post_within_deadline", return_value=response):
             reply = model.complete([], [])
         self.assertEqual((reply.content, reply.tool_calls), ("hi", ()))
+
+
+def truncated(message: Mapping[str, object]) -> httpx2.Response:
+    """A provider response whose generation hit the output cap."""
+    body = {"choices": [{"message": message, "finish_reason": "length"}]}
+    return httpx2.Response(200, request=REQUEST, json=body)
+
+
+class OutputBudgetTests(unittest.TestCase):
+    """Reasoning models spend the cap thinking; a cut-off reply is never usable."""
+
+    def setUp(self) -> None:
+        """Create an OpenRouter client with a placeholder credential."""
+        self.model = ChatCompletionsModel(api_key="test-key", model="vendor/model:free")
+
+    def test_the_budget_leaves_room_for_reasoning(self) -> None:
+        """Gemini spent a 2048 cap on hidden reasoning and cut every reply."""
+        self.assertGreaterEqual(MAX_OUTPUT_TOKENS, 8192)
+        self.assertLess(CHAT_REASONING_TOKENS, MAX_OUTPUT_TOKENS)
+
+    def test_only_openrouter_gets_the_reasoning_field(self) -> None:
+        """OpenRouter caps reasoning separately; Gemini's endpoint must not see it."""
+        gemini = ChatCompletionsModel(
+            api_key="test-key", model="gemini-3-flash-preview", provider=GEMINI
+        )
+        bodies = {}
+        for name, model in (("openrouter", self.model), ("gemini", gemini)):
+            with patch(
+                "agent.llm.post_within_deadline",
+                return_value=completion({"content": "x"}),
+            ) as post:
+                model.complete([], [])
+            bodies[name] = post.call_args.kwargs["json"]
+        self.assertEqual(
+            bodies["openrouter"]["reasoning"], {"max_tokens": CHAT_REASONING_TOKENS}
+        )
+        self.assertNotIn("reasoning", bodies["gemini"])
+        self.assertEqual(GEMINI_URL, gemini.provider.url)
+
+    def test_a_cut_off_reply_is_a_token_limit_error(self) -> None:
+        """Text that stopped mid-sentence is refused, not returned as complete."""
+        cut = truncated({"content": "I am writing to request an extension for"})
+        with (
+            patch("agent.llm.post_within_deadline", return_value=cut),
+            self.assertRaises(ModelError) as caught,
+        ):
+            self.model.complete([], [])
+        self.assertIs(caught.exception.kind, ModelErrorKind.TRUNCATED)
+        self.assertIn("cut off", caught.exception.detail)
+        self.assertFalse(caught.exception.retryable)
+
+    def test_reasoning_that_used_the_whole_budget_is_a_token_limit_error(self) -> None:
+        """A long reasoning-only reply with no content is also a token limit."""
+        thinking = truncated({"content": None, "reasoning": "step " * 5000})
+        with (
+            patch("agent.llm.post_within_deadline", return_value=thinking),
+            self.assertRaises(ModelError) as caught,
+        ):
+            self.model.complete([], [])
+        self.assertIs(caught.exception.kind, ModelErrorKind.TRUNCATED)
+
+    def test_a_long_reasoning_reply_that_finished_is_kept(self) -> None:
+        """Reasoning is not the problem; only a cut-off answer is."""
+        done = completion({"content": "Done.", "reasoning": "step " * 5000})
+        with patch("agent.llm.post_within_deadline", return_value=done):
+            reply = self.model.complete([], [])
+        self.assertEqual(reply.content, "Done.")

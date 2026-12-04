@@ -77,7 +77,7 @@ from .byok import (
 )
 from .byok import UserModelSettings as UserModel
 from .guardrails import MAX_MESSAGE_CHARS
-from .llm import ChatModel, ModelError, timeout_from_env
+from .llm import ChatModel, ModelError, ModelErrorKind, timeout_from_env
 from .loop import TurnResult, run_turn
 from .memory import ActionEntry, ActionStatus, AgentStore, ChatMessage, Proposal
 from .proposals import apply_proposal
@@ -544,8 +544,12 @@ def extension_draft(
             reply = settings.chat_model(transport, timeout_from_env()).complete(
                 extension.build_prompt(facts), ()
             )
-        except ModelError:
-            reason = extension.Reason.MODEL_ERROR
+        except ModelError as error:
+            reason = (
+                extension.Reason.TRUNCATED
+                if error.kind is ModelErrorKind.TRUNCATED
+                else extension.Reason.MODEL_ERROR
+            )
         else:
             paragraph = extension.check_paragraph(reply.content, facts)
             if paragraph is None:

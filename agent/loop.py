@@ -87,7 +87,13 @@ MAX_TURN_SECONDS = 90.0
 # times out still ends inside the turn budget.
 RETRY_FLOOR_SECONDS = 30.0
 # Model failures whose detail already tells the student what to do next.
-SELF_EXPLAINING = frozenset({ModelErrorKind.KEY_REJECTED, ModelErrorKind.RATE_LIMITED})
+SELF_EXPLAINING = frozenset(
+    {
+        ModelErrorKind.KEY_REJECTED,
+        ModelErrorKind.RATE_LIMITED,
+        ModelErrorKind.TRUNCATED,
+    }
+)
 # Longest per-turn memory message; longer ones are clipped and marked.
 MAX_MEMORY_CHARS = 16_000
 # Tool calls executed from one model reply; extra calls get an error result.
