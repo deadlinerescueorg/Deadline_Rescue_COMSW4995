@@ -21,6 +21,7 @@ const REVISION_PATH = `/api/scheduling/versions/${REVISION_ID}`;
 const LATEST_APPROVAL = "/api/scheduling/versions/latest-approved";
 const AGENT_HISTORY = "/api/agent/history";
 const CONSTRAINTS = "/api/scheduling/constraints";
+const FEED = "/api/scheduling/feed";
 const APPROVE = "Approve this plan";
 const DOWNLOAD = "Download calendar (.ics)";
 const REPLAN = "Replan, keeping what I can";
@@ -111,7 +112,7 @@ function background(path, options, plan, extra = {}) {
   if (path === LATEST_APPROVAL) return reply(200, { plan });
   if (!options?.method || options.method === "GET") {
     if (path in extra) return extra[path]();
-    if (path === AGENT_HISTORY || path === CONSTRAINTS)
+    if (path === AGENT_HISTORY || path === CONSTRAINTS || path === FEED)
       return reply(404, { detail: "Not Found" });
   }
   return null;

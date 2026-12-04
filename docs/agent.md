@@ -196,6 +196,7 @@ The trust boundary has two parts. The proxy must set the header and strip or rep
 - Cookies are ignored, so a forged cookie cannot reach another student's data.
 - `intake.api:app` and `scheduling.api:app` served on their own answer 503 while the header is configured, because only `agent.api:app` installs the identity resolver.
 - Agent writes need the `X-Requested-With: deadline-rescue` header or a same-origin fetch (see Guardrails).
+- One route is deliberately public: `GET /api/scheduling/feed/<token>.ics`, the calendar-subscription feed, whose secret token is the credential (calendar apps cannot send the proxy's header). Let that path through the proxy unauthenticated and keep it out of proxy logs and shared caches; see [Calendar feed threat model](design.md#calendar-feed-threat-model).
 
 Identities are used exactly as the proxy sends them (no case folding or Unicode normalization), so the proxy must send one canonical form per student, such as the provider's stable subject ID. The secret is a permanent pseudonymization key, not an ordinary rotating credential. Changing it gives every student a new, empty workspace, so back it up and treat rotation as a data migration. Turning identity mode on does not carry existing cookie workspaces over.
 

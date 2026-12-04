@@ -1476,6 +1476,51 @@ summary {
   align-items: center;
 }
 
+/* Settings -> Calendar: the secret subscription link and how to use it. */
+.calendar-feed input[readonly] {
+  width: 100%;
+  margin: 0.25rem 0 0.75rem;
+  font-family: var(--mono, monospace);
+  font-size: 0.85rem;
+}
+
+.calendar-feed .button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+/* A link that looks like the primary button (it opens the calendar app). */
+.calendar-feed .button-link {
+  display: inline-block;
+  background: var(--pine);
+  color: var(--on-pine);
+  padding: 0.65rem 1.1rem;
+  border-radius: var(--radius-small);
+  font: 600 0.95rem var(--sans);
+  line-height: 1.2;
+  text-decoration: none;
+}
+
+.calendar-feed .button-link:hover {
+  background: var(--pine-strong);
+}
+
+.feed-steps details {
+  margin: 0.4rem 0;
+}
+
+.feed-steps summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.feed-steps ol {
+  margin: 0.4rem 0 0.6rem;
+  padding-left: 1.25rem;
+}
+
 /* Triage: the plan's trade-off stated up front, and per-assignment marks. */
 .triage-summary {
   margin: 0.75rem 0;

@@ -21,7 +21,9 @@ under a heavy entry point (OR-Tools, NumPy) is already hundreds of MiB.
 
 import logging
 import multiprocessing
+import os
 import sys
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from multiprocessing.connection import Connection
@@ -52,6 +54,21 @@ MEMORY_LIMIT_BYTES = 256 << 20
 # Shown when the operating system refuses to start a child (out of processes
 # or memory); the upload itself may be fine.
 UNAVAILABLE = "The server is busy. Retry in a moment."
+# Children allowed at once. Each may burn 15 s of CPU and 256 MiB, so with
+# about 40 request workers an unbounded fan-out would exhaust the host. The
+# limit follows the CPU count, floored so a one-core host still parses one
+# file while another waits, and capped so a large host does not let many
+# 256 MiB children pile up.
+MIN_SLOTS = 2
+MAX_SLOTS = 8
+
+
+def slot_limit() -> int:
+    """Return how many children may run at once: ``cpu_count`` clamped to 2-8."""
+    return max(MIN_SLOTS, min(MAX_SLOTS, os.cpu_count() or 1))
+
+
+_SLOTS = threading.BoundedSemaphore(slot_limit())
 
 
 def address_space() -> int:
@@ -144,7 +161,23 @@ def bounded(func: Callable[[Arg], Result], arg: Arg, budget: Budget) -> Result:
     Raises:
         Exception: An instance of ``budget.error`` on any error, timeout or
             crash of the child, or with :data:`UNAVAILABLE` when no child
-            process can be started.
+            process can be started or :data:`MAX_SLOTS`-limited concurrency
+            (see :func:`slot_limit`) is already in use.
+    """
+    # Never queue: a blocked request thread is itself a resource leak, so a
+    # full house fails fast and the student retries.
+    if not _SLOTS.acquire(blocking=False):
+        raise budget.error(UNAVAILABLE)
+    try:
+        return _run_child(func, arg, budget)
+    finally:
+        _SLOTS.release()
+
+
+def _run_child(func: Callable[[Arg], Result], arg: Arg, budget: Budget) -> Result:
+    """Start the child, wait up to the budget and return its result.
+
+    The caller holds a concurrency slot; see :func:`bounded` for the errors.
     """
     receiver, sender = _CONTEXT.Pipe(duplex=False)
     process = _CONTEXT.Process(
