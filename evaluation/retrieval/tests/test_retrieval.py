@@ -138,4 +138,5 @@ class SplitTests(unittest.TestCase):
         halves = {q.id: split_of(q.id) for q in QUERIES}
         self.assertEqual(halves, {q.id: split_of(q.id) for q in QUERIES})
         self.assertEqual(set(halves.values()), {"tune", "check"})
-        self.assertEqual(split_of("sam-01"), split_of("sam-01"))
+        self.assertEqual(split_of("sam-01"), "check")
+        self.assertEqual(split_of("sam-02"), "tune")

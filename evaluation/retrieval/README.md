@@ -176,8 +176,10 @@ type, is genuinely semantic:
 - "how long can I study at night" ("three hours of study per weekday evening")
 - "when should I finish SONA credits" ("Research participation hours ...")
 
-No shared word, alias or one-edit spelling links these, so keyword retrieval
-cannot find them, and the result is an empty list. Also still weak: the
+Most share no word at all with the saved decision; "study at night" shares only
+"study", which is too little coverage (one of three words) under the floor.
+Either way, no alias or one-edit spelling links the rest, so keyword retrieval
+as built does not find them and the result is an empty list. Also still weak: the
 aliases cover only the common shorthand and will miss a nickname the table does
 not list, typos of two edits or in the first letter are not corrected, and
 `course_only` queries return all of a course's items plus weaker partial

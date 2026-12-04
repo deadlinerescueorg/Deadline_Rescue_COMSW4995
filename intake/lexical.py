@@ -106,7 +106,9 @@ STOPWORDS = frozenset(
         "some",
     }
 )
-WORD = re.compile(r"\w+")
+# Letters and digits only: the unicode61 tokenizer splits at underscores, so the
+# query and the typo vocabulary must too.
+WORD = re.compile(r"[^\W_]+")
 # A letters-then-digits token such as "hw2" or "ps3". Two disjoint character
 # classes, so matching is linear.
 LETTERS_DIGITS = re.compile(r"([^\W\d_]+)(\d+)")

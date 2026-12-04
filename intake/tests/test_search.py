@@ -176,3 +176,17 @@ def test_typo_correction_stays_conservative() -> None:
 def test_within_one_edit(a: str, b: str, expected: bool) -> None:
     """Exactly one insertion, deletion, substitution or adjacent swap."""
     assert lexical.within_one_edit(a, b) is expected
+
+
+def test_typo_correction_splits_underscored_titles() -> None:
+    """Words joined by underscores are separate words for typo correction."""
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        patch.dict(
+            "os.environ",
+            DEADLINE_DB=str(Path(directory) / "w.db"),
+            DEADLINE_IDENTITY_HEADER="",
+        ),
+    ):
+        ids = _seed("u" * 43, [("Indexing_Benchmark", "COMS W4111", "Report.")])
+        assert search_tasks("u" * 43, "Benchmrak") == [ids["Indexing_Benchmark"]]
