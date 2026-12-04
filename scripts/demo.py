@@ -54,7 +54,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from agent.api import app as agent_app
 from evaluation.intake.make_pdfs import render
-from intake.api import COOKIE_NAME
+from intake.api import COOKIE_NAME, database
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time
 from scheduling.checkins import session_blocks
@@ -396,12 +396,23 @@ def approve(client: TestClient, version_id: str) -> None:
     reply(client.post(f"{API}/versions/{version_id}/approve"))
 
 
-def log_work(client: TestClient, title: str, minutes: int) -> None:
-    """Log ``minutes`` of completed work on the assignment called ``title``."""
+def log_work(client: TestClient, title: str, minutes: int, now: datetime) -> None:
+    """Log ``minutes`` of completed work on the assignment called ``title``.
+
+    Intake stamps an entry with the host clock, but logged work counts against
+    the daily limit of the local day it was logged on. So the entry is
+    re-stamped to the frozen ``now`` straight after, in this script only.
+    """
     tasks: list[JSON] = reply(client.get(f"{INTAKE}/workspace")).json()["tasks"]
     task = next(item for item in tasks if item["title"] == title)
-    body = {"entry_id": str(uuid.uuid4()), "minutes": minutes}
+    entry = str(uuid.uuid4())
+    body = {"entry_id": entry, "minutes": minutes}
     reply(client.post(f"{INTAKE}/tasks/{task['id']}/work", json=body))
+    with database() as db:
+        db.execute(
+            "UPDATE intake_work SET recorded=? WHERE entry=?",
+            (now.astimezone(UTC).isoformat(), entry),
+        )
 
 
 def load_syllabus(client: TestClient, files: DemoFiles, first_day: date) -> None:
@@ -453,7 +464,7 @@ def seed_workspaces(prepared: Prepared, now: datetime) -> None:
         if not isinstance(version, str):
             raise DemoError("The seeded plan for the missed-session demo is empty.")
         approve(missed, version)
-    log_work(missed, "Problem Set 3", MISSED_LOGGED_MINUTES)
+    log_work(missed, "Problem Set 3", MISSED_LOGGED_MINUTES, now)
     # Scenario 2 starts at the "How did it go?" prompt, so a session must have ended.
     seeded = reply(missed.get(f"{API}/versions/latest-approved")).json()["plan"]
     if not finished_sessions(seeded["sessions"], now):
