@@ -166,6 +166,10 @@ jobs:
         run: |
           python -m evaluation.agent --output "$RUNNER_TEMP/agent.json"
           python -m scripts.compare_results evaluation/agent/results.json "$RUNNER_TEMP/agent.json"
+      - name: Retrieval evaluation (keyword search)
+        run: |
+          python -m evaluation.retrieval --output "$RUNNER_TEMP/retrieval.json"
+          python -m scripts.compare_results evaluation/retrieval/results.json "$RUNNER_TEMP/retrieval.json"
 
   ui:
     # Required by .github/rulesets/main.json; see scripts/check_required_checks.py.
