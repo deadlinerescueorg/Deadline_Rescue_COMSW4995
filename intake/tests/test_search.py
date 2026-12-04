@@ -111,3 +111,10 @@ def test_other_owners_data_is_never_returned() -> None:
     assert search_tasks(OWNER, "secret") == []
     assert search_tasks(other, "operating systems") == [theirs["Homework 9"]]
     assert search_tasks("q" * 43, "operating systems") == []
+
+
+def test_stemming_matches_word_forms(ids: dict[str, str]) -> None:
+    """Plural and -ing forms match: 'indexes' finds 'Indexing', 'index' finds both."""
+    assert search_tasks(OWNER, "indexes") == [ids["Indexing Benchmark"]]
+    assert search_tasks(OWNER, "benchmarks") == [ids["Indexing Benchmark"]]
+    assert search_tasks(OWNER, "schedule") == [ids["Midterm Exam"]]

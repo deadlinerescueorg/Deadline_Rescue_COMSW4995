@@ -82,6 +82,18 @@ class AgentStoreTests(unittest.TestCase):
         )
         self.assertEqual(self.store.search_decisions("alice", "what did I say"), [])
 
+    def test_decision_search_stems_word_forms(self) -> None:
+        """'Sunday' finds 'Sundays' and 'restriction' finds 'restricted'."""
+        self.store.add_decision("alice", "t1", "plan", "Keep Sundays free", NOW)
+        self.store.add_decision("alice", "t2", "plan", "Evenings are restricted", NOW)
+        self.assertEqual(
+            [d.turn for d in self.store.search_decisions("alice", "Sunday")], ["t1"]
+        )
+        self.assertEqual(
+            [d.turn for d in self.store.search_decisions("alice", "restriction")],
+            ["t2"],
+        )
+
     def test_proposals_settle_once(self) -> None:
         """A pending proposal can be applied or dismissed exactly once."""
         proposal = self.store.add_proposal(

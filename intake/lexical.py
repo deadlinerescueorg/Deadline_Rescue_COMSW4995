@@ -26,7 +26,7 @@ import sqlite3
 from collections.abc import Sequence
 
 # FTS5 tokenizer for the temporary tables.
-TOKENIZER = "unicode61"
+TOKENIZER = "porter unicode61"
 # Longest query considered, and most terms kept from it.
 MAX_QUERY_CHARS = 200
 MAX_TERMS = 12
