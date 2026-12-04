@@ -10,6 +10,9 @@ Confirmed tasks and busy intervals are stored per *workspace* in SQLite:
 * ``intake_busy`` - half-open UTC intervals keyed by (owner, source file).
 * ``intake_calendars`` - the 14-day window and zone of each imported file.
 * ``intake_work`` - completed-work entries keyed by (owner, retry UUID).
+* ``intake_links`` - "task comes after prerequisite" links, and
+  ``intake_tasks.parent`` - the assignment a stage was split from (see
+  :mod:`intake.stages`).
 * ``intake_documents`` and ``intake_document_chunks`` - the full text of the
   documents assignments came from, in searchable chunks (see
   :mod:`intake.library` for when text is kept, the limits and deletion).
@@ -28,12 +31,18 @@ import os
 import re
 import secrets
 import sqlite3
-from collections.abc import Callable, Coroutine, Generator, Sequence
+from collections.abc import (
+    Callable,
+    Coroutine,
+    Generator,
+    Iterable,
+    Sequence,
+)
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, NamedTuple, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx2
 from fastapi import (
@@ -51,14 +60,21 @@ from fastapi import (
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from starlette.types import Message
 
 # Pydantic needs typing_extensions.TypedDict on Python < 3.12 to build
 # response schemas from TypedDict return annotations.
 from typing_extensions import TypedDict
 
-from . import lexical, library
+from . import lexical, library, stages
 from .assisted import Reading, StudentReader, read_document, reader_for
 from .calendars import BusyInterval, CalendarError, busy_intervals, zone
 from .documents import Candidate, DocumentError, pdf_pages
@@ -129,6 +145,14 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "ALTER TABLE intake_tasks ADD COLUMN revision INTEGER NOT NULL DEFAULT 1",
     ),
     (
+        # Staged subtasks (see intake.stages): the assignment a stage was split
+        # from, and "task comes after prerequisite" links between tasks.
+        "ALTER TABLE intake_tasks ADD COLUMN parent TEXT",
+        "CREATE TABLE IF NOT EXISTS intake_links ("
+        " owner TEXT, task TEXT, prerequisite TEXT,"
+        " PRIMARY KEY(owner,task,prerequisite))",
+    ),
+    (
         # Revisions come from one per-owner counter that only goes up, so a
         # task deleted and saved again under the same id never repeats a
         # revision a stale tab still holds (no ABA). Seeded from what exists.
@@ -151,6 +175,7 @@ TASK_WEIGHTS = (0.0, 3.0, 2.0, 1.0)
 # One statement per intake table holding per-owner rows (DELETE /workspace).
 WORKSPACE_DELETES = (
     "DELETE FROM intake_work WHERE owner=?",
+    "DELETE FROM intake_links WHERE owner=?",
     "DELETE FROM intake_tasks WHERE owner=?",
     "DELETE FROM intake_busy WHERE owner=?",
     "DELETE FROM intake_calendars WHERE owner=?",
@@ -347,6 +372,18 @@ class Instructions(BaseModel):
 
 Priority = Literal["low", "normal", "high"]
 
+
+def require_time(value: object) -> object:
+    """Reject date-only strings, which would otherwise become midnight.
+
+    Raises:
+        ValueError: If ``value`` is a ``YYYY-MM-DD`` string with no time.
+    """
+    if isinstance(value, str) and DATE_ONLY.fullmatch(value):
+        raise ValueError("Include a local time with the deadline.")
+    return value
+
+
 STALE_MESSAGE = "This task changed since you looked. Here is the latest version."
 
 
@@ -362,13 +399,83 @@ class StaleTask(HTTPException):
         super().__init__(409, message)
 
 
-class PriorityUpdate(BaseModel):
-    """A new priority for one confirmed task (``PATCH /tasks/{id}``)."""
+class TaskUpdate(BaseModel):
+    """A new priority and/or prerequisites for one task (``PATCH /tasks/{id}``).
+
+    ``prerequisites`` replaces the task's whole list (``[]`` clears it); each
+    must be another task in this workspace, and the links must stay acyclic.
+    """
 
     model_config = ConfigDict(extra="forbid")
-    priority: Priority
+    priority: Priority | None = None
+    prerequisites: list[UUID] | None = Field(
+        default=None, max_length=stages.MAX_PREREQUISITES
+    )
     # Revision the student saw; when given, a newer edit makes this a 409.
     revision: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def require_a_change(self) -> "TaskUpdate":
+        """Require at least one field to change and no repeated prerequisite.
+
+        Raises:
+            ValueError: If neither field is given or an id repeats.
+        """
+        if self.priority is None and self.prerequisites is None:
+            raise ValueError("Send a priority or prerequisites to change.")
+        if self.prerequisites and len(set(self.prerequisites)) != len(
+            self.prerequisites
+        ):
+            raise ValueError("List each earlier step once.")
+        return self
+
+
+class StageDraft(BaseModel):
+    """A new stage of an assignment (``POST /tasks/{id}/stages``).
+
+    ``due`` is a naive local time in the assignment's zone; omit it to share
+    the assignment's deadline. ``revision`` is the assignment's.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    title: Short
+    minutes: int = Field(gt=0, le=20160)
+    due: datetime | None = None
+    revision: int | None = Field(default=None, ge=1)
+
+    @field_validator("due", mode="before")
+    @classmethod
+    def require_time(cls, value: object) -> object:
+        """Reject date-only deadlines (see :func:`require_time`)."""
+        return require_time(value)
+
+
+class StageOrder(BaseModel):
+    """Every stage of an assignment, in its new order (``PUT .../stages``)."""
+
+    model_config = ConfigDict(extra="forbid")
+    order: list[UUID] = Field(max_length=stages.MAX_STAGES)
+    revision: int | None = Field(default=None, ge=1)
+
+
+class AddedStage(TypedDict):
+    """Result of adding a stage.
+
+    ``moved_minutes`` came out of the assignment's own estimate, which keeps
+    at least 30 minutes (and its logged work) for its final step, so splitting
+    work into stages does not double it. ``parent_minutes`` is the new estimate.
+    """
+
+    id: str
+    moved_minutes: int
+    parent_minutes: int
+
+
+class TaskLinks(TypedDict):
+    """Result of ``PATCH /tasks/{id}``."""
+
+    priority: Priority
+    prerequisites: list[str]
 
 
 class Task(BaseModel):
@@ -393,14 +500,8 @@ class Task(BaseModel):
     @field_validator("due", mode="before")
     @classmethod
     def require_time(cls, value: object) -> object:
-        """Reject date-only strings, which would otherwise become midnight.
-
-        Raises:
-            ValueError: If ``value`` is a ``YYYY-MM-DD`` string with no time.
-        """
-        if isinstance(value, str) and DATE_ONLY.fullmatch(value):
-            raise ValueError("Include a local time with the deadline.")
-        return value
+        """Reject date-only deadlines (see :func:`require_time`)."""
+        return require_time(value)
 
 
 class Confirmation(BaseModel):
@@ -431,6 +532,11 @@ class SavedTask(TypedDict):
     # Unique per write of the task's own fields (not logged work), and never
     # reused for the owner, even after a delete; see StaleTask.
     revision: int
+    # The tasks this one comes after, the assignment it is a stage of, and its
+    # 1-based place among that assignment's stages (see intake.stages).
+    prerequisites: list[str]
+    parent: str | None
+    stage: int | None
 
 
 class SavedBusy(BusyInterval):
@@ -658,13 +764,25 @@ def planning_inputs(owner: str) -> PlanningInputs:
             "SELECT id,title,course,due,timezone,t.minutes AS estimated_minutes,"
             " COALESCE(w.done,0) AS completed_minutes, t.revision AS revision,"
             " MAX(0,t.minutes-COALESCE(w.done,0)) AS minutes,priority,source,"
-            " page,excerpt,document FROM intake_tasks t LEFT JOIN"
+            " page,excerpt,document,parent FROM intake_tasks t LEFT JOIN"
             " (SELECT task,SUM(minutes) AS done FROM intake_work WHERE owner=?"
             " GROUP BY task) w ON t.id=w.task WHERE t.owner=? ORDER BY due,title",
             (owner, owner),
         )
         # Rows mirror the SELECT column lists and the column types in MIGRATIONS.
         saved = cast("list[SavedTask]", [dict(row) for row in tasks])
+        graph = stages.load_graph(db, owner)
+        positions = stages.stage_positions(
+            (
+                stages.StageRow(t["id"], t["parent"], t["due"], t["title"])
+                for t in saved
+                if t["parent"] is not None
+            ),
+            graph,
+        )
+        for item in saved:
+            item["prerequisites"] = sorted(graph.get(item["id"], ()))
+            item["stage"] = positions.get(item["id"])
         spans = db.execute(
             "SELECT source, start, end FROM intake_busy WHERE owner=?"
             " ORDER BY start, end",
@@ -899,37 +1017,13 @@ def save_tasks(owner: str, items: Sequence[tuple[Task, str]]) -> Confirmed:
     """
     records: list[tuple[Any, ...]] = []
     for task, timezone in items:
-        try:
-            tz = zone(timezone)
-        except CalendarError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        local = task.due
-        if local.tzinfo is not None:
-            raise HTTPException(
-                422, "Use a local date and time in the selected time zone."
-            )
-        aware = local.replace(tzinfo=tz)
-        # Wall-clock times that are skipped or repeated by a DST transition
-        # have different offsets for fold=0 and fold=1.
-        if aware.utcoffset() != aware.replace(fold=1).utcoffset():
-            raise HTTPException(
-                422,
-                "Deadline falls in a skipped or repeated clock hour. "
-                "Choose an unambiguous time.",
-            )
-        try:
-            due = aware.astimezone(UTC).isoformat()
-        except OverflowError as exc:
-            raise HTTPException(
-                422, "Choose a deadline within the supported date range."
-            ) from exc
         records.append(
             (
                 owner,
                 str(task.id),
                 task.title,
                 task.course,
-                due,
+                utc_due(task.due, timezone),
                 timezone,
                 task.minutes,
                 task.priority,
@@ -980,29 +1074,7 @@ def save_tasks(owner: str, items: Sequence[tuple[Task, str]]) -> Confirmed:
         )
         # Count after the upsert so a re-confirmed task is not counted twice;
         # raising rolls the whole batch back.
-        upcoming = db.execute(
-            "SELECT COUNT(*) FROM intake_tasks t LEFT JOIN"
-            " (SELECT task,SUM(minutes) AS done FROM intake_work WHERE owner=?"
-            "  GROUP BY task) w ON w.task=t.id"
-            " WHERE t.owner=? AND t.due>? AND t.minutes>COALESCE(w.done,0)",
-            (owner, owner, utc_now().isoformat(timespec="seconds")),
-        ).fetchone()[0]
-        if upcoming > MAX_TASKS:
-            raise HTTPException(
-                422,
-                f"A workspace supports up to {MAX_TASKS} unfinished assignments "
-                "that are not yet due. Remove past-due ones or clear finished "
-                "ones first.",
-            )
-        stored = db.execute(
-            "SELECT COUNT(*) FROM intake_tasks WHERE owner=?", (owner,)
-        ).fetchone()[0]
-        if stored > MAX_STORED_TASKS:
-            raise HTTPException(
-                422,
-                f"A workspace stores up to {MAX_STORED_TASKS} assignments. "
-                "Clear finished assignments first.",
-            )
+        check_capacity(db, owner)
         # Keep the text of each document a confirmed draft came from, once.
         # A document that does not fit never fails the confirmation.
         courses: dict[str, str] = {}
@@ -1015,6 +1087,70 @@ def save_tasks(owner: str, items: Sequence[tuple[Task, str]]) -> Confirmed:
         "documents_kept": kept,
         "documents_skipped": len(courses) - kept,
     }
+
+
+def utc_due(local: datetime, timezone: str) -> str:
+    """Convert a naive local deadline in ``timezone`` to UTC ISO 8601.
+
+    Raises:
+        HTTPException: 422 for an invalid zone, an offset-qualified time, a
+            time skipped or repeated by a DST change, or an out-of-range date.
+    """
+    try:
+        tz = zone(timezone)
+    except CalendarError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if local.tzinfo is not None:
+        raise HTTPException(422, "Use a local date and time in the selected time zone.")
+    aware = local.replace(tzinfo=tz)
+    # Wall-clock times that are skipped or repeated by a DST transition
+    # have different offsets for fold=0 and fold=1.
+    if aware.utcoffset() != aware.replace(fold=1).utcoffset():
+        raise HTTPException(
+            422,
+            "Deadline falls in a skipped or repeated clock hour. "
+            "Choose an unambiguous time.",
+        )
+    try:
+        return aware.astimezone(UTC).isoformat()
+    except OverflowError as exc:
+        raise HTTPException(
+            422, "Choose a deadline within the supported date range."
+        ) from exc
+
+
+def check_capacity(db: sqlite3.Connection, owner: str) -> None:
+    """Refuse a write that leaves the workspace over its task limits.
+
+    Call it after writing, inside the transaction, so raising rolls back.
+
+    Raises:
+        HTTPException: 422 over :data:`MAX_TASKS` unfinished upcoming tasks
+            or :data:`MAX_STORED_TASKS` stored ones.
+    """
+    upcoming = db.execute(
+        "SELECT COUNT(*) FROM intake_tasks t LEFT JOIN"
+        " (SELECT task,SUM(minutes) AS done FROM intake_work WHERE owner=?"
+        "  GROUP BY task) w ON w.task=t.id"
+        " WHERE t.owner=? AND t.due>? AND t.minutes>COALESCE(w.done,0)",
+        (owner, owner, utc_now().isoformat(timespec="seconds")),
+    ).fetchone()[0]
+    if upcoming > MAX_TASKS:
+        raise HTTPException(
+            422,
+            f"A workspace supports up to {MAX_TASKS} unfinished assignments "
+            "that are not yet due. Remove past-due ones or clear finished "
+            "ones first.",
+        )
+    stored = db.execute(
+        "SELECT COUNT(*) FROM intake_tasks WHERE owner=?", (owner,)
+    ).fetchone()[0]
+    if stored > MAX_STORED_TASKS:
+        raise HTTPException(
+            422,
+            f"A workspace stores up to {MAX_STORED_TASKS} assignments. "
+            "Clear finished assignments first.",
+        )
 
 
 @router.post("/calendar")
@@ -1072,33 +1208,215 @@ def import_calendar(
 
 
 @router.patch("/tasks/{task_id}")
-def update_priority(
-    task_id: UUID, body: PriorityUpdate, owner: Owner
-) -> dict[str, Priority]:
-    """Change one confirmed task's priority, which triage plans weigh.
+def update_task(task_id: UUID, body: TaskUpdate, owner: Owner) -> TaskLinks:
+    """Change one task's priority and/or the tasks it comes after.
 
-    The priority is part of the planning fingerprint, so drafts made before
-    the change can no longer be approved until the student replans.
+    Both are part of the planning fingerprint, so drafts made before the
+    change can no longer be approved until the student replans. The task's
+    revision goes up by one however much changed.
 
     Raises:
-        HTTPException: 404 when the task is not in this workspace.
+        HTTPException: 404 when the task is not in this workspace, 409
+            (``StaleTask``) for an old ``revision``, and 422 when a
+            prerequisite is not in this workspace or the links would loop.
     """
+    task = str(task_id)
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
-            "SELECT revision FROM intake_tasks WHERE owner=? AND id=?",
-            (owner, str(task_id)),
+            "SELECT revision,priority FROM intake_tasks WHERE owner=? AND id=?",
+            (owner, task),
         ).fetchone()
         if row is None:
             raise HTTPException(404, "Assignment not found.")
         if body.revision is not None and body.revision != row[0]:
             raise StaleTask
+        graph = stages.load_graph(db, owner)
+        if body.prerequisites is not None:
+            after = {k: set(v) for k, v in graph.items()}
+            after[task] = {str(p) for p in body.prerequisites}
+            # Only this task's links change; the write below bumps it once.
+            relink(db, owner, graph, after)
+            graph = after
+        priority: Priority = body.priority or row[1]
         (revision,) = next_revisions(db, owner, 1)
         db.execute(
             "UPDATE intake_tasks SET priority=?,revision=? WHERE owner=? AND id=?",
-            (body.priority, revision, owner, str(task_id)),
+            (priority, revision, owner, task),
         )
-    return {"priority": body.priority}
+    return {"priority": priority, "prerequisites": sorted(graph.get(task, ()))}
+
+
+def relink(
+    db: sqlite3.Connection,
+    owner: str,
+    before: stages.Graph,
+    after: stages.Graph,
+) -> set[str]:
+    """Check and save new links; return the tasks whose prerequisites changed.
+
+    Callers bump those tasks' revisions (see :func:`bump_revisions`).
+
+    Raises:
+        HTTPException: 422 when a link names a task outside this workspace or
+            the links would loop.
+    """
+    known = {
+        r[0] for r in db.execute("SELECT id FROM intake_tasks WHERE owner=?", (owner,))
+    }
+    try:
+        stages.check_graph({k: v for k, v in after.items() if v}, known)
+    except stages.LinkError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return stages.save_graph(db, owner, before, {k: v for k, v in after.items() if v})
+
+
+def bump_revisions(db: sqlite3.Connection, owner: str, tasks: Iterable[str]) -> None:
+    """Give each of ``tasks`` a new revision, so older reads of them get 409."""
+    ordered = sorted(set(tasks))
+    db.executemany(
+        "UPDATE intake_tasks SET revision=? WHERE owner=? AND id=?",
+        [
+            (revision, owner, task)
+            for task, revision in zip(
+                ordered, next_revisions(db, owner, len(ordered)), strict=True
+            )
+        ],
+    )
+
+
+class StageParent(NamedTuple):
+    """The assignment a stage route works on."""
+
+    due: str
+    timezone: str
+    minutes: int
+    revision: int
+    stages: list[str]
+
+
+def stage_parent(
+    db: sqlite3.Connection, owner: str, parent: str, revision: int | None
+) -> StageParent:
+    """Load an assignment and its stages in order for a stage route.
+
+    Raises:
+        HTTPException: 404 when it is not in this workspace, 409 for an old
+            ``revision``, and 422 when it is itself a stage.
+    """
+    row = db.execute(
+        "SELECT due,timezone,minutes,revision,parent FROM intake_tasks"
+        " WHERE owner=? AND id=?",
+        (owner, parent),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Assignment not found.")
+    if revision is not None and revision != row["revision"]:
+        raise StaleTask
+    if row["parent"] is not None:
+        raise HTTPException(422, "A stage can't be split into stages of its own.")
+    rows = db.execute(
+        "SELECT id,parent,due,title FROM intake_tasks WHERE owner=? AND parent=?",
+        (owner, parent),
+    )
+    positions = stages.stage_positions(
+        [stages.StageRow(*r) for r in rows], stages.load_graph(db, owner)
+    )
+    return StageParent(
+        row["due"],
+        row["timezone"],
+        row["minutes"],
+        row["revision"],
+        sorted(positions, key=positions.__getitem__),
+    )
+
+
+@router.post("/tasks/{task_id}/stages", status_code=201)
+def add_stage(task_id: UUID, body: StageDraft, owner: Owner) -> AddedStage:
+    """Add a stage after an assignment's last one, before its own final step.
+
+    The stage copies the assignment's course, priority, zone and source, and
+    its deadline unless ``due`` gives an earlier one. Its minutes move out of
+    the assignment's estimate as far as the assignment can spare them (see
+    :class:`AddedStage`).
+
+    Raises:
+        HTTPException: 404, 409 and 422 as for :func:`stage_parent`; 422 for
+            more than :data:`stages.MAX_STAGES` stages, a deadline after the
+            assignment's, or a full workspace.
+    """
+    parent = str(task_id)
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        found = stage_parent(db, owner, parent, body.revision)
+        if len(found.stages) >= stages.MAX_STAGES:
+            raise HTTPException(
+                422, f"An assignment can have up to {stages.MAX_STAGES} stages."
+            )
+        due = found.due
+        if body.due is not None:
+            due = utc_due(body.due, found.timezone)
+            if datetime.fromisoformat(due) > datetime.fromisoformat(found.due):
+                raise HTTPException(
+                    422, "A stage can't be due after the assignment itself."
+                )
+        done = db.execute(
+            "SELECT COALESCE(SUM(minutes),0) FROM intake_work WHERE owner=? AND task=?",
+            (owner, parent),
+        ).fetchone()[0]
+        # The assignment keeps its logged work and at least one block for its
+        # own final step; the rest of the stage's time comes out of it.
+        spare = max(0, found.minutes - max(30, int(done)))
+        moved = min(spare, body.minutes)
+        stage = str(uuid4())
+        (first,) = next_revisions(db, owner, 1)
+        db.execute(
+            "INSERT INTO intake_tasks(owner,id,title,course,due,timezone,minutes,"
+            "priority,source,page,excerpt,document,parent,revision)"
+            " SELECT owner,?,?,course,?,timezone,?,priority,source,page,excerpt,"
+            "document,id,? FROM intake_tasks WHERE owner=? AND id=?",
+            (stage, body.title, due, body.minutes, first, owner, parent),
+        )
+        db.execute(
+            "UPDATE intake_tasks SET minutes=minutes-? WHERE owner=? AND id=?",
+            (moved, owner, parent),
+        )
+        graph = stages.load_graph(db, owner)
+        after = stages.chain(graph, parent, [*found.stages, stage])
+        bump_revisions(db, owner, relink(db, owner, graph, after) | {parent})
+        check_capacity(db, owner)
+    return {
+        "id": stage,
+        "moved_minutes": moved,
+        "parent_minutes": found.minutes - moved,
+    }
+
+
+@router.put("/tasks/{task_id}/stages")
+def reorder_stages(
+    task_id: UUID, body: StageOrder, owner: Owner
+) -> dict[str, list[str]]:
+    """Put an assignment's stages in a new order, all at once.
+
+    ``order`` must list exactly the current stages. The assignment and every
+    task whose links changed get a new revision.
+
+    Raises:
+        HTTPException: 404, 409 and 422 as for :func:`stage_parent`; 409 when
+            ``order`` is not exactly the current stages; 422 when the new
+            order would loop with other links.
+    """
+    parent = str(task_id)
+    order = [str(stage) for stage in body.order]
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        found = stage_parent(db, owner, parent, body.revision)
+        if sorted(order) != sorted(found.stages):
+            raise StaleTask("These stages changed since you looked. Here they are now.")
+        graph = stages.load_graph(db, owner)
+        after = stages.chain(graph, parent, order)
+        bump_revisions(db, owner, relink(db, owner, graph, after) | {parent})
+    return {"order": order}
 
 
 def detach_work(db: sqlite3.Connection, owner: str, task_id: str) -> None:
@@ -1122,7 +1440,8 @@ def clear_finished(owner: Owner) -> dict[str, int]:
     single delete, it removes the task row and detaches its ``intake_work``
     entries (see :func:`detach_work`) so the day's study limit stays spent.
     Plans and check-ins elsewhere refer to tasks by id only and simply stop
-    listing a task that no longer exists. Unfinished tasks, even past due, stay.
+    listing a task that no longer exists. Unfinished tasks, even past due, stay,
+    and so does an assignment with an unfinished stage.
 
     Returns:
         ``{"removed": n}``, the number of tasks deleted (0 is a success).
@@ -1139,12 +1458,36 @@ def clear_finished(owner: Owner) -> dict[str, int]:
                 (owner, owner),
             )
         ]
-        for i in ids:
-            detach_work(db, owner, i)
-        db.executemany(
-            "DELETE FROM intake_tasks WHERE owner=? AND id=?", [(owner, i) for i in ids]
-        )
+        # An assignment is not finished while any of its stages is open.
+        finished = set(ids)
+        waiting = {
+            r[0]
+            for r in db.execute(
+                "SELECT parent,id FROM intake_tasks"
+                " WHERE owner=? AND parent IS NOT NULL",
+                (owner,),
+            )
+            if r[1] not in finished
+        }
+        ids = [i for i in ids if i not in waiting]
+        remove_tasks(db, owner, ids)
     return {"removed": len(ids)}
+
+
+def remove_tasks(db: sqlite3.Connection, owner: str, ids: Sequence[str]) -> None:
+    """Delete tasks, detach their work and re-stitch the links around them.
+
+    A task whose prerequisites change this way gets a new revision.
+    """
+    for i in ids:
+        detach_work(db, owner, i)
+    db.executemany(
+        "DELETE FROM intake_tasks WHERE owner=? AND id=?", [(owner, i) for i in ids]
+    )
+    graph = stages.load_graph(db, owner)
+    after = stages.without(graph, ids)
+    changed = stages.save_graph(db, owner, graph, after)
+    bump_revisions(db, owner, changed - set(ids))
 
 
 @router.delete("/tasks/{task_id}", status_code=204)
@@ -1152,19 +1495,28 @@ def delete_task(task_id: UUID, owner: Owner) -> None:
     """Delete one confirmed task from this workspace, keeping its logged minutes.
 
     The work entries are detached, not deleted (see :func:`detach_work`).
+    Deleting an assignment deletes its stages too; tasks that came after a
+    deleted one now come after its own prerequisites (see
+    :func:`intake.stages.without`).
 
     Raises:
         HTTPException: 404 when the task is not in this workspace.
     """
-    args = (owner, str(task_id))
+    task = str(task_id)
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
-        deleted = db.execute(
-            "DELETE FROM intake_tasks WHERE owner=? AND id=?", args
-        ).rowcount
-        if not deleted:
+        found = db.execute(
+            "SELECT 1 FROM intake_tasks WHERE owner=? AND id=?", (owner, task)
+        ).fetchone()
+        if found is None:
             raise HTTPException(404, "Assignment not found.")
-        detach_work(db, owner, str(task_id))
+        staged = [
+            r[0]
+            for r in db.execute(
+                "SELECT id FROM intake_tasks WHERE owner=? AND parent=?", (owner, task)
+            )
+        ]
+        remove_tasks(db, owner, [*staged, task])
 
 
 DocumentId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]

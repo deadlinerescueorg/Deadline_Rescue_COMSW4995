@@ -14,7 +14,9 @@ scores triage plans for overloaded requests against an exhaustive optimum
 (see :mod:`evaluation.scheduling.triage`); the baseline does not take part.
 Likewise the ``head_start`` block (``--split head_start``) scores plans with
 work due after the window and replays weeks of daily replanning with and
-without head starts (see :mod:`evaluation.scheduling.head_start`).
+without head starts (see :mod:`evaluation.scheduling.head_start`), and the
+``staged`` block (``--split staged``) plans assignments split into ordered
+stages through the intake adapter (see :mod:`evaluation.scheduling.staged`).
 """
 
 import argparse
@@ -57,6 +59,7 @@ from .head_start import (
     run_head_start,
     run_rolling,
 )
+from .staged import run_staged, staged_cases, staged_summary
 from .triage import run_triage, triage_cases, triage_summary
 
 # Completion budget for every model and provider. Reasoning models count their
@@ -741,7 +744,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--split",
-        choices=("all", "development", "held_out", "stress", "triage", "head_start"),
+        choices=(
+            "all",
+            "development",
+            "held_out",
+            "stress",
+            "triage",
+            "head_start",
+            "staged",
+        ),
         default="all",
     )
     parser.add_argument(
@@ -817,6 +828,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             "summary": head_start_summary(snapshots, rolling),
             "cases": [asdict(row) for row in snapshots],
             "rolling": [asdict(row) for row in rolling],
+        }
+    if args.split in ("all", "staged"):
+        staged = run_staged(
+            staged_cases(),
+            time_limit_seconds=EVALUATION_WALL_LIMIT_SECONDS,
+            deterministic_limit=EVALUATION_DETERMINISTIC_LIMIT,
+        )
+        report["staged"] = {
+            "summary": staged_summary(staged),
+            "cases": [asdict(row) for row in staged],
         }
     data = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:
