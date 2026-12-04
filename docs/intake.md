@@ -43,4 +43,4 @@ This trace was recorded against the shipped API using the bundled example files 
 
 See the [evaluation protocol and results](../evaluation/intake/README.md) for extraction and saved-data accuracy.
 
-PDF and calendar parsing runs in child processes (15 s CPU, 256 MiB of added memory each). At most `slot_limit()` children run at once: the CPU count, clamped to 2-8. A request that finds every slot taken is refused immediately with "The server is busy. Retry in a moment." rather than queued, and the slot is always released afterwards.
+PDF and calendar parsing runs in child processes (a 15 s wall-clock budget for PDFs and 10 s for calendars, each with 256 MiB of added memory). At most `slot_limit()` children run at once: the CPU count, clamped to 2-8. A request that finds every slot taken is refused immediately with "The server is busy. Retry in a moment." rather than queued, and the slot is always released afterwards.
