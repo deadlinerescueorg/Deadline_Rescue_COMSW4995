@@ -436,7 +436,7 @@ class RateLimitTests(FeedCase):
         self.assertGreaterEqual(int(blocked.headers["retry-after"]), 1)
         self.assertNotIn(token_of(url), blocked.text)
 
-    def test_one_tokens_budget_does_not_spend_anothers(self) -> None:
+    def test_one_tokens_budget_does_not_spend_another(self) -> None:
         """Another workspace's feed keeps working."""
         self.limiter.per_token.limit = 2
         other = self.new_client()
