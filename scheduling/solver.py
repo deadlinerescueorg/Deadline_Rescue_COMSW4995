@@ -611,7 +611,7 @@ def _contiguous(
         if day < 0:
             continue
         used.setdefault(day, []).append(index)
-        if not objective.retained(owner[index], index):
+        if not objective.pinned(owner[index], index):
             by_day.setdefault(day, []).append(index)
     result = {task_id: set(indexes) for task_id, indexes in assignment.items()}
     for day, indexes in by_day.items():
@@ -780,6 +780,17 @@ class _Objective:
     the quality, which therefore also counts each missed head-start block and
     the earlier-day tie-break of each planned one (``max_quality`` covers
     both). Without paced tasks every weight is exactly as before.
+
+    Previous head-start blocks (``kept``) are not retained, but they break
+    ties: when a replan has any it can keep, every quality cost (slot, load,
+    earlier-day and missed head-start costs) is multiplied by ``scale``, one
+    more than the most such blocks a plan can keep, and each one kept takes 1
+    off. Distinct quality values then differ by at least ``scale``, more
+    than the whole bonus, so the bonus only chooses among plans of equal
+    quality: two head starts that tie on cost keep their previous blocks
+    instead of swapping them, and the best attainable quality is unchanged.
+    ``max_quality`` covers the scaled quality plus the bonus. With nothing
+    to keep ``scale`` is 1 and every weight is exactly as before.
     """
 
     slots: _Slots
@@ -791,6 +802,8 @@ class _Objective:
     triage: bool = False
     skip: Mapping[str, int] = field(default_factory=dict)
     paced: frozenset[str] = frozenset()
+    kept: frozenset[tuple[str, datetime]] = frozenset()
+    scale: int = 1
 
     @classmethod
     def build(
@@ -805,12 +818,14 @@ class _Objective:
 
         Previous head-start blocks are not retained: retention outweighs all
         quality, so keeping one could push new deadline work into the night
-        or past six hours. Head starts are placed afresh by cost instead.
+        or past six hours. Head starts are placed afresh by cost, and only
+        ties between equally good plans go to their previous blocks.
         """
         targets = request.head_start_targets()
+        future = normalize_future_sessions(previous, request.now)
         preferred = frozenset(
             (session.task_id, session.start)
-            for session in normalize_future_sessions(previous, request.now)
+            for session in future
             if session.task_id not in targets
         )
         index_of = {start: index for index, start in enumerate(slots.starts)}
@@ -844,6 +859,22 @@ class _Objective:
             caps[task_id] * (WINDOW_DAYS - 1 + cost)
             for task_id, cost in head_starts.items()
         )
+        kept = frozenset(
+            (session.task_id, session.start)
+            for session in future
+            if session.task_id in targets
+            and session.task_id in caps
+            and index_of.get(session.start, len(slots.starts))
+            < slots.limits[session.task_id]
+        )
+        # The most previous head-start blocks any plan can keep.
+        keepable = sum(
+            min(caps[task_id], sum(1 for owner, _ in kept if owner == task_id))
+            for task_id in head_starts
+        )
+        scale = keepable + 1
+        max_quality = scale * max_quality + keepable
+        head_starts = {task_id: scale * cost for task_id, cost in head_starts.items()}
         weight = 2 * max_quality + 1
         skip: dict[str, int] = {}
         if triage:
@@ -864,6 +895,8 @@ class _Objective:
             triage,
             skip,
             frozenset(head_starts),
+            kept,
+            scale,
         )
 
     def complete(self, request: ScheduleRequest, assignment: Assignment) -> bool:
@@ -884,6 +917,14 @@ class _Objective:
         """Report whether placing the task in this slot keeps a previous block."""
         return (task_id, self.slots.starts[index]) in self.preferred
 
+    def keeps_head_start(self, task_id: str, index: int) -> bool:
+        """Report whether this slot keeps a previous head-start block (a tie-break)."""
+        return (task_id, self.slots.starts[index]) in self.kept
+
+    def pinned(self, task_id: str, index: int) -> bool:
+        """Report whether the slot keeps any previous block, retained or tie-broken."""
+        return self.retained(task_id, index) or self.keeps_head_start(task_id, index)
+
     def earlier_day_cost(self, task_id: str, index: int) -> int:
         """Return a paced task's tie-break cost of a slot: more on earlier days.
 
@@ -897,7 +938,9 @@ class _Objective:
     def arc_cost(self, task_id: str, index: int) -> int:
         """Return the per-block cost of placing a task in a slot."""
         bonus = self.weight if self.retained(task_id, index) else 0
-        return self.slots.costs[index] + self.earlier_day_cost(task_id, index) - bonus
+        bonus += 1 if self.keeps_head_start(task_id, index) else 0
+        quality = self.slots.costs[index] + self.earlier_day_cost(task_id, index)
+        return self.scale * quality - bonus
 
     def value(self, assignment: Assignment) -> int:
         """Evaluate an assignment exactly as the flow and CP-SAT do."""
@@ -915,7 +958,8 @@ class _Objective:
         return (
             total
             + unplanned
-            + sum(load_cost(count) for day, count in load.items() if day >= 0)
+            + self.scale
+            * sum(load_cost(count) for day, count in load.items() if day >= 0)
         )
 
 
@@ -965,7 +1009,10 @@ def _flow_assignment(
         for tier, (low, high) in enumerate(pairwise(edges)):
             if min(high, cap) > low:
                 flow.add_arc_with_capacity_and_unit_cost(
-                    day_base + day, sink, min(high, cap) - low, tier * _TIER_COST
+                    day_base + day,
+                    sink,
+                    min(high, cap) - low,
+                    objective.scale * tier * _TIER_COST,
                 )
     total = sum(objective.caps[task.id] for task in tasks)
     flow.set_node_supply(source, total)
@@ -1097,7 +1144,11 @@ def _repair(request: ScheduleRequest, objective: _Objective) -> Assignment | Non
                 for index in range(low + 1, slots.limits[task_id])
                 if index not in used
             ),
-            key=lambda index: (slots.costs[index], index),
+            key=lambda index: (
+                slots.costs[index],
+                not objective.keeps_head_start(task_id, index),
+                index,
+            ),
         )
         for index in free:
             day = slots.days[index]
@@ -1283,7 +1334,17 @@ def _encode(
         for index, selected in enumerate(row)
         if objective.retained(task_id, index)
     ]
-    cost = _quality(encoding) - objective.weight * cp_model.LinearExpr.sum(retained)
+    kept = [
+        selected
+        for task_id, row in encoding.choices.items()
+        for index, selected in enumerate(row)
+        if objective.keeps_head_start(task_id, index)
+    ]
+    cost = (
+        objective.scale * _quality(encoding)
+        - objective.weight * cp_model.LinearExpr.sum(retained)
+        - cp_model.LinearExpr.sum(kept)
+    )
     skipped = [task for task in tasks if task.id in objective.skip]
     if skipped:
         cost += sum(
@@ -1297,7 +1358,7 @@ def _encode(
             ],
         )
     paced = [
-        (selected, objective.earlier_day_cost(task_id, index))
+        (selected, objective.scale * objective.earlier_day_cost(task_id, index))
         for task_id, row in encoding.choices.items()
         if task_id in objective.paced
         for index, selected in enumerate(row)
