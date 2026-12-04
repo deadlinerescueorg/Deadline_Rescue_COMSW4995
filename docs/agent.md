@@ -166,8 +166,8 @@ more time?" email. The model never supplies a fact.
    if it is the length of the extension; vague spans ("a few days") are not.
 5. **Live check (2026-12-03).** Real replies from Gemini
    `gemini-3-flash-preview`, OpenRouter `baidu/ernie-5.5-flash-preview:free`
-   and `nvidia/nemotron-3-ultra-550b-a55b:free`, 8 usable requests before the
-   validator change and 5 after: every complete reply was accepted (ernie
+   and `nvidia/nemotron-3-ultra-550b-a55b:free`: 5 usable requests before the
+   validator change (3 accepted) and 5 after (3 accepted): every complete reply was accepted (ernie
    and nemotron 6 of 6, no unsafe acceptance), and the validator rejected
    nothing it should have kept. Every Gemini reply (4 of 4) was cut off
    mid-sentence with `finish_reason: length`: its hidden reasoning spends the
