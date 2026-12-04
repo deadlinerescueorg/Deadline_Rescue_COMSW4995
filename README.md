@@ -101,6 +101,13 @@ moves. Each successful draft or replan appears in Plan history, including after
 a page reload. A work update makes the prior approval stale, so replan and
 approve the new version before downloading.
 
+When the work cannot all fit, the plan panel offers one-click fixes (a higher
+daily limit, wider study hours) and **Make the best plan anyway**. That draft
+plans the most important work first, using each assignment's priority (set in
+Check details or on the checklist), never breaks a deadline or limit, and says
+plainly which assignments get less time or are skipped and why. Change a
+priority and make the plan again to see a different trade-off.
+
 ### Chat assistant
 
 The assistant turns plain-language updates into tool calls against the same
@@ -152,7 +159,7 @@ caveats.
 | Evaluation | What it covers | Write-up | Committed results |
 | --- | --- | --- | --- |
 | Intake extraction | 67 annotated document and calendar bundles (12 development, 12 held out, 10 stress, 15 real-syllabus development excerpts, 18 real-syllabus held-out excerpts under open licenses). **Headline: on the 18 real held-out excerpts the parser reaches only 1/39 explicit-deadline recall (2.6%), 19.8% assignment recall and 23.0% candidate precision, far below the 90% target.** The same parser scores 90.7% precision and 98.6% recall on the 15 development excerpts it was tuned on. Templated splits score 100% | [evaluation/intake/README.md](evaluation/intake/README.md) | [results.json](evaluation/intake/results.json) |
-| Scheduling | 72 two-turn planning scenarios (20 development, 40 held-out variants, 12 open-horizon stress): valid plans, feasibility status, preserved work, moved blocks, latency | [docs/scheduling.md](docs/scheduling.md#evaluation) | [evaluation/scheduling/results.json](evaluation/scheduling/results.json) |
+| Scheduling | 72 two-turn planning scenarios (20 development, 40 held-out variants, 12 open-horizon stress): valid plans, feasibility status, preserved work, moved blocks, latency. Plus 18 overloaded triage cases: 18/18 valid triage plans, all matching an exhaustive search's least priority-weighted shortfall | [docs/scheduling.md](docs/scheduling.md#evaluation) | [evaluation/scheduling/results.json](evaluation/scheduling/results.json) |
 | Agent adversarial | 29 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/agent.md](docs/agent.md#adversarial-failure-and-task-evaluation) | [evaluation/agent/results.json](evaluation/agent/results.json) |
 
 Real-model runs use OpenRouter `:free` models at 0 USD and are recorded
@@ -211,7 +218,7 @@ From the repository root, with the quickstart environment active:
 python -m evaluation.intake.run > /tmp/intake-results.json
 python -m scripts.compare_results evaluation/intake/results.json /tmp/intake-results.json
 
-# Scheduling: 72 scenarios with the CP-SAT planner
+# Scheduling: 72 scenarios plus 18 triage cases with the CP-SAT planner
 python -m evaluation.scheduling --output /tmp/scheduling.json
 python -m scripts.compare_results evaluation/scheduling/results.json /tmp/scheduling.json
 

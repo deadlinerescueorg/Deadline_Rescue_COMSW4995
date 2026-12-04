@@ -8,6 +8,8 @@ The model has a Boolean for each eligible task and block. It assigns exactly the
 
 The objective is lexicographic. Replanning first maximizes the number of prior future blocks that keep the same task and UTC start. Below that, every solve (including a first draft) minimizes a soft quality cost: blocks in local night hours (23:00 to 07:00) cost the most; then the daily load is levelled; then earlier days are preferred. The load cost is convex: past four, six and eight hours on one local day, each further block costs more than waiting the whole fortnight, and each tier adds that cost again. So a light workload stays within four hours a day when its deadlines allow (28 hours over a fortnight becomes seven four-hour days, not one sixteen-hour day), and a crunch fills six-hour days before eight-hour ones. Any daytime block, even on the heaviest day, still costs less than one night block. The quality cost never makes a valid schedule invalid or vice versa; it only chooses among valid schedules. Replans preserve confirmed completion records and report moved, added, and removed future blocks.
 
+**Triage when it can't fit.** When the student asks to "make the best plan anyway" (`triage=True`), each task may get fewer blocks than it needs, never more, and a new leading objective term minimizes the importance-weighted number of unplanned blocks: the task's priority (low, normal or high, the intake `priority` field) weighs 1, 3 or 9 per block. Shortfall comes first, then retention, then quality. Every hard rule still holds (busy time, study hours, deadlines, the daily limit), and a dependent may not start before any planned block of its prerequisite ends; when a prerequisite is cut short or skipped, the dependent can still be planned after whatever of it is planned. In the flow each task gets a bypass arc to the sink whose unit cost is its shortfall weight (larger than any retention or quality difference), so it stays exact without prerequisites and a lower bound with them; prerequisite horizons are not tightened, because a dependent may be cut short. In CP-SAT each task's block count is bounded above instead of fixed. The same time limits, hints and validated-hint fallback apply. A triage result that leaves work out has status `triage` and lists each task's `shortfalls` (`task_id`, `importance`, `remaining_minutes`, `planned_minutes`, `missing_blocks`); work that fits still comes back as an ordinary complete plan, so a triage plan is never presented as covering everything. The validator's `partial` mode checks triage plans: every hard rule, plus at most each task's remaining blocks.
+
 Three techniques keep realistic workloads (30 tasks over all 672 open blocks) fast:
 
 - **Min-cost flow.** Without prerequisites the whole model is a min-cost flow (source → task → block → local day → sink, with one day → sink arc per load tier at rising cost, which makes the convex load cost exact). OR-Tools' flow solver proves infeasibility when the maximum flow cannot carry every block, and otherwise returns an optimal schedule directly. With prerequisites the flow on tightened deadlines (each prerequisite must leave room for its dependents) is a relaxation: it still proves infeasibility and gives a lower bound.
@@ -18,6 +20,7 @@ Three techniques keep realistic workloads (30 tasks over all 672 open blocks) fa
 | --- | --- |
 | `feasible` | A complete schedule passed independent validation. This includes every first draft (there is no retention score to certify). |
 | `optimal` | A complete schedule passed validation and the flow or CP-SAT proved the best attainable retention score. Quality is the best found, not necessarily proven optimal. |
+| `triage` | Only when triage was requested: the work cannot all fit, and this valid partial schedule leaves the listed `shortfalls` unplanned with the least importance-weighted shortfall found (proved least when CP-SAT or the flow settles it; every evaluation case reaches the exhaustive optimum). |
 | `infeasible` | The flow bound or CP-SAT proved that the constraints admit no complete schedule. |
 | `unresolved` | Search ended without proving infeasibility or returning a usable schedule. |
 | `solver_error` / `invalid_plan` | CP-SAT reported an unexpected status or the result failed independent validation. |
@@ -30,7 +33,7 @@ flowchart LR
     Request --> Solver[CP-SAT solver]
     Previous[Previous plan] -->|Replan| Solver
     Solver --> Validator[Independent validator]
-    Validator -->|Complete valid schedule| Draft[New draft and any changes]
+    Validator -->|Complete, or labelled triage, valid schedule| Draft[New draft and any changes]
     Draft --> View[Weekly calendar]
     View -->|Explicit approval| Approved[Approved version]
     Approved -->|Current inputs and revalidation| ICS[Calendar download]
@@ -47,12 +50,18 @@ def solve_schedule(
     time_limit_seconds: float = 5.0,
     preferred_sessions: Sequence[Session] = (),
     deterministic_time_limit: float | None = None,
-) -> SolveResult: ...
+    triage: bool = False,
+) -> SolveResult: ...  # .status, .sessions, .violations, .shortfalls
 
 
 def validate_schedule(
-    request: ScheduleRequest, sessions: Sequence[Session]
+    request: ScheduleRequest, sessions: Sequence[Session], *, partial: bool = False
 ) -> tuple[Violation, ...]: ...
+
+
+def task_shortfalls(
+    request: ScheduleRequest, sessions: Sequence[Session]
+) -> tuple[TaskShortfall, ...]: ...
 
 
 def replan_schedule(
@@ -61,6 +70,7 @@ def replan_schedule(
     previous_sessions: Sequence[Session] = (),
     time_limit_seconds: float = 5.0,
     deterministic_time_limit: float | None = None,
+    triage: bool = False,
 ) -> ReplanResult: ...
 
 
@@ -76,14 +86,14 @@ def export_plan_ics(
 ) -> bytes: ...
 ```
 
-The combined app at `scheduling.api:app` mounts the existing intake application and serves the built React UI. It loads reviewed task IDs, due dates, estimates, and busy intervals through `intake.api.planning_inputs(owner)`. The adapter includes tasks whose deadlines fall within the selected 14 days and returns `excluded_task_ids` for the others. The server clock determines which blocks remain schedulable within that window. Both planning routes accept `{"start_date": "2026-11-25", "timezone": "America/New_York"}` in the JSON body.
+The combined app at `scheduling.api:app` mounts the existing intake application and serves the built React UI. It loads reviewed task IDs, due dates, estimates, and busy intervals through `intake.api.planning_inputs(owner)`. The adapter includes tasks whose deadlines fall within the selected 14 days and returns `excluded_task_ids` for the others. The server clock determines which blocks remain schedulable within that window. Both planning routes accept `{"start_date": "2026-11-25", "timezone": "America/New_York"}` in the JSON body, plus an optional `"triage": true` to make the best plan anyway when the work cannot all fit. A triage draft is stored with a `triage` flag (older snapshots decode as complete plans) and is approved, restored and exported like any draft, always revalidated as a partial plan; `.ics` summaries are unchanged. `PATCH /api/intake/tasks/{task_id}` with `{"priority": "low" | "normal" | "high"}` changes a confirmed task's priority; priority was already part of the input fingerprint, so existing fingerprints stay valid and an edit makes earlier drafts stale.
 
 | HTTP route under `/api/scheduling` | Response or action |
 | --- | --- |
 | `POST /preview` | Returns `start_date`, `timezone`, `result`, `excluded_task_ids`, `version_id`, `changes`, `history_entry`, and `explanation`. Creates a draft ID when a validated schedule has study blocks. |
 | `POST /versions/{version_id}/replan` | Loads the owned baseline and current confirmed inputs. A successful replan returns a new draft version and `changes.moved`, `changes.added`, and `changes.removed`, including when zero study sessions remain. |
 | `POST /versions/{version_id}/approve` | Records approval of the exact stored draft. Returns `version_id` and the server's `approved_at` timestamp. Approving an earlier approved version whose inputs are still current makes it the latest approval again (rollback) and keeps its original timestamp. Approving the latest approval again changes nothing. |
-| `GET /versions/latest-approved` | Returns `{ "plan": null }` or the workspace's latest (in approval order, not timestamp order) independently validated approval with `version_id`, `approved_at`, `start_date`, `timezone`, `sessions`, `titles`, and `inputs_changed`. The browser uses it to restore the calendar and planning settings on refresh. |
+| `GET /versions/latest-approved` | Returns `{ "plan": null }` or the workspace's latest (in approval order, not timestamp order) independently validated approval with `version_id`, `approved_at`, `start_date`, `timezone`, `sessions`, `titles`, and `inputs_changed`, plus `shortfalls` and `explanation` for a triage plan. The browser uses it to restore the calendar and planning settings on refresh. |
 | `GET /versions/{version_id}/calendar.ics` | Returns `text/calendar` for the latest approved, independently validated version with study sessions in the current workspace while its input fingerprint matches. |
 | `GET /constraints` | Returns the workspace's declared `daily_max_minutes` (null when unrestricted), `blocked` periods, and `study_start`/`study_end` (null when every hour is available). |
 | `PUT /constraints` | Replaces them. `daily_max_minutes` is a multiple of 30 from 0 to 1440. `blocked` holds up to 50 timezone-aware `{start, end, label}` periods of at most 14 days. `study_start` and `study_end` are local `"HH:MM"` times without an offset, both or neither, on the hour or half hour, and different; an end at or before the start wraps past midnight. Malformed bodies return HTTP 422. |
@@ -95,6 +105,7 @@ The combined app at `scheduling.api:app` mounts the existing intake application 
 | `infeasible` | The first deadline whose work exceeds the free study time before it, with minutes needed and available, or a note that only the combination of ordering, limits and busy time fails. |
 | `feasible` / `optimal` replan with changes | One line per moved, added or removed future block, joined with `\n` (moves say whether the old time now overlaps busy or blocked time or falls outside the study hours). |
 | `feasible` / `optimal` first draft or unchanged replan | null |
+| `triage` | A calm summary from `explain_triage`: what still fits ("Everything important fits." only when the cut work is all below the priorities present), each task cut short ("Reading 9 gets 1 h of its 2 h") or skipped, the first over-capacity deadline as the reason (or the combination of rules), and a reminder that priorities can be changed. Replan change lines follow. |
 | `unresolved` | "The solver ran out of time before finding a schedule. This does not prove that the work cannot fit; nothing was changed." |
 | `solver_error` / `invalid_plan` | The matching status text; nothing was changed. |
 
@@ -119,6 +130,8 @@ The [scenario definitions](../evaluation/scheduling/cases.py) hold three splits.
 - **Development (20) and held-out variants of the development families (40).** Ten small hand-built families (busy time, missed blocks, progress, estimates, clock changes, load, deadlines, daily limits, dependencies, competing work), six variants each. The held-out cases are unseen *variants* of the same families, not unseen structures, and they stayed out of solver tuning. Feasibility comes from a separately constructed complete schedule; infeasibility from simple capacity counts. These splits are unchanged for comparability with earlier runs.
 - **Stress (12).** Genuinely different structures: full 14-day open horizons with 25-30 tasks, mixed evening deadlines with daily caps, chained prerequisites, four DST weeks (New York, Chicago, London, Sydney), history that uses today's cap, and four infeasible cases whose total work fits the fortnight but not the deadline, cap or prerequisite structure. Labels and witnesses come from an [independent oracle](../evaluation/scheduling/oracle.py) that shares no code with the solver or validator: an exact maximum flow without prerequisites, a list-schedule witness accepted by the oracle's own checker, or a tightened-flow relaxation proving infeasibility. Tests cross-check it against brute force on tiny requests and against all 60 hand labels.
 
+- **Triage (18).** Nine overloaded families (priority against an earlier deadline, three priority levels, 45- and 50-minute rounding, a daily limit over two days, busy time, a prerequisite, a three-task chain, a dependent due before its prerequisite could finish, and completed work using the daily limit), two variants each across four time zones. Every case is proved infeasible as a complete plan by the oracle above. The label is the least importance-weighted shortfall from an exhaustive, memoized search over every slot assignment ([`triage_optimum`](../evaluation/scheduling/oracle.py)), which tests cross-check against plain enumeration. The solver passes a case when its plan is labelled `triage`, passes both the scheduling validator and the oracle's checker as a partial plan, and has exactly the oracle's weighted shortfall. It is reported in a separate `triage` block (`--split triage`), so the existing splits' results are unchanged.
+
 The validator determines whether a feasible plan is complete and valid. "Completed work preserved" is scored from the request's recorded history (no proposed block may overlap it), so a planner is not penalized for not echoing history; for the solver it is close to a structural guarantee. Unresolved outcomes count against feasibility accuracy. Move counts match unchanged future blocks by task ID and UTC interval, then pair each task's remaining old and new blocks chronologically. Latency measures the planning call, including the flow, CP-SAT and in-process validation. The solver ran with a deterministic CP-SAT budget of 10 units on one worker (reproducible, but slower than the API's eight workers). The p95 uses the nearest rank.
 
 | Measure | Development | Held-out variants | Stress | Overall |
@@ -130,6 +143,8 @@ The validator determines whether a feasible plan is complete and valid. "Complet
 | Moved future blocks across valid replans | 7 | 14 | 214 | 235 |
 | Median / p95 latency | 1.95 / 3.91 ms | 1.86 / 9.74 ms | 73.07 / 22672.94 ms | 2.12 / 91.02 ms |
 | Planner calls / model calls | 20 / 0 | 40 / 0 | 12 / 0 | 72 / 0 |
+
+On the triage split the solver's plans are valid and labelled `triage` in 18/18 cases and match the oracle's optimal weighted shortfall in 18/18 (total weighted shortfall 103 for both).
 
 The stress p95 comes from the two chained-prerequisite replans, which CP-SAT solves (and certifies retention for) within its deterministic budget; the prerequisite-free stress cases are settled by the flow in well under a second. The [case-level results](../evaluation/scheduling/results.json) were recorded with Python 3.14.8 and OR-Tools 9.15.6755 on a shared, heavily loaded development machine, so absolute latencies are indicative only. Browser, storage, and network time are outside that measurement. These are still constructed benchmarks: the stress split widens structure and scale but is not a sample of real student workloads.
 
