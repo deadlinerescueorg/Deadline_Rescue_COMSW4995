@@ -242,12 +242,13 @@ class Extractor:
     ``headers`` carry the BYOK provider, model and key; they are excluded from
     ``repr`` so the key cannot reach a log or traceback. ``pause`` seconds
     pass before each model parse, and a transient fallback is retried up to
-    ``retries`` times after :data:`RETRY_WAIT_SECONDS`.
+    ``retries`` times after ``retry_wait`` seconds.
     """
 
     headers: Mapping[str, str] = field(default_factory=dict, repr=False)
     pause: float = 0.0
     retries: int = 0
+    retry_wait: float = RETRY_WAIT_SECONDS
 
     @property
     def assisted(self) -> bool:
@@ -431,7 +432,7 @@ def parse_drafts(
     requests = 0
     for attempt in range(extractor.retries + 1):
         if extractor.assisted:
-            time.sleep(extractor.pause if attempt == 0 else RETRY_WAIT_SECONDS)
+            time.sleep(extractor.pause if attempt == 0 else extractor.retry_wait)
         if case["format"] == "pdf":
             source = pdf_name(case)
             response = client.post(
@@ -747,7 +748,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             MODEL_HEADER: info["model"],
             KEY_HEADER: REPLAY_KEY,
         }
-        extractor, log = Extractor(headers), ReplyLog(recorded["replies"])
+        # Replays every recorded attempt (a retry after a 429) without waiting.
+        attempts = max(map(len, recorded["replies"].values()), default=1)
+        extractor = Extractor(headers, retries=attempts - 1, retry_wait=0.0)
+        log = ReplyLog(recorded["replies"])
     elif args.extractor == "llm":
         built = model_extractor(args, os.environ)
         if isinstance(built, str):

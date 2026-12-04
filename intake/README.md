@@ -30,14 +30,14 @@ The React interface lives in [`ui/`](../ui/README.md), which covers hot reload, 
 
 ## Team integration
 
-Person 3's `agent.api:app` mounts this app through the scheduling app and resolves every owner through the shared `workspace` dependency (see the [agent handoff](../docs/agent.md)). Its tools call `intake.documents.extract(pages, source)` for evidence-linked drafts, `import_calendar` for attached calendars, and `record_work` and `confirm` when a student applies a proposal. `extract` and `busy_intervals` are pure functions that do not modify memory.
+Person 3's `agent.api:app` mounts this app through the scheduling app and resolves every owner through the shared `workspace` dependency (see the [agent handoff](../docs/agent.md)). Its tools call `intake.documents.extract(pages, source)` (the built-in reader; chat tools do not make a second model call) for evidence-linked drafts, `import_calendar` for attached calendars, and `record_work` and `confirm` when a student applies a proposal. `extract` and `busy_intervals` are pure functions that do not modify memory.
 
 Person 2 can read `planning_inputs(owner)` with the trusted identifier supplied by the server, or use the workspace endpoint in the same browser session. `tasks[].due` and busy `start/end` are UTC ISO 8601 strings. Busy intervals are half-open. Intervals from different files can overlap. Effort is in minutes. The scheduler should filter by its own horizon and round required work up to 30-minute blocks.
 
 | Method and path under /api/intake | Input | Result |
 | --- | --- | --- |
-| POST /parse/text | JSON with `text` and optional `timezone` (the workspace's IANA zone) | Editable candidate list |
-| POST /parse/pdf | Multipart `file` and optional `timezone` field | Candidates with filename, page and excerpt |
+| POST /parse/text | JSON with `text` and optional `timezone` (the workspace's IANA zone); optional BYOK headers `X-Model-Provider`, `X-Model-Name`, `X-Model-Key` | Editable candidate list; each has `reader` (`assistant` or `built-in`) and its `excerpt` (the source quote). Headers `X-Intake-Reader`, `X-Intake-Model-Requests`, `X-Intake-Dropped` (ungrounded model items), `X-Intake-Dropped-Invalid`, and when relevant `X-Intake-Fallback` (why the built-in reader was used although a key was sent) and `X-Intake-Flags` (instruction-like text in the document) |
+| POST /parse/pdf | Multipart `file` and optional `timezone` field; the same optional BYOK headers | Candidates with filename, page and excerpt; the same fields and headers as `/parse/text` |
 | POST /confirm | JSON with timezone and reviewed tasks | Atomic upsert by workspace and candidate UUID |
 | POST /calendar | Multipart file, start (YYYY-MM-DD), timezone | `{count, source, replaced}`. Replaces the same filename's busy intervals after successful parsing; `replaced` is true when a calendar with that filename already existed |
 | POST /tasks/{task_id}/work | JSON with entry_id (retry UUID) and minutes | Log partial or completed work |

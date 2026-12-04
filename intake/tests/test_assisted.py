@@ -241,6 +241,13 @@ class DateSourceTests(unittest.TestCase):
         )
         self.assertEqual(reading.candidates[0]["due"], "2025-02-03T23:59")
 
+    def test_a_due_text_spanning_the_row_from_its_date_reads_the_time(self) -> None:
+        """A ``due_text`` from the date cell through the due note also works."""
+        row = "| 9 | Feb 3 2025 | code and circuits | Homework 1 due 11:59 pm |"
+        span = "Feb 3 2025 | code and circuits | Homework 1 due 11:59 pm"
+        reading, _ = read(reply(item(due_text=span, source_quote=row)), pages=[row])
+        self.assertEqual(reading.candidates[0]["due"], "2025-02-03T23:59")
+
     def test_a_row_does_not_lend_another_works_time(self) -> None:
         """An exam in a row whose due note names other work stays for review."""
         row = "| Feb 3 2025 | Exam 1 | Homework 1 due 11:59 pm |"

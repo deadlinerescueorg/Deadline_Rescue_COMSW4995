@@ -372,9 +372,9 @@ def when_due(
     rule also reads (:func:`intake.documents.table_candidates`): in a table row
     (see :func:`intake.layout.row`) with exactly one date cell, the cell that
     names this work with a due cue and no date after it ("Homework 1 due 11:59
-    pm") supplies the time for that date. ``due_text`` must be part of either
-    cell. Prose, rows with two dates and rows where the due cue belongs to
-    other work borrow nothing.
+    pm") supplies the time for that date. ``due_text`` must point at that date
+    or time (see :func:`_points_at`). Prose, rows with two dates and rows where
+    the due cue belongs to other work borrow nothing.
     """
     result = deadline(due_text, workspace)
     cells = row(quote)
@@ -388,13 +388,25 @@ def when_due(
         if cue is None or not _names(cell[: cue.start()], title):
             continue
         after = cell[cue.end() :]
-        wanted = normalize(due_text)
-        if DATE.search(after) or not (
-            wanted in normalize(dated[0]) or wanted in normalize(after)
-        ):
+        if DATE.search(after) or not _points_at(due_text, dated[0], after):
             return result
         return deadline(f"{dated[0]} {after}", workspace)
     return result
+
+
+def _points_at(due_text: str, date_cell: str, time_text: str) -> bool:
+    """Report whether ``due_text`` refers to this row's date or due time.
+
+    It may be part of the date cell or of the due note, or a span of the row
+    that includes the cell's date ("Feb 3 2025 | ... | Homework 1 due 11:59 pm").
+    """
+    wanted = normalize(due_text)
+    found = DATE.search(date_cell)
+    return (
+        wanted in normalize(date_cell)
+        or wanted in normalize(time_text)
+        or (found is not None and normalize(found[0]) in wanted)
+    )
 
 
 def _names(text: str, title: str) -> bool:
