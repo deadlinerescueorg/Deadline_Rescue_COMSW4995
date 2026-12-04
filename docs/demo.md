@@ -8,6 +8,7 @@ Run it on the day of the demo (deadlines land 3 to 9 days out).
 python -m scripts.demo --serve              # seed and serve on :8000
 python -m scripts.demo --rehearse           # headless check of all three, no server
 python -m scripts.demo --serve --port 8123  # another port
+# Tests only: --now 2026-12-07T10:00:00-05:00 freezes the clock (the live demo uses the real one)
 ```
 
 `--serve` starts the combined app on fresh throwaway databases

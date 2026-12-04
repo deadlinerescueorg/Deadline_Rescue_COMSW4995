@@ -24,7 +24,7 @@
 
 set -euo pipefail
 
-DEFAULT_REPO="deadlinerescueorg/Deadline_Rescue_COMSW4995"
+DEFAULT_REPO="deadlinerescueorg/deadline-rescue"
 RULESET_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.github/rulesets"
 DRY_RUN=0
 
