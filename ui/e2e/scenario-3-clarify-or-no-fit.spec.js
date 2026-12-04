@@ -125,9 +125,10 @@ test("scenario 3: make the best plan anyway when it cannot all fit", async ({
   await overloadThatDoesNotFit(page);
 
   // Ask for more time: with no key, the server fills its own template.
-  await page
-    .getByLabel("Which assignment?")
-    .selectOption({ label: "Take-Home Exam" });
+  // The picker already starts on the assignment the plan can't fit.
+  await expect(
+    page.getByLabel("Which assignment?").locator("option:checked"),
+  ).toHaveText("Take-Home Exam");
   await askForMoreTime(
     page,
     page.getByRole("button", { name: ASK }),

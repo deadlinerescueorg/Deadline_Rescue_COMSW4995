@@ -165,8 +165,9 @@ saved; **Your assignments** lists four).
    "Your limit is 4 h a day now."). **Study from 7 AM to 11 PM** is also offered.
    The plan is remade automatically: **Here’s your plan**. Say: "One click and
    the limit is saved in Settings under **Study limits**."
-4. Instead, before step 3, pick **Take-Home Exam** under **Which assignment?**
-   and select **Draft an email asking for more time**. A
+4. Instead, before step 3, note that **Which assignment?** already shows
+   **Take-Home Exam**, the one at risk (it can be changed), and select **Draft
+   an email asking for more time**. A
    dialog opens with an editable **Subject** and **Email** (a short, polite note
    with `[Instructor name]` and `[Your name]` to fill in, the real due date and
    a specific new deadline the solver found), plus **Copy** and **Open in email
