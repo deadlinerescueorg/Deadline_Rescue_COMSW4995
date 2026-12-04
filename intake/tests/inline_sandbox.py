@@ -26,7 +26,7 @@ def inline_bounded(func: Callable[[Arg], Result], arg: Arg, budget: Budget) -> R
 
 def use_inline_sandbox(test: unittest.TestCase) -> None:
     """Make ``test``'s calendar and PDF parsing run in-process until cleanup."""
-    for module in ("intake.calendars", "intake.documents"):
+    for module in ("intake.calendars", "intake.pdf"):
         patcher = patch(f"{module}.bounded", inline_bounded)
         patcher.start()
         test.addCleanup(patcher.stop)
