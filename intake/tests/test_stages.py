@@ -174,6 +174,26 @@ class StageTests(LinkCase):
         self.assertEqual(late.status_code, 422)
         self.assertIn("after the assignment", late.json()["detail"])
 
+    def test_assignment_is_never_saved_due_before_its_stages(self) -> None:
+        """Moving the deadline before a stage's, either way round, is a 422."""
+        outline = self.add_stage(self.paper, "Outline", due="2026-12-08T12:00")
+        stage = self.tasks()[outline.json()["id"]]
+        before = self.tasks()
+        early = self.confirm(self.paper | {"due": "2026-12-07T12:00"})
+        self.assertEqual(early.status_code, 422, early.text)
+        self.assertIn("before one of its stages", early.json()["detail"])
+        late = self.confirm(
+            {**self.paper, "id": stage["id"], "title": "Outline"}
+            | {"due": "2026-12-11T12:00"}
+        )
+        self.assertEqual(late.status_code, 422, late.text)
+        self.assertEqual(self.tasks(), before)
+        # Still after the stage, or level with it, is fine.
+        for due in ("2026-12-09T12:00", "2026-12-08T12:00"):
+            with self.subTest(due=due):
+                res = self.confirm(self.paper | {"due": due})
+                self.assertEqual(res.status_code, 200, res.text)
+
     def test_stale_parent_revision_and_nested_stages_are_refused(self) -> None:
         """A stage can't have stages, and an old read gets a 409."""
         self.confirm(self.paper | {"minutes": 540})

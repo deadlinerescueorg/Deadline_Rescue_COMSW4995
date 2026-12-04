@@ -86,7 +86,10 @@ step after the last stage), so there is one source of truth;
   earlier local `due` is given (a later one is a 422). Its minutes move out of
   the assignment's estimate as far as it can spare them, keeping at least 30
   minutes and its logged work, so splitting never doubles the work. A stage
-  cannot have stages; an assignment has at most 12.
+  cannot have stages; an assignment has at most 12. The rule holds for later
+  edits too: `/confirm` refuses (422, nothing saved) a batch that would leave
+  a stage due after its assignment, whether the assignment moved earlier or
+  the stage later; stage deadlines are never moved silently.
 - `PUT /tasks/{id}/stages` rewrites the order in one transaction; the list
   must be exactly the current stages (409 otherwise).
 - Deleting an assignment deletes its stages. Deleting any task re-stitches

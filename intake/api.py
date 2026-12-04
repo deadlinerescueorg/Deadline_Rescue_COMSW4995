@@ -944,9 +944,10 @@ def confirm(body: Confirmation, owner: Owner) -> Confirmed:
 
     Raises:
         HTTPException: 422 for an invalid zone, an offset-qualified,
-            DST-ambiguous or out-of-range deadline, or exceeding the
-            workspace task limit; 409 (``StaleTask``) when a task carrying a
-            ``revision`` changed since.
+            DST-ambiguous or out-of-range deadline, a stage due after its
+            assignment (either one edited), or exceeding the workspace task
+            limit; 409 (``StaleTask``) when a task carrying a ``revision``
+            changed since.
     """
     return save_tasks(owner, [(task, body.timezone) for task in body.tasks])
 
@@ -1012,6 +1013,7 @@ def save_tasks(owner: str, items: Sequence[tuple[Task, str]]) -> Confirmed:
             "document=excluded.document,revision=intake_tasks.revision+1",
             records,
         )
+        check_stage_deadlines(db, owner, {r[1] for r in records})
         # Count after the upsert so a re-confirmed task is not counted twice;
         # raising rolls the whole batch back.
         check_capacity(db, owner)
@@ -1027,6 +1029,36 @@ def save_tasks(owner: str, items: Sequence[tuple[Task, str]]) -> Confirmed:
         "documents_kept": kept,
         "documents_skipped": len(courses) - kept,
     }
+
+
+LATE_STAGE = (
+    "An assignment can't be due before one of its stages. Choose a later date, "
+    "or move that stage's deadline earlier first."
+)
+
+
+def check_stage_deadlines(db: sqlite3.Connection, owner: str, ids: set[str]) -> None:
+    """Refuse a save that leaves a stage due after its assignment.
+
+    :func:`add_stage` never creates such a stage; this keeps later edits of
+    either the assignment or the stage to the same rule. Only pairs touching
+    ``ids`` (the tasks just written) are checked. Call it after the write, in
+    the same transaction, so raising rolls the whole batch back.
+
+    Raises:
+        HTTPException: 422 (:data:`LATE_STAGE`).
+    """
+    pairs = db.execute(
+        "SELECT s.id,s.due,p.id,p.due FROM intake_tasks s JOIN intake_tasks p"
+        " ON p.owner=s.owner AND p.id=s.parent WHERE s.owner=?",
+        (owner,),
+    )
+    for stage, stage_due, parent, parent_due in pairs:
+        touched = stage in ids or parent in ids
+        if touched and datetime.fromisoformat(stage_due) > datetime.fromisoformat(
+            parent_due
+        ):
+            raise HTTPException(422, LATE_STAGE)
 
 
 def utc_due(local: datetime, timezone: str) -> str:
