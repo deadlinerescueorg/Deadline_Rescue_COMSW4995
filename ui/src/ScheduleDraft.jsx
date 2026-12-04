@@ -147,6 +147,8 @@ export default function ScheduleDraft({
   const sessions = draft ? draft.result?.sessions : restoredPlan?.sessions;
   const hasSessions = Boolean(sessions?.length);
   const stale = !draft && Boolean(restoredPlan?.inputs_changed);
+  // The server found the approval no longer valid; it can only be replanned.
+  const unfit = stale && restoredPlan?.valid === false;
   const calendarTasks = stale
     ? Object.entries(restoredPlan.titles ?? {}).map(([id, title]) => ({
         id,
@@ -347,6 +349,7 @@ export default function ScheduleDraft({
         ? "Here’s the best plan that fits. Look it over, then approve it."
         : "Draft ready. Look it over, then approve it.";
   if (stale) draftStatus = "Approved earlier, but your details changed since.";
+  if (unfit) draftStatus = "This approved plan no longer fits; replan.";
   if (
     [pending, error?.action].some(
       (action) => action === "generate" || action === "replan",
@@ -464,7 +467,9 @@ export default function ScheduleDraft({
       )}
       {stale && (
         <p className="attention">
-          Your details changed since you approved this plan. Replan to fit them.
+          {unfit
+            ? "This approved plan no longer fits. Replan to fit your details."
+            : "Your details changed since you approved this plan. Replan to fit them."}
         </p>
       )}
       {plan && !hasSessions && (

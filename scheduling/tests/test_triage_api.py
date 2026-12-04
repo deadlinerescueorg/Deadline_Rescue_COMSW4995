@@ -114,7 +114,7 @@ class TriageApiTests(unittest.TestCase):
         events = cast(
             "list[Event]", Calendar.from_ical(calendar.content).walk("VEVENT")
         )
-        self.assertEqual([str(event["SUMMARY"]) for event in events], ["Essay"] * 3)
+        self.assertEqual([str(event["SUMMARY"]) for event in events], ["Essay"])
 
     def test_priority_edits_change_what_triage_cuts(self) -> None:
         """Editing priority stales the draft; a rerun protects the new priority."""

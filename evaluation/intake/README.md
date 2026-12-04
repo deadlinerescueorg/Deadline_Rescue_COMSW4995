@@ -98,6 +98,15 @@ The templated splits still score 100%, but they measure regression on easy input
 
 Effect on earlier splits: development and held-out are unchanged at 100%. The layout fixes improved the stress split in every extraction metric and no bundle got worse (before-and-after per bundle in git history of `results.json`): deadline recall 13/18 to 15/18, dated precision 13/15 to 15/15, spurious drafts 9 to 3, page attribution 7/7 to 8/8. The precision rules left development, held-out and stress unchanged. The remaining stress failures are an assignment line absorbed by a following line with another date (two false review flags), “WebWork 12”, “Research participation credits …” and a final exam described in prose.
 
+**Parser fixes from an intake code review** (`intake/documents.py`; tests in `intake/tests/test_parser_fixes.py`, each written first on invented text). These are general fixes, not tuned against any evaluation split, and `real_heldout` was not consulted while writing them:
+
+- Zone abbreviations (`ET`, `EST`, `CT`, `UTC`, `GMT`, `Z`) are case-sensitive, so "5 PM et al." is no longer converted from Eastern Time. Spelled-out names (`Eastern`, `Pacific Time`) still ignore case.
+- All-caps layout words ("FALL 2026", "TOTAL 100%", "ROOM", "PAGE", "WEEK", "UNIT", months and seasons) no longer set the course.
+- More than 100 drafts are cut to the first 100 with a note on the first and last draft, instead of an error.
+- "29 November 2026" is read. "11/29/26" is left blank with a note about the two-digit year.
+
+Effect, measured by rerunning `python -m evaluation.intake.run` before and after: every metric of every split (development, held-out, stress, `real_dev`, `real_heldout`) is identical, and every per-bundle result is identical (`results.json` is unchanged). The `real_heldout` row therefore stays at 1/39 deadline recall, 19.8% assignment recall and 23.0% candidate precision. The fixes address defects found by reading the code and add no measured accuracy.
+
 Calendar fixtures round-trip in every split, including the RECURRENCE-ID override across zones and the clipped DURATION event. Accuracy on documents the parser was not fitted to is now measured once, by `real_heldout`, and it is poor (see above). That split is eighteen excerpts, 39 explicit deadlines in four documents, mostly English-language courses in computing and statistics, and a single labeler (the same team that wrote the parser) wrote its gold labels; `real_dev` was adjusted after scoring and is development data. Scanned PDFs, multi-column PDF layouts and calendar exports from other systems are untested. The stress split was written by the same team that wrote the parser.
 
 ## Grounded model extraction
