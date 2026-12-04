@@ -43,7 +43,7 @@ Every returned schedule is checked by the independent validator first.
 
 from bisect import bisect_right
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -601,36 +601,15 @@ def _keeps_rules(
     return True
 
 
-def _free_block_starts(request: ScheduleRequest) -> Iterator[datetime]:
-    """Yield whole blocks inside study windows and clear of fixed commitments."""
-    windows = request.study_windows
-    start = request.window_start
-    while (end := start + BLOCK) <= request.window_end:
-        if (
-            start >= request.now
-            and all(end <= busy.start or busy.end <= start for busy in request.busy)
-            and (
-                windows is None
-                or any(
-                    window.start <= start and end <= window.end for window in windows
-                )
-            )
-        ):
-            yield start
-        start = end
-
-
 def _slots(request: ScheduleRequest, *, triage: bool = False) -> _Slots:
     """Collect free blocks, their soft costs, local days and task horizons."""
-    starts = tuple(_free_block_starts(request))
-    zone = ZoneInfo(request.timezone)
+    starts = request.free_block_starts()
     days = [(start, end) for _, start, end in request.local_days()]
     night: list[bool] = []
     costs: list[int] = []
     day_index: list[int] = []
     for start in starts:
-        hour = start.astimezone(zone).hour
-        dark = hour >= NIGHT_START_HOUR or hour < NIGHT_END_HOUR
+        dark = is_night(start, request.timezone)
         night.append(dark)
         costs.append((start - request.window_start) // _HOUR + dark * _NIGHT_COST)
         day_index.append(
@@ -885,10 +864,7 @@ def _relabel(
     many blocks as the relaxation gave it. Returns None when some slot cannot
     be used; for triage that slot is left empty instead.
     """
-    order = sorted(
-        (task for task in request.tasks if task.required_blocks),
-        key=lambda task: (slots.limits[task.id], task.due, task.id),
-    )
+    order = _edf_order(request, slots)
     owner = {
         index: task_id for task_id, indexes in relaxed.items() for index in indexes
     }
@@ -1200,19 +1176,37 @@ def _quality(encoding: _Encoding) -> cp_model.LinearExpr:
 
 
 def _add_daily_limits(encoding: _Encoding, request: ScheduleRequest) -> None:
-    """Constrain future work to remaining capacity on each local day."""
-    for _, day_start, day_end, limit_seconds in request.daily_capacity():
+    """Constrain future work to remaining capacity on each local day.
+
+    A slot inside one local day (``slots.days``) spends a whole block of that
+    day's budget; one straddling local midnight (day -1) spends the seconds
+    it overlaps each day. A day is only constrained when the work that could
+    land on it exceeds its remaining budget.
+    """
+    slots = encoding.slots
+    local_days = [(start, end) for _, start, end in request.local_days()]
+    offsets = {start: offset for offset, (start, _) in enumerate(local_days)}
+    # Per local day, in slot order: each overlapping slot and its seconds there.
+    overlaps: dict[int, list[tuple[int, int]]] = {}
+    for index, day in enumerate(slots.days):
+        if day >= 0:
+            overlaps.setdefault(day, []).append((index, _BLOCK_SECONDS))
+            continue
+        start = slots.starts[index]
+        for offset, (day_start, day_end) in enumerate(local_days):
+            seconds = (min(day_end, start + BLOCK) - max(day_start, start)) // SECOND
+            if seconds > 0:
+                overlaps.setdefault(offset, []).append((index, seconds))
+    for _, day_start, _, limit_seconds in request.daily_capacity():
+        overlapping = overlaps.get(offsets[day_start], [])
         variables: list[cp_model.IntVar] = []
         weights: list[int] = []
         for row in encoding.choices.values():
-            for index, selected in enumerate(row):
-                start = encoding.slots.starts[index]
-                seconds = (
-                    min(day_end, start + BLOCK) - max(day_start, start)
-                ) // SECOND
-                if seconds > 0:
-                    variables.append(selected)
-                    weights.append(seconds)
+            for index, seconds in overlapping:
+                if index >= len(row):
+                    break
+                variables.append(row[index])
+                weights.append(seconds)
         if sum(weights) > limit_seconds:
             encoding.model.add(
                 cp_model.LinearExpr.weighted_sum(variables, weights) <= limit_seconds

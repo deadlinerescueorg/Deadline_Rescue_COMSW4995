@@ -56,22 +56,6 @@ def local_label(value: datetime, timezone: str) -> str:
     return value.astimezone(ZoneInfo(timezone)).strftime("%a %b %d %H:%M")
 
 
-def _free_blocks(request: ScheduleRequest) -> list[datetime]:
-    """List future 30-minute starts that avoid busy time and fit study windows."""
-    free: list[datetime] = []
-    start = request.window_start
-    while (end := start + BLOCK) <= request.window_end:
-        clear = all(end <= busy.start or busy.end <= start for busy in request.busy)
-        windows = request.study_windows
-        allowed = windows is None or any(
-            window.start <= start and end <= window.end for window in windows
-        )
-        if start >= request.now and clear and allowed:
-            free.append(start)
-        start = end
-    return free
-
-
 def _max_blocks(
     starts: Sequence[datetime],
     days: Sequence[tuple[datetime, datetime]],
@@ -132,7 +116,7 @@ def capacity_shortfalls(request: ScheduleRequest) -> list[Shortfall]:
     that deadline. An empty result means the conflict comes from combined
     constraints such as prerequisites rather than raw capacity.
     """
-    free = _free_blocks(request)
+    free = request.free_block_starts()
     limits = {day_start: limit for _, day_start, _, limit in request.daily_capacity()}
     days = [(begin, end) for _, begin, end in request.local_days()]
     pending = sorted(
