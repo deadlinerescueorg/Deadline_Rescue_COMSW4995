@@ -203,6 +203,7 @@ def _apply(
                 "source": row["source"],
                 "page": row["page"],
                 "excerpt": row["excerpt"],
+                "document": row["document"],
                 "revision": revision,
             }
         )

@@ -156,40 +156,55 @@ ALIASES: dict[str, tuple[str, ...]] = {
 # only recognised directly before exactly four digits (plus an optional
 # letter suffix), so "CS 101" never matches "MCS 1010": whole codes are
 # compared, never substrings.
-SECTION_INFIXES = ("w", "e", "g", "bc", "un")
+SECTION_INFIXES = ("w", "e", "g", "gu", "gr", "bc", "un", "q", "s", "v", "f")
+# Longest first so "gu" is read as one infix, not "g" and a stray "u".
+_INFIX = "|".join(sorted(SECTION_INFIXES, key=len, reverse=True))
 _NON_ALNUM = re.compile(r"[\W_]+")
 # Department letters, optional infix, number. A department is any run of
 # letters when a space follows it ("ECE W4995") but exactly four letters when
 # the code is run together ("COMSW4995"), so "BIOE 4000" or "BIOE4000" is never
 # misread as department "BIO" with infix "E". Both forms are linear to match.
-_SPACED_CODE = re.compile(r"([a-z]{2,}) (?:(?:w|e|g|bc|un) ?)?(\d{4}[a-z]?)(?![a-z\d])")
-_JOINED_CODE = re.compile(r"([a-z]{4})(?:w|e|g|bc|un)?(\d{4}[a-z]?)(?![a-z\d])")
+_SPACED_CODE = re.compile(
+    rf"([a-z]{{2,}}) (?:(?:{_INFIX}) ?)?(\d{{4}}[a-z]?)(?![a-z\d])"
+)
+_JOINED_CODE = re.compile(rf"([a-z]{{4}})(?:{_INFIX})?(\d{{4}}[a-z]?)(?![a-z\d])")
 _NUMBER = re.compile(r"\d{4}")
-_INFIXED = re.compile(r"(?:w|e|g|bc|un)(\d{4})")
+_INFIXED = re.compile(rf"(?:{_INFIX})(\d{{4}})")
 
 
-def course_key(course: str) -> str:
-    """Return a comparison key for a course name or code.
+def course_code(course: str) -> str | None:
+    """Return the department-and-number part of a course, or ``None``.
 
-    Case, spacing and punctuation are ignored, and a section infix directly
-    before a four-digit number is dropped, so ``"COMS W4995"``,
-    ``"COMSW4995"`` and ``"coms 4995"`` share a key. Anything after the code
-    (a title) stays in the key.
+    Case, spacing, punctuation and a section infix directly before the
+    four-digit number are ignored: ``"COMS W4995 Applied ML"``,
+    ``"COMSW4995"`` and ``"coms 4995"`` all give ``"coms4995"``. A title
+    after the code is not part of it. ``None`` when the text does not start
+    with a code.
     """
     text = _NON_ALNUM.sub(" ", course.casefold()).strip()
     for pattern in (_SPACED_CODE, _JOINED_CODE):
         found = pattern.match(text)
         if found:
-            rest = text[found.end() :].replace(" ", "")
-            return found.group(1) + found.group(2) + rest
-    return text.replace(" ", "")
+            return found.group(1) + found.group(2)
+    return None
+
+
+def course_key(course: str) -> str:
+    """Return a comparison key for a course name or code.
+
+    The code (see :func:`course_code`) when there is one, otherwise the whole
+    name with case, spacing and punctuation ignored.
+    """
+    return course_code(course) or _NON_ALNUM.sub("", course.casefold())
 
 
 def same_course(wanted: str, course: str) -> bool:
     """Report whether ``course`` is the course ``wanted`` (empty matches all).
 
-    Whole keys are compared (see :func:`course_key`), never substrings:
-    ``"CS 101"`` does not match ``"MCS 1010"``.
+    Two courses that both start with a code are compared on the code alone, so
+    ``"COMS 4995"`` is ``"COMS W4995 Applied ML"``. Otherwise whole keys are
+    compared. Never substrings: ``"CS 101"`` does not match ``"MCS 1010"``,
+    nor ``"BIOE 4000"`` ``"BIO 4000"``.
     """
     key = course_key(wanted)
     return not key or key == course_key(course)

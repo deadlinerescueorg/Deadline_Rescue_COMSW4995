@@ -11,6 +11,7 @@ import sqlite3
 import tempfile
 import unittest
 from collections.abc import Sequence
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -389,6 +390,25 @@ class PaceApiTests(unittest.TestCase):
         """The stored deadline of the pace task."""
         tasks = self.client.get("/api/intake/workspace").json()["tasks"]
         return str(next(t for t in tasks if t["id"] == IDS[5])["due"])
+
+    def test_apply_keeps_the_document_link(self) -> None:
+        """Applying a suggestion re-saves the task without clearing its document."""
+        document = "ab" * 32
+        for n in range(3):
+            self.finish(IDS[n], 60, 90)
+        self.confirm(task(IDS[5], 100) | {"document": document})
+        (suggestion,) = self.pace()["suggestions"]
+        result = self.client.post(
+            "/api/scheduling/pace/apply",
+            json=self._accept(suggestion),
+            headers=HEADERS,
+        )
+        self.assertEqual(result.status_code, 200, result.text)
+        with closing(sqlite3.connect(os.environ["DEADLINE_DB"])) as db:
+            (stored,) = db.execute(
+                "SELECT document FROM intake_tasks WHERE id=?", (IDS[5],)
+            ).fetchone()
+        self.assertEqual(stored, document)
 
     def test_apply_rejects_a_task_edited_after_the_suggestion(self) -> None:
         """A deadline change in another tab makes the suggestion stale (409)."""

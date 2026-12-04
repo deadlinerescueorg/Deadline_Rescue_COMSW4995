@@ -378,6 +378,18 @@ class RevisionTests(StorageCase):
         self.log(item, 10)
         self.assertEqual(self.saved()["revision"], 3)
 
+    def test_a_recreated_task_never_reuses_a_revision(self) -> None:
+        """Delete then save under the same id cannot match a stale tab's revision."""
+        item = task()
+        self.confirm(item)
+        stale = self.saved()["revision"]
+        self.client.delete(f"{BASE}/tasks/{item['id']}")
+        self.confirm(item)
+        self.assertNotEqual(self.saved()["revision"], stale)
+        res = self.confirm(item | {"minutes": 99, "revision": stale})
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(self.saved()["estimated_minutes"], 60)
+
     def test_confirm_with_an_old_revision_is_refused(self) -> None:
         """A save based on a stale read changes nothing and answers 409."""
         item = task()

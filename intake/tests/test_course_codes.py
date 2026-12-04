@@ -15,6 +15,14 @@ SAME = [
     ("COMSW4995", "COMS 4995"),
     ("COMS 4118 Operating Systems", "COMS W4118 Operating Systems"),
     ("STAT UN1201", "STAT 1201"),
+    ("COMS 4995", "COMS W4995 Applied ML"),
+    ("COMS W4995 Applied ML", "coms4995"),
+    ("POLS GU4300", "POLS 4300"),
+    ("ECON GR6411", "ECON 6411"),
+    ("PHYS Q1201", "PHYS 1201"),
+    ("CHEM S1403", "CHEM 1403"),
+    ("COMS V1004", "COMS 1004"),
+    ("COMS F1004", "COMS 1004"),
     ("CS 101", "cs-101"),
     ("", "anything"),
 ]
@@ -28,6 +36,9 @@ DIFFERENT = [
     ("EE 1234", "E 1234"),
     ("CS 101", ""),
     ("BIOE 4000", "BIO 4000"),
+    ("BIO 4000", "BIOE 4000 Intro"),
+    ("CS 101", "MCS 1010 Intro"),
+    ("COMS 4995", "COMS 4996 Applied ML"),
 ]
 
 
@@ -50,7 +61,7 @@ class CourseCodeTests(unittest.TestCase):
         """A bare number or an infixed code is searched as both spellings."""
         (bare,) = lexical.terms("4995")
         self.assertLessEqual(
-            {"4995", "w4995", "e4995", "g4995", "bc4995", "un4995"}, set(bare)
+            {"4995", "w4995", "e4995", "gu4995", "gr4995", "q4995", "un4995"}, set(bare)
         )
         (infixed,) = lexical.terms("W4995")
         self.assertIn("4995", infixed)

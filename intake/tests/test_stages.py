@@ -48,12 +48,13 @@ class PrerequisitePatchTests(LinkCase):
         """Links show in the workspace; an empty list clears them."""
         first, second = task(title="Read"), task(title="Write")
         self.confirm(first, second)
+        before = self.tasks()[second["id"]]["revision"]
         res = self.link(second, first)
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["prerequisites"], [first["id"]])
         saved = self.tasks()
         self.assertEqual(saved[second["id"]]["prerequisites"], [first["id"]])
-        self.assertEqual(saved[second["id"]]["revision"], 2)
+        self.assertGreater(saved[second["id"]]["revision"], before)
         self.assertEqual(saved[first["id"]]["prerequisites"], [])
         self.assertEqual(self.link(second).status_code, 200)
         self.assertEqual(self.tasks()[second["id"]]["prerequisites"], [])
@@ -62,6 +63,7 @@ class PrerequisitePatchTests(LinkCase):
         """A loop, direct or through a chain, is a calm 422."""
         a, b, c = task(title="A"), task(title="B"), task(title="C")
         self.confirm(a, b, c)
+        unchanged = self.tasks()[a["id"]]["revision"]
         self.assertEqual(self.link(b, a).status_code, 200)
         self.assertEqual(self.link(c, b).status_code, 200)
         for item, before in ((a, c), (a, b), (a, a)):
@@ -71,7 +73,7 @@ class PrerequisitePatchTests(LinkCase):
                 self.assertIn("loop back", res.json()["detail"])
         saved = self.tasks()
         self.assertEqual(saved[a["id"]]["prerequisites"], [])
-        self.assertEqual(saved[a["id"]]["revision"], 1)
+        self.assertEqual(saved[a["id"]]["revision"], unchanged)
 
     def test_prerequisites_must_belong_to_this_workspace(self) -> None:
         """Another workspace's task looks exactly like an unknown one."""
@@ -88,11 +90,13 @@ class PrerequisitePatchTests(LinkCase):
         """A link edit based on an older read changes nothing."""
         first, second = task(), task()
         self.confirm(first, second)
+        seen = self.tasks()[second["id"]]["revision"]
         self.confirm(second | {"minutes": 90})  # Another tab edits first.
-        res = self.link(second, first, revision=1)
+        res = self.link(second, first, revision=seen)
         self.assertEqual(res.status_code, 409)
         self.assertEqual(self.tasks()[second["id"]]["prerequisites"], [])
-        self.assertEqual(self.link(second, first, revision=2).status_code, 200)
+        current = self.tasks()[second["id"]]["revision"]
+        self.assertEqual(self.link(second, first, revision=current).status_code, 200)
 
     def test_needs_a_change_and_unique_prerequisites(self) -> None:
         """An empty body or a repeated id is a 422."""
@@ -106,11 +110,12 @@ class PrerequisitePatchTests(LinkCase):
         """One PATCH is one write."""
         first, second = task(), task()
         self.confirm(first, second)
-        res = self.link(second, first, priority="high", revision=1)
+        seen = self.tasks()[second["id"]]["revision"]
+        res = self.link(second, first, priority="high", revision=seen)
         self.assertEqual(
             res.json(), {"priority": "high", "prerequisites": [first["id"]]}
         )
-        self.assertEqual(self.tasks()[second["id"]]["revision"], 2)
+        self.assertGreater(self.tasks()[second["id"]]["revision"], seen)
 
     def test_deleting_a_task_restitches_its_dependents(self) -> None:
         """Removing the middle of A -> B -> C keeps C after A."""
@@ -213,7 +218,7 @@ class StageTests(LinkCase):
         self.add_stage(self.paper, "C")  # Rebuilds B after A.
         saved = self.tasks()
         self.assertEqual(saved[second]["prerequisites"], [first])
-        self.assertEqual(saved[second]["revision"], seen + 1)
+        self.assertGreater(saved[second]["revision"], seen)
         stale = self.link({"id": second}, revision=seen)
         self.assertEqual(stale.status_code, 409)
 

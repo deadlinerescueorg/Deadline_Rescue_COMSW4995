@@ -5,6 +5,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -61,7 +62,9 @@ class LibraryCase(unittest.TestCase):
     ) -> list[dict[str, Any]]:
         """Parse pasted text and return the drafts."""
         res = (client or self.client).post(
-            BASE + "/parse/text", json={"text": text, "timezone": "UTC"}
+            BASE + "/parse/text",
+            json={"text": text, "timezone": "UTC"},
+            headers={"X-Requested-With": "deadline-rescue"},
         )
         res.raise_for_status()
         drafts: list[dict[str, Any]] = res.json()
@@ -142,7 +145,9 @@ class KeepOnConfirmTests(LibraryCase):
             "COMS W4111 Databases\nLab 1 due Dec 10, 2026 at 5 PM\fLate work: zero."
         )
         res = self.client.post(
-            BASE + "/parse/pdf", files={"file": ("syllabus.pdf", data)}
+            BASE + "/parse/pdf",
+            files={"file": ("syllabus.pdf", data)},
+            headers={"X-Requested-With": "deadline-rescue"},
         )
         self.confirm(res.json())
         pages = {p.page: p.source for p in document_pieces(self.owner())}
@@ -198,6 +203,112 @@ class KeepOnConfirmTests(LibraryCase):
             (len(drafts), 0, 1),
         )
         self.assertEqual(self.documents(), [])
+
+
+class PendingStagingTests(LibraryCase):
+    """Pending text is purged for every owner, and staging is serialised."""
+
+    def pending(self) -> int:
+        """Count pending documents of every owner."""
+        with closing(sqlite3.connect(self.path)) as db:
+            return int(
+                db.execute(
+                    "SELECT COUNT(*) FROM intake_documents WHERE saved=0"
+                ).fetchone()[0]
+            )
+
+    def test_another_owners_upload_purges_expired_pending_text(self) -> None:
+        """A student who never returns does not keep unconfirmed text forever."""
+        self.parse()
+        other = self.browser()
+        self.now += timedelta(hours=library.PENDING_HOURS, minutes=1)
+        self.parse(SYLLABUS + "\nSecond", client=other)
+        self.assertEqual(self.pending(), 1)
+        self.assertEqual(self.rows("intake_documents"), 1)
+        with closing(sqlite3.connect(self.path)) as db:
+            (owners,) = db.execute(
+                "SELECT COUNT(DISTINCT owner) FROM intake_document_chunks"
+            ).fetchone()
+        self.assertEqual(owners, 1)
+
+    def test_a_confirmation_purges_expired_pending_text_too(self) -> None:
+        """Confirming (not only uploading) clears other owners' expired text."""
+        self.parse()
+        other = self.browser()
+        drafts = self.parse(SYLLABUS + "\nSecond", client=other)
+        self.now += timedelta(hours=library.PENDING_HOURS - 1)
+        self.parse(SYLLABUS + "\nThird", client=other)
+        self.now += timedelta(hours=2)
+        self.confirm(drafts, other)
+        self.assertEqual(self.pending(), 1)
+
+    def test_parse_routes_require_the_csrf_header(self) -> None:
+        """Parsing stages documents, so a write without the header is a 403."""
+        text = self.client.post(BASE + "/parse/text", json={"text": SYLLABUS})
+        pdf = self.client.post(BASE + "/parse/pdf", files={"file": ("a.pdf", b"x")})
+        self.assertEqual((text.status_code, pdf.status_code), (403, 403))
+        self.assertEqual(self.rows("intake_documents"), 0)
+
+    def test_resaving_a_task_does_not_keep_a_pending_document(self) -> None:
+        """An edit that carries a revision never makes pending text durable."""
+        drafts = self.parse()
+        self.confirm(drafts)
+        (saved,) = self.documents()
+        self.client.delete(f"{BASE}/documents/{saved['id']}").raise_for_status()
+        self.parse()  # The same text is pending again.
+        (task,) = self.client.get(BASE + "/workspace").json()["tasks"][:1]
+        edit = {**drafts[0], "id": task["id"], "minutes": 70, "due": "2026-12-10T17:00"}
+        res = self.client.post(
+            BASE + "/confirm",
+            json={
+                "timezone": "UTC",
+                "tasks": [edit | {"revision": task["revision"]}],
+            },
+            headers={"X-Requested-With": "deadline-rescue"},
+        )
+        res.raise_for_status()
+        self.assertEqual(self.documents(), [])
+
+    def test_workspace_delete_clears_the_revision_counter(self) -> None:
+        """Erasing a workspace leaves no row for its owner id."""
+        self.confirm(self.parse())
+        self.client.delete(BASE + "/workspace").raise_for_status()
+        with closing(sqlite3.connect(self.path)) as db:
+            (left,) = db.execute("SELECT COUNT(*) FROM intake_revisions").fetchone()
+        self.assertEqual(left, 0)
+
+    def test_stage_takes_the_write_lock_first(self) -> None:
+        """The pending count is read under ``BEGIN IMMEDIATE``."""
+        statements: list[str] = []
+        with closing(sqlite3.connect(self.path)) as db:
+            api.migrate(db)
+            db.set_trace_callback(statements.append)
+            library.stage(db, "o", "a", ["text"], NOW)
+            db.commit()
+        self.assertEqual(statements[0], "BEGIN IMMEDIATE")
+
+    def test_concurrent_stages_keep_the_pending_cap_and_every_id(self) -> None:
+        """Parallel uploads never exceed the cap; a duplicate gets the same id."""
+        with closing(sqlite3.connect(self.path)) as db:
+            api.migrate(db)
+        texts = [f"document {n % 8}" for n in range(16)]
+
+        def stage(text: str) -> str | None:
+            with closing(sqlite3.connect(self.path, timeout=20)) as db, db:
+                return library.stage(db, "o", "n", [text], NOW)
+
+        with ThreadPoolExecutor(8) as pool:
+            ids = list(pool.map(stage, texts))
+        self.assertEqual(ids, [library.digest([t]) for t in texts])
+        self.assertEqual(self.pending(), library.MAX_PENDING)
+
+    def test_listing_reports_characters_not_bytes(self) -> None:
+        """A multi-byte document is counted in characters."""
+        text = SYLLABUS + "Café, évaluation finale: naïve résumé.\n"
+        self.confirm(self.parse(text))
+        (saved,) = self.documents()
+        self.assertEqual(saved["characters"], len(text))
+        self.assertGreater(len(text.encode()), len(text))
 
 
 class LimitTests(LibraryCase):
@@ -323,7 +434,11 @@ class FallbackTests(LibraryCase):
         data = render(
             "COMS W4111 Databases\nLab 1 due Dec 10, 2026 at 5 PM\fLate work: zero."
         )
-        res = self.client.post(BASE + "/parse/pdf", files={"file": ("s.pdf", data)})
+        res = self.client.post(
+            BASE + "/parse/pdf",
+            files={"file": ("s.pdf", data)},
+            headers={"X-Requested-With": "deadline-rescue"},
+        )
         self.confirm(res.json())
         (piece, *_) = document_pieces(self.owner())
         self.assertEqual([p for p, _ in piece.page_texts], [1, 2])

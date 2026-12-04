@@ -79,6 +79,7 @@ class SavedDocument(TypedDict):
     name: str
     course: str
     pages: int
+    # Characters of extracted text (not bytes; the storage limit counts bytes).
     characters: int
 
 
@@ -124,6 +125,27 @@ def _forget(db: sqlite3.Connection, owner: str, ids: Iterable[str]) -> None:
         )
 
 
+def purge_expired(db: sqlite3.Connection, now: datetime) -> None:
+    """Delete every owner's unconfirmed documents held past :data:`PENDING_HOURS`.
+
+    Not scoped to one owner on purpose: an owner who never uploads again would
+    otherwise keep their pending text forever. Runs inside :func:`stage` and
+    once per confirmation (``intake.api.save_tasks``), so it happens whenever
+    any workspace uploads or confirms; ``intake_documents_pending`` keeps it
+    an index range scan.
+    """
+    cutoff = (now - timedelta(hours=PENDING_HOURS)).isoformat()
+    db.execute(
+        "DELETE FROM intake_document_chunks WHERE (owner,document) IN"
+        " (SELECT owner,id FROM intake_documents WHERE saved=0 AND created<?)",
+        (cutoff,),
+    )
+    db.execute(
+        "DELETE FROM intake_documents WHERE saved=0 AND created<?",
+        (cutoff,),
+    )
+
+
 def stage(
     db: sqlite3.Connection,
     owner: str,
@@ -136,19 +158,18 @@ def stage(
     Returns ``None`` when there is nothing to keep (no text) or the document is
     over :data:`MAX_DOCUMENT_CHARS`. Staging the same text again returns the
     same id: a saved document is left alone and a pending one is refreshed.
-    Expired pending documents are dropped first, and the oldest pending one
-    when :data:`MAX_PENDING` would be exceeded.
+    Takes the write lock first, so concurrent uploads cannot jointly exceed
+    :data:`MAX_PENDING` and a duplicate upload finds the first one's row.
+    Expired pending documents (of every owner) are dropped, and the oldest
+    pending one of this owner when :data:`MAX_PENDING` would be exceeded.
     """
     text = _PAGE_BREAK.join(pages)
     if not text.strip() or sum(map(len, pages)) > MAX_DOCUMENT_CHARS:
         return None
     document = digest(pages)
-    cutoff = (now - timedelta(hours=PENDING_HOURS)).isoformat()
-    expired = db.execute(
-        "SELECT id FROM intake_documents WHERE owner=? AND saved=0 AND created<?",
-        (owner, cutoff),
-    ).fetchall()
-    _forget(db, owner, [row[0] for row in expired])
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    purge_expired(db, now)
     known = db.execute(
         "SELECT saved FROM intake_documents WHERE owner=? AND id=?",
         (owner, document),
@@ -175,8 +196,9 @@ def stage(
         )
     ]
     db.execute(
-        "INSERT INTO intake_documents(owner,id,name,course,pages,size,saved,created)"
-        " VALUES (?,?,?,?,?,?,0,?)",
+        "INSERT INTO intake_documents"
+        "(owner,id,name,course,pages,size,characters,saved,created)"
+        " VALUES (?,?,?,?,?,?,?,0,?)",
         (
             owner,
             document,
@@ -184,6 +206,7 @@ def stage(
             "",
             len(pages),
             len(text.encode()),
+            sum(map(len, pages)),
             now.isoformat(),
         ),
     )
@@ -235,7 +258,7 @@ def keep(
 def listing(db: sqlite3.Connection, owner: str) -> list[SavedDocument]:
     """Return the owner's saved documents, newest first, without their text."""
     rows = db.execute(
-        "SELECT id,name,course,pages,size FROM intake_documents"
+        "SELECT id,name,course,pages,characters FROM intake_documents"
         " WHERE owner=? AND saved=1 ORDER BY created DESC, name, id",
         (owner,),
     )

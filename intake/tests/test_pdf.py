@@ -124,7 +124,11 @@ class PageAttributionTests(unittest.TestCase):
         )
         rows = (
             TestClient(app)
-            .post("/api/intake/parse/pdf", files={"file": ("syllabus.pdf", data)})
+            .post(
+                "/api/intake/parse/pdf",
+                files={"file": ("syllabus.pdf", data)},
+                headers={"X-Requested-With": "deadline-rescue"},
+            )
             .json()
         )
         self.assertEqual(
