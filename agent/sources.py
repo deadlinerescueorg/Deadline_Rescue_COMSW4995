@@ -15,6 +15,7 @@ same approach ``intake.assisted`` uses for extraction:
    fails is dropped; the model's wording of the answer is never trusted as evidence.
 """
 
+import re
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -34,12 +35,20 @@ MAX_QUOTE_CHARS = 500
 # bm25 weights for the search table's columns: id, course, source, text.
 WEIGHTS = (0.0, 2.0, 1.0, 1.0)
 # What the student is told when nothing in their documents grounds an answer.
-NOT_FOUND_REPLY = (
+NOT_FOUND_CORE = (
     "I couldn't find that in your uploaded documents, so I won't guess. "
     "It may be in a document you haven't added yet, or worded differently. "
-    "Check with your instructor if you can't find it, and I'm happy to help "
-    "with the rest of your plan in the meantime."
+    "Check with your instructor if you can't find it."
 )
+NOT_FOUND_REPLY = (
+    NOT_FOUND_CORE + " I'm happy to help with the rest of your plan in the meantime."
+)
+# Stands in for quotation marks the model put around text no citation backs.
+UNVERIFIED_QUOTE = "[a quote I could not verify was removed]"
+# Text in straight or curly double quotes, line breaks allowed. The length
+# floor is applied after folding (a ligature can grow), so short raw spans
+# match here; the cap stops stray inch marks pairing up across a long reply.
+_QUOTED = re.compile(r'"([^"]{1,600})"|\u201c([^\u201c\u201d]{1,600})\u201d')
 
 
 class Citation(BaseModel):
@@ -141,3 +150,53 @@ def quote_page(passage: Passage, quote: str) -> int | None:
         if head in text:
             return page
     return passage.page
+
+
+def stored_text(passage: Passage, quote: str) -> str:
+    """Return the slice of the stored document that matches a validated ``quote``.
+
+    The match is found on the folded text (see :func:`validate_quote`), then
+    mapped back to the original offsets so the student sees the document's own
+    characters ("\u00bd" stays "\u00bd"). Runs of whitespace in the slice are
+    collapsed to one space so a line break does not show. If the mapping cannot
+    be built (combining sequences fold differently one character at a time),
+    the folded quote is returned instead.
+    """
+    wanted = normalize(quote)
+    document = passage.document
+    folded: list[str] = []
+    starts: list[int] = []
+    ends: list[int] = []
+    for index, char in enumerate(document):
+        for piece in " " if char.isspace() else normalize(char):
+            if piece == " " and (not folded or folded[-1] == " "):
+                if folded:
+                    ends[-1] = index + 1
+                continue
+            folded.append(piece)
+            starts.append(index)
+            ends.append(index + 1)
+    at = "".join(folded).find(wanted)
+    if at < 0 or not wanted:
+        return wanted
+    return " ".join(document[starts[at] : ends[at + len(wanted) - 1]].split())
+
+
+def neutralise_quotes(text: str, citations: Sequence[Citation]) -> str:
+    """Replace quoted text that no verified citation backs.
+
+    Rule: any span of ``text`` inside straight or curly double quotation marks
+    that is at least :data:`MIN_QUOTE_CHARS` long (after folding) is kept only
+    if it occurs inside one of this turn's verified citation quotes. Otherwise
+    the whole span, marks included, becomes :data:`UNVERIFIED_QUOTE`. Shorter
+    quoted words, single quotes and unquoted claims are left alone.
+    """
+    backed = [normalize(c.quote) for c in citations]
+
+    def check(match: re.Match[str]) -> str:
+        inner = normalize(match.group(1) or match.group(2))
+        if len(inner) < MIN_QUOTE_CHARS or any(inner in b for b in backed):
+            return match.group(0)
+        return UNVERIFIED_QUOTE
+
+    return _QUOTED.sub(check, text)
