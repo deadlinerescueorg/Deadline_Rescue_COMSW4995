@@ -254,6 +254,7 @@ keyed by the workspace `owner`.
 | | `intake_plans` | Legacy intake-only plan snapshots, still read for history |
 | Plans (`DEADLINE_PLAN_DB`, default `deadline-plans.sqlite3`) | `plan_versions` | Immutable plan snapshots (request, sessions, input fingerprint) and approval timestamps |
 | | `workspace_constraints` | Declared daily limit, blocked periods and optional study hours |
+| | `session_checkins` | One answer (done, partly, missed) per owner, approved version and session, with the minutes actually logged |
 | Agent (`DEADLINE_AGENT_DB`, default `deadline-agent.sqlite3`) | `agent_messages`, `agent_actions` | Chat transcript and the student-visible action log |
 | | `agent_decisions` | Settled outcomes retrieved by later turns (FTS5 at query time) |
 | | `agent_proposals` | Proposed changes and their status (`pending`, `applying`, `applied`, `dismissed`) |
@@ -262,6 +263,39 @@ Every plan version records a fingerprint of the inputs it was solved with.
 Changing tasks, busy time or constraints makes earlier drafts and approvals
 ineligible for approval or download until the student replans and approves
 again.
+
+### Session check-ins
+
+A session is a run of back-to-back 30-minute blocks of one assignment (the
+card on the week grid). `POST /api/scheduling/versions/{id}/checkins` takes
+`{task_id, start, outcome, minutes?}` for the session starting at `start` and
+stores one row per `(owner, version, session)` in `session_checkins` (plan
+store, schema version 2). The session id is `task_id@UTC start`.
+
+- **Outcomes.** `done` logs the whole session, `partly` logs `minutes`
+  (1 to the session length) and `missed` logs nothing. Work goes through the
+  intake store under a deterministic entry id, capped at what the assignment
+  still has left, so a retry cannot log twice. The plan store's write lock is
+  held while logging, so concurrent taps are serialised.
+- **Idempotent.** The first answer wins. A repeat, even with another outcome,
+  returns it with `already_recorded: true` and logs nothing.
+- **Refusals.** 404 for an unknown version, 409 for an unapproved draft or a
+  session that has not ended, 422 for a session not in the plan or minutes
+  that do not fit the outcome.
+- **Older approved versions.** A check-in on a version that is no longer the
+  latest approval is accepted: the student really did (or skipped) the work,
+  so it is logged. The receipt says `superseded: true` and the UI offers no
+  replan from a stale plan. The prompt only ever lists the latest approval.
+- **Staleness.** Logged work changes the input fingerprint, so `partly` and
+  `missed` mark the approval as needing a refresh. Minutes logged by `done`
+  are exactly what the plan asked for, so they are added back when the
+  fingerprint is compared and a plan that was followed stays current.
+- **Restore and delete.** `GET /versions/latest-approved` returns the version's
+  check-ins, so a reload does not re-prompt. `PlanStore.delete_owner`, and so
+  **Delete all my data**, removes them.
+- **Replan offer.** After `missed` or `partly`, and after `done` on the plan's
+  last session, the UI offers **Replan the rest of my week**, which calls the
+  existing replan and shows its explanations.
 
 ## 6. Guardrails against the proposal
 

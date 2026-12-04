@@ -1,9 +1,10 @@
 /**
  * Scenario 2 of docs/demo.md: recovery after a missed work session.
  *
- * The seeded workspace holds a plan approved yesterday with 30 minutes of
- * Problem Set 3 logged. Log a little more, replan, read why sessions moved
- * and approve the new draft.
+ * The seeded workspace holds a plan approved yesterday whose earlier sessions
+ * have ended with no check-in. Say one was missed, see that the prompt does
+ * is stored for good, replan from the offer, read why sessions
+ * moved and approve the new draft.
  */
 import { expect, test } from "@playwright/test";
 
@@ -13,16 +14,33 @@ test("scenario 2: replan after a missed session", async ({ page }) => {
     page.getByRole("heading", { name: "Your plan needs a quick refresh." }),
   ).toBeVisible();
 
-  // 1. Problem Set 3 shows its progress; log a little more (optional step).
+  // 1. Problem Set 3 shows its progress and finished sessions wait for a
+  //    check-in.
   await expect(page.getByText("Problem Set 3").first()).toBeVisible();
-  await page.getByRole("button", { name: "Log time" }).first().click();
-  await page.getByLabel("Minutes").fill("15");
-  await page.getByRole("button", { name: "Log completed work" }).click();
-  await expect(page.getByText("Progress saved.")).toBeVisible();
+  const prompt = page.getByRole("region", { name: "How did it go?" });
+  await expect(prompt).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "How did it go?" }).first(),
+  ).toBeVisible();
 
-  // 3. Replan.
+  // 2. Missed is recorded, announced, and offers a replan.
+  const waiting = await prompt.getByRole("listitem").count();
+  await prompt
+    .getByRole("button", { name: /^Missed/ })
+    .first()
+    .click();
+  await expect(prompt.getByRole("status")).toContainText("No problem");
+  await expect(prompt.getByRole("listitem")).toHaveCount(waiting - 1);
+
+  // The check-in is stored server-side, so a reload does not ask again.
+  const latest = await page.request.get(
+    "/api/scheduling/versions/latest-approved",
+  );
+  expect((await latest.json()).plan.checkins).toHaveLength(1);
+
+  // 3. Replan the rest of the week from the offer.
   await page
-    .getByRole("button", { name: "Replan, keeping what I can" })
+    .getByRole("button", { name: "Replan the rest of my week" })
     .click();
 
   // 4. A draft appears; the changes are explained.

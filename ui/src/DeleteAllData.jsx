@@ -14,7 +14,7 @@ const DELETED = [
   "every saved assignment and the progress you logged",
   "imported calendars and busy times",
   "study limits and blocked periods",
-  "schedule drafts, approvals and plan history",
+  "schedule drafts, approvals, session check-ins and plan history",
   "the assistant conversation, action log and proposals",
 ];
 

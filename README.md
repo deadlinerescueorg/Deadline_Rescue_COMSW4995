@@ -91,6 +91,18 @@ work. See [Bring your own key](docs/agent.md#bring-your-own-key).
 Calendar imports cover the date range selected at import. Reimport your
 calendars when the planning window or time zone changes.
 
+### Session check-ins
+
+Once a planned session has ended, the plan area asks **How did it go?** with
+one tap: **Done** logs the session's minutes, **Partly** logs 15, 30 or 45
+minutes (or any number up to the session length) and **Missed** logs nothing.
+The same session carries a gentle "How did it go?" link on the week grid. Each
+answer is saved on the server, once per session and approved version, so the
+question does not come back after a reload. **Missed** and **Partly** then
+offer **Replan the rest of my week** (so does **Done** after the last session),
+which runs the usual replan and shows why sessions moved. **Delete all my
+data** removes check-ins too. Details: [docs/design.md](docs/design.md#session-check-ins).
+
 ### Progress and replanning
 
 Log completed minutes on the remaining-work checklist, or tell the assistant.

@@ -111,6 +111,9 @@ export default function App() {
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
   const [previousVersion, setPreviousVersion] = useState(null);
   const [restoredPlan, setRestoredPlan] = useState(null);
+  // Check-ins by approved version id; kept here so a remount of the plan panel
+  // cannot bring back a prompt the student already answered.
+  const [checkIns, setCheckIns] = useState({});
   // Why the calendar disappeared, shown until the next draft.
   const [planNotice, setPlanNotice] = useState("");
   // The latest validated draft from the assistant (or restored on load).
@@ -148,6 +151,8 @@ export default function App() {
     busy: useRef(null),
     data: useRef(null),
   };
+  // Counts completed "Delete everything" runs, to drop reloads that began earlier.
+  const deletions = useRef(0);
   const extractField = useRef(null);
   const settingsButton = useRef(null);
   const planControls = useRef(null);
@@ -199,6 +204,7 @@ export default function App() {
         let windowZone = windowRef.current.tz;
         if (plan?.version_id) {
           setRestoredPlan(plan);
+          setCheckIns({ [plan.version_id]: plan.checkins ?? [] });
           setPreviousVersion(plan.version_id);
           if (plan.start_date) windowStart = plan.start_date;
           if (plan.timezone) windowZone = plan.timezone;
@@ -372,6 +378,23 @@ export default function App() {
     );
   }
 
+  /**
+   * Keep a stored check-in and reload the saved work, without the full
+   * `refresh`: that would set the approved plan aside, and doing the work
+   * as planned should not.
+   */
+  const recordCheckIn = useCallback(async (version, receipt) => {
+    const deletionsBefore = deletions.current;
+    setCheckIns((current) => ({
+      ...current,
+      [version]: [...(current[version] ?? []), receipt],
+    }));
+    const data = await api("/workspace");
+    // "Delete everything" may have finished while this reload was in flight;
+    // an older answer must not bring the deleted work back.
+    if (deletions.current === deletionsBefore) setSaved(workspaceShape(data));
+  }, []);
+
   /** Mark an optional delete route as missing and explain, or rethrow. */
   function deleteFailure(error, route, what) {
     if (!isMissingRoute(error)) throw error;
@@ -469,7 +492,9 @@ export default function App() {
         setPlanNotice("");
         setPlanState(NO_PLAN);
         setTriageWanted(false);
+        deletions.current += 1;
         setGeneration((n) => n + 1);
+        setCheckIns({});
         setWorkspaceRevision((n) => n + 1);
         setSaved(workspaceShape(await api("/workspace")));
         return "All your data was deleted. You’re starting fresh.";
@@ -822,6 +847,8 @@ export default function App() {
                       onTriage={setTriageWanted}
                       controlsRef={planControls}
                       onAsk={ask}
+                      checkIns={checkIns}
+                      onCheckedIn={recordCheckIn}
                     />
                   </section>
                 </ErrorBoundary>

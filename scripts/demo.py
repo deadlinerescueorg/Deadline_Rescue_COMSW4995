@@ -53,6 +53,8 @@ from evaluation.intake.make_pdfs import render
 from intake.api import COOKIE_NAME
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time
+from scheduling.checkins import session_blocks
+from scheduling.models import Session
 
 ROOT: Final = Path(__file__).resolve().parent.parent
 OUTPUT_DIR: Final = ROOT / "demo-output"
@@ -404,6 +406,23 @@ def load_syllabus(client: TestClient, files: DemoFiles, first_day: date) -> None
     import_calendar(client, files.calendar, first_day)
 
 
+def finished_sessions(blocks: Sequence[JSON], now: datetime) -> list[Session]:
+    """Return the whole sessions (merged blocks) that ended at or before ``now``.
+
+    Blocks are merged first, as the check-in endpoint does, so a session that
+    straddles ``now`` is not counted as finished.
+    """
+    whole = session_blocks(
+        Session(
+            b["task_id"],
+            datetime.fromisoformat(b["start"]),
+            datetime.fromisoformat(b["end"]),
+        )
+        for b in blocks
+    )
+    return [session for session in whole if session.end <= now]
+
+
 def seed_workspaces(prepared: Prepared, now: datetime) -> None:
     """Fill the three demo workspaces through the public API.
 
@@ -411,8 +430,9 @@ def seed_workspaces(prepared: Prepared, now: datetime) -> None:
     * ``loaded``: limits, syllabus and calendar saved, with no plan yet, the
       starting point of scenario 3.
     * ``missed``: the same inputs and a plan approved 24 hours ago, with only
-      30 minutes of Problem Set 3 logged, so the plan's earlier sessions were
-      missed. This is the starting point of scenario 2.
+      30 minutes of Problem Set 3 logged. The plan's earlier sessions have
+      ended with no check-in, so "How did it go?" is waiting. This is the
+      starting point of scenario 2.
     """
     first_day = today_in(TIMEZONE, now)
     set_limits(client_for("fresh"))
@@ -430,6 +450,10 @@ def seed_workspaces(prepared: Prepared, now: datetime) -> None:
             raise DemoError("The seeded plan for the missed-session demo is empty.")
         approve(missed, version)
     log_work(missed, "Problem Set 3", MISSED_LOGGED_MINUTES)
+    # Scenario 2 starts at the "How did it go?" prompt, so a session must have ended.
+    seeded = reply(missed.get(f"{API}/versions/latest-approved")).json()["plan"]
+    if not finished_sessions(seeded["sessions"], now):
+        raise DemoError("No seeded session has ended, so nothing waits for a check-in.")
 
 
 def prepare(
@@ -497,7 +521,18 @@ def scenario_missed(now: datetime) -> list[Check]:
     approved = reply(client.get(f"{API}/versions/latest-approved")).json()["plan"]
     previous = approved["sessions"]
     upcoming = [s for s in previous if datetime.fromisoformat(s["start"]) >= now]
+    waiting = finished_sessions(previous, now)
+    if not waiting:
+        raise DemoError("No session of the seeded plan has ended.")
+    checkin = {
+        "task_id": waiting[0].task_id,
+        "start": waiting[0].start.isoformat(),
+        "outcome": "missed",
+    }
+    check_in_url = f"{API}/versions/{approved['version_id']}/checkins"
     with planning_clock(now):
+        first = reply(client.post(check_in_url, json=checkin)).json()
+        again = reply(client.post(check_in_url, json=checkin)).json()
         plan = reply(
             client.post(
                 f"{API}/versions/{approved['version_id']}/replan",
@@ -509,6 +544,14 @@ def scenario_missed(now: datetime) -> list[Check]:
     kept = len(upcoming) - moved - removed
     explanation = plan["explanation"] or ""
     return [
+        Check(
+            "A finished session waits for a check-in; Missed is recorded once",
+            bool(waiting)
+            and first["outcome"] == "missed"
+            and not first["already_recorded"]
+            and again["already_recorded"],
+            f"waiting={len(waiting)}",
+        ),
         Check(
             "The replan is feasible and keeps most upcoming sessions",
             plan["result"]["status"] in ("feasible", "optimal") and kept > 0,
