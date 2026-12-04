@@ -159,7 +159,24 @@ more time?" email. The model never supplies a fact.
    time or duration than the server's. Otherwise it is replaced by the
    template. `reason` says why: `no_key`, `flagged`, `busy` (turn allowance),
    `model_error`, `rejected` or `no_date`.
-5. **Key hygiene.** It reuses `user_model_settings`, the allowlisted provider
+   Either deadline may be written in any ordinary form of the same instant
+   (full or short month and weekday, `27th`, `9 AM`, `9:00 a.m.`, year and
+   zone optional), a bare weekday may name either deadline's day, and hours
+   or days may be digits or words. A count of days or weeks is accepted only
+   if it is the length of the extension; vague spans ("a few days") are not.
+5. **Live check (2026-12-03).** Real replies from Gemini
+   `gemini-3-flash-preview`, OpenRouter `baidu/ernie-5.5-flash-preview:free`
+   and `nvidia/nemotron-3-ultra-550b-a55b:free`: 5 usable requests before the
+   validator change (3 accepted) and 5 after (3 accepted): every complete reply was accepted (ernie
+   and nemotron 6 of 6, no unsafe acceptance), and the validator rejected
+   nothing it should have kept. Every Gemini reply (4 of 4) was cut off
+   mid-sentence with `finish_reason: length`: its hidden reasoning spends the
+   2048-token output cap, so the visible text stops before the new deadline
+   and is correctly rejected. With a cap of 8192 three Gemini replies were
+   all accepted. Until the extension call raises its output cap, Gemini
+   falls back to the template. Caveats: a handful of samples per model, one
+   workspace shape, free OpenRouter models (spend 0).
+6. **Key hygiene.** It reuses `user_model_settings`, the allowlisted provider
    and `ChatCompletionsModel`, so the key is redacted and never stored or
    logged; `agent/tests/test_byok.py` runs the sentinel key through this
    endpoint too. A model call counts as a chat turn for rate limiting.

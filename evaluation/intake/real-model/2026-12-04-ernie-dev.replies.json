@@ -1,0 +1,1416 @@
+{
+ "extractor": {
+  "extractor": "llm",
+  "provider": "openrouter",
+  "model": "baidu/ernie-5.5-flash-preview:free",
+  "prompt_sha256": "11833dd1779eebc32cbda362f4a5812057a1a50ed9ba2058b2143e4474549c90",
+  "max_output_tokens": 16384,
+  "run_date": "2026-12-04"
+ },
+ "replies": {
+  "1": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344595-RqzRMvXFS2JKevVS3E8Y",
+     "object": "chat.completion",
+     "created": 1796344595,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"Problem Set 2\",\"course\":\"COMS W4111\",\"due_text\":\"Nov 26, 2026 at 5 PM\",\"source_quote\":\"Problem Set 2 due Nov 26, 2026 at 5 PM\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 693,
+      "completion_tokens": 202,
+      "total_tokens": 895,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 0,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 146,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "2": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344601-aI1sR1zxqhoUDuVn727Q",
+     "object": "chat.completion",
+     "created": 1796344601,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"Essay outline\",\"course\":\"HIST UN2001\",\"due_text\":\"November 27, 2026 11:59 PM\",\"source_quote\":\"Essay outline deadline: November 27, 2026 11:59 PM\",\"estimate_text\":\"\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 694,
+      "completion_tokens": 228,
+      "total_tokens": 922,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 169,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "3": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344608-PZs6UzNyFlZ4B1iqXMeK",
+     "object": "chat.completion",
+     "created": 1796344608,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\": [{\"title\": \"Lab notebook\", \"course\": \"BIOL UN3000\", \"due_text\": \"2026-11-30T16:30\", \"source_quote\": \"Lab notebook due 2026-11-30T16:30\", \"estimate_text\": \"\"}, {\"title\": \"Practice quiz\", \"course\": \"MATH UN2010\", \"due_text\": \"Nov 24, 2026 at 7 PM\", \"source_quote\": \"Practice quiz due Nov 24, 2026 at 7 PM\", \"estimate_text\": \"\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 713,
+      "completion_tokens": 359,
+      "total_tokens": 1072,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 236,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "4": [
+   {
+    "status": 429,
+    "body": {
+     "error": {
+      "message": "Provider returned error",
+      "code": 429,
+      "metadata": {
+       "raw": "baidu/ernie-5.5-flash-preview:free is temporarily rate-limited upstream. Please retry shortly, or add your own provider key to use your own limits: https://openrouter.ai/workspaces/default/byok",
+       "provider_name": "Baidu",
+       "is_byok": false,
+       "provider_error_code": "tpm_rate_limit_exceeded",
+       "limit_source": "upstream_provider_shared_pool",
+       "remedy_hint": "Retry shortly, add your own provider key to use your own limits (https://openrouter.ai/workspaces/default/byok), or route to another provider with provider routing: https://openrouter.ai/docs/features/provider-routing."
+      }
+     },
+     "user_id": "[redacted]"
+    }
+   },
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344637-JFpe4UZHIxI1YKI2SYmF",
+     "object": "chat.completion",
+     "created": 1796344637,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"Research draft\",\"course\":\"ENGL UN3100\",\"due_text\":\"next Wednesday\",\"source_quote\":\"Research draft due next Wednesday\",\"estimate_text\":\"\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 683,
+      "completion_tokens": 197,
+      "total_tokens": 880,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 159,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "5": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344643-v44Hn83NNJvVr2JhJ3f0",
+     "object": "chat.completion",
+     "created": 1796344643,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\": [{\"title\": \"Quiz 3\", \"course\": \"COMS W4111\", \"due_text\": \"11/29/2026 at 8 AM\", \"source_quote\": \"Quiz 3 due 11/29/2026 at 8 AM\", \"estimate_text\": \"\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 692,
+      "completion_tokens": 197,
+      "total_tokens": 889,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 131,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "6": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344649-FZeuMVbn5nKNP56a8YOr",
+     "object": "chat.completion",
+     "created": 1796344649,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"Final paper\",\"course\":\"HIST UN2001\",\"due_text\":\"12/02/2026 at 3 PM\",\"source_quote\":\"Final paper due 12/02/2026 at 3 PM\",\"estimate_text\":\"\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 692,
+      "completion_tokens": 168,
+      "total_tokens": 860,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 113,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "7": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344654-riITfWxU7zaKcMEvz1m2",
+     "object": "chat.completion",
+     "created": 1796344654,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"Design checkpoint\",\"course\":\"BIOL UN3000\",\"due_text\":\"Dec 1, 2026 at 09:00\",\"source_quote\":\"Design checkpoint submit by Dec 1, 2026 at 09:00\",\"estimate_text\":\"\"},{\"title\":\"Practice quiz\",\"course\":\"MATH UN2010\",\"due_text\":\"Nov 24, 2026 at 7 PM\",\"source_quote\":\"Practice quiz due Nov 24, 2026 at 7 PM\",\"estimate_text\":\"\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 715,
+      "completion_tokens": 376,
+      "total_tokens": 1091,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 267,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "8": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344661-05vYerZqiuLUNtCrwzio",
+     "object": "chat.completion",
+     "created": 1796344661,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"Group presentation\",\"course\":\"ENGL UN3100\",\"due_text\":\"December 3 at 10 AM\",\"source_quote\":\"Group presentation due December 3 at 10 AM\",\"estimate_text\":\"\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 688,
+      "completion_tokens": 174,
+      "total_tokens": 862,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 126,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "9": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344667-BqEFSTUXivRvU1zk02NP",
+     "object": "chat.completion",
+     "created": 1796344667,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"Worksheet A\",\"course\":\"COMS W4111\",\"due_text\":\"November 25, 2026 at 10:15 am\",\"source_quote\":\"Worksheet A due November 25, 2026 at 10:15 am\",\"estimate_text\":\"\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 693,
+      "completion_tokens": 210,
+      "total_tokens": 903,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 150,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "10": [
+   {
+    "status": 429,
+    "body": {
+     "error": {
+      "message": "Provider returned error",
+      "code": 429,
+      "metadata": {
+       "raw": "baidu/ernie-5.5-flash-preview:free is temporarily rate-limited upstream. Please retry shortly, or add your own provider key to use your own limits: https://openrouter.ai/workspaces/default/byok",
+       "provider_name": "Baidu",
+       "is_byok": false,
+       "provider_error_code": "tpm_rate_limit_exceeded",
+       "limit_source": "upstream_provider_shared_pool",
+       "remedy_hint": "Retry shortly, add your own provider key to use your own limits (https://openrouter.ai/workspaces/default/byok), or route to another provider with provider routing: https://openrouter.ai/docs/features/provider-routing."
+      }
+     },
+     "user_id": "[redacted]"
+    }
+   },
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344695-awqJjpIOhtfXdzHiPzLI",
+     "object": "chat.completion",
+     "created": 1796344695,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"Portfolio\",\"course\":\"HIST UN2001\",\"due_text\":\"2026-11-28 14:00\",\"source_quote\":\"Portfolio\\nDue: 2026-11-28 14:00\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 694,
+      "completion_tokens": 330,
+      "total_tokens": 1024,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 279,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "11": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344703-ROiWclVP7vfmbTC80N2Y",
+     "object": "chat.completion",
+     "created": 1796344703,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"History essay\",\"course\":\"BIOL UN3000\",\"due_text\":\"November 30, 2026 at 11 PM PST\",\"source_quote\":\"History essay due November 30, 2026 at 11 PM PST\",\"estimate_text\":\"\"},{\"title\":\"Practice quiz\",\"course\":\"MATH UN2010\",\"due_text\":\"Nov 24, 2026 at 7 PM\",\"source_quote\":\"Practice quiz due Nov 24, 2026 at 7 PM\",\"estimate_text\":\"\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 714,
+      "completion_tokens": 305,
+      "total_tokens": 1019,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 197,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "12": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344708-SFgxtR5rnxNGNGd4HMvo",
+     "object": "chat.completion",
+     "created": 1796344708,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"Reflection\",\"course\":\"ENGL UN3100\",\"due_text\":\"November 27, 2026 or November 28, 2026\",\"source_quote\":\"Reflection due November 27, 2026 or November 28, 2026\",\"estimate_text\":\"\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 695,
+      "completion_tokens": 286,
+      "total_tokens": 981,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 224,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "35": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344715-aK5VAQw967YckOxnvPkU",
+     "object": "chat.completion",
+     "created": 1796344715,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\n  \"items\": [\n    {\n      \"title\": \"Homework 1\",\n      \"course\": \"CS 2130\",\n      \"due_text\": \"Feb 3 2025 | code and circuits Readings: Components - Slides: slides video | Homework 1 due 11:59 pm\",\n      \"source_quote\": \"| 9 | Feb 3 2025 | code and circuits Readings: Components - Slides: slides video | Homework 1 due 11:59 pm\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Homework 2\",\n      \"course\": \"CS 2130\",\n      \"due_text\": \"Feb 10 2025 | writing machine code Readings: Designing a Processor - Slides: slides video | Homework 2 due 11:59 pm\",\n      \"source_quote\": \"| 12 | Feb 10 2025 | writing machine code Readings: Designing a Processor - Slides: slides video | Homework 2 due 11:59 pm\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Homework 3\",\n      \"course\": \"CS 2130\",\n      \"due_text\": \"Feb 17 2025 | Overview from gates to our toy processor Slides: slides video | Homework 3 due 11:59 pm\",\n      \"source_quote\": \"| 15 | Feb 17 2025 | Overview from gates to our toy processor Slides: slides video | Homework 3 due 11:59 pm\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Exam 1\",\n      \"course\": \"CS 2130\",\n      \"due_text\": \"Mar 4 2025\",\n      \"source_quote\": \"| | Mar 4 2025 | Exam 1 |\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Homework 4\",\n      \"course\": \"CS 2130\",\n      \"due_text\": \"Mar 7 2025 | computed Jumps, x86-64 examples Slides: slides video | Homework 4 due 11:59pm\",\n      \"source_quote\": \"| 22 | Mar 7 2025 | computed Jumps, x86-64 examples Slides: slides video | Homework 4 due 11:59pm\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Homework 5\",\n      \"course\": \"CS 2130\",\n      \"due_text\": \"Mar 21 2025 | C introduction Readings: Wikipedia C Reference - Slides: slides video | Homework 5 due 11:59pm\",\n      \"source_quote\": \"| 25 | Mar 21 2025 | C introduction Readings: Wikipedia C Reference - Slides: slides video | Homework 5 due 11:59pm\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Homework 6\",\n      \"course\": \"CS 2130\",\n      \"due_text\": \"Apr 4 2025 | header files, memory Slides: slides First 2 Pages of Exam video | Homework 6 due 11:59pm\",\n      \"source_quote\": \"| 31 | Apr 4 2025 | header files, memory Slides: slides First 2 Pages of Exam video | Homework 6 due 11:59pm\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Exam 2\",\n      \"course\": \"CS 2130\",\n      \"due_text\": \"Apr 8 2025\",\n      \"source_quote\": \"| | Apr 8 2025 | Exam 2 |\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Homework 7\",\n      \"course\": \"CS 2130\",\n      \"due_text\": \"Apr 14 2025 | function Pointers Part I Slides: slides video | Homework 7 due 11:59pm\",\n      \"source_quote\": \"| 34 | Apr 14 2025 | function Pointers Part I Slides: slides video | Homework 7 due 11:59pm\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Homework 8\",\n      \"course\": \"CS 2130\",\n      \"due_text\": \"Apr 29 2025 | Socket Based Chat walk through Slides: slides video | Homework 8 Due 11:59pm\",\n      \"source_quote\": \"| 37 | Apr 21 2025 | Socket Based Chat walk through Slides: slides video | Homework 8 Due 11:59pm\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Exam 3\",\n      \"course\": \"CS 2130\",\n      \"due_text\": \"Apr 29 2025\",\n      \"source_quote\": \"| | Apr 29 2025 | Exam 3 |\",\n      \"estimate_text\": \"\"\n    }\n  ]\n}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 1057,
+      "completion_tokens": 4972,
+      "total_tokens": 6029,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 3949,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "36": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344743-dQUileNVDaYKlIdax4mT",
+     "object": "chat.completion",
+     "created": 1796344743,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"Final Project\",\"course\":\"CS50x 2025\",\"due_text\":\"2025-12-31T23:59:00+00:00\",\"source_quote\":\"Final Project\\nAs with problem sets, you are welcome to work on and submit them at your own pace. However, please note that the deadline to complete the course is 2025-12-31T23:59:00+00:00.\",\"estimate_text\":\"\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 822,
+      "completion_tokens": 747,
+      "total_tokens": 1569,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 648,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "37": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344750-JDVPjmmD4IiNQdVaWYrZ",
+     "object": "chat.completion",
+     "created": 1796344750,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"Assignment 1 - Data Description\",\"course\":\"COMS 2200A\",\"due_text\":\"Due @ 8:00AM Sept. 14\",\"source_quote\":\"**Assignment 1 - Data Description (Due @ 8:00AM Sept. 14) (10 %) 2-3 pages:**\",\"estimate_text\":\"\"},{\"title\":\"INFOGRAPHIC A\",\"course\":\"COMS 2200A\",\"due_text\":\"Due Week 2 Sept. 14\",\"source_quote\":\"**INFOGRAPHIC A \u2013 (Due Week 2 Sept. 14)**\",\"estimate_text\":\"\"},{\"title\":\"INFOGRAPHIC B\",\"course\":\"COMS 2200A\",\"due_text\":\"Due Week 3 Sept. 21\",\"source_quote\":\"**INFOGRAPHIC B \u2013 (Due Week 3 Sept. 21)**\",\"estimate_text\":\"\"},{\"title\":\"INFOGRAPHIC C\",\"course\":\"COMS 2200A\",\"due_text\":\"Due Week 4 Sept. 28\",\"source_quote\":\"**INFOGRAPHIC C \u2013 (Due Week 4 Sept. 28)**\",\"estimate_text\":\"\"},{\"title\":\"Assignment 2 - Remote Sensing\",\"course\":\"COMS 2200A\",\"due_text\":\"Due Week 6 @ 8AM Oct. 12\",\"source_quote\":\"#### Assignment 2 - Remote Sensing (Due Week 6 @ 8AM Oct. 12) (10 %) 3 pages:\",\"estimate_text\":\"\"},{\"title\":\"INFOGRAPHIC D\",\"course\":\"COMS 2200A\",\"due_text\":\"Due Week 5 Oct. 5\",\"source_quote\":\"#### INFOGRAPHIC D \u2013 (Due Week 5 Oct. 5)\",\"estimate_text\":\"\"},{\"title\":\"Assignment 3 - Critical review of a data-based news article\",\"course\":\"COMS 2200A\",\"due_text\":\"Due Week 7 @ 8AM Oct. 19\",\"source_quote\":\"#### Assignment 3 - Critical review of a data-based news article (Due Week 7 @ 8AM Oct. 19) (10%) 2 pages:\",\"estimate_text\":\"\"},{\"title\":\"INFOGRAPHIC E\",\"course\":\"COMS 2200A\",\"due_text\":\"Due Week 6 Oct. 12\",\"source_quote\":\"#### INFOGRAPHIC E \u2013 (Due Week 6 Oct. 12)\",\"estimate_text\":\"\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 870,
+      "completion_tokens": 1310,
+      "total_tokens": 2180,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 817,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "38": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344759-XHIYt213nOp8IVBkQFff",
+     "object": "chat.completion",
+     "created": 1796344759,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"hw1\",\"course\":\"CPSC 330\",\"due_text\":\"Sept 10, 11:59 pm\",\"source_quote\":\"| hw1 | Sept 10, 11:59 pm |\"},{\"title\":\"hw2\",\"course\":\"CPSC 330\",\"due_text\":\"Sept 16, 11:59 pm\",\"source_quote\":\"| hw2 | Sept 16, 11:59 pm |\"},{\"title\":\"Syllabus quiz\",\"course\":\"CPSC 330\",\"due_text\":\"Sept 19, 11:59 pm\",\"source_quote\":\"| Syllabus quiz | Sept 19, 11:59 pm |\"},{\"title\":\"hw3\",\"course\":\"CPSC 330\",\"due_text\":\"Oct 01, 11:59 pm\",\"source_quote\":\"| hw3 | Oct 01, 11:59 pm |\"},{\"title\":\"hw4\",\"course\":\"CPSC 330\",\"due_text\":\"Oct 07, 11:59 pm\",\"source_quote\":\"| hw4 | Oct 07, 11:59 pm |\"},{\"title\":\"Midterm 1\",\"course\":\"CPSC 330\",\"due_text\":\"Oct 15 and Oct 16\",\"source_quote\":\"| **Midterm 1** | Oct 15 and Oct 16 |\"},{\"title\":\"hw5\",\"course\":\"CPSC 330\",\"due_text\":\"Oct 30th, 11:59 pm\",\"source_quote\":\"| hw5 | ~~Oct 28~~ Oct 30th, 11:59 pm |\"},{\"title\":\"hw6\",\"course\":\"CPSC 330\",\"due_text\":\"Nov 6th, 11:59 pm\",\"source_quote\":\"| hw6 | ~~November 04~~ Nov 6th, 11:59 pm |\"},{\"title\":\"Midterm 2\",\"course\":\"CPSC 330\",\"due_text\":\"Nov 14 and Nov 15\",\"source_quote\":\"| **Midterm 2** | Nov 14 and Nov 15 |\"},{\"title\":\"hw7\",\"course\":\"CPSC 330\",\"due_text\":\"November 18, 11:59 pm\",\"source_quote\":\"| hw7 | November 18, 11:59 pm |\"},{\"title\":\"hw8\",\"course\":\"CPSC 330\",\"due_text\":\"November 25, 11:59 pm\",\"source_quote\":\"| hw8 | November 25, 11:59 pm |\"},{\"title\":\"hw9\",\"course\":\"CPSC 330\",\"due_text\":\"December 05, 11:59 pm\",\"source_quote\":\"| hw9 | December 05, 11:59 pm |\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 902,
+      "completion_tokens": 1943,
+      "total_tokens": 2845,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 1401,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "39": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344772-JhWHfcNM6o4SUJUkU8s9",
+     "object": "chat.completion",
+     "created": 1796344772,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"Week 1 Lab Report\",\"course\":\"CSC 161\",\"due_text\":\"Jan 28\",\"source_quote\":\"Jan 28\\nLoops and Conditionals\\nDue\\nWeek 1 Lab Report\\n(11:59pm)\",\"estimate_text\":\"\"},{\"title\":\"Homework: Yahtzee\",\"course\":\"CSC 161\",\"due_text\":\"Feb 13\",\"source_quote\":\"Feb 13\\nPause for Breath\\nDue\\nHomework: Yahtzee\\n(11:59pm)\",\"estimate_text\":\"\"},{\"title\":\"Homework: Connect Four\",\"course\":\"CSC 161\",\"due_text\":\"Mar 4\",\"source_quote\":\"Mar 4\\nExam Review\\nDue\\nHomework: Connect Four\\n(11:59pm)\",\"estimate_text\":\"\"},{\"title\":\"Homework: Lightcycle\",\"course\":\"CSC 161\",\"due_text\":\"Apr 10\",\"source_quote\":\"Apr 10\\nAbstract Datatypes, continued\\nDue\\nHomework: Lightcycle\\n(11:59pm)\",\"estimate_text\":\"\"},{\"title\":\"Homework: Pathfinding\",\"course\":\"CSC 161\",\"due_text\":\"May 2\",\"source_quote\":\"May 2\\nWork Due\\nDue\\nHomework: Pathfinding\\n(11:59pm)\",\"estimate_text\":\"\"},{\"title\":\"Section 02 Final Exam\",\"course\":\"CSC 161\",\"due_text\":\"May 16\",\"source_quote\":\"May 16\\nSection 02 Final Exam (9am\u2013noon)\",\"estimate_text\":\"\"},{\"title\":\"Homework: Final Project\",\"course\":\"CSC 161\",\"due_text\":\"May 16\",\"source_quote\":\"May 16\\nSection 02 Final Exam (9am\u2013noon)\\nDue\\nHomework: Final Project\\n(5:00pm)\",\"estimate_text\":\"\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 884,
+      "completion_tokens": 2601,
+      "total_tokens": 3485,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 2235,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "40": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344789-fAAA9wxYBr2BrT7JUqI0",
+     "object": "chat.completion",
+     "created": 1796344789,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\n  \"items\": [\n    {\n      \"title\": \"Daily Homework 1\",\n      \"course\": \"MAT320\",\n      \"due_text\": \"Wednesday, January 15\",\n      \"source_quote\": \"Daily Homework 1: Read the syllabus and write down 5 important items. Note: All of the exam dates only count as a single item. Turn in on your own paper at the beginning of class. (Due Wednesday, January 15)\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Daily Homework 2\",\n      \"course\": \"MAT320\",\n      \"due_text\": \"Wednesday, January 15\",\n      \"source_quote\": \"Daily Homework 2: Read the Preface and Introduction. In addition, complete 2.3-2.9 in Chapter 2: Mathematics and Logic. (Due Wednesday, January 15)\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Daily Homework 3\",\n      \"course\": \"MAT320\",\n      \"due_text\": \"Friday, January 17\",\n      \"source_quote\": \"Daily Homework 3: Answer the following questions. (Due Friday, January 17)\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Daily Homework 4\",\n      \"course\": \"MAT320\",\n      \"due_text\": \"Friday, January 17\",\n      \"source_quote\": \"Daily Homework 4: Complete 2.11-2.19 in Chapter 2: Mathematics and Logic. (Due Friday, January 17)\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Daily Homework 5\",\n      \"course\": \"MAT320\",\n      \"due_text\": \"Wednesday, January 22\",\n      \"source_quote\": \"Daily Homework 5: Quickly skim Appendix A: Elements of Style for Proofs, Appendix B: Fancy Mathematical Terms, and Appendix C: Definitions in Mathematics. In addition, complete 2.20-2.23 in Chapter 2: Mathematics and Logic. (Due Wednesday, January 22)\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Daily Homework 6\",\n      \"course\": \"MAT320\",\n      \"due_text\": \"Friday, January 24\",\n      \"source_quote\": \"Daily Homework 6: Complete 2.25, 2.27 in Chapter 2: Mathematics and Logic. (Due Friday, January 24)\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Daily Homework 7\",\n      \"course\": \"MAT320\",\n      \"due_text\": \"Monday, January 27\",\n      \"source_quote\": \"Daily Homework 7: Complete 2.29, 2.30, 2.33, 2.34, 2.36-2.38 in Chapter 2: Mathematics and Logic. (Due Monday, January 27)\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Daily Homework 8\",\n      \"course\": \"MAT320\",\n      \"due_text\": \"Wednesday, January 29\",\n      \"source_quote\": \"Daily Homework 8: Complete 2.40, 2.42, 2.44, 2.45 in Chapter 2: Mathematics and Logic. (Due Wednesday, January 29)\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Daily Homework 9\",\n      \"course\": \"MAT320\",\n      \"due_text\": \"Friday, January 31\",\n      \"source_quote\": \"Daily Homework 9: Complete 2.46, 2.48-2.51 in Chapter 2: Mathematics and Logic. (Due Friday, January 31)\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Daily Homework 10\",\n      \"course\": \"MAT320\",\n      \"due_text\": \"Monday, February 3\",\n      \"source_quote\": \"Daily Homework 10: Complete 2.52-2.55, 2.57, 2.58 in Chapter 2: Mathematics and Logic. (Due Monday, February 3)\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Daily Homework 11\",\n      \"course\": \"MAT320\",\n      \"due_text\": \"Wednesday, February 5\",\n      \"source_quote\": \"Daily Homework 11: Complete 2.61-2.64, 2.66-2.69 in Chapter 2: Mathematics and Logic. (Due Wednesday, February 5)\",\n      \"estimate_text\": \"\"\n    },\n    {\n      \"title\": \"Daily Homework 12\",\n      \"course\": \"MAT320\",\n      \"due_text\": \"Friday, February 7\",\n      \"source_quote\": \"Daily Homework 12: Complete 2.71-2.75 in Chapter 2: Mathematics and Logic. (Due Friday, February 7)\",\n      \"estimate_text\": \"\"\n    }\n  ]\n}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 1311,
+      "completion_tokens": 1525,
+      "total_tokens": 2836,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 489,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "41": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344800-McUt1r6sralsf38kHyW7",
+     "object": "chat.completion",
+     "created": 1796344800,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"Annotating reader profile\",\"course\":\"BKS 1002H\",\"due_text\":\"Due Wednesday, February 7 by 5:00 pm\",\"source_quote\":\"Annotating reader profile\\n2,000-2,500 words, excluding bibliography\\nDue Wednesday, February 7 by 5:00 pm\",\"estimate_text\":\"\"},{\"title\":\"Final project\",\"course\":\"BKS 1002H\",\"due_text\":\"Due Wednesday, March 27 by 5:00 pm\",\"source_quote\":\"Final project\\nFor traditional research essays: 4,000-4,500 words, excluding notes and bibliography\\nDue Wednesday, March 27 by 5:00 pm\",\"estimate_text\":\"\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 759,
+      "completion_tokens": 554,
+      "total_tokens": 1313,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 405,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "42": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344807-ffcTDVzrXGDnGFVRl2io",
+     "object": "chat.completion",
+     "created": 1796344807,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"Design and define your resource set\",\"course\":\"SI 666\",\"due_text\":\"(Due: October 3.)\",\"source_quote\":\"1. Design and define your resource set. Your resource set may contain many items, but be sure it has at least 10 specific resources that you can identify as a set and ultimately describe (in the later parts of the assignment). This first step is largely an essay that defines the type of resources (what is being organized? Be sure to explain some basic \u201csufficient and necessary\u201d criteria that can present a reasonable way to determine if something is \u201cin\u201d or \u201cout\u201d of the collection), outlines some of the attributes that you will use to describe your resources, and begin to describe how much, when, and why these are being organized. (Due: October 3.)\"},{\"title\":\"Creation of a classification system and preliminary descriptive scheme\",\"course\":\"SI 666\",\"due_text\":\"(Due: October 24.)\",\"source_quote\":\"2. Creation of a classification system and preliminary descriptive scheme. This will probably be some combination of attributes, including at least one with a controlled vocabulary. It will have some meaningful purpose and way of expressing relationships between the items in the resource set. You will also include at least five examples that illustrate the resources that you would describe, and what sorts of values will be assigned to those attributes. (Due: October 24.)\"},{\"title\":\"Crosswalk\",\"course\":\"SI 666\",\"due_text\":\"(Due: November 7.)\",\"source_quote\":\"3. Crosswalk. A document that explains to others how the elements of your schema might be expressed in other schemas that are more standardized or shared (we will be talking a lot about these other shared schemes, such as Dublin Core, RDA, etc). (Due: November 7.)\"},{\"title\":\"Presentation & Reflection\",\"course\":\"SI 666\",\"due_text\":\"(Due: December 5.)\",\"source_quote\":\"4. Presentation & Reflection. On the last day of class you will be presenting your schemas to your colleagues. I will suggest a few options for the format this may take, but it is likely a description or written presentation (like a conference paper) and a visual communication (like a conference poster). There will be ample time to get to know each other and discuss your work in advance of the final class, so I anticipate that you will have lots of good experiences already with presenting and talking about your ideas; this assignment will be the \u201cicing on the cake\u201d and a chance to show off your work and thought. The plan this fall is to offer a \u201cposter session\u201d on the last day of class, where you will present your posters to your colleagues. (Due: December 5.)\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 1167,
+      "completion_tokens": 2061,
+      "total_tokens": 3228,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 1497,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "43": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344821-YW6jOJbuMwBS5y0385bQ",
+     "object": "chat.completion",
+     "created": 1796344821,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"Create your own trolley problem\",\"course\":\"CS 377\",\"due_text\":\"2026-09-09\",\"source_quote\":\"Unit 1: Ethical Theories,Forest Park Branch,3,2026-09-09,Illinois Medical District,Create your own trolley problem,,Care ethics\"},{\"title\":\"Care ethics reflection\",\"course\":\"CS 377\",\"due_text\":\"2026-09-14\",\"source_quote\":\"Unit 1: Ethical Theories,Forest Park Branch,4,2026-09-14,Racine,Care ethics reflection,,Review of the four ethical theories\"},{\"title\":\"Food in your feed\",\"course\":\"CS 377\",\"due_text\":\"2026-09-16\",\"source_quote\":\"Unit 1: Ethical Theories,Forest Park Branch,4,2026-09-16,UIC-Halsted,Food in your feed,,Algorithmic feeds and values in ranking\"},{\"title\":\"Select a book\",\"course\":\"CS 377\",\"due_text\":\"2026-09-21\",\"source_quote\":\"Unit 2: Stories,Milwaukee\u2013Dearborn Subway,5,2026-09-21,Clinton,Select a book,,\\\"Ethics through Fiction, Content moderation\\\"\"},{\"title\":\"Online account biopsy\",\"course\":\"CS 377\",\"due_text\":\"2026-09-28\",\"source_quote\":\"Unit 2: Stories,Milwaukee\u2013Dearborn Subway,6,2026-09-28,Jackson,Online account biopsy,,\\\"Ethics through Fiction, Privacy in data\\\"\"},{\"title\":\"Dolly reflection (see Canvas)\",\"course\":\"CS 377\",\"due_text\":\"2026-09-30\",\"source_quote\":\"Unit 2: Stories,Milwaukee\u2013Dearborn Subway,6,2026-09-30,Washington,Dolly reflection (see Canvas),,\\\"Discuss account biopsy, discuss Dolly, preview next week(s)\\\"\"},{\"title\":\"Online account scrap doll\",\"course\":\"CS 377\",\"due_text\":\"2026-10-12\",\"source_quote\":\"Unit 2: Stories,Milwaukee\u2013Dearborn Subway,8,2026-10-12,Chicago,Online account scrap doll; Iron Giant reflection,,\\\"Ethics through Fiction, Computing and war\\\"\"},{\"title\":\"Iron Giant reflection\",\"course\":\"CS 377\",\"due_text\":\"2026-10-12\",\"source_quote\":\"Unit 2: Stories,Milwaukee\u2013Dearborn Subway,8,2026-10-12,Chicago,Online account scrap doll; Iron Giant reflection,,\\\"Ethics through Fiction, Computing and war\\\"\"},{\"title\":\"\\\"If an Algorithm Can Cast a Shadow\\\" reflection\",\"course\":\"CS 377\",\"due_text\":\"2026-10-14\",\"source_quote\":\"Unit 3: Contemporary Issues,Milwaukee\u2013Dearborn Subway,8,2026-10-14,Division,\\\"\\\"\\\"If an Algorithm Can Cast a Shadow\\\"\\\" reflection\\\",,\\\"Ethics through Fiction, Intro to LLMs\\\"\"},{\"title\":\"Speculative fiction\",\"course\":\"CS 377\",\"due_text\":\"2026-10-26\",\"source_quote\":\"Unit 3: Contemporary Issues,O\u2019Hare Branch,10,2026-10-26,California,Speculative fiction,,Speculative fiction writers room\"},{\"title\":\"Fairness definition\",\"course\":\"CS 377\",\"due_text\":\"2026-11-04\",\"source_quote\":\"Unit 3: Contemporary Issues,O\u2019Hare Branch,11,2026-11-04,Addison,Fairness definition; Book presentation (assigned date),,Book presentations begin and fairness definitions\"},{\"title\":\"Book presentation (assigned date)\",\"course\":\"CS 377\",\"due_text\":\"2026-11-04\",\"source_quote\":\"Unit 3: Contemporary Issues,O\u2019Hare Branch,11,2026-11-04,Addison,Fairness definition; Book presentation (assigned date),,Book presentations begin and fairness definitions\"},{\"title\":\"Personal ethical commitment\",\"course\":\"CS 377\",\"due_text\":\"2026-11-30\",\"source_quote\":\"Unit 3: Contemporary Issues,O\u2019Hare Branch,15,2026-11-30,Rosemont,Personal ethical commitment,,Synthesis and conclusions\"},{\"title\":\"Un-essay\",\"course\":\"CS 377\",\"due_text\":\"2026-12-02\",\"source_quote\":\"Unit 3: Contemporary Issues,O\u2019Hare Branch,15,2026-12-02,O'Hare,Un-essay,,Synthesis and conclusions\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 1176,
+      "completion_tokens": 2466,
+      "total_tokens": 3642,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 1546,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "44": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344836-fINC2etWvpAMcRwUdDaI",
+     "object": "chat.completion",
+     "created": 1796344836,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\": []}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 944,
+      "completion_tokens": 148,
+      "total_tokens": 1092,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 142,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "45": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344841-we9DPtRtgYoZZiGY3M0T",
+     "object": "chat.completion",
+     "created": 1796344841,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\": []}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 763,
+      "completion_tokens": 166,
+      "total_tokens": 929,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 160,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "46": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344846-sLYaIhUzyQfvyzNiS480",
+     "object": "chat.completion",
+     "created": 1796344846,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\": []}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 804,
+      "completion_tokens": 66,
+      "total_tokens": 870,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 60,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "47": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344850-CT36MdGXM0nZTCJbmGi3",
+     "object": "chat.completion",
+     "created": 1796344850,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\": []}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 861,
+      "completion_tokens": 314,
+      "total_tokens": 1175,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 308,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "48": [
+   {
+    "status": 429,
+    "body": {
+     "error": {
+      "message": "Provider returned error",
+      "code": 429,
+      "metadata": {
+       "raw": "baidu/ernie-5.5-flash-preview:free is temporarily rate-limited upstream. Please retry shortly, or add your own provider key to use your own limits: https://openrouter.ai/workspaces/default/byok",
+       "provider_name": "Baidu",
+       "is_byok": false,
+       "provider_error_code": "tpm_rate_limit_exceeded",
+       "limit_source": "upstream_provider_shared_pool",
+       "remedy_hint": "Retry shortly, add your own provider key to use your own limits (https://openrouter.ai/workspaces/default/byok), or route to another provider with provider routing: https://openrouter.ai/docs/features/provider-routing."
+      }
+     },
+     "user_id": "[redacted]"
+    }
+   },
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344876-MdWxC444ftHZ2jwMaXjQ",
+     "object": "chat.completion",
+     "created": 1796344876,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\":[{\"title\":\"Problem Set 0\",\"course\":\"6.006\",\"due_text\":\"\",\"source_quote\":\"| 1 | Lecture 1: Introduction Lecture 2: Data Structures | Recitation 1 Recitation 2 | Problem Session 1 | Problem Set 0 Due |\",\"estimate_text\":\"\"},{\"title\":\"Problem Set 1\",\"course\":\"6.006\",\"due_text\":\"\",\"source_quote\":\"| 2 | Lecture 3: Sorting Lecture 4: Hashing | Recitation 3 Recitation 4 | Problem Session 2 | Problem Set 1 Due |\",\"estimate_text\":\"\"},{\"title\":\"Problem Set 2\",\"course\":\"6.006\",\"due_text\":\"\",\"source_quote\":\"| 3 | Lecture 5: Linear Sorting | Recitation 5 | Problem Session 3 | Problem Set 2 Due |\",\"estimate_text\":\"\"},{\"title\":\"Problem Set 3\",\"course\":\"6.006\",\"due_text\":\"\",\"source_quote\":\"| 4 | Lecture 6: Binary Trees, Part 1 Lecture 7: Binary Trees, Part 2: AVL | Recitation 6 Recitation 7 | Problem Session 4 | Problem Set 3 Due |\",\"estimate_text\":\"\"},{\"title\":\"Problem Set 4\",\"course\":\"6.006\",\"due_text\":\"\",\"source_quote\":\"| 5 | Lecture 8: Binary Heaps Lecture 9: Breadth-First Search | Recitation 8 Recitation 9 | Quiz 1 Review | Problem Set 4 Due Quiz 1 Review |\",\"estimate_text\":\"\"}]}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 938,
+      "completion_tokens": 657,
+      "total_tokens": 1595,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 335,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ],
+  "49": [
+   {
+    "status": 200,
+    "body": {
+     "id": "gen-1796344883-hso9FHeuZxVsAT3cQ7IP",
+     "object": "chat.completion",
+     "created": 1796344883,
+     "model": "baidu/ernie-5.5-flash-preview:free",
+     "provider": "Baidu",
+     "system_fingerprint": null,
+     "service_tier": null,
+     "choices": [
+      {
+       "index": 0,
+       "logprobs": null,
+       "finish_reason": "stop",
+       "native_finish_reason": "stop",
+       "message": {
+        "role": "assistant",
+        "content": "{\"items\": []}",
+        "refusal": null
+       }
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 935,
+      "completion_tokens": 84,
+      "total_tokens": 1019,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 512,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0,
+       "upstream_inference_prompt_cost": 0,
+       "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 78,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     }
+    }
+   }
+  ]
+ }
+}

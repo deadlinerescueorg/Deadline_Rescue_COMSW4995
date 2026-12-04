@@ -8,6 +8,11 @@ diff -u evaluation/intake/results.json /tmp/intake-results.json
 python -m evaluation.intake.run --split stress   # one split, printed to stdout
 python -m evaluation.intake.run --help
 python -m evaluation.intake.make_pdfs             # rebuild the stress-split PDFs
+# Grounded model extraction on your own OpenRouter key (see below):
+python -m evaluation.intake.run --extractor llm --provider openrouter \
+  --api-key-env OPENROUTER_API_KEY --model baidu/ernie-5.5-flash-preview:free \
+  --split real_heldout --retries 1 --record /tmp/replies.json
+python -m evaluation.intake.run --replay /tmp/replies.json --split real_heldout
 ```
 
 ## Corpus
@@ -93,6 +98,30 @@ The templated splits still score 100%, but they measure regression on easy input
 
 Effect on earlier splits: development and held-out are unchanged at 100%. The layout fixes improved the stress split in every extraction metric and no bundle got worse (before-and-after per bundle in git history of `results.json`): deadline recall 13/18 to 15/18, dated precision 13/15 to 15/15, spurious drafts 9 to 3, page attribution 7/7 to 8/8. The precision rules left development, held-out and stress unchanged. The remaining stress failures are an assignment line absorbed by a following line with another date (two false review flags), “WebWork 12”, “Research participation credits …” and a final exam described in prose.
 
+**Parser fixes from an intake code review** (`intake/documents.py`; tests in `intake/tests/test_parser_fixes.py`, each written first on invented text). These are general fixes, not tuned against any evaluation split, and `real_heldout` was not consulted while writing them:
+
+- Zone abbreviations (`ET`, `EST`, `CT`, `UTC`, `GMT`, `Z`) are case-sensitive, so "5 PM et al." is no longer converted from Eastern Time. Spelled-out names (`Eastern`, `Pacific Time`) still ignore case.
+- All-caps layout words ("FALL 2026", "TOTAL 100%", "ROOM", "PAGE", "WEEK", "UNIT", months and seasons) no longer set the course.
+- More than 100 drafts are cut to the first 100 with a note on the first and last draft, instead of an error.
+- "29 November 2026" is read. "11/29/26" is left blank with a note about the two-digit year.
+
+Effect, measured by rerunning `python -m evaluation.intake.run` before and after: every metric of every split (development, held-out, stress, `real_dev`, `real_heldout`) is identical, and every per-bundle result is identical (`results.json` is unchanged). The `real_heldout` row therefore stays at 1/39 deadline recall, 19.8% assignment recall and 23.0% candidate precision. The fixes address defects found by reading the code and add no measured accuracy.
+
 Calendar fixtures round-trip in every split, including the RECURRENCE-ID override across zones and the clipped DURATION event. Accuracy on documents the parser was not fitted to is now measured once, by `real_heldout`, and it is poor (see above). That split is eighteen excerpts, 39 explicit deadlines in four documents, mostly English-language courses in computing and statistics, and a single labeler (the same team that wrote the parser) wrote its gold labels; `real_dev` was adjusted after scoring and is development data. Scanned PDFs, multi-column PDF layouts and calendar exports from other systems are untested. The stress split was written by the same team that wrote the parser.
+
+## Grounded model extraction
+
+With a bring-your-own key, the parse routes can read a document with the student's model instead of the rules (`intake/assisted.py`, described in [docs/intake.md](../../docs/intake.md#grounded-model-assisted-reading-optional)). The model only points at text: every item must quote the document verbatim, its `due_text` must sit inside that quote, and the deadline is computed by the same date parser and policy as above. `--extractor llm` scores it through the same routes and metrics, adding model requests, fallbacks and the number of items dropped as ungrounded. The prompt was developed only on `development` and `real_dev`, then frozen and run once on `held-out`, `stress` and `real_heldout` with `baidu/ernie-5.5-flash-preview:free` on 2026-12-04 (0 USD). The protocol, every run and the saved provider replies, which re-score offline with `--replay`, are in [real-model/](real-model/README.md).
+
+| Split | Reader | Deadline recall | Dated-candidate precision | Candidate precision | Assignment recall | Review-flag recall | False review flags |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `real_dev` (development data for both) | Rules | 8/8 (100%) | 8/8 (100%) | 68/75 (90.7%) | 68/69 (98.6%) | 60/61 (98.4%) | 0 |
+| `real_dev` (development data for both) | Grounded model | 7/8 (87.5%) | 7/7 (100%) | 67/75 (89.3%) | 67/69 (97.1%) | 60/61 (98.4%) | 0 |
+| Stress | Rules | 15/18 (83.3%) | 15/15 (100%) | 26/29 (89.7%) | 26/30 (86.7%) | 9/12 (75.0%) | 2 |
+| Stress | Grounded model | 17/18 (94.4%) | 17/18 (94.4%) | 24/29 (82.8%) | 24/30 (80.0%) | 7/12 (58.3%) | 0 |
+| **`real_heldout`** | Rules | 1/39 (2.6%) | 1/33 (3.0%) | 32/139 (23.0%) | 32/162 (19.8%) | 31/123 (25.2%) | 0 |
+| **`real_heldout`** | **Grounded model** | **29/39 (74.4%)** | **29/30 (96.7%)** | **130/172 (75.6%)** | **130/162 (80.2%)** | **97/123 (78.9%)** | **4** |
+
+Development and held-out score 100% with both readers. On the held-out real syllabi the grounded model raises explicit-deadline recall from 2.6% to 74.4%, assignment recall from 19.8% to 80.2% and candidate precision from 23.0% to 75.6%, still below the 90% target. A second model with the same frozen prompt, `nvidia/nemotron-3-ultra-550b-a55b:free`, run once on `real_heldout` only, reached 33/39 (84.6%) explicit deadlines, 78.4% assignment recall and 70.6% candidate precision. Its remaining misses are mostly titles and course names written differently from the labels (`warmup` for `HW: warmup`), and its 4 false review flags are one table whose time sits in its own cell, left blank for the student. It is worse than the rules on the team-written stress split's precision and review-flag recall for the same title reason. Grounding dropped 1 item in the development runs (a quote that gave Homework 8 another row's date) and none in the frozen run, and no deadline came from the model. Caveats: one model on most splits (two on `real_heldout`), one frozen run each, a free endpoint whose replies varied between runs at temperature 0, and the same single labeler.
 
 [Per-bundle and per-split results](results.json)
