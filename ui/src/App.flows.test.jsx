@@ -106,6 +106,7 @@ function serve(routes) {
   const table = {
     "GET /api/scheduling/versions/latest-approved": ok({ plan: null }),
     "GET /api/agent/history": notFound(),
+    "GET /api/intake/documents": notFound(),
     [`GET ${CONSTRAINTS}`]: notFound(),
     "GET /api/scheduling/feed": notFound(),
     ...routes,
@@ -392,6 +393,41 @@ describe("grounded reading", () => {
     const [[, options]] = calls(fetchMock, "POST /api/intake/confirm");
     for (const task of JSON.parse(options.body).tasks)
       expect(task).not.toHaveProperty("reader");
+  });
+
+  it("sends the document id back and explains when its text was not kept", async () => {
+    const document = "d".repeat(64);
+    const fetchMock = serve({
+      [WORKSPACE]: [
+        ok({ tasks: [], busy: [] }),
+        ok({ tasks: [TASK], busy: [] }),
+      ],
+      "POST /api/intake/parse/text": ok(
+        CANDIDATES.map((c) => ({
+          ...c,
+          due: "2026-12-04T17:00",
+          minutes: 60,
+          document,
+        })),
+      ),
+      "POST /api/intake/confirm": ok({
+        confirmed: 2,
+        documents_kept: 0,
+        documents_skipped: 1,
+      }),
+    });
+    await open();
+    await selectPlanningWindow();
+    await findAssignments();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save 2 assignments" }),
+    );
+    expect(
+      await screen.findByText(/only see short excerpts from one document/),
+    ).toBeTruthy();
+    const [[, options]] = calls(fetchMock, "POST /api/intake/confirm");
+    for (const task of JSON.parse(options.body).tasks)
+      expect(task.document).toBe(document);
   });
 
   it("shows no label for drafts without a reader", async () => {

@@ -54,6 +54,7 @@ import { loadModelKey } from "./modelKey.js";
 import { loadReview, saveReview } from "./persist.js";
 import PlanningWindow from "./PlanningWindow.jsx";
 import ReviewDrafts from "./ReviewDrafts.jsx";
+import SavedDocuments from "./SavedDocuments.jsx";
 import ScheduleDraft from "./ScheduleDraft.jsx";
 import SectionStatus from "./SectionStatus.jsx";
 import SettingsDrawer from "./SettingsDrawer.jsx";
@@ -346,10 +347,15 @@ export default function App() {
       async () => {
         // `reader` is display-only; the server payload stays as it was.
         const tasks = drafts.map(withoutReader);
-        await api("/confirm", json({ timezone: tz, tasks }));
+        const result = await api("/confirm", json({ timezone: tz, tasks }));
         await refresh();
         setDrafts([]);
-        return `${count} assignment${count === 1 ? "" : "s"} saved. Next, make your plan.`;
+        const saved = `${count} assignment${count === 1 ? "" : "s"} saved. Next, make your plan.`;
+        // The assignments are always saved; only the document's full text can
+        // be left out (expired upload or a full library).
+        return result?.documents_skipped > 0
+          ? `${saved} The assistant will only see short excerpts from ${result.documents_skipped === 1 ? "one document" : `${result.documents_skipped} documents`}: its full text was not kept. You can manage saved documents in Settings.`
+          : saved;
       },
       (error) => {
         if (!error) return headings.plan.current;
@@ -1003,6 +1009,7 @@ export default function App() {
             feedback={feedback}
             headingRef={headings.busy}
           />
+          <SavedDocuments key={generation} disabled={busy} />
           <CalendarFeed key={generation} />
           <section aria-labelledby="history-title" className="panel">
             <h2 id="history-title">Plan history</h2>
