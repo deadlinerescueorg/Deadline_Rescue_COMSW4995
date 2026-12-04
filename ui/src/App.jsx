@@ -111,6 +111,9 @@ export default function App() {
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
   const [previousVersion, setPreviousVersion] = useState(null);
   const [restoredPlan, setRestoredPlan] = useState(null);
+  // Check-ins by approved version id; kept here so a remount of the plan panel
+  // cannot bring back a prompt the student already answered.
+  const [checkIns, setCheckIns] = useState({});
   // Why the calendar disappeared, shown until the next draft.
   const [planNotice, setPlanNotice] = useState("");
   // The latest validated draft from the assistant (or restored on load).
@@ -197,6 +200,7 @@ export default function App() {
         let windowZone = windowRef.current.tz;
         if (plan?.version_id) {
           setRestoredPlan(plan);
+          setCheckIns({ [plan.version_id]: plan.checkins ?? [] });
           setPreviousVersion(plan.version_id);
           if (plan.start_date) windowStart = plan.start_date;
           if (plan.timezone) windowZone = plan.timezone;
@@ -369,6 +373,19 @@ export default function App() {
           : document.getElementById(`task-${task.id}-title`),
     );
   }
+
+  /**
+   * Keep a stored check-in and reload the saved work, without the full
+   * `refresh`: that would set the approved plan aside, and doing the work
+   * as planned should not.
+   */
+  const recordCheckIn = useCallback(async (version, receipt) => {
+    setCheckIns((current) => ({
+      ...current,
+      [version]: [...(current[version] ?? []), receipt],
+    }));
+    setSaved(workspaceShape(await api("/workspace")));
+  }, []);
 
   /** Mark an optional delete route as missing and explain, or rethrow. */
   function deleteFailure(error, route, what) {
@@ -802,6 +819,8 @@ export default function App() {
                       onState={setPlanState}
                       controlsRef={planControls}
                       onAsk={ask}
+                      checkIns={checkIns}
+                      onCheckedIn={recordCheckIn}
                     />
                   </section>
                 </ErrorBoundary>

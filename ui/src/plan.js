@@ -102,6 +102,37 @@ export function mergeSessions(sessions) {
 }
 
 /**
+ * A stable key for one session: its assignment and start instant. Offsets
+ * are normalised, so "...Z" and "...+00:00" name the same session.
+ *
+ * @param {string} taskId
+ * @param {string} start ISO timestamp.
+ * @returns {string}
+ */
+export function checkInKey(taskId, start) {
+  return `${taskId}|${Date.parse(start)}`;
+}
+
+/**
+ * Sessions that have ended and still wait for a check-in.
+ *
+ * @param {object[]} sessions Schedule sessions (30-minute blocks).
+ * @param {{task_id: string, start: string}[]} checkIns Recorded check-ins.
+ * @param {Date} [now]
+ * @returns {object[]} Blocks from `mergeSessions`, in start order.
+ */
+export function awaitingCheckIn(sessions, checkIns, now = new Date()) {
+  const answered = new Set(
+    (checkIns ?? []).map((c) => checkInKey(c.task_id, c.start)),
+  );
+  return mergeSessions(sessions).filter(
+    (block) =>
+      Date.parse(block.end) <= now.getTime() &&
+      !answered.has(checkInKey(block.task_id, block.start)),
+  );
+}
+
+/**
  * Total minutes across sessions that have not ended yet.
  *
  * @param {object[]} sessions Schedule sessions.
