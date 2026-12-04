@@ -7,7 +7,6 @@ scheduling API returns them as ``SchedulePreview.explanation`` and the agent
 reuses them through ``agent.explain``.
 """
 
-from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -73,6 +72,58 @@ def _free_blocks(request: ScheduleRequest) -> list[datetime]:
     return free
 
 
+def _max_blocks(
+    starts: Sequence[datetime],
+    days: Sequence[tuple[datetime, datetime]],
+    limits: Mapping[datetime, int],
+) -> int:
+    """Most free blocks that fit the daily limits, charged by local-day overlap.
+
+    Validation charges each block the seconds it overlaps every local day, so a
+    block that straddles local midnight (after a UTC-offset change) spends part
+    of two days' limits. Blocks within one day are interchangeable, so only
+    whether each boundary-crossing block is taken matters; a dynamic program
+    over days settles that exactly. Blocks outside every bounded day and days
+    without a limit are uncapped.
+    """
+    inside = [0] * len(days)
+    # Per day: (seconds on that day, seconds on the next day) of its crossing block.
+    crossing: dict[int, tuple[int, int]] = {}
+    uncapped = 0
+    for start in starts:
+        end = start + BLOCK
+        index = next(
+            (i for i, (begin, stop) in enumerate(days) if begin <= start < stop), None
+        )
+        if index is None:
+            uncapped += 1
+        elif end <= days[index][1]:
+            inside[index] += 1
+        else:
+            first = int((days[index][1] - start).total_seconds())
+            crossing[index] = (first, int(BLOCK.total_seconds()) - first)
+    block_seconds = int(BLOCK.total_seconds())
+    # best[carried]: most blocks so far when ``carried`` seconds of the previous
+    # day's crossing block land on this day (None means it was not taken).
+    best: dict[int, int] = {0: 0}
+    for index, (begin, _) in enumerate(days):
+        limit = limits.get(begin)
+        following: dict[int, int] = {}
+        for carried, total in best.items():
+            for take in (False, True) if index in crossing else (False,):
+                spent = carried + (crossing[index][0] if take else 0)
+                if limit is None:
+                    room = inside[index]
+                elif spent > limit:
+                    continue
+                else:
+                    room = min(inside[index], (limit - spent) // block_seconds)
+                nxt = crossing[index][1] if take else 0
+                following[nxt] = max(following.get(nxt, -1), total + room + take)
+        best = following
+    return uncapped + max(best.values(), default=0)
+
+
 def capacity_shortfalls(request: ScheduleRequest) -> list[Shortfall]:
     """Find deadlines whose cumulative work exceeds the free time before them.
 
@@ -82,11 +133,8 @@ def capacity_shortfalls(request: ScheduleRequest) -> list[Shortfall]:
     constraints such as prerequisites rather than raw capacity.
     """
     free = _free_blocks(request)
-    caps = {
-        day_start: limit // (BLOCK_MINUTES * 60)
-        for _, day_start, _, limit in request.daily_capacity()
-    }
-    days = list(request.local_days())
+    limits = {day_start: limit for _, day_start, _, limit in request.daily_capacity()}
+    days = [(begin, end) for _, begin, end in request.local_days()]
     pending = sorted(
         (task for task in request.tasks if task.required_blocks),
         key=lambda task: task.due,
@@ -95,17 +143,8 @@ def capacity_shortfalls(request: ScheduleRequest) -> list[Shortfall]:
     for due in sorted({task.due for task in pending}):
         due_tasks = [task for task in pending if task.due <= due]
         required = sum(task.required_blocks for task in due_tasks)
-        per_day: dict[datetime, int] = defaultdict(int)
-        for start in free:
-            if start + BLOCK > due:
-                break
-            day_start = next(
-                (begin for _, begin, end in days if begin <= start < end), start
-            )
-            per_day[day_start] += 1
-        available = sum(
-            min(count, caps.get(day_start, count))
-            for day_start, count in per_day.items()
+        available = _max_blocks(
+            [start for start in free if start + BLOCK <= due], days, limits
         )
         if required > available:
             shortfalls.append(
