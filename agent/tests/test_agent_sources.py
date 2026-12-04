@@ -3,7 +3,15 @@
 import unittest
 from typing import Any
 
-from agent.sources import NOT_FOUND_REPLY, Passage, cut, search_passages, validate_quote
+from fastapi.testclient import TestClient
+
+from agent.sources import (
+    NOT_FOUND_REPLY,
+    Passage,
+    quote_page,
+    search_passages,
+    validate_quote,
+)
 from agent.tests.test_agent_api import (
     INJECTION,
     AgentHarness,
@@ -12,6 +20,7 @@ from agent.tests.test_agent_api import (
     call,
     say,
 )
+from intake.library import cut, excerpt_pieces
 
 POLICY = (
     "Late Policy\n"
@@ -36,7 +45,7 @@ class SearchTests(unittest.TestCase):
     def test_finds_policy_with_alias_and_typo(self) -> None:
         """Typos are corrected and passages carry their source and page."""
         (hit, *_) = search_passages(
-            [task(POLICY)], "whats the late " + "pol" + "cy for 4995"
+            excerpt_pieces([task(POLICY)]), "whats the late " + "pol" + "cy for 4995"
         )
         self.assertIn("lose 10% per day", hit.text)
         self.assertEqual((hit.source, hit.page, hit.id), ("syllabus.pdf", 2, "p1"))
@@ -48,18 +57,22 @@ class SearchTests(unittest.TestCase):
             task("Late work is never accepted.", "HIST 210"),
             task("Late work is free.", "MCOMS 49950"),
         ]
-        found = search_passages(rows, "late", "coms4995")
+        found = search_passages(excerpt_pieces(rows, "coms4995"), "late")
         self.assertEqual({p.course for p in found}, {"COMS 4995"})
 
     def test_first_id_keeps_ids_unique(self) -> None:
         """A later search can number passages after earlier ones."""
-        (hit, *_) = search_passages([task(POLICY)], "late", first_id=4)
+        (hit, *_) = search_passages(excerpt_pieces([task(POLICY)]), "late", first_id=4)
         self.assertEqual(hit.id, "p4")
 
     def test_nothing_matches(self) -> None:
         """An unrelated question finds nothing; a stopword-only one too."""
-        self.assertEqual(search_passages([task(POLICY)], "mitochondria"), [])
-        self.assertEqual(search_passages([task(POLICY)], "what is the"), [])
+        self.assertEqual(
+            search_passages(excerpt_pieces([task(POLICY)]), "mitochondria"), []
+        )
+        self.assertEqual(
+            search_passages(excerpt_pieces([task(POLICY)]), "what is the"), []
+        )
 
     def test_cut_slices_long_lines(self) -> None:
         """Long text is cut into bounded passages."""
@@ -82,6 +95,145 @@ class ValidationTests(unittest.TestCase):
         self.assertFalse(validate_quote(self.passage, "Late work loses 20% per day."))
         self.assertFalse(validate_quote(self.passage, "Late work"))
         self.assertFalse(validate_quote(self.passage, "Late work loses " * 80))
+
+
+SYLLABUS = (
+    "COMS W4995 Applied Machine Learning\n"
+    "Late Policy\n"
+    "Work submitted after the deadline loses ten percent per day, up to three days.\n"
+    "Exams\n"
+    "The final exam is cumulative and covers every lecture.\n"
+    + "".join(f"Week {n}: lecture and discussion.\n" for n in range(1, 21))
+    + "Homework 1 due Dec 10, 2026 at 5 PM\n"
+)
+
+
+class FullDocumentTests(AgentHarness):
+    """Questions are answered from the whole saved document."""
+
+    def upload(self, client: TestClient | None = None) -> list[dict[str, Any]]:
+        """Parse the syllabus and confirm its drafts, as the browser does."""
+        client = client or self.client
+        drafts: list[dict[str, Any]] = client.post(
+            "/api/intake/parse/text", json={"text": SYLLABUS, "timezone": "UTC"}
+        ).json()
+        tasks = [
+            {
+                **d,
+                "id": OTHER_ID if client is not self.client else d["id"],
+                "minutes": 60,
+            }
+            for d in drafts
+        ]
+        client.post(
+            "/api/intake/confirm", json={"timezone": "UTC", "tasks": tasks}
+        ).raise_for_status()
+        return drafts
+
+    def test_late_policy_outside_every_excerpt_is_cited(self) -> None:
+        """The policy is not in the assignment's excerpt, yet is found and quoted."""
+        (draft,) = self.upload()
+        self.assertNotIn("ten percent", draft["excerpt"])
+        quote = "loses ten percent per day, up to three days"
+        self.script(
+            call("search_documents", {"query": "what is the late policy"}),
+            call("cite_quotes", {"quotes": [{"passage": "p1", "quote": quote}]}),
+            say("Ten percent a day for up to three days."),
+        )
+        result = self.chat("What is the late policy for COMS 4995?")
+        (citation,) = result["citations"]
+        self.assertEqual(citation["quote"], quote)
+        self.assertEqual(citation["course"], draft["course"])
+
+    def test_quote_is_checked_against_the_full_text(self) -> None:
+        """A quote from another part of the document passes; an invented one fails."""
+        self.upload()
+        self.script(
+            call("search_documents", {"query": "late policy"}),
+            call(
+                "cite_quotes",
+                {
+                    "quotes": [
+                        {
+                            "passage": "p1",
+                            "quote": "final exam is cumulative and covers",
+                        },
+                        {"passage": "p1", "quote": "the final exam is open book"},
+                    ]
+                },
+            ),
+            say("The final is cumulative."),
+        )
+        result = self.chat("Is the final cumulative?")
+        self.assertEqual(
+            [c["quote"] for c in result["citations"]],
+            ["final exam is cumulative and covers"],
+        )
+
+    def test_second_search_gets_new_passage_ids(self) -> None:
+        """A later search in the same turn does not reuse earlier ids."""
+        self.upload()
+        model = self.script(
+            call("search_documents", {"query": "late policy"}),
+            call("search_documents", {"query": "final exam cumulative"}, "b"),
+            say("Done."),
+        )
+        self.chat("Late policy and final exam?")
+        first, second = model.tool_results()[:2]
+        self.assertIn('"passage": "p1"', first)
+        self.assertNotIn('"passage": "p1"', second)
+
+    def test_other_students_full_text_is_invisible(self) -> None:
+        """Another workspace's saved syllabus is never searched."""
+        other = self.new_client()
+        self.upload(other)
+        model = self.script(
+            call("search_documents", {"query": "late policy"}), say("Nothing.")
+        )
+        result = self.chat("Late policy?")
+        self.assertNotIn("ten percent", model.tool_results()[0])
+        self.assertEqual(result["reply"], NOT_FOUND_REPLY)
+
+    def test_deleted_document_is_no_longer_searched(self) -> None:
+        """Deleting a saved document removes it from question answering."""
+        self.upload()
+        (saved,) = self.client.get("/api/intake/documents").json()
+        self.client.delete(f"/api/intake/documents/{saved['id']}").raise_for_status()
+        model = self.script(
+            call("search_documents", {"query": "late policy"}), say("Nothing.")
+        )
+        result = self.chat("What is the late policy?")
+        self.assertNotIn("ten percent", model.tool_results()[0])
+        self.assertEqual(result["reply"], NOT_FOUND_REPLY)
+        self.assertEqual(result["citations"], [])
+
+
+class QuotePageTests(unittest.TestCase):
+    """A citation names the page the quote is on, not the page of the passage."""
+
+    passage = Passage(
+        "p1",
+        "s.pdf",
+        1,
+        "C",
+        "Page one text.",
+        "Page one text.\nLate work loses ten percent per day.",
+        ((1, "Page one text."), (2, "Late work loses ten percent per day.")),
+    )
+
+    def test_quote_in_passage_keeps_its_page(self) -> None:
+        """A quote inside the cited passage is on the passage's page."""
+        self.assertEqual(quote_page(self.passage, "Page one text."), 1)
+
+    def test_quote_from_another_page_gets_that_page(self) -> None:
+        """A valid quote cited through the wrong passage is attributed correctly."""
+        self.assertEqual(quote_page(self.passage, "loses ten percent per day"), 2)
+
+    def test_quote_across_a_page_break_uses_where_it_starts(self) -> None:
+        """A quote spanning pages is attributed to the page it begins on."""
+        self.assertEqual(
+            quote_page(self.passage, "Page one text. Late work loses ten percent"), 1
+        )
 
 
 class QuotedAnswerTests(AgentHarness):
@@ -118,6 +270,19 @@ class QuotedAnswerTests(AgentHarness):
             ("lab.pdf", 1, "CHEM 101"),
         )
         self.assertIn("10%", result["reply"])
+
+    def test_citations_survive_a_history_reload(self) -> None:
+        """Reloading the page returns the quotes with the assistant message."""
+        good = "lose 10% per day, up to three days"
+        self.ask(
+            call("search_documents", {"query": "late policy"}),
+            call("cite_quotes", {"quotes": [{"passage": "p1", "quote": good}]}),
+            say("Late work loses 10% a day."),
+        )
+        user, assistant = self.client.get("/api/agent/history").json()["messages"]
+        self.assertEqual(user["citations"], [])
+        self.assertEqual([c["quote"] for c in assistant["citations"]], [good])
+        self.assertEqual(assistant["citations"][0]["source"], "lab.pdf")
 
     def test_nothing_found_says_so_without_guessing(self) -> None:
         """No passage: the fixed not-found reply replaces any model guess."""

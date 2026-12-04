@@ -23,10 +23,12 @@ from pydantic import BaseModel, BeforeValidator, Field
 
 from intake import lexical
 
+from .sources import Citation
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS agent_messages (
     owner TEXT NOT NULL, turn TEXT NOT NULL, role TEXT NOT NULL,
-    content TEXT NOT NULL, created TEXT NOT NULL);
+    content TEXT NOT NULL, created TEXT NOT NULL, citations TEXT);
 CREATE INDEX IF NOT EXISTS messages_by_owner ON agent_messages(owner);
 CREATE TABLE IF NOT EXISTS agent_actions (
     owner TEXT NOT NULL, turn TEXT NOT NULL, kind TEXT NOT NULL,
@@ -53,7 +55,11 @@ CREATE TABLE IF NOT EXISTS agent_seen_findings (
 """
 
 # Columns added after the first release, created on older databases in place.
-_MIGRATIONS = (("agent_proposals", "claimed", "TEXT"),)
+_MIGRATIONS = (
+    ("agent_proposals", "claimed", "TEXT"),
+    # JSON list of the validated quotes shown under an assistant answer.
+    ("agent_messages", "citations", "TEXT"),
+)
 # A proposal claimed for applying longer ago than this is assumed abandoned.
 # bm25 weights for the decision lookup columns (turn, kind, text, created).
 DECISION_WEIGHTS = (0.0, 1.0, 2.0, 0.0)
@@ -116,6 +122,7 @@ class ChatMessage(BaseModel):
     role: Role
     content: str
     created: datetime
+    citations: list[Citation] = []
 
 
 class ActionEntry(BaseModel):
@@ -173,21 +180,44 @@ class AgentStore:
         self, owner: str, turn: str, role: Role, content: str, now: datetime
     ) -> None:
         """Append one chat message."""
+        self._insert_message(owner, (turn, role, content, now), None)
+
+    def add_answer(
+        self,
+        owner: str,
+        turn: str,
+        content: str,
+        now: datetime,
+        citations: Sequence[Citation],
+    ) -> None:
+        """Append an assistant message with the validated quotes shown under it."""
+        stored = json.dumps([c.model_dump() for c in citations]) if citations else None
+        self._insert_message(owner, (turn, "assistant", content, now), stored)
+
+    def _insert_message(
+        self,
+        owner: str,
+        message: tuple[str, Role, str, datetime],
+        citations: str | None,
+    ) -> None:
+        """Insert one ``agent_messages`` row; ``citations`` is stored JSON."""
+        turn, role, content, now = message
         with self._database() as database:
             database.execute(
-                "INSERT INTO agent_messages VALUES (?,?,?,?,?)",
-                (owner, turn, role, content, now.isoformat()),
+                "INSERT INTO agent_messages(owner,turn,role,content,created,citations)"
+                " VALUES (?,?,?,?,?,?)",
+                (owner, turn, role, content, now.isoformat(), citations),
             )
 
     def messages(self, owner: str, limit: int = 50) -> list[ChatMessage]:
         """Return the owner's most recent messages, oldest first."""
         with self._database() as database:
             rows = database.execute(
-                "SELECT turn, role, content, created FROM agent_messages"
+                "SELECT turn, role, content, created, citations FROM agent_messages"
                 " WHERE owner=? ORDER BY rowid DESC LIMIT ?",
                 (owner, limit),
             ).fetchall()
-        return [ChatMessage.model_validate(dict(row)) for row in reversed(rows)]
+        return [_message(row) for row in reversed(rows)]
 
     def add_action(self, owner: str, entry: ActionEntry) -> ActionEntry:
         """Append one action-log entry and return it."""
@@ -571,6 +601,13 @@ def _migrate(database: sqlite3.Connection) -> None:
         columns = {row[1] for row in database.execute(f"PRAGMA table_info({table})")}
         if column not in columns:
             database.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+
+
+def _message(row: sqlite3.Row) -> ChatMessage:
+    """Decode a chat message row; ``citations`` is NULL for most messages."""
+    data = dict(row)
+    data["citations"] = json.loads(data["citations"] or "[]")
+    return ChatMessage.model_validate(data)
 
 
 def _proposal(row: sqlite3.Row) -> Proposal:

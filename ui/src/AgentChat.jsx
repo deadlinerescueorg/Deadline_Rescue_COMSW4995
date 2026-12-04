@@ -83,12 +83,14 @@ const STARTERS = [
 
 /** Keep only well-formed history entries so one bad item cannot crash the page. */
 function messageList(items) {
-  return (Array.isArray(items) ? items : []).filter(
-    (m) =>
-      m &&
-      (m.role === "user" || m.role === "assistant") &&
-      typeof m.content === "string",
-  );
+  return (Array.isArray(items) ? items : [])
+    .filter(
+      (m) =>
+        m &&
+        (m.role === "user" || m.role === "assistant") &&
+        typeof m.content === "string",
+    )
+    .map((m) => ({ ...m, citations: citationList(m.citations) }));
 }
 
 function actionList(items) {

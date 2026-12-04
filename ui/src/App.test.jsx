@@ -23,6 +23,7 @@ const PACE = "/api/scheduling/pace";
 const AGENT_HISTORY = "/api/agent/history";
 const CONSTRAINTS = "/api/scheduling/constraints";
 const FEED = "/api/scheduling/feed";
+const DOCUMENTS = "/api/intake/documents";
 const APPROVE = "Approve this plan";
 const DOWNLOAD = "Download calendar (.ics)";
 const REPLAN = "Replan, keeping what I can";
@@ -117,6 +118,7 @@ function background(path, options, plan, extra = {}) {
       path === AGENT_HISTORY ||
       path === CONSTRAINTS ||
       path === FEED ||
+      path === DOCUMENTS ||
       path === PACE
     )
       return reply(404, { detail: "Not Found" });
