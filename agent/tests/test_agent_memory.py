@@ -63,6 +63,37 @@ class AgentStoreTests(unittest.TestCase):
             ["Lab report replanned", "Lost Thursday evening"],
         )
 
+    def test_decision_search_ors_words_with_a_relevance_floor(self) -> None:
+        """A partial phrase finds its decision; unrelated or filler text finds none."""
+        self.store.add_decision("alice", "t1", "plan", "Lost Thursday evening", NOW)
+        self.store.add_decision("alice", "t2", "plan", "Lab report replanned", NOW)
+        # One filler-heavy message still finds the decision it shares words with.
+        found = self.store.search_decisions("alice", "what about my Thursday evening")
+        self.assertEqual([d.turn for d in found], ["t1"])
+        # The decision sharing more words ranks first; a lone shared word of
+        # three is below the floor.
+        found = self.store.search_decisions("alice", "lab report evening")
+        self.assertEqual([d.turn for d in found], ["t2"])
+        found = self.store.search_decisions("alice", "lab evening")
+        self.assertEqual({d.turn for d in found}, {"t1", "t2"})
+        # One weak word among many, and filler only, stay below the floor.
+        self.assertEqual(
+            self.store.search_decisions("alice", "internship visa evening taxes"), []
+        )
+        self.assertEqual(self.store.search_decisions("alice", "what did I say"), [])
+
+    def test_decision_search_stems_word_forms(self) -> None:
+        """'Sunday' finds 'Sundays' and 'restriction' finds 'restricted'."""
+        self.store.add_decision("alice", "t1", "plan", "Keep Sundays free", NOW)
+        self.store.add_decision("alice", "t2", "plan", "Evenings are restricted", NOW)
+        self.assertEqual(
+            [d.turn for d in self.store.search_decisions("alice", "Sunday")], ["t1"]
+        )
+        self.assertEqual(
+            [d.turn for d in self.store.search_decisions("alice", "restriction")],
+            ["t2"],
+        )
+
     def test_proposals_settle_once(self) -> None:
         """A pending proposal can be applied or dismissed exactly once."""
         proposal = self.store.add_proposal(

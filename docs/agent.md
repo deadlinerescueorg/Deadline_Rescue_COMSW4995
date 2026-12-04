@@ -34,7 +34,7 @@ flowchart LR
 3. **Budgets and retries.**
    - A failing tool is reported back to the model. A third failure of the same tool in one turn ends the turn with a blocker.
    - At most 4 tool calls from one model reply run (`MAX_TOOL_CALLS_PER_REPLY`). Extra calls are not run; each still gets an error tool message so every `tool_call_id` is answered.
-   - `generate_plan` and `replan` run at most twice per turn (`MAX_PLANNING_CALLS`). Calls rejected before running (unknown tool, invalid arguments) do not count.
+   - `generate_plan`, `generate_triage_plan` and `replan` run at most twice per turn (`MAX_PLANNING_CALLS`). Calls rejected before running (unknown tool, invalid arguments) do not count.
    - Model failures are retried: HTTP 429/5xx and malformed or empty replies at most twice, timeouts (including HTTP 408) once (`MAX_TIMEOUT_RETRIES`), because a provider that timed out once usually times out again and each attempt can take the full 30 s per-call timeout (a true total deadline, see below). No retry starts with less than 30 s of the turn budget left (`RETRY_FLOOR_SECONDS`, the default per-call timeout), so a retry that also times out still ends inside the budget. A turn whose model keeps timing out now gives up after about 60 s instead of about 90 s. The attempts of one call are one action-log entry named `model`: an error ("No usable reply after 2 attempts: …") if the call gave up, or an `ok` note ("Answered after 2 failed attempts (rate limited).") if a retry answered. The provider's model ID goes only to the server log, never to the action log or the reply. A 429 waits for the provider's `Retry-After` (seconds or HTTP date), capped at 30 s, or else 1 s and then 2 s. A retry after a malformed reply adds a short corrective system message instead of repeating the identical request. Rejected requests, such as a bad key, stop at once. The waits are synchronous: chat turns run in FastAPI's threadpool, so two capped 30 s `Retry-After` waits hold one worker for about a minute. That is acceptable at course scale; a busier deployment should lower `MAX_RETRY_AFTER_SECONDS` or move the turn loop to async.
    - A turn has at most eight model steps and a 90-second budget (`MAX_TURN_SECONDS`). The budget is checked before each model step and each tool call, and retries need `RETRY_FLOOR_SECONDS` of it left. A call already in flight can still run to its own timeout (30 s by default, at most 120 s), so a turn can last up to about 90 s plus one model timeout plus one solver run. The per-call timeout is a total deadline: `agent.llm.post_within_deadline` runs the exchange in a worker thread that streams the reply and checks a monotonic clock after every chunk, while the caller waits at most the deadline and then reports a timeout, so a provider that keeps the connection alive by trickling bytes while the model thinks (as OpenRouter does) cannot stretch a call past it. An httpx `timeout=` alone limits connect, read and write separately and the read timer restarts with every byte, so it would not. The phase timeouts still apply, capped at the deadline. A worker blocked in a silent read cannot be interrupted, so it is abandoned: the caller returns on time and the worker closes its connection when its phase timeout expires.
    - Requests set `max_tokens` to 2,048 (`MAX_OUTPUT_TOKENS`).
@@ -65,11 +65,12 @@ The deterministic explanations from `agent/explain.py` still use short labels wi
 | Tool | Proposal role | What it does |
 | --- | --- | --- |
 | `get_workspace` | (memory) | Snapshot of confirmed tasks, busy time, limits, versions and the newest pending proposals. |
-| `search_memory` | (memory/retrieval) | FTS over task titles and source excerpts (`intake.api.search_tasks`) plus the decision log. |
+| `search_memory` | (memory/retrieval) | FTS over task titles, course names and source excerpts (`intake.api.search_tasks`; OR-matched, stemmed, bm25-ranked) plus the decision log. |
 | `parse_instructions` | Parse course documents | Extracts candidates from pasted text and stages them in the review form. Nothing is saved until the student confirms. |
 | `parse_attachment` | Parse course documents | Same, for a PDF attached to the message. Offered only when a PDF is attached. Intake's 5 MiB, 50-page and selectable-text limits apply. |
 | `import_calendar_attachment` | Import calendar | Imports an attached `.ics` file for the selected window. Offered only when a calendar is attached. The file name reaches the model only fenced, as do route messages that quote file names. The 1 MiB limit applies, and a re-import replaces the busy times from the same filename. |
 | `generate_plan` | Solve schedule | CP-SAT draft plus the independent validator, through `preview_schedule`. Refused while a proposal from the same turn waits for the student. |
+| `generate_triage_plan` | Solve schedule | After an infeasible result, the best plan anyway through `preview_schedule` with `triage`: most important work first, labelled `triage`, with the API's summary of what is cut short or skipped. `validate_plan` and `export_calendar` check such a plan as a partial plan. Refused like `generate_plan` after a same-turn proposal. |
 | `replan` | Solve schedule | Revises the latest approval, or the latest draft, keeping as many earlier blocks as possible, through `replan_version`. Refused like `generate_plan` after a same-turn proposal. |
 | `validate_plan` | Validate plan | Re-runs `validate_schedule` on a stored version and reports whether it still matches current inputs. |
 | `export_calendar` | Export calendar | Returns the download link of the latest approved version only if it is approved, current, valid and non-empty. The download route checks all of this again. |
@@ -293,7 +294,22 @@ python -m scripts.aggregate_runs agent --category injection evaluation/agent/rea
 
 ## Retrieval evaluation
 
-`python -m evaluation.retrieval` measures how well `search_memory` (which wraps `intake.api.search_tasks` and `AgentStore.search_decisions`) finds the right records when students phrase things differently. 74 queries, written and committed before any run, are scored on five seeded workspaces. Recall@5 by type: exact 1.00, paraphrase 0.23, course-only 0.00, typo 0.00, abbreviation 0.00, decision 0.64; negative queries returned nothing (false-positive rate 0.00). Failures are mostly empty results, occasionally a wrong record. See [the write-up](../evaluation/retrieval/README.md) for causes. CI reruns it and compares with the committed `results.json`.
+`python -m evaluation.retrieval` measures how well `search_memory` (which wraps `intake.api.search_tasks` and `AgentStore.search_decisions`) finds the right records when students phrase things differently. 74 queries, written and committed before any run, are scored on five seeded workspaces. Both searches share `intake/lexical.py`: the course name is indexed with the title and excerpt; a record matches when it holds at least half of the query's content words (OR, ranked by bm25, title and course weighted above excerpt); words are stemmed with FTS5's `porter unicode61` tokenizer; a short documented alias table expands shorthand such as pset, hw and OS; and a long word that matches nothing is corrected to a word in the student's own records one edit away. Queries are still scoped to the owner's rows, words are quoted so student text never reaches the FTS syntax, and results still reach the model fenced as untrusted. Latency is 1 to 4 ms per call.
+
+To limit overfitting, the queries are split by a hash of the query id into a `tune` half (43; all design choices) and a `check` half (31; measured only). Recall@5 before and after, per half (negative queries: 0 false positives in both halves, 3 each):
+
+| Type | Tune n | Tune recall@5 | Check n | Check recall@5 | Check MRR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `exact` | 8 | 1.00 to 1.00 | 5 | 1.00 to 1.00 | 1.00 to 1.00 |
+| `paraphrase` | 7 | 0.43 to 1.00 | 6 | 0.00 to 1.00 | 0.00 to 1.00 |
+| `course_only` | 6 | 0.00 to 1.00 | 2 | 0.00 to 1.00 | 0.00 to 1.00 |
+| `typo` | 7 | 0.00 to 1.00 | 3 | 0.00 to 1.00 | 0.00 to 1.00 |
+| `abbreviation` | 7 | 0.00 to 1.00 | 6 | 0.00 to 1.00 | 0.00 to 1.00 |
+| `decision` | 5 | 0.60 to 0.80 | 6 | 0.67 to 0.50 | 0.67 to 0.50 |
+| **all positive** | 40 | 0.35 to 0.97 | 28 | 0.32 to 0.89 | 0.32 to 0.89 |
+| `negative` (false positives) | 3 | 0.00 to 0.00 | 3 | 0.00 to 0.00 | n/a |
+
+What still fails is semantic decision lookup with no shared word ("late night restrictions" versus "9 PM and midnight"; 4 of 11 decision queries). Embeddings are therefore still warranted for decision paraphrases but weakly for assignments, where the labelled set is now saturated. Details and the step-by-step table are in the [write-up](../evaluation/retrieval/README.md). CI reruns the evaluation and compares with the committed `results.json`.
 
 ## Tests
 

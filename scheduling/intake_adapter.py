@@ -6,7 +6,15 @@ from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
-from .models import WINDOW_DAYS, BusyInterval, LoggedWork, ScheduleRequest, Task, as_utc
+from .models import (
+    WINDOW_DAYS,
+    BusyInterval,
+    Importance,
+    LoggedWork,
+    ScheduleRequest,
+    Task,
+    as_utc,
+)
 
 if TYPE_CHECKING:
     from intake.api import PlanningInputs
@@ -54,13 +62,19 @@ def request_from_intake(
     request so the solver can detect infeasibility. Use the confirmed effort
     in minutes and let the scheduler round to blocks. ``logged`` work entries
     (recorded instant, minutes) count against their local day's daily limit.
+    A task's ``priority`` (low, normal or high) becomes its importance.
     """
     request = ScheduleRequest(
         start_date=start_date,
         timezone=timezone,
         now=now,
         tasks=tuple(
-            Task(task["id"], datetime.fromisoformat(task["due"]), task["minutes"])
+            Task(
+                task["id"],
+                datetime.fromisoformat(task["due"]),
+                task["minutes"],
+                importance=Importance(task["priority"]),
+            )
             for task in inputs["tasks"]
         ),
         busy=tuple(

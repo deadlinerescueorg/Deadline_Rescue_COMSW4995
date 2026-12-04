@@ -8,20 +8,26 @@ reuses them through ``agent.explain``.
 """
 
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from .models import BLOCK, BLOCK_MINUTES, ScheduleRequest, Session
+from .models import BLOCK, BLOCK_MINUTES, Importance, ScheduleRequest, Session
 from .replan import PlanDiff
 from .solver import SolveStatus
+from .validation import TaskShortfall
 
 STATUS_TEXT: dict[SolveStatus, str] = {
     SolveStatus.FEASIBLE: "A complete schedule passed independent validation.",
     SolveStatus.OPTIMAL: (
         "A complete schedule passed independent validation and keeps as many "
         "earlier study blocks as possible."
+    ),
+    SolveStatus.TRIAGE: (
+        "This plan leaves some confirmed work unplanned. It passed independent "
+        "validation and plans as much as the solver found room for, most "
+        "important first; the work it leaves out is listed."
     ),
     SolveStatus.INFEASIBLE: "The solver proved that the confirmed work cannot fit.",
     SolveStatus.UNRESOLVED: (
@@ -132,6 +138,86 @@ def explain_infeasible(request: ScheduleRequest, titles: Mapping[str, str]) -> s
         f"{first.required_minutes} minutes, but only {first.available_minutes} "
         f"minutes of study time remain before then. About {missing} more minutes "
         "would need to be freed, or a deadline, estimate or daily limit changed."
+    )
+
+
+def duration(minutes: int) -> str:
+    """Format minutes as a short duration such as ``45 min`` or ``1 h 30 min``."""
+    hours, rest = divmod(minutes, 60)
+    if not hours:
+        return f"{rest} min"
+    return f"{hours} h" if not rest else f"{hours} h {rest} min"
+
+
+def _series(parts: Sequence[str]) -> str:
+    """Join independent clauses as ``a``, ``a, and b`` or ``a, b, and c``."""
+    *rest, last = parts
+    return ", ".join(rest) + ", and " + last if rest else last
+
+
+_RANK = {Importance.LOW: 0, Importance.NORMAL: 1, Importance.HIGH: 2}
+
+
+def _triage_lead(request: ScheduleRequest, shortfalls: Sequence[TaskShortfall]) -> str:
+    """Say what still fits: all work above the most important cut task.
+
+    The lead only claims a fit for priorities that some task with work
+    actually has and that no shortfall touches.
+    """
+    worst = max(_RANK[item.importance] for item in shortfalls)
+    present = {_RANK[task.importance] for task in request.tasks if task.required_blocks}
+    if worst == _RANK[Importance.LOW] and present - {worst}:
+        return "Everything important fits."
+    if worst == _RANK[Importance.NORMAL] and _RANK[Importance.HIGH] in present:
+        return "Everything marked high priority fits."
+    return "Not everything is in this plan, so the most important work comes first."
+
+
+def explain_triage(
+    request: ScheduleRequest,
+    shortfalls: Sequence[TaskShortfall],
+    titles: Mapping[str, str],
+) -> str:
+    """Summarize a triage plan: what fits, what is cut short, and why.
+
+    ``shortfalls`` comes from the validated plan (``SolveResult.shortfalls``),
+    in task order. The reason is the first deadline whose work exceeds the
+    free study time before it, as in :func:`explain_infeasible`, or the
+    combination of rules when no single deadline is over capacity.
+    """
+    if not shortfalls:
+        return "Everything fits."
+    parts = [
+        f"{titles.get(item.task_id, 'an assignment')} is skipped"
+        if not item.planned_minutes
+        else (
+            f"{titles.get(item.task_id, 'an assignment')} gets "
+            f"{duration(item.planned_minutes)} of its "
+            f"{duration(item.remaining_minutes)}"
+        )
+        for item in shortfalls
+    ]
+    details = _series(parts)
+    capacity = capacity_shortfalls(request)
+    if capacity:
+        first = capacity[0]
+        reason = (
+            f"the work due by {local_label(first.due, request.timezone)} needs "
+            f"{duration(first.required_minutes)}, but only "
+            f"{duration(first.available_minutes)} of study time is free before "
+            "then."
+        )
+    else:
+        # No capacity certificate: name the binding rules without claiming
+        # that no better plan exists (a timed-out search may return a hint).
+        reason = (
+            "no single deadline is over capacity, but the deadlines, daily "
+            "limit, busy times and task order together limit this plan."
+        )
+    return (
+        f"{_triage_lead(request, shortfalls)} {details[0].upper()}{details[1:]}. "
+        f"Here's why: {reason} You can change an assignment's priority and make "
+        "the plan again."
     )
 
 

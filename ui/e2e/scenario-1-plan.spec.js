@@ -52,6 +52,8 @@ test("scenario 1: from an empty workspace to an approved plan", async ({
   ).toBeVisible();
   // The hero and the plan panel both offer it; the hero's comes first.
   await page.getByRole("button", { name: "Make my plan" }).first().click();
+  // Usually 5 days; late in the evening little of today is left, so the
+  // same work spreads over one more day.
   await expect(
     // The day count depends on the time of day: late in the evening the
     // first sessions move to the next day, so it is 5 or 6.

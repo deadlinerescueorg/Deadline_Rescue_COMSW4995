@@ -14,7 +14,7 @@ from evaluation.retrieval.metrics import (
     summarize,
 )
 from evaluation.retrieval.queries import QUERIES, QUERY_TYPES
-from evaluation.retrieval.run import evaluate
+from evaluation.retrieval.run import evaluate, split_of
 
 
 class MetricTests(unittest.TestCase):
@@ -128,3 +128,15 @@ class EvaluationTests(unittest.TestCase):
         with patch.dict("os.environ", {"DEADLINE_IDENTITY_HEADER": "X-User"}):
             report = evaluate()
         self.assertEqual(report["by_type"]["exact"]["recall_at_5"], 1.0)
+
+
+class SplitTests(unittest.TestCase):
+    """The tune/check split is fixed by query id alone."""
+
+    def test_split_is_deterministic_and_both_halves_are_used(self) -> None:
+        """Hash parity gives stable halves, each with positive queries."""
+        halves = {q.id: split_of(q.id) for q in QUERIES}
+        self.assertEqual(halves, {q.id: split_of(q.id) for q in QUERIES})
+        self.assertEqual(set(halves.values()), {"tune", "check"})
+        self.assertEqual(split_of("sam-01"), "check")
+        self.assertEqual(split_of("sam-02"), "tune")

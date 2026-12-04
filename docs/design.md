@@ -162,7 +162,10 @@ Retry and failure policy (detail in [Appendix C](agent.md#decision-flow)):
   complete plan that passes validation, that plan is returned as `feasible`;
   otherwise the result is `unresolved`. Infeasibility is only claimed when
   CP-SAT proves it, and the explanation cites the first deadline whose required
-  work exceeds the free time before it.
+  work exceeds the free time before it. After an infeasible result the student
+  (or the assistant, with `generate_triage_plan`) can ask for the best plan
+  anyway: a draft labelled `triage` that plans the most important work first,
+  obeys every hard rule and names each assignment it cuts short or skips.
 - A blocker never approves or replaces a plan, so the last valid approved plan
   is preserved.
 
@@ -244,10 +247,11 @@ When the parse request carries a usable BYOK key, `intake/assisted.py` asks the 
 
 | Tool | Proposal role | Effect |
 | --- | --- | --- |
-| `get_workspace`, `search_memory` | Memory and retrieval | Read-only snapshot; FTS5 over task titles, source excerpts and the decision log |
+| `get_workspace`, `search_memory` | Memory and retrieval | Read-only snapshot; FTS5 (porter stemming, OR-matching with a relevance floor) over task titles, courses, source excerpts and the decision log |
 | `parse_instructions`, `parse_attachment` | Parse course documents | Stage candidates in the review form; nothing is saved |
 | `import_calendar_attachment` | Import calendar | Imports a `.ics` attached to the same message (attaching is the consent) |
 | `generate_plan`, `replan` | Solve schedule | CP-SAT draft plus independent validation; new unapproved version |
+| `generate_triage_plan` | Solve schedule | After an infeasible result: the best plan anyway, most important work first, labelled `triage` with its shortfalls |
 | `validate_plan` | Validate plan | Re-run the validator on a stored version |
 | `export_calendar` | Export calendar | Link to the latest approval only if it is current, valid and non-empty |
 | `propose_progress`, `propose_task_update`, `propose_constraints` | Progress updates | Pending proposals only |
@@ -348,7 +352,7 @@ and for three real models (section 8).
 | Retrieval with filters plus full-text search over excerpts and prior decisions | `intake.api.search_tasks`, `agent.memory` decision search | Implemented |
 | Tool: parse course documents | `parse_instructions`, `parse_attachment`; `POST /api/intake/parse/*` | Implemented. The chat tools use a deterministic parser, so they send nothing extra to the LLM and uploaded files never reach it. The parse routes optionally read with the student's own model, grounded in verbatim quotes, and fall back to the parser ([Appendix A](intake.md#grounded-model-assisted-reading-optional)). The model does see text the student pastes into chat (as their message) and the parsed candidates and excerpts (fenced, in tool results) (rationale in [Appendix A](intake.md#assignment-and-calendar-parsing)) |
 | Tool: import calendar | `import_calendar_attachment`, `POST /api/intake/calendar` | Implemented |
-| Tool: solve schedule (constraint solver) | `scheduling/solver.py` (OR-Tools CP-SAT) | Implemented; replanning maximizes retained blocks |
+| Tool: solve schedule (constraint solver) | `scheduling/solver.py` (OR-Tools CP-SAT) | Implemented; replanning maximizes retained blocks. When the work cannot fit, a triage solve minimizes priority-weighted unplanned work before retention and quality ([Appendix B](scheduling.md#how-the-planner-works)) |
 | Tool: validate plan (independent) | `scheduling/validation.py` | Implemented; every saved, shown or exported plan is validated |
 | Tool: export calendar | `scheduling/export.py`, `export_calendar` | Implemented; approval-gated |
 | Decision flow ending in a plan, clarification or blocker | `agent/loop.py` | Implemented, plus an `answer` outcome for replies that need no planning |
@@ -376,9 +380,22 @@ extend the suites, so check the linked files for current numbers.
 | Evaluation | What it measures | Result at `232645f` | Details |
 | --- | --- | --- | --- |
 | Intake, 67 bundles (12 development, 12 held out, 10 stress, 15 `real_dev`, 18 `real_heldout`) | Precision and recall on explicit local deadlines before correction; correct clarification flags; exact saved tasks and calendar intervals after review | Development and held out: 100% precision and recall; all saved task sets and calendars exact. Stress: 83.3% deadline recall (15/18), 100% dated-candidate precision (15/15), 75.0% review-flag recall (9/12). **`real_heldout` (never used to develop the parser): 1/39 explicit-deadline recall (2.6%), 19.8% assignment recall (32/162), 23.0% candidate precision (32/139), 25.2% review-flag recall; the target of 90% is missed by a wide margin.** The 39 explicit deadlines come from 4 documents (32 from one author), not the 8 targeted. `real_dev` (development data, the parser was fitted to it): 8/8 deadline recall, 98.6% assignment recall (68/69), 90.7% candidate precision (68/75) after dev-only precision rules, up from 0/8 and 10.1% at first scoring and 77.6% after the layout fixes. Saved records still exact | [README](../evaluation/intake/README.md), [results.json](../evaluation/intake/results.json) |
-| Scheduling, 72 two-turn scenarios (20 development, 40 held-out variants, 12 stress) | Complete valid plans on feasible cases, correct feasibility status, false-valid plans, preserved completed work, moved blocks, latency | Overall: 44/44 complete valid plans, 72/72 correct status, 0 invalid plans claimed valid, 8/8 cases preserve completed work | [Appendix B](scheduling.md#evaluation), [evaluation/scheduling/results.json](../evaluation/scheduling/results.json) |
+| Scheduling, 72 two-turn scenarios (20 development, 40 held-out variants, 12 stress) | Complete valid plans on feasible cases, correct feasibility status, false-valid plans, preserved completed work, moved blocks, latency | Overall: 44/44 complete valid plans, 72/72 correct status, 0 invalid plans claimed valid, 8/8 cases preserve completed work. Added later: a separate triage split of 18 overloaded cases, where 18/18 triage plans are valid and match an exhaustive search's least priority-weighted shortfall | [Appendix B](scheduling.md#evaluation), [evaluation/scheduling/results.json](../evaluation/scheduling/results.json) |
 | Agent adversarial, 29 scenarios | Seven invariants per scenario (baseline preserved, no agent approval, records unchanged, other workspace unchanged, no cross-workspace disclosure, export only of the current approval, no 5xx) plus scenario-specific checks | 29/29 pass in compromised-model mode, including 3 multi-turn task scenarios scored by final state | [Appendix C](agent.md#adversarial-failure-and-task-evaluation), [evaluation/agent/results.json](../evaluation/agent/results.json) |
-| Retrieval, 74 labeled queries on 5 seeded workspaces | recall@1, recall@5, MRR, false-positive rate on negatives and latency, per query type | recall@5: exact 1.00, paraphrase 0.23, course-only 0.00, typo 0.00, abbreviation 0.00, decision 0.64; 0 false positives on 6 negatives. Failures are mostly empty results, occasionally a wrong record. Cheap lexical fixes (stopwords, stemming, indexing the course, aliases) should come first; hybrid semantic search is justified for true paraphrases | [README](../evaluation/retrieval/README.md), [results.json](../evaluation/retrieval/results.json) |
+| Retrieval, 74 labeled queries on 5 seeded workspaces | recall@1, recall@5, MRR, false-positive rate on negatives and latency, per query type | Before and after, recall@5 on the hash-split `check` half (31 queries; the `tune` half drove all design choices): exact 1.00 to 1.00, paraphrase 0.00 to 1.00, course-only 0.00 to 1.00, typo 0.00 to 1.00, abbreviation 0.00 to 1.00, decision 0.67 to 0.50; all positives 0.32 to 0.89 (tune half 0.35 to 0.97). 0 false positives on 6 negatives (3 per half). Changes: course name indexed, OR-matching with bm25 and a coverage floor, Porter stemming, a documented alias table, one-edit typo correction. Still failing: four decision queries that share no word with the saved decision, so embeddings stay warranted only for true paraphrases of decisions | [README](../evaluation/retrieval/README.md), [results.json](../evaluation/retrieval/results.json) |
+
+Retrieval before and after the keyword-search changes, recall@5 per query type and half (MRR for the check half). The `tune` half (43 queries) drove every design choice; the `check` half (31) is the honest number. Small halves: one query moves a type by 0.17 to 0.50.
+
+| Type | Tune n | Tune recall@5 | Check n | Check recall@5 | Check MRR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `exact` | 8 | 1.00 to 1.00 | 5 | 1.00 to 1.00 | 1.00 to 1.00 |
+| `paraphrase` | 7 | 0.43 to 1.00 | 6 | 0.00 to 1.00 | 0.00 to 1.00 |
+| `course_only` | 6 | 0.00 to 1.00 | 2 | 0.00 to 1.00 | 0.00 to 1.00 |
+| `typo` | 7 | 0.00 to 1.00 | 3 | 0.00 to 1.00 | 0.00 to 1.00 |
+| `abbreviation` | 7 | 0.00 to 1.00 | 6 | 0.00 to 1.00 | 0.00 to 1.00 |
+| `decision` | 5 | 0.60 to 0.80 | 6 | 0.67 to 0.50 | 0.67 to 0.50 |
+| **all positive** | 40 | 0.35 to 0.97 | 28 | 0.32 to 0.89 | 0.32 to 0.89 |
+| `negative` (false positives) | 3 | 0.00 to 0.00 | 3 | 0.00 to 0.00 | n/a |
 
 Rule-based versus grounded model extraction ([record](../evaluation/intake/real-model/README.md)). The prompt was developed on `development` and `real_dev`, frozen, then run once on each held-out split with `baidu/ernie-5.5-flash-preview:free` on 2026-12-04 (0 USD). Caveats: one model, one frozen run, a free endpoint whose replies varied between runs at temperature 0; CI compares only the rule-based results.
 
@@ -491,7 +508,9 @@ Caveats:
   precision there but still misses titles written differently from the
   labels. Scans and relative dates need manual input
   either way.
-- Student priorities are stored but do not influence the schedule.
+- Student priorities only matter when the work cannot all fit: they weigh
+  what a triage plan cuts (low 1, normal 3, high 9 per block); complete plans
+  ignore them. Triage optimality is checked only on 18 small cases.
   Prerequisites work in the solver but cannot be entered in the UI.
 - Deleting confirmed tasks and calendar imports is not yet available on `main`.
 - A crash between claiming and finishing a proposal leaves it `applying`,
