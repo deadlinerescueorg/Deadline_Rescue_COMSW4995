@@ -223,7 +223,9 @@ class DateSourceTests(unittest.TestCase):
         [draft] = reading.candidates
         self.assertEqual(draft["due"], "")
         self.assertTrue(draft["needs_date_review"])
-        self.assertEqual(draft["note"], NOTE_MISSING)
+        # The Spring 2026 term supplies a suggestion; ``due`` stays empty.
+        self.assertEqual(draft["suggested_due"], "2026-02-13T23:59")
+        self.assertTrue(draft["note"].startswith(NOTE_MISSING))
 
     def test_an_ambiguous_numeric_date_needs_review(self) -> None:
         """01/02/2027 keeps the existing ambiguity note."""

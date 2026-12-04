@@ -238,6 +238,9 @@ class Candidate(TypedDict):
     ``due`` is a naive local ISO datetime (``YYYY-MM-DDTHH:MM``) or ``""`` when
     the student must supply it. ``minutes`` is ``None`` unless the source states
     an effort estimate (see :func:`effort`); the student can always change it.
+    ``suggested_due`` is ``""`` unless ``due`` is empty because the source gave
+    no year; then it may hold a date or datetime the student can accept with
+    one click (see :mod:`intake.suggest`). It never changes ``due``.
     ``reader`` is ``"built-in"`` for these rules and ``"assistant"`` for a
     draft read by the student's model (see :mod:`intake.assisted`).
     ``document`` is added by the API after parsing: the id of the staged
@@ -248,6 +251,7 @@ class Candidate(TypedDict):
     title: str
     course: str
     due: str
+    suggested_due: str
     minutes: int | None
     priority: str
     source: str
@@ -365,6 +369,7 @@ def build(
         "title": title[:MAX_TITLE],
         "course": origin.course,
         "due": when,
+        "suggested_due": "",
         "minutes": minutes,
         "priority": "normal",
         "source": origin.source,

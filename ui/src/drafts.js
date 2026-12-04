@@ -165,5 +165,40 @@ export function parseNotices(headers) {
 export function withoutReader(draft) {
   const task = { ...draft };
   delete task.reader;
+  // A suggestion is only a hint for the review screen; the student's own
+  // due date is what gets saved.
+  delete task.suggested_due;
   return task;
+}
+
+/** Time used when a suggested date has none: the end of the day. */
+const DEFAULT_SUGGESTION_TIME = "23:59";
+
+/**
+ * Parse a server `suggested_due` ("YYYY-MM-DD" or "YYYY-MM-DDTHH:MM").
+ *
+ * @param {unknown} suggested
+ * @returns {{value: string, label: string, hasTime: boolean} | null} The
+ *   value for a datetime-local input, the "Nov 29, 2026" label, and whether
+ *   the source stated the time; `null` when there is no usable suggestion.
+ */
+export function readSuggestion(suggested) {
+  const found = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}))?$/.exec(
+    String(suggested ?? ""),
+  );
+  if (!found) return null;
+  const [, year, month, day, time] = found;
+  const when = new Date(Date.UTC(+year, +month - 1, +day));
+  if (Number.isNaN(when.getTime()) || when.getUTCDate() !== +day) return null;
+  const label = when.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  return {
+    value: `${year}-${month}-${day}T${time ?? DEFAULT_SUGGESTION_TIME}`,
+    label,
+    hasTime: Boolean(time),
+  };
 }
