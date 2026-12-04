@@ -244,6 +244,28 @@ When the parse request carries a usable BYOK key, `intake/assisted.py` asks the 
 
 **Residual risks.** The document text is sent to the student's chosen provider. Titles and course names are the model's wording and can differ from the document (they are shown beside the verbatim quote). A real quote can be attached to the wrong work, which the student must catch in review.
 
+### Extension email
+
+When the work does not fit, a student can ask for a draft email to their
+instructor (`POST /api/agent/extension-draft`; details in
+[agent.md](agent.md#extension-emails)). It is the one place the model writes
+text that leaves the app, so it is the most tightly bounded:
+
+- The server assembles every fact (title, due time and zone, remaining work,
+  the real conflict from the triage shortfall or capacity check) and picks the
+  new deadline with the solver, so the request is deterministic and grounded.
+- The model has no tools and writes one paragraph; the server adds the subject
+  and the `[Instructor name]` and `[Your name]` placeholders.
+- Title and course come from untrusted documents: they are fenced in the
+  prompt and run through the injection flagging; a flagged assignment skips the
+  model.
+- The output is validated against the facts (plain text, length, 3 to 6
+  sentences, exact title, proposed date, no other date, time or duration).
+  Any failure, or no key, gives a fixed template, so the feature works without
+  a key and a hallucinated date can never reach the student.
+- Nothing is sent. The student edits, copies or opens `mailto:` and sends it
+  themselves.
+
 ### Tools
 
 | Tool | Proposal role | Effect |

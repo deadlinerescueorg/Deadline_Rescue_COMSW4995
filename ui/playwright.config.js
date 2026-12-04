@@ -1,6 +1,10 @@
 /**
  * Playwright Test configuration for the end-to-end demo checks.
  *
+ * The suite is deterministic: the demo starts with `--now` (see
+ * `e2e/clock.js`), the specs freeze the browser clock to the same instant, and
+ * the time zone is fixed below, so results do not depend on when it runs.
+ *
  * `webServer` builds the UI, then starts `python -m scripts.demo --serve` on
  * throwaway databases in a temp folder. The seed writes its input files
  * (PDF, .ics, text) into `<E2E_DIR>/inputs`, which the specs upload through
@@ -12,6 +16,8 @@
  *   locally when the bundled headless shell cannot run.
  * - `E2E_PYTHON`: Python used to start the demo (default `python`, so
  *   activate the repository's virtual environment first).
+ * - `E2E_PORT`: port of the demo server (default 8000); set it when another
+ *   server, or another run, already uses 8000.
  * - `E2E_DIR`: scratch folder for the databases and seed inputs (default: a
  *   new temp folder, shared with the worker processes through this variable).
  */
@@ -19,8 +25,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
+import { E2E_NOW } from "./e2e/clock.js";
 
-const PORT = 8000;
+const PORT = Number(process.env.E2E_PORT ?? 8000);
 const HOST = "127.0.0.1";
 
 // The config is loaded again in every worker; the first load exports the
@@ -69,7 +76,7 @@ export default defineConfig({
     // and serve from the repository root on fresh databases.
     command:
       `npm run build && cd .. && ${python} -m scripts.demo --serve` +
-      ` --port ${PORT} --db-dir "${dir}/db" --output "${dir}/inputs"`,
+      ` --port ${PORT} --now ${E2E_NOW} --db-dir "${dir}/db" --output "${dir}/inputs"`,
     url: `http://${HOST}:${PORT}/?demo=fresh`,
     reuseExistingServer: false,
     timeout: 180_000,

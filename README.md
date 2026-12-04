@@ -1,8 +1,8 @@
 # Deadline Rescue
 
-[![CI](https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/actions/workflows/codeql.yml)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995/badge)](https://scorecard.dev/viewer/?uri=github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995)
+[![CI](https://github.com/deadlinerescueorg/deadline-rescue/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/deadlinerescueorg/deadline-rescue/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/deadlinerescueorg/deadline-rescue/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/deadlinerescueorg/deadline-rescue/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/deadlinerescueorg/deadline-rescue/badge)](https://scorecard.dev/viewer/?uri=github.com/deadlinerescueorg/deadline-rescue)
 ![Python 3.11 | 3.12 | 3.13 | 3.14](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)
 
 Deadline Rescue is an LLM agent that helps students recover from disrupted
@@ -38,8 +38,8 @@ Requirements: Python 3.11 or newer (CI tests 3.11 to 3.14) and Node 24
 (`ui/.nvmrc`). The server needs no model key; each user adds their own Gemini or OpenRouter key in the app to use the chat assistant.
 
 ```sh
-git clone https://github.com/deadlinerescueorg/Deadline_Rescue_COMSW4995.git
-cd Deadline_Rescue_COMSW4995
+git clone https://github.com/deadlinerescueorg/deadline-rescue.git
+cd deadline-rescue
 uv venv && source .venv/bin/activate      # or: python -m venv .venv && source .venv/bin/activate
 uv pip install -r requirements.lock       # exact, hash-checked versions used by CI
                                           # (or: python -m pip install -r requirements.lock)
@@ -119,6 +119,16 @@ plans the most important work first, using each assignment's priority (set in
 Check details or on the checklist), never breaks a deadline or limit, and says
 plainly which assignments get less time or are skipped and why. Change a
 priority and make the plan again to see a different trade-off.
+
+When an assignment gets less time than it needs (or the whole plan does not
+fit), **Draft an email asking for more time** opens a calm dialog with an
+editable subject and email to the instructor. The server works out every fact
+itself (title, due date and time zone, remaining work, the real conflict, and
+the earliest later deadline at which the solver can give the assignment all its
+time). With a model key the assistant phrases the email; without one, or if its
+wording disagrees with those facts, a fixed template is used. **Copy** it or
+**Open in email app**; Deadline Rescue never sends email, so you review and send
+it yourself.
 
 ### Reading syllabi with your own key
 

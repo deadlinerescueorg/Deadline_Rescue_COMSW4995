@@ -21,7 +21,7 @@ import uvicorn
 from fastapi.testclient import TestClient
 from starlette.types import Message, Receive, Scope, Send
 
-from intake.api import TOKEN
+from intake.api import TOKEN, database
 from intake.documents import extract, pdf_pages
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time
@@ -188,6 +188,17 @@ class RehearsalTests(Folder):
         limits = fresh.get(f"{demo.API}/constraints").json()
         self.assertEqual(limits["daily_max_minutes"], demo.DAILY_LIMIT_MINUTES)
 
+    def test_seeded_work_is_stamped_with_the_frozen_clock(self) -> None:
+        """Logged work lands on the --now date, not the host's real date."""
+        now = datetime(2020, 3, 4, 15, 0, tzinfo=UTC)
+        prepared = demo.prepare(self.folder / "out", self.folder / "db", now)
+        demo.seed_workspaces(prepared, now)
+        with database() as db:
+            stamps = [r[0] for r in db.execute("SELECT recorded FROM intake_work")]
+        self.assertTrue(stamps)
+        for stamp in stamps:
+            self.assertEqual(datetime.fromisoformat(stamp), now)
+
     def test_confirm_refuses_a_candidate_that_needs_review(self) -> None:
         """An ambiguous deadline cannot be saved until the student fixes it."""
         demo.prepare(self.folder / "out", self.folder / "db")
@@ -351,6 +362,38 @@ class CommandTests(Folder):
         (wrapper,), options = run.call_args
         self.assertIsInstance(wrapper, demo.DemoWorkspaces)
         self.assertEqual((options["host"], options["port"]), ("127.0.0.1", 8124))
+
+    def test_serve_now_freezes_seed_and_planner_clock(self) -> None:
+        """``--now`` dates the inputs and pins the planner to that instant."""
+        built = self.folder / "root"
+        (built / "ui" / "dist").mkdir(parents=True)
+        (built / "ui" / "dist" / "index.html").write_text("<html>", encoding="utf-8")
+        frozen = datetime(2026, 12, 7, 10, tzinfo=ZoneInfo("America/New_York"))
+        seen: list[datetime] = []
+
+        def capture(*_: object, **__: object) -> None:
+            """Record the planner's clock while the server would be running."""
+            seen.append(scheduling_app.dependency_overrides[planning_time]())
+
+        try:
+            with (
+                patch.object(demo, "ROOT", built),
+                patch.object(uvicorn, "run", side_effect=capture),
+            ):
+                code, _, err = self.run_main(
+                    "--serve", "--now", "2026-12-07T10:00:00-05:00"
+                )
+        finally:
+            scheduling_app.dependency_overrides.pop(planning_time, None)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(seen, [frozen])
+        syllabus = (self.folder / "out" / "syllabus.txt").read_text("utf-8")
+        self.assertIn("Problem Set 3 due December 10, 2026", syllabus)
+
+    def test_now_needs_a_utc_offset(self) -> None:
+        """A naive ``--now`` is rejected rather than read in the local zone."""
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            demo.parser().parse_args(["--now", "2026-12-07T10:00:00"])
 
     def test_serve_needs_a_built_ui(self) -> None:
         """Without ``ui/dist`` the command stops with the fix to run."""

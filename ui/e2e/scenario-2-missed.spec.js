@@ -7,6 +7,11 @@
  * moved and approve the new draft.
  */
 import { expect, test } from "@playwright/test";
+import { freezeBrowserClock } from "./clock.js";
+
+test.beforeEach(async ({ page }) => {
+  await freezeBrowserClock(page);
+});
 
 test("scenario 2: replan after a missed session", async ({ page }) => {
   await page.goto("/?demo=missed");

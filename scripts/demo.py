@@ -21,6 +21,10 @@ goes stale. The inputs land in ``demo-output/`` (git-ignored):
   4-hour daily limit but fits once the limit is raised by one click
   (scenario 3).
 
+``--now <ISO instant with offset>`` freezes the clock for tests (the Playwright
+suite uses it): inputs, seed and planner all use that instant. It is a flag of
+this script only, so the app cannot be told to freeze time in production.
+
 ``--serve`` pins every browser to one pre-configured demo workspace (a 4-hour
 daily limit and 9 AM to 9 PM study hours) by supplying the workspace cookie
 when the browser has none. ``--preapprove`` additionally loads the syllabus,
@@ -50,7 +54,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from agent.api import app as agent_app
 from evaluation.intake.make_pdfs import render
-from intake.api import COOKIE_NAME
+from intake.api import COOKIE_NAME, database
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time
 from scheduling.checkins import session_blocks
@@ -392,12 +396,23 @@ def approve(client: TestClient, version_id: str) -> None:
     reply(client.post(f"{API}/versions/{version_id}/approve"))
 
 
-def log_work(client: TestClient, title: str, minutes: int) -> None:
-    """Log ``minutes`` of completed work on the assignment called ``title``."""
+def log_work(client: TestClient, title: str, minutes: int, now: datetime) -> None:
+    """Log ``minutes`` of completed work on the assignment called ``title``.
+
+    Intake stamps an entry with the host clock, but logged work counts against
+    the daily limit of the local day it was logged on. So the entry is
+    re-stamped to the frozen ``now`` straight after, in this script only.
+    """
     tasks: list[JSON] = reply(client.get(f"{INTAKE}/workspace")).json()["tasks"]
     task = next(item for item in tasks if item["title"] == title)
-    body = {"entry_id": str(uuid.uuid4()), "minutes": minutes}
+    entry = str(uuid.uuid4())
+    body = {"entry_id": entry, "minutes": minutes}
     reply(client.post(f"{INTAKE}/tasks/{task['id']}/work", json=body))
+    with database() as db:
+        db.execute(
+            "UPDATE intake_work SET recorded=? WHERE entry=?",
+            (now.astimezone(UTC).isoformat(), entry),
+        )
 
 
 def load_syllabus(client: TestClient, files: DemoFiles, first_day: date) -> None:
@@ -449,7 +464,7 @@ def seed_workspaces(prepared: Prepared, now: datetime) -> None:
         if not isinstance(version, str):
             raise DemoError("The seeded plan for the missed-session demo is empty.")
         approve(missed, version)
-    log_work(missed, "Problem Set 3", MISSED_LOGGED_MINUTES)
+    log_work(missed, "Problem Set 3", MISSED_LOGGED_MINUTES, now)
     # Scenario 2 starts at the "How did it go?" prompt, so a session must have ended.
     seeded = reply(missed.get(f"{API}/versions/latest-approved")).json()["plan"]
     if not finished_sessions(seeded["sessions"], now):
@@ -716,17 +731,37 @@ def describe(prepared: Prepared, host: str, port: int) -> str:
     )
 
 
-def serve(prepared: Prepared, host: str, port: int) -> None:
+def serve(
+    prepared: Prepared, host: str, port: int, frozen: datetime | None = None
+) -> None:
     """Seed the workspaces and run the combined app until interrupted.
+
+    ``frozen`` (the ``--now`` flag, for tests) seeds at that instant and also
+    pins the planner's clock to it for the life of the server. Without it the
+    seed and the planner use the real clock. Nothing but this function's
+    argument can turn the freeze on, so the app itself never reads it.
 
     Raises:
         DemoError: If the React UI has not been built, so the page would 404.
     """
     if not (ROOT / "ui" / "dist" / "index.html").exists():
         raise DemoError("Build the UI first: cd ui && npm ci && npm run build")
-    seed_workspaces(prepared, datetime.now(UTC))
+    seed_workspaces(prepared, frozen or datetime.now(UTC))
+    if frozen is not None:
+        scheduling_app.dependency_overrides[planning_time] = lambda: frozen
     print(describe(prepared, host, port), flush=True)
     uvicorn.run(DemoWorkspaces(agent_app), host=host, port=port, log_level="warning")
+
+
+def aware_instant(text: str) -> datetime:
+    """Parse an ISO 8601 instant that carries a UTC offset (for ``--now``)."""
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"not an ISO 8601 instant: {text}") from error
+    if moment.tzinfo is None:
+        raise argparse.ArgumentTypeError(f"needs a UTC offset, e.g. -05:00: {text}")
+    return moment
 
 
 def parser() -> argparse.ArgumentParser:
@@ -740,18 +775,25 @@ def parser() -> argparse.ArgumentParser:
     cli.add_argument("--port", type=int, default=DEFAULT_PORT)
     cli.add_argument("--db-dir", type=Path, help="folder for the three databases")
     cli.add_argument("--output", type=Path, default=OUTPUT_DIR, help="inputs folder")
+    cli.add_argument(
+        "--now",
+        type=aware_instant,
+        help="TEST ONLY: freeze the clock at this instant, e.g. "
+        "2026-12-07T10:00:00-05:00 (default: the real clock)",
+    )
     return cli
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Prepare the demo, then serve it, rehearse it or just print the inputs."""
     args = parser().parse_args(argv)
-    prepared = prepare(args.output, args.db_dir)
+    moment: datetime = args.now or datetime.now(UTC)
+    prepared = prepare(args.output, args.db_dir, moment)
     try:
         if args.serve:
-            serve(prepared, HOST, args.port)
+            serve(prepared, HOST, args.port, args.now)
         elif args.rehearse:
-            checks = rehearse(prepared, datetime.now(UTC))
+            checks = rehearse(prepared, moment)
             for check in checks:
                 print(f"{'PASS' if check.passed else 'FAIL'}  {check.label}")
                 print(f"      {check.detail}")

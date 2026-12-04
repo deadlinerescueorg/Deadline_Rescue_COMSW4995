@@ -208,9 +208,7 @@ def _owned_version(owner: str, version_id: str, store: PlanStore) -> StoredPlanV
     return plan
 
 
-def _current_version(
-    owner: str, version_id: str, store: PlanStore
-) -> StoredPlanVersion:
+def current_version(owner: str, version_id: str, store: PlanStore) -> StoredPlanVersion:
     """Check that an owned version still matches the current inputs."""
     plan = _owned_version(owner, version_id, store)
     if plan.input_revision != _plan_revision(owner, plan, store):
@@ -510,7 +508,7 @@ def approve_version(
     version_id: str, owner: Owner, now: PlanningTime, store: PlanStorage
 ) -> ApprovalReceipt:
     """Explicitly approve the exact validated draft in this workspace."""
-    plan = _current_version(owner, version_id, store)
+    plan = current_version(owner, version_id, store)
     if plan.approved_at is None and any(
         session.start < now for session in plan.sessions
     ):
@@ -661,7 +659,7 @@ def restore_approval(
 @router.get("/versions/{version_id}/calendar.ics", response_class=Response)
 def download_calendar(version_id: str, owner: Owner, store: PlanStorage) -> Response:
     """Download the latest approved version while its source inputs agree."""
-    plan = _current_version(owner, version_id, store)
+    plan = current_version(owner, version_id, store)
     if plan.approved_at is None:
         raise HTTPException(409, "Approve this plan version before downloading.")
     latest = store.latest_approved(owner)
