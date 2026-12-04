@@ -2,6 +2,7 @@
 
 import io
 import json
+import time
 import unittest
 from contextlib import redirect_stdout
 from dataclasses import replace
@@ -13,15 +14,43 @@ from zoneinfo import ZoneInfo
 import httpx2
 
 from agent.providers import OPENROUTER_URL
-from evaluation.scheduling.cases import evaluation_cases
+from evaluation.scheduling.cases import evaluation_cases, stress_cases
 from evaluation.scheduling.run import (
     Attempt,
     assess,
     main,
     openrouter_attempt,
     run_cases,
+    solver_attempt,
     summary,
 )
+
+
+class LoadedMachineTests(unittest.TestCase):
+    """Evaluation results must not depend on how busy the machine is."""
+
+    def test_a_late_start_leaves_the_stress_replans_unchanged(self) -> None:
+        """A search that starts two minutes late still finds the same plan.
+
+        The chained-prerequisite stress replans are the evaluation's longest
+        CP-SAT searches. Their deterministic budget, at one worker, fixes the
+        result; the wall-clock limit is only a safety net, so a heavily loaded
+        machine (here: two minutes lost before the search starts) must not
+        reach it and cut the search short.
+        """
+        case = next(c for c in stress_cases() if c.case_id == "chained_afternoons-01")
+        expected = solver_attempt(case)
+        real, calls = time.monotonic, [0]
+
+        def late() -> float:
+            """Start the clock on time, then report two minutes more."""
+            calls[0] += 1
+            return real() + (0.0 if calls[0] == 1 else 119.0)
+
+        with patch("scheduling.solver.monotonic", late):
+            slowed = solver_attempt(case)
+        self.assertEqual(slowed.status, expected.status)
+        self.assertEqual(slowed.sessions, expected.sessions)
 
 
 class EvaluationTests(unittest.TestCase):

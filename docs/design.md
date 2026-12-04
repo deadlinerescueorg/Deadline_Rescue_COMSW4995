@@ -340,12 +340,16 @@ A session is a run of back-to-back 30-minute blocks of one assignment (the
 card on the week grid). `POST /api/scheduling/versions/{id}/checkins` takes
 `{task_id, start, outcome, minutes?}` for the session starting at `start` and
 stores one row per `(owner, version, session)` in `session_checkins` (plan
-store, schema version 2). The session id is `task_id@UTC start`.
+store; the table came with schema version 2, and the store is now at
+version 4). The session id is `task_id@UTC start`.
 
 - **Outcomes.** `done` logs the whole session, `partly` logs `minutes`
   (1 to the session length) and `missed` logs nothing. Work goes through the
   intake store under a deterministic entry id, capped at what the assignment
-  still has left, so a retry cannot log twice. The plan store's write lock is
+  still has left, so a retry cannot log twice. A session over local midnight
+  logs each day's share under an id for that day of the session, so a retry
+  after a crash, even with other `partly` minutes, keeps each day's first
+  share and only adds days not logged yet. The plan store's write lock is
   held while logging, so concurrent taps are serialised.
 - **Idempotent.** The first answer wins. A repeat, even with another outcome,
   returns it with `already_recorded: true` and logs nothing.

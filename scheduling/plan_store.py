@@ -294,12 +294,20 @@ class PlanStore:
                 rows,
             )
 
-    def mark_pace_adjusted(self, owner: str, task_id: str) -> None:
-        """Flag a task whose estimate came from the learned pace."""
+    def mark_pace_adjusted(
+        self, owner: str, task_ids: Iterable[str], *, adjusted: bool = True
+    ) -> None:
+        """Flag (or, with ``adjusted=False``, unflag) tasks set from the pace.
+
+        Setting the flag is idempotent. Callers flag before writing the new
+        estimate and unflag only if that write fails (see
+        ``pace_report.apply_suggestions``).
+        """
         with self._database() as database:
-            database.execute(
-                "UPDATE pace_tasks SET adjusted = 1 WHERE owner = ? AND task = ?",
-                (owner, task_id),
+            database.execute("BEGIN IMMEDIATE")
+            database.executemany(
+                "UPDATE pace_tasks SET adjusted = ? WHERE owner = ? AND task = ?",
+                [(int(adjusted), owner, task_id) for task_id in task_ids],
             )
 
     def pace_adjusted(self, owner: str) -> set[str]:
@@ -510,7 +518,8 @@ def _migrate(database: sqlite3.Connection) -> None:
 
     Version 1 adds ``approval_seq`` and numbers existing approvals in their
     timestamp order (draft order for ties), matching the old ordering.
-    Version 2 adds the ``session_checkins`` table and 3 the ``pace_tasks`` one.
+    Version 2 adds the ``session_checkins`` table, 3 the ``pace_tasks`` one
+    and 4 ``workspace_constraints.revision``; ``_SCHEMA_VERSION`` is 4.
     """
     if database.execute("PRAGMA user_version").fetchone()[0] >= _SCHEMA_VERSION:
         return

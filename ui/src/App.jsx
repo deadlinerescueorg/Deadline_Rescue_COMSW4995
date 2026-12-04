@@ -466,6 +466,31 @@ export default function App() {
   }
 
   /**
+   * "Done early": finish a task at the time already logged, so pace learning
+   * remembers it went quicker. A stale read (409) refreshes and says why.
+   */
+  function finishEarly(task) {
+    return run(
+      `task:${task.id}`,
+      async () => {
+        try {
+          await api(
+            `/tasks/${encodeURIComponent(task.id)}/finish`,
+            json({ revision: task.revision }),
+          );
+        } catch (e) {
+          if (e?.status !== 409) throw e;
+          await refresh();
+          return e.message;
+        }
+        await refresh();
+        return "Done early — nice. We’ll remember you’re quicker at these.";
+      },
+      () => document.getElementById(taskHeadingId(task)),
+    );
+  }
+
+  /**
    * Keep a stored check-in and reload the saved work, without the full
    * `refresh`: that would set the approved plan aside, and doing the work
    * as planned should not.
@@ -1063,6 +1088,7 @@ export default function App() {
                     timeZone={tz}
                     disabled={busy || !ready}
                     onLog={logWork}
+                    onFinishEarly={finishEarly}
                     onRemove={removable.task ? removeTask : null}
                     onClearFinished={clearable ? clearFinished : null}
                     onPriority={setPriority}
