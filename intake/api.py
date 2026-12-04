@@ -50,6 +50,7 @@ from starlette.types import Message
 # response schemas from TypedDict return annotations.
 from typing_extensions import TypedDict
 
+from . import lexical
 from .calendars import BusyInterval, CalendarError, busy_intervals, zone
 from .documents import Candidate, DocumentError, extract, pdf_pages
 
@@ -93,6 +94,9 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
     ),
 )
 SCHEMA_VERSION = len(MIGRATIONS)
+# bm25 weights for the search table's columns (id, title, course, excerpt):
+# a title or course hit is stronger evidence than a word in a long excerpt.
+TASK_WEIGHTS = (0.0, 3.0, 2.0, 1.0)
 # One statement per intake table holding per-owner rows (DELETE /workspace).
 WORKSPACE_DELETES = (
     "DELETE FROM intake_work WHERE owner=?",
@@ -476,28 +480,28 @@ def planning_inputs(owner: str) -> PlanningInputs:
 
 
 def search_tasks(owner: str, query: str, course: str = "") -> list[str]:
-    """Retrieve task IDs by literal words across titles and supporting passages.
+    """Retrieve this owner's task IDs for ``query``, best match first.
 
-    Build a workspace-local full-text index for this small academic workload.
-    Quoting tokens keeps student input out of the FTS query language.
+    Builds a workspace-local full-text index over title, course and excerpt for
+    this small academic workload and ranks with :func:`intake.lexical.ranked_rowids`
+    (OR-matching with a relevance floor). The index only ever holds the
+    owner's rows, and student input never reaches the FTS query language.
     """
-    words = re.findall(r"\w+", query[:200])
-    if not words:
+    if not lexical.terms(query):
         return []
     with database() as db:
         db.execute(
-            "CREATE VIRTUAL TABLE temp.lookup USING fts5(id UNINDEXED,title,excerpt)"
+            "CREATE VIRTUAL TABLE temp.lookup USING fts5("
+            f"id UNINDEXED,title,course,excerpt,tokenize='{lexical.TOKENIZER}')"
         )
         db.execute(
-            "INSERT INTO lookup SELECT id,title,excerpt FROM intake_tasks"
+            "INSERT INTO lookup SELECT id,title,course,excerpt FROM intake_tasks"
             " WHERE owner=? AND (?='' OR course=?)",
             (owner, course, course),
         )
-        rows = db.execute(
-            "SELECT id FROM lookup WHERE lookup MATCH ? ORDER BY rank,id",
-            (" AND ".join(f'"{word}"' for word in words),),
-        )
-        return [row[0] for row in rows]
+        rowids = lexical.ranked_rowids(db, query, TASK_WEIGHTS)
+        ids = {r[0]: r[1] for r in db.execute("SELECT rowid,id FROM lookup")}
+        return [ids[rowid] for rowid in rowids]
 
 
 @router.get("/search")

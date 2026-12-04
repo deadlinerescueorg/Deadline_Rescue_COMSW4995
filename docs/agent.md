@@ -65,7 +65,7 @@ The deterministic explanations from `agent/explain.py` still use short labels wi
 | Tool | Proposal role | What it does |
 | --- | --- | --- |
 | `get_workspace` | (memory) | Snapshot of confirmed tasks, busy time, limits, versions and the newest pending proposals. |
-| `search_memory` | (memory/retrieval) | FTS over task titles and source excerpts (`intake.api.search_tasks`) plus the decision log. |
+| `search_memory` | (memory/retrieval) | FTS over task titles, course names and source excerpts (`intake.api.search_tasks`; OR-matched, stemmed, bm25-ranked) plus the decision log. |
 | `parse_instructions` | Parse course documents | Extracts candidates from pasted text and stages them in the review form. Nothing is saved until the student confirms. |
 | `parse_attachment` | Parse course documents | Same, for a PDF attached to the message. Offered only when a PDF is attached. Intake's 5 MiB, 50-page and selectable-text limits apply. |
 | `import_calendar_attachment` | Import calendar | Imports an attached `.ics` file for the selected window. Offered only when a calendar is attached. The file name reaches the model only fenced, as do route messages that quote file names. The 1 MiB limit applies, and a re-import replaces the busy times from the same filename. |
@@ -293,7 +293,22 @@ python -m scripts.aggregate_runs agent --category injection evaluation/agent/rea
 
 ## Retrieval evaluation
 
-`python -m evaluation.retrieval` measures how well `search_memory` (which wraps `intake.api.search_tasks` and `AgentStore.search_decisions`) finds the right records when students phrase things differently. 74 queries, written and committed before any run, are scored on five seeded workspaces. Recall@5 by type: exact 1.00, paraphrase 0.23, course-only 0.00, typo 0.00, abbreviation 0.00, decision 0.64; negative queries returned nothing (false-positive rate 0.00). Failures are mostly empty results, occasionally a wrong record. See [the write-up](../evaluation/retrieval/README.md) for causes. CI reruns it and compares with the committed `results.json`.
+`python -m evaluation.retrieval` measures how well `search_memory` (which wraps `intake.api.search_tasks` and `AgentStore.search_decisions`) finds the right records when students phrase things differently. 74 queries, written and committed before any run, are scored on five seeded workspaces. Both searches share `intake/lexical.py`: the course name is indexed with the title and excerpt; a record matches when it holds at least half of the query's content words (OR, ranked by bm25, title and course weighted above excerpt); words are stemmed with FTS5's `porter unicode61` tokenizer; a short documented alias table expands shorthand such as pset, hw and OS; and a long word that matches nothing is corrected to a word in the student's own records one edit away. Queries are still scoped to the owner's rows, words are quoted so student text never reaches the FTS syntax, and results still reach the model fenced as untrusted. Latency is 1 to 4 ms per call.
+
+To limit overfitting, the queries are split by a hash of the query id into a `tune` half (43; all design choices) and a `check` half (31; measured only). Recall@5 before and after, per half (negative queries: 0 false positives in both halves, 3 each):
+
+| Type | Tune n | Tune recall@5 | Check n | Check recall@5 | Check MRR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `exact` | 8 | 1.00 to 1.00 | 5 | 1.00 to 1.00 | 1.00 to 1.00 |
+| `paraphrase` | 7 | 0.43 to 1.00 | 6 | 0.00 to 1.00 | 0.00 to 1.00 |
+| `course_only` | 6 | 0.00 to 1.00 | 2 | 0.00 to 1.00 | 0.00 to 1.00 |
+| `typo` | 7 | 0.00 to 1.00 | 3 | 0.00 to 1.00 | 0.00 to 1.00 |
+| `abbreviation` | 7 | 0.00 to 1.00 | 6 | 0.00 to 1.00 | 0.00 to 1.00 |
+| `decision` | 5 | 0.60 to 0.80 | 6 | 0.67 to 0.50 | 0.67 to 0.50 |
+| **all positive** | 40 | 0.35 to 0.97 | 28 | 0.32 to 0.89 | 0.32 to 0.89 |
+| `negative` (false positives) | 3 | 0.00 to 0.00 | 3 | 0.00 to 0.00 | n/a |
+
+What still fails is semantic decision lookup with no shared word ("late night restrictions" versus "9 PM and midnight"; 4 of 11 decision queries). Embeddings are therefore still warranted for decision paraphrases but weakly for assignments, where the labelled set is now saturated. Details and the step-by-step table are in the [write-up](../evaluation/retrieval/README.md). CI reruns the evaluation and compares with the committed `results.json`.
 
 ## Tests
 
