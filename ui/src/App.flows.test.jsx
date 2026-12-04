@@ -1137,6 +1137,50 @@ describe("removing data", () => {
     expect(screen.queryByRole("button", { name: /Clear finished/ })).toBeNull();
   });
 
+  it("marks a task done early at the time it took, calmly", async () => {
+    const started = {
+      ...TASK,
+      minutes: 20,
+      completed_minutes: 40,
+      revision: 3,
+    };
+    const finished = { ...started, minutes: 0, estimated_minutes: 40 };
+    const fetchMock = serve({
+      [WORKSPACE]: [
+        ok({ tasks: [started], busy: [] }),
+        ok({ tasks: [finished], busy: [] }),
+      ],
+      "POST /api/intake/tasks/lab/finish": ok({
+        estimated_minutes: 40,
+        completed_minutes: 40,
+      }),
+    });
+    await open();
+    const item = screen.getByRole("listitem", { name: "Lab report" });
+    await userEvent.click(
+      within(item).getByRole("button", { name: "Mark Lab report done early" }),
+    );
+    expect(
+      await screen.findByText(
+        "Done early — nice. We’ll remember you’re quicker at these.",
+      ),
+    ).toBeTruthy();
+    const posts = calls(fetchMock, "POST /api/intake/tasks/lab/finish");
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0][1].body)).toEqual({ revision: 3 });
+    expect(posts[0][1].headers).toMatchObject(CSRF);
+    expect(screen.queryByRole("button", { name: /done early/ })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Clear finished (1)" }),
+    ).toBeTruthy();
+  });
+
+  it("offers Done early only once some time is logged", async () => {
+    serve({ [WORKSPACE]: ok({ tasks: [TASK], busy: [] }) });
+    await open();
+    expect(screen.queryByRole("button", { name: /done early/ })).toBeNull();
+  });
+
   it("says so when clearing finished assignments empties the checklist", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const done = { ...TASK, minutes: 0 };

@@ -8,6 +8,9 @@
  * twice. Each assignment has its own status region so "Progress saved." or
  * a conflict message appears beside the form that caused it.
  *
+ * Once some time is logged, "Done early" finishes an assignment at that time
+ * (the server lowers its estimate), so pace learning sees quicker work too.
+ *
  * Each assignment also has a priority control (what a "best plan" weighs
  * when not everything fits) and, when the current plan cuts it short, a
  * note saying how much time it gets.
@@ -40,6 +43,8 @@ function shortfallNote(shortfall) {
  * @param {boolean} props.disabled Lock every control (page busy).
  * @param {(task: object, entryId: string, minutes: number, input: HTMLInputElement) => void} props.onLog
  * @param {((task: object) => void)|null} props.onRemove Null hides "Remove".
+ * @param {((task: object) => void)|null} [props.onFinishEarly] Finish a task
+ *   at the time logged so far; null hides "Done early".
  * @param {((count: number) => void)|null} [props.onClearFinished] Remove every
  *   finished assignment at once; null hides "Clear finished".
  * @param {((task: object, priority: string) => void)|null} [props.onPriority]
@@ -62,6 +67,7 @@ export default function Checklist({
   disabled,
   onLog,
   onRemove,
+  onFinishEarly = null,
   onClearFinished = null,
   onPriority = null,
   onAddStage = null,
@@ -116,6 +122,7 @@ export default function Checklist({
               disabled,
               onLog,
               onRemove,
+              onFinishEarly,
               startDate,
               versionId,
               feedback,
@@ -132,6 +139,9 @@ export default function Checklist({
             );
             return view(t, {
               onPriority,
+              // The assignment's own step comes after its steps, so it can
+              // only be done early once they are all done.
+              openSteps: stages.some((st) => Number(st.minutes) > 0),
               onAddStage: t.stage == null ? onAddStage : null,
               stages: stages.map((st, i) =>
                 view(st, {
@@ -169,9 +179,11 @@ function Assignment({
   disabled,
   onLog,
   onRemove,
+  onFinishEarly = null,
   onPriority,
   onAddStage = null,
   stages = [],
+  openSteps = false,
   stepNumber = null,
   showMove = false,
   onMoveUp = null,
@@ -187,6 +199,7 @@ function Assignment({
   const done = Number(t.completed_minutes ?? 0);
   const left = Number(t.minutes) || 0;
   const percent = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  const canFinish = onFinishEarly && left > 0 && done > 0 && !openSteps;
   return (
     <li className="assignment" aria-labelledby={taskHeadingId(t)}>
       <div className="assignment-head">
@@ -232,6 +245,17 @@ function Assignment({
               onClick={() => setLogging((v) => !v)}
             >
               Log time
+            </button>
+          )}
+          {canFinish && (
+            <button
+              type="button"
+              className="link"
+              disabled={disabled}
+              aria-label={`Mark ${t.title} done early`}
+              onClick={() => onFinishEarly(t)}
+            >
+              Done early
             </button>
           )}
           {onRemove && (

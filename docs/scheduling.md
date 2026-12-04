@@ -247,7 +247,9 @@ The same model, single shot, also ran on the other splits on 2026-12-03. On deve
 estimates. Logged work is capped at the estimate, so an overrun shows up only
 when the student raises an estimate while working, and quicker work only when
 they mark a task "Done early" (`POST /api/intake/tasks/{id}/finish`, which
-lowers the estimate to the minutes logged). The plan store (`pace_tasks`,
+lowers the estimate to the minutes logged; in "Your assignments" the button
+appears once some time is logged, and not on an assignment whose steps are
+still open). The plan store (`pace_tasks`,
 added in plan-store schema version 3; the store is at version 4) therefore
 remembers each task's first estimate, its final estimate and logged minutes,
 and keeps that row when the task is later cleared or deleted. The first
