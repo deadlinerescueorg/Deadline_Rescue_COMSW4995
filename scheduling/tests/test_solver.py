@@ -398,7 +398,10 @@ class PlanQualityTests(unittest.TestCase):
         """Without a relabelled flow plan, CP-SAT still levels the greedy hint."""
         request = light_fortnight(chained=True)
         with patch("scheduling.solver._relabel", return_value=None):
-            result = solve_schedule(request, deterministic_time_limit=10)
+            # The wall limit is only a safety net far above the work budget.
+            result = solve_schedule(
+                request, time_limit_seconds=600, deterministic_time_limit=10
+            )
         self.assertEqual(result.status, SolveStatus.FEASIBLE)
         self.assertEqual(validate_schedule(request, result.sessions), ())
         self.assertLessEqual(max(daily_hours(request, result.sessions).values()), 4)

@@ -272,7 +272,14 @@ class _Budget:
     def limits(
         self, wall_cap: float | None = None, work_cap: float | None = None
     ) -> _Limits:
-        """Return the remaining limits, optionally capped, for one search."""
+        """Return the remaining limits, optionally capped, for one search.
+
+        With a deterministic budget the work cap governs the phase, so the
+        wall cap is not applied (the overall deadline still is): a loaded
+        machine must not cut a phase short of the work it is owed.
+        """
+        if self.deterministic is not None:
+            wall_cap = None
         return _Limits(self.wall(wall_cap), self.work(work_cap), self.deadline)
 
     def exhausted(self) -> bool:
