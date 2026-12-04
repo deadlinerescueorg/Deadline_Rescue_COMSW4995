@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from intake import lexical
 from intake.api import COOKIE_NAME, app, search_tasks
 
 BASE = "/api/intake"
@@ -143,3 +144,35 @@ def test_aliases_do_not_fire_on_ordinary_words() -> None:
     """Only whole alias tokens expand; 'post' or 'ostrich' do not become 'OS'."""
     assert search_tasks(OWNER, "ostrich") == []
     assert search_tasks(OWNER, "hwy") == []
+
+
+def test_single_typo_in_a_long_word_is_corrected(ids: dict[str, str]) -> None:
+    """One substituted, dropped, added or swapped letter still finds the word."""
+    for typo in ("Benchmrak", "Benchmrk", "Benchmmark", "Benchmork"):
+        assert search_tasks(OWNER, typo) == [ids["Indexing Benchmark"]], typo
+
+
+@pytest.mark.usefixtures("ids")
+def test_typo_correction_stays_conservative() -> None:
+    """Two edits, a wrong first letter or a short word are not corrected."""
+    assert search_tasks(OWNER, "Bnchmrk") == []
+    assert search_tasks(OWNER, "Bonchmrak") == []
+    assert search_tasks(OWNER, "enchmark") == []
+    assert search_tasks(OWNER, "Exms") == []
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        ("virtual", "vritual", True),
+        ("memory", "memry", True),
+        ("memory", "memoory", True),
+        ("memory", "mamory", True),
+        ("memory", "memory", False),
+        ("memory", "mmroey", False),
+        ("memory", "mem", False),
+    ],
+)
+def test_within_one_edit(a: str, b: str, expected: bool) -> None:
+    """Exactly one insertion, deletion, substitution or adjacent swap."""
+    assert lexical.within_one_edit(a, b) is expected

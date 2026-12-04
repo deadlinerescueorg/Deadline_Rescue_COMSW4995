@@ -30,6 +30,11 @@ TOKENIZER = "porter unicode61"
 # Longest query considered, and most terms kept from it.
 MAX_QUERY_CHARS = 200
 MAX_TERMS = 12
+# Query words shorter than this are never spell-corrected: one edit changes
+# too large a share of a short word, so near-misses are usually other words.
+MIN_FUZZY_CHARS = 5
+# Most near-miss spellings tried for one query word.
+MAX_CORRECTIONS = 3
 # Share of terms a record must contain, as a fraction (rounded up).
 MIN_COVERAGE = 0.5
 # Common English filler that carries no meaning for retrieval. Kept short and
@@ -157,6 +162,25 @@ def _alternatives(word: str) -> tuple[str, ...]:
     return tuple(found)
 
 
+def within_one_edit(a: str, b: str) -> bool:
+    """Report whether ``a`` and ``b`` differ by exactly one edit.
+
+    The edits are inserting, deleting or substituting one character, or
+    swapping two adjacent ones (the common typing slip). Linear time.
+    """
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    i = 0
+    while i < min(len(a), len(b)) and a[i] == b[i]:
+        i += 1
+    if len(a) == len(b):
+        if a[i + 1 :] == b[i + 1 :]:
+            return True  # one substitution
+        return a[i] == b[i + 1] and a[i + 1] == b[i] and a[i + 2 :] == b[i + 2 :]
+    longer, shorter = (a, b) if len(a) > len(b) else (b, a)
+    return longer[i + 1 :] == shorter[i:]  # one insertion or deletion
+
+
 def terms(query: str) -> list[tuple[str, ...]]:
     """Return one group of alternative phrases per content word in ``query``.
 
@@ -173,6 +197,22 @@ def _match(phrases: Sequence[str]) -> str:
     return " OR ".join(f'"{phrase}"' for phrase in phrases)
 
 
+def _hits(db: sqlite3.Connection, group: Sequence[str]) -> set[int]:
+    """Return the rowids of ``lookup`` containing any phrase of ``group``."""
+    rows = db.execute("SELECT rowid FROM lookup WHERE lookup MATCH ?", (_match(group),))
+    return {rowid for (rowid,) in rows}
+
+
+def _vocabulary(db: sqlite3.Connection) -> set[str]:
+    """Return the distinct lowercase words in every text column of ``lookup``."""
+    words: set[str] = set()
+    for row in db.execute("SELECT * FROM lookup"):
+        for value in row:
+            if isinstance(value, str):
+                words.update(WORD.findall(value.lower()))
+    return words
+
+
 def ranked_rowids(
     db: sqlite3.Connection,
     query: str,
@@ -185,15 +225,33 @@ def ranked_rowids(
     that already holds only the caller's own rows. ``weights`` is the ``bm25``
     weight per column, with ``0`` for UNINDEXED ones. Ties keep rowid order, so
     results are stable.
+
+    A query word that matches nothing exactly is spell-corrected against the
+    words of this owner's own rows: only when it has at least
+    :data:`MIN_FUZZY_CHARS` letters, and only to words with the same first
+    letter that are exactly one edit away (see :func:`within_one_edit`). Words
+    that already match are never altered, so correction cannot dilute a
+    correct query.
     """
     groups = terms(query)
     if not groups:
         return []
+    hits = [_hits(db, group) for group in groups]
+    vocabulary: set[str] | None = None
+    for i, group in enumerate(groups):
+        word = group[0]
+        if hits[i] or len(word) < MIN_FUZZY_CHARS:
+            continue
+        vocabulary = _vocabulary(db) if vocabulary is None else vocabulary
+        near = sorted(
+            w for w in vocabulary if w[0] == word[0] and within_one_edit(w, word)
+        )
+        if near:
+            groups[i] = (*group, *near[:MAX_CORRECTIONS])
+            hits[i] = _hits(db, groups[i])
     seen: dict[int, int] = {}
-    for group in groups:
-        for (rowid,) in db.execute(
-            "SELECT rowid FROM lookup WHERE lookup MATCH ?", (_match(group),)
-        ):
+    for rows in hits:
+        for rowid in rows:
             seen[rowid] = seen.get(rowid, 0) + 1
     need = max(1, math.ceil(MIN_COVERAGE * len(groups)))
     # FTS5 lets a table choose its ranking function; ``rank`` then orders by it.
