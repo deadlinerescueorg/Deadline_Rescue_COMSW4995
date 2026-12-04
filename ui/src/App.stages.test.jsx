@@ -119,7 +119,7 @@ async function fillStep(title, hours, due) {
     target: { value: hours },
   });
   if (due)
-    fireEvent.change(form.getByLabelText(/^Due/), { target: { value: due } });
+    fireEvent.change(form.getByLabelText(/^Finish by/), { target: { value: due } });
   await userEvent.click(form.getByRole("button", { name: "Add step" }));
 }
 

@@ -404,69 +404,79 @@ function StepForm({ task: t, stepCount, disabled, onAdd }) {
   const [title, setTitle] = useState("");
   const [hours, setHours] = useState("");
   const [due, setDue] = useState("");
+  const [open, setOpen] = useState(false);
   const id = useId();
   return (
-    <details className="step-form">
+    <details
+      className="step-form"
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
       <summary>Break into steps</summary>
-      <p className="hint">
-        Steps are planned in order, before the assignment’s final step.
-      </p>
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const minutes = Math.round(Number(hours) * 60);
-          if (await onAdd(t, { title: title.trim(), minutes, due })) {
-            setTitle("");
-            setHours("");
-            setDue("");
-          }
-        }}
-      >
-        <fieldset disabled={disabled}>
-          <legend className="visually-hidden">
-            Add a step to {t.title}
-            {stepCount ? ` (after ${stepCount})` : ""}
-          </legend>
-          <div className="field">
-            <label htmlFor={`task-${t.id}-step-name`}>Step name</label>
-            <input
-              id={`task-${t.id}-step-name`}
-              required
-              maxLength={200}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor={`${id}-hours`}>Time needed (hours)</label>
-            <input
-              id={`${id}-hours`}
-              type="number"
-              required
-              min={0.5}
-              max={336}
-              step={0.5}
-              inputMode="decimal"
-              value={hours}
-              onChange={(e) => setHours(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor={`${id}-due`}>Due (optional)</label>
-            <input
-              id={`${id}-due`}
-              type="datetime-local"
-              aria-describedby={`${id}-due-note`}
-              value={due}
-              onChange={(e) => setDue(e.target.value)}
-            />
-            <span className="field-note" id={`${id}-due-note`}>
-              Leave empty to share the assignment’s deadline.
-            </span>
-          </div>
-          <button>Add step</button>
-        </fieldset>
-      </form>
+      {/* Rendered only while open, so a closed form adds no fields. */}
+      {open && (
+        <>
+          <p className="hint">
+            Steps are planned in order, before the assignment’s final step.
+          </p>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const minutes = Math.round(Number(hours) * 60);
+              if (await onAdd(t, { title: title.trim(), minutes, due })) {
+                setTitle("");
+                setHours("");
+                setDue("");
+              }
+            }}
+          >
+            <fieldset disabled={disabled}>
+              <legend className="visually-hidden">
+                Add a step to {t.title}
+                {stepCount ? ` (after ${stepCount})` : ""}
+              </legend>
+              <div className="field">
+                <label htmlFor={`task-${t.id}-step-name`}>Step name</label>
+                <input
+                  id={`task-${t.id}-step-name`}
+                  required
+                  maxLength={200}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={`${id}-hours`}>Time needed (hours)</label>
+                <input
+                  id={`${id}-hours`}
+                  type="number"
+                  required
+                  min={0.5}
+                  max={336}
+                  step={0.5}
+                  inputMode="decimal"
+                  value={hours}
+                  onChange={(e) => setHours(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={`${id}-due`}>Finish by (optional)</label>
+                <input
+                  id={`${id}-due`}
+                  type="datetime-local"
+                  aria-describedby={`${id}-due-note`}
+                  value={due}
+                  onChange={(e) => setDue(e.target.value)}
+                />
+                <span className="field-note" id={`${id}-due-note`}>
+                  Leave empty to share the assignment’s deadline.
+                </span>
+              </div>
+              <button>Add step</button>
+            </fieldset>
+          </form>
+        </>
+      )}
     </details>
   );
 }
