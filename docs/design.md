@@ -253,6 +253,28 @@ through a free key. See [the agent guide](agent.md#using-gemini).
 - In sign-in mode the proxy must exempt this one path from authentication; everything else stays protected.
 - The approved plan is served even when the student's inputs have since changed, by design (see [the scheduling guide](scheduling.md#calendar-subscription-feed)).
 
+### Extension email
+
+When the work does not fit, a student can ask for a draft email to their
+instructor (`POST /api/agent/extension-draft`; details in
+[agent.md](agent.md#extension-emails)). It is the one place the model writes
+text that leaves the app, so it is the most tightly bounded:
+
+- The server assembles every fact (title, due time and zone, remaining work,
+  the real conflict from the triage shortfall or capacity check) and picks the
+  new deadline with the solver, so the request is deterministic and grounded.
+- The model has no tools and writes one paragraph; the server adds the subject
+  and the `[Instructor name]` and `[Your name]` placeholders.
+- Title and course come from untrusted documents: they are fenced in the
+  prompt and run through the injection flagging; a flagged assignment skips the
+  model.
+- The output is validated against the facts (plain text, length, 3 to 6
+  sentences, exact title, proposed date, no other date, time or duration).
+  Any failure, or no key, gives a fixed template, so the feature works without
+  a key and a hallucinated date can never reach the student.
+- Nothing is sent. The student edits, copies or opens `mailto:` and sends it
+  themselves.
+
 ### Tools
 
 | Tool | Proposal role | Effect |
