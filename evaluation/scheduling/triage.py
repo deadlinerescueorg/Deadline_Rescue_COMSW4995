@@ -78,6 +78,10 @@ class _Extras:
     completed: int = 0
 
 
+# Shared default for cases without extras; frozen, so safe to reuse.
+_NO_EXTRAS = _Extras()
+
+
 TaskSpec = tuple[str, int, int, Importance, tuple[str, ...]]
 
 
@@ -86,7 +90,7 @@ def _request(
     family: int,
     blocks: int,
     tasks: Sequence[TaskSpec],
-    extras: _Extras = _Extras(),
+    extras: _Extras = _NO_EXTRAS,
 ) -> ScheduleRequest:
     """Offer ``blocks`` study blocks from 09:00 local, with ``now`` at 09:00.
 
