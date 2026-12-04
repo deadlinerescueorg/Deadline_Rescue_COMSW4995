@@ -36,16 +36,18 @@ Person 2 can read `planning_inputs(owner)` with the trusted identifier supplied 
 
 | Method and path under /api/intake | Input | Result |
 | --- | --- | --- |
-| POST /parse/text | JSON with `text` and optional `timezone` (the workspace's IANA zone); optional BYOK headers `X-Model-Provider`, `X-Model-Name`, `X-Model-Key` | Editable candidate list; each has `reader` (`assistant` or `built-in`) and its `excerpt` (the source quote). Headers `X-Intake-Reader`, `X-Intake-Model-Requests`, `X-Intake-Dropped` (ungrounded model items), `X-Intake-Dropped-Invalid`, and when relevant `X-Intake-Fallback` (why the built-in reader was used although a key was sent) and `X-Intake-Flags` (instruction-like text in the document) |
+| POST /parse/text | JSON with `text` and optional `timezone` (the workspace's IANA zone); optional BYOK headers `X-Model-Provider`, `X-Model-Name`, `X-Model-Key` | Editable candidate list; each has `reader` (`assistant` or `built-in`), its `excerpt` (the source quote) and `document` (the id of the staged document text, see `POST /confirm`). Headers `X-Intake-Reader`, `X-Intake-Model-Requests`, `X-Intake-Dropped` (ungrounded model items), `X-Intake-Dropped-Invalid`, and when relevant `X-Intake-Fallback` (why the built-in reader was used although a key was sent) and `X-Intake-Flags` (instruction-like text in the document) |
 | POST /parse/pdf | Multipart `file` and optional `timezone` field; the same optional BYOK headers | Candidates with filename, page and excerpt; the same fields and headers as `/parse/text` |
-| POST /confirm | JSON with timezone and reviewed tasks | Atomic upsert by workspace and candidate UUID |
+| POST /confirm | JSON with timezone and reviewed tasks (a draft's optional `document` id makes its document's text saved) | `{confirmed, documents_kept, documents_skipped}`. Atomic upsert by workspace and candidate UUID |
+| GET /documents | Workspace cookie | Saved documents: `id`, `name`, `course`, `pages`, `characters` (never the text) |
+| DELETE /documents/{document_id} | 64-hex document id | 204 after deleting that document's text (assignments stay); 404 if it is not saved in this workspace |
 | POST /calendar | Multipart file, start (YYYY-MM-DD), timezone | `{count, source, replaced}`. Replaces the same filename's busy intervals after successful parsing; `replaced` is true when a calendar with that filename already existed |
 | POST /tasks/{task_id}/work | JSON with entry_id (retry UUID) and minutes | Log partial or completed work |
 | GET /workspace | Workspace cookie | Tasks with remaining effort, busy intervals, calendar windows and plan versions |
 | GET /search | q and optional course | Ranked task IDs matching title or source evidence |
 | DELETE /tasks/{task_id} | Task UUID | 204 after deleting the task (its logged minutes stay, detached, and still count against the day's limit); 404 if it is not in this workspace |
 | DELETE /calendars/{source} | Stored base filename, percent-encoded | 204 after deleting that calendar's window and busy intervals; 404 if unknown |
-| DELETE /workspace | Workspace cookie | 204 after deleting every intake record for the workspace (tasks, work, busy intervals, calendars, legacy plan snapshots); the response expires the cookie so the next request starts a fresh workspace |
+| DELETE /workspace | Workspace cookie | 204 after deleting every intake record for the workspace (tasks, work, busy intervals, calendars, saved and pending document text, legacy plan snapshots); the response expires the cookie so the next request starts a fresh workspace |
 
 Served alone, `DELETE /workspace` clears intake data, which is all this server stores. In the full app (`agent.api:app`) the same path deletes agent memory (`DEADLINE_AGENT_DB`), then scheduling plan versions, approvals and study limits (`DEADLINE_PLAN_DB`), then intake records; `scheduling.api:app` alone deletes scheduling and intake data. The stores are separate files, so a store error answers 503 and keeps the cookie; intake goes last, so a retry finishes the delete. Chat-turn rate-limit timestamps (no content) are kept. In sign-in mode the owner stays the same, so deleting cannot reset that user's turn allowance; a cookie workspace gets a new owner and a fresh allowance anyway (as it does when a client drops its cookie), which `DEADLINE_AGENT_DAILY_TURNS` bounds.
 

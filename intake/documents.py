@@ -34,7 +34,7 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from io import BytesIO
-from typing import NamedTuple
+from typing import NamedTuple, NotRequired
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -288,6 +288,8 @@ class Candidate(TypedDict):
     an effort estimate (see :func:`effort`); the student can always change it.
     ``reader`` is ``"built-in"`` for these rules and ``"assistant"`` for a
     draft read by the student's model (see :mod:`intake.assisted`).
+    ``document`` is added by the API after parsing: the id of the staged
+    document the draft came from (see :mod:`intake.library`).
     """
 
     id: str
@@ -302,6 +304,7 @@ class Candidate(TypedDict):
     note: str
     needs_date_review: bool
     reader: str
+    document: NotRequired[str]
 
 
 def pdf_pages(data: bytes) -> list[str]:

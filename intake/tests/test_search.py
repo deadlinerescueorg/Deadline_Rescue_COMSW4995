@@ -190,3 +190,18 @@ def test_typo_correction_splits_underscored_titles() -> None:
     ):
         ids = _seed("u" * 43, [("Indexing_Benchmark", "COMS W4111", "Report.")])
         assert search_tasks("u" * 43, "Benchmrak") == [ids["Indexing_Benchmark"]]
+
+
+def test_bare_course_number_finds_infixed_code(ids: dict[str, str]) -> None:
+    """A code without its section letter finds COMS W4118 work, not W4111."""
+    assert set(search_tasks(OWNER, "coms 4118")) >= {
+        ids["Homework 1"],
+        ids["Midterm Exam"],
+    }
+    assert ids["Indexing Benchmark"] not in search_tasks(OWNER, "4118")
+
+
+def test_course_filter_ignores_section_letter(ids: dict[str, str]) -> None:
+    """The course filter accepts the code without or with the infix."""
+    found = search_tasks(OWNER, "homework", "COMS 4118 Operating Systems")
+    assert found == [ids["Homework 1"]]

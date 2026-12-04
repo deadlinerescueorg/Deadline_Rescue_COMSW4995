@@ -186,6 +186,37 @@ describe("AgentChat", () => {
     expect(document.querySelector("[aria-live]").textContent).toBe("");
   });
 
+  it("shows saved quotes again after a reload", async () => {
+    stub({
+      messages: [
+        { turn: "t", role: "user", content: "Late policy?", created: "x" },
+        {
+          turn: "t",
+          role: "assistant",
+          content: "Ten percent a day.",
+          created: "x",
+          citations: [
+            {
+              quote: "lose 10% per day, up to three days",
+              source: "syllabus.pdf",
+              page: 2,
+              course: "COMS 4995",
+            },
+            { quote: 5, source: "bad" },
+          ],
+        },
+      ],
+      actions: [],
+      proposals: [],
+    });
+    renderChat();
+    const quote = await within(transcript()).findByText(
+      "lose 10% per day, up to three days",
+    );
+    expect(quote.tagName).toBe("BLOCKQUOTE");
+    expect(within(transcript()).getAllByRole("figure")).toHaveLength(1);
+  });
+
   it("drops malformed history entries instead of crashing", async () => {
     stub({
       messages: [

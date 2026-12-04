@@ -106,6 +106,7 @@ function serve(routes) {
   const table = {
     "GET /api/scheduling/versions/latest-approved": ok({ plan: null }),
     "GET /api/agent/history": notFound(),
+    "GET /api/intake/documents": notFound(),
     [`GET ${CONSTRAINTS}`]: notFound(),
     "GET /api/scheduling/feed": notFound(),
     "GET /api/scheduling/pace": notFound(),
@@ -212,19 +213,22 @@ afterEach(() => {
 });
 
 describe("extraction time zone", () => {
-  it("sends the workspace zone with pasted text and uploaded PDFs", async () => {
+  // One test per upload kind: each pays for its own page load and keystrokes
+  // within the default test timeout, so a slow machine cannot tip a combined
+  // test over it.
+  it("sends the workspace zone with pasted text", async () => {
     const fetchMock = serve({
       [WORKSPACE]: ok({ tasks: [], busy: [] }),
       "POST /api/intake/parse/text": ok(CANDIDATES),
-      "POST /api/intake/parse/pdf": ok(CANDIDATES),
     });
     await open();
     await selectPlanningWindow();
 
-    await userEvent.type(
+    // Paste is one event; typing it key by key costs a timer per character.
+    await userEvent.click(
       screen.getByLabelText("Paste assignment instructions"),
-      "Lab 4 due Dec 4, 2026 at 5:00 PM ET",
     );
+    await userEvent.paste("Lab 4 due Dec 4, 2026 at 5:00 PM ET");
     await userEvent.click(
       screen.getByRole("button", { name: "Find assignments" }),
     );
@@ -234,8 +238,16 @@ describe("extraction time zone", () => {
       text: "Lab 4 due Dec 4, 2026 at 5:00 PM ET",
       timezone: ZONE,
     });
+  });
 
-    await userEvent.click(screen.getByRole("button", { name: "Add more" }));
+  it("sends the workspace zone with an uploaded PDF", async () => {
+    const fetchMock = serve({
+      [WORKSPACE]: ok({ tasks: [], busy: [] }),
+      "POST /api/intake/parse/pdf": ok(CANDIDATES),
+    });
+    await open();
+    await selectPlanningWindow();
+
     await userEvent.upload(
       screen.getByLabelText("Syllabus or assignment PDF"),
       new File(["%PDF"], "syllabus.pdf", { type: "application/pdf" }),
@@ -382,6 +394,41 @@ describe("grounded reading", () => {
     const [[, options]] = calls(fetchMock, "POST /api/intake/confirm");
     for (const task of JSON.parse(options.body).tasks)
       expect(task).not.toHaveProperty("reader");
+  });
+
+  it("sends the document id back and explains when its text was not kept", async () => {
+    const document = "d".repeat(64);
+    const fetchMock = serve({
+      [WORKSPACE]: [
+        ok({ tasks: [], busy: [] }),
+        ok({ tasks: [TASK], busy: [] }),
+      ],
+      "POST /api/intake/parse/text": ok(
+        CANDIDATES.map((c) => ({
+          ...c,
+          due: "2026-12-04T17:00",
+          minutes: 60,
+          document,
+        })),
+      ),
+      "POST /api/intake/confirm": ok({
+        confirmed: 2,
+        documents_kept: 0,
+        documents_skipped: 1,
+      }),
+    });
+    await open();
+    await selectPlanningWindow();
+    await findAssignments();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save 2 assignments" }),
+    );
+    expect(
+      await screen.findByText(/only see short excerpts from one document/),
+    ).toBeTruthy();
+    const [[, options]] = calls(fetchMock, "POST /api/intake/confirm");
+    for (const task of JSON.parse(options.body).tasks)
+      expect(task.document).toBe(document);
   });
 
   it("shows no label for drafts without a reader", async () => {
@@ -814,9 +861,14 @@ describe("planning messages", () => {
         "Approved earlier, but your details changed since.",
       ),
     ).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
-      "Your plan needs a quick refresh.",
-    );
+    // The headline follows the plan panel's state one render later (the panel
+    // reports it from an effect), so wait for it instead of reading it at once.
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Your plan needs a quick refresh.",
+      }),
+    ).toBeTruthy();
     // Missing titles must not crash the calendar.
     expect(
       screen.getByRole("region", { name: "Weekly schedule" }),
@@ -1579,9 +1631,14 @@ describe("calm defaults", () => {
     expect(
       await screen.findByRole("heading", { name: "Ways to make it fit" }),
     ).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
-      "This stretch is tight, but there are options.",
-    );
+    // The headline follows the plan panel's state one render later (the panel
+    // reports it from an effect), so wait for it instead of reading it at once.
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "This stretch is tight, but there are options.",
+      }),
+    ).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Study from 7 AM to 11 PM" }),
     ).toBeTruthy();
@@ -1675,9 +1732,14 @@ describe("calm defaults", () => {
       timezone: ZONE,
       triage: true,
     });
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
-      "Here’s the best plan that fits.",
-    );
+    // The headline follows the plan panel's state one render later (the panel
+    // reports it from an effect), so wait for it instead of reading it at once.
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Here’s the best plan that fits.",
+      }),
+    ).toBeTruthy();
     expect(plan().getByText(/Lab report gets 30 min of its 1 h/)).toBeTruthy();
     expect(screen.getByText("Gets 30 min of 1 h in this plan")).toBeTruthy();
     expect(screen.queryByText(/Every deadline/)).toBeNull();
