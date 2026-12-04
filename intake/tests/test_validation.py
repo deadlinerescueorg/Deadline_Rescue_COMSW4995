@@ -307,7 +307,7 @@ class DocumentTests(unittest.TestCase):
         """Library ValueErrors from pypdf never reach the student verbatim."""
         boom = ValueError("internal detail")
         with (
-            patch("intake.documents.PdfReader", side_effect=boom),
+            patch("intake.pdf.PdfReader", side_effect=boom),
             self.assertRaisesRegex(ValueError, "^The PDF could not be read"),
         ):
             read_pdf(b"%PDF-1.4")

@@ -13,7 +13,7 @@ from pypdf import PdfWriter
 from pypdf.generic import ContentStream, DictionaryObject, NameObject
 
 from evaluation.intake.make_pdfs import render
-from intake import documents
+from intake import pdf
 from intake.api import app
 from intake.documents import DocumentError, pdf_pages, read_pdf
 
@@ -60,8 +60,8 @@ class HostilePdfTests(unittest.TestCase):
         """Many moderately large pages share one decoded-content budget."""
         data = render("\f".join(["x" * 80] * 3))
         with (
-            patch.object(documents, "MAX_PAGE_CONTENT", 10_000),
-            patch.object(documents, "MAX_CONTENT", 300),
+            patch.object(pdf, "MAX_PAGE_CONTENT", 10_000),
+            patch.object(pdf, "MAX_CONTENT", 300),
             self.assertRaisesRegex(DocumentError, "Page 3 is too complex"),
         ):
             read_pdf(data)
@@ -69,7 +69,7 @@ class HostilePdfTests(unittest.TestCase):
     def test_time_limit(self) -> None:
         """Reading stops at the wall-clock limit with a student-safe message."""
         with (
-            patch.object(documents, "TIME_LIMIT_SECONDS", 0.001),
+            patch.object(pdf, "TIME_LIMIT_SECONDS", 0.001),
             self.assertRaisesRegex(DocumentError, "took too long"),
         ):
             pdf_pages(render("Lab 1 due Friday"))
@@ -87,7 +87,7 @@ class InProcessReadTests(unittest.TestCase):
         text = render("Lab 1 due Friday\fLab 2 due Monday")
         self.assertEqual(read_pdf(text), pdf_pages(text))
         writer = PdfWriter()
-        for _ in range(documents.MAX_PAGES + 1):
+        for _ in range(pdf.MAX_PAGES + 1):
             writer.add_blank_page(width=612, height=792)
         out = BytesIO()
         writer.write(out)
