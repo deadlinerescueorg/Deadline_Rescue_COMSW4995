@@ -1475,3 +1475,85 @@ summary {
   gap: 0.5rem;
   align-items: center;
 }
+
+/* ---------- Session check-ins ---------- */
+
+.checkins {
+  margin: 1rem 0;
+  padding: 0.85rem 1rem;
+  background: var(--lichen);
+  border-radius: var(--radius-small);
+}
+
+.checkins h3 {
+  margin: 0 0 0.25rem;
+}
+
+.checkins__status:empty {
+  display: none;
+}
+
+.checkins__list {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.checkins__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--line);
+}
+
+.checkins__what {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 10rem;
+}
+
+.checkins__what span {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+.checkins__actions,
+.checkins__minutes,
+.checkins__custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.checkins__minutes {
+  flex-basis: 100%;
+}
+
+.checkins__custom label {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.checkins__custom input {
+  width: 6.5rem;
+}
+
+.tag--ask {
+  text-decoration: none;
+  background: var(--paper);
+  color: var(--pine-strong);
+  border: 1px solid var(--line-strong);
+}
+
+.tag--ask:hover,
+.tag--ask:focus-visible {
+  background: var(--lichen);
+}

@@ -7,12 +7,22 @@
  * (via its key) whenever the window or the saved inputs change, and learns
  * what is on screen through `onState` so the page summary can describe it.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import CheckIns from "./CheckIns.jsx";
 import { json, requestCalendar, requestJson, saveCalendar } from "./api.js";
 import InfeasibleHelp from "./InfeasibleHelp.jsx";
-import { durationWords, plannedMinutes, studyDays } from "./plan.js";
+import {
+  awaitingCheckIn,
+  checkInKey,
+  durationWords,
+  plannedMinutes,
+  studyDays,
+} from "./plan.js";
+import useNow from "./useNow.js";
 import WeeklySchedule from "./WeeklySchedule.jsx";
 
+const NO_CHECKINS = Object.freeze({});
+const NO_LIST = Object.freeze([]);
 const FAILED_DRAFT = "Could not make a plan. Try again.";
 const PROGRESS = {
   generate: "Making your plan…",
@@ -75,6 +85,11 @@ function approvalSummary(sessions, timeZone, excluded) {
  *   `{generate}` so the page summary can start a plan.
  * @param {(text: string) => void} [props.onAsk] Put a question in the
  *   assistant's message box.
+ * @param {Record<string, object[]>} [props.checkIns] Recorded check-ins by
+ *   plan version id.
+ * @param {(version: string, receipt: object) => Promise<void>|void}
+ *   [props.onCheckedIn] Report a stored check-in so the page can keep it and
+ *   refresh progress.
  */
 export default function ScheduleDraft({
   startDate,
@@ -90,6 +105,8 @@ export default function ScheduleDraft({
   onState = () => {},
   controlsRef,
   onAsk,
+  checkIns: allCheckIns = NO_CHECKINS,
+  onCheckedIn = () => {},
 }) {
   // The parent remounts this component (via its key) when the assistant
   // produces a new draft, so the initial value is the only one needed.
@@ -123,6 +140,22 @@ export default function ScheduleDraft({
   const excluded = draft?.excluded_task_ids?.length ?? 0;
 
   useEffect(() => () => activeRequest.current?.abort(), []);
+
+  // Finished sessions of the approved plan wait here for "How did it go?".
+  const now = useNow();
+  const checkIns = allCheckIns[version] ?? NO_LIST;
+  const checkInOpen = Boolean(version && (approved || stale) && hasSessions);
+  const awaiting = useMemo(
+    () =>
+      new Set(
+        checkInOpen
+          ? awaitingCheckIn(sessions, checkIns, now).map((b) =>
+              checkInKey(b.task_id, b.start),
+            )
+          : [],
+      ),
+    [checkInOpen, sessions, checkIns, now],
+  );
 
   // Let the page lock other edits while a request here is in flight.
   useEffect(() => {
@@ -353,6 +386,19 @@ export default function ScheduleDraft({
             : `${excluded} assignments fall outside these two weeks, so they aren’t in this plan.`}
         </p>
       )}
+      {checkInOpen && (
+        <CheckIns
+          version={version}
+          tasks={calendarTasks}
+          sessions={sessions}
+          checkIns={checkIns}
+          timeZone={plan.timezone}
+          now={now}
+          disabled={locked}
+          onChecked={(receipt) => onCheckedIn(version, receipt)}
+          onReplan={() => schedule("replan")}
+        />
+      )}
       {plan && (
         <WeeklySchedule
           startDate={plan.start_date}
@@ -361,6 +407,7 @@ export default function ScheduleDraft({
           busy={busy}
           sessions={sessions ?? []}
           changes={draft?.changes}
+          awaiting={awaiting}
         />
       )}
     </div>

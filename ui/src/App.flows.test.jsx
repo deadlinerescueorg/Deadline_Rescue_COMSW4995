@@ -675,6 +675,88 @@ describe("planning messages", () => {
     ).toBeTruthy();
   });
 
+  it("checks in on a finished session, then replans the rest of the week", async () => {
+    const approved = {
+      version_id: "draft-a",
+      approved_at: "2026-11-25T15:00:00Z",
+      start_date: START,
+      timezone: ZONE,
+      sessions: DRAFT.result.sessions,
+      titles: { lab: "Lab report" },
+      inputs_changed: false,
+      checkins: [],
+    };
+    const fetchMock = serve({
+      [WORKSPACE]: ok({ tasks: [TASK], busy: [] }),
+      "GET /api/scheduling/versions/latest-approved": ok({ plan: approved }),
+      "POST /api/scheduling/versions/draft-a/checkins": ok({
+        session_id: "lab@20261125T153000Z",
+        task_id: "lab",
+        start: "2026-11-25T15:30:00Z",
+        end: "2026-11-25T16:00:00Z",
+        outcome: "missed",
+        logged_minutes: 0,
+        already_recorded: false,
+        superseded: false,
+      }),
+      "POST /api/scheduling/versions/draft-a/replan": ok({
+        ...DRAFT,
+        version_id: "draft-b",
+        explanation: "Lab report: added Thu Nov 26 at 10:00 AM",
+      }),
+    });
+    await open();
+    // The finished session shows a gentle prompt in the plan area.
+    const region = await screen.findByRole("region", {
+      name: "How did it go?",
+    });
+    await userEvent.click(
+      within(region).getByRole("button", { name: /^Missed/ }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Replan the rest of my week" }),
+    );
+    expect(
+      calls(fetchMock, "POST /api/scheduling/versions/draft-a/replan"),
+    ).toHaveLength(1);
+    expect(await screen.findByText("Why sessions moved")).toBeTruthy();
+    // The check-in is recorded once and the prompt does not return.
+    expect(
+      calls(fetchMock, "POST /api/scheduling/versions/draft-a/checkins"),
+    ).toHaveLength(1);
+    expect(screen.queryByRole("region", { name: "How did it go?" })).toBeNull();
+  });
+
+  it("does not prompt again for a session that already has a check-in", async () => {
+    serve({
+      [WORKSPACE]: ok({ tasks: [TASK], busy: [] }),
+      "GET /api/scheduling/versions/latest-approved": ok({
+        plan: {
+          version_id: "draft-a",
+          approved_at: "2026-11-25T15:00:00Z",
+          start_date: START,
+          timezone: ZONE,
+          sessions: DRAFT.result.sessions,
+          titles: { lab: "Lab report" },
+          inputs_changed: false,
+          checkins: [
+            {
+              session_id: "lab@20261125T153000Z",
+              task_id: "lab",
+              start: "2026-11-25T15:30:00+00:00",
+              end: "2026-11-25T16:00:00+00:00",
+              outcome: "done",
+              logged_minutes: 30,
+            },
+          ],
+        },
+      }),
+    });
+    await open();
+    await screen.findByRole("region", { name: "Weekly schedule" });
+    expect(screen.queryByRole("region", { name: "How did it go?" })).toBeNull();
+  });
+
   it("keeps the rest of the page working when the schedule panel crashes", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     serve({

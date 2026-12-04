@@ -1,6 +1,8 @@
 /** Unit tests for the plan summary and calendar helpers. */
 import { describe, expect, it } from "vitest";
 import {
+  awaitingCheckIn,
+  checkInKey,
   cleanTitle,
   clockRange,
   colorSlots,
@@ -141,5 +143,43 @@ describe("colorSlots", () => {
     expect(slots.get("t0")).toBe(0);
     expect(slots.get("t1")).toBe(COLOR_SLOTS - 1);
     expect(colorSlots(undefined).size).toBe(0);
+  });
+});
+
+describe("check-ins", () => {
+  const done = [
+    s("lab", "2026-12-01T14:00:00Z", "2026-12-01T14:30:00Z"),
+    s("lab", "2026-12-01T14:30:00Z", "2026-12-01T15:00:00Z"),
+    s("essay", "2026-12-01T15:00:00Z", "2026-12-01T15:30:00Z"),
+    s("essay", "2026-12-02T15:00:00Z", "2026-12-02T15:30:00Z"),
+  ];
+
+  it("names a session by task and instant, whatever the offset spelling", () => {
+    expect(checkInKey("lab", "2026-12-01T14:00:00Z")).toBe(
+      checkInKey("lab", "2026-12-01T14:00:00+00:00"),
+    );
+    expect(checkInKey("lab", "2026-12-01T14:00:00Z")).not.toBe(
+      checkInKey("essay", "2026-12-01T14:00:00Z"),
+    );
+  });
+
+  it("lists merged sessions that have ended and were not checked in", () => {
+    const waiting = awaitingCheckIn(done, [], NOW);
+    expect(waiting.map((b) => [b.task_id, b.end])).toEqual([
+      ["lab", "2026-12-01T15:00:00Z"],
+      ["essay", "2026-12-01T15:30:00Z"],
+    ]);
+  });
+
+  it("skips a session that has a check-in and one still ahead", () => {
+    const waiting = awaitingCheckIn(
+      done,
+      [{ task_id: "lab", start: "2026-12-01T14:00:00+00:00" }],
+      NOW,
+    );
+    expect(waiting.map((b) => b.task_id)).toEqual(["essay"]);
+    expect(awaitingCheckIn(done, [], new Date("2026-12-01T14:10:00Z"))).toEqual(
+      [],
+    );
   });
 });

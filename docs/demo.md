@@ -34,7 +34,7 @@ cookies are fixed and public, so the server only listens on `127.0.0.1`, and
 1. `git pull` on `main`.
 2. `cd ui && npm ci && npm run build` (the server refuses to start without
    `ui/dist`).
-3. `python -m scripts.demo --rehearse` prints nine `PASS` lines. Anything else,
+3. `python -m scripts.demo --rehearse` prints ten `PASS` lines. Anything else,
    stop and read the `FAIL` detail.
 4. Only if you will show chat: have your own Gemini key (from
    [Google AI Studio](https://aistudio.google.com/apikey)) or OpenRouter key
@@ -69,7 +69,7 @@ Open `http://127.0.0.1:8000/?demo=fresh`. Heading: **Let’s get you a plan.**
    America/New_York. Verify the deadline." Open **See where this came from** to
    show the source line. Select **Save 4 assignments**.
 4. Hero reads **You have 17 hours of work before Fri, Dec 11.** Select **Make my plan**.
-   Expected: **Here’s your plan: 17 hours over 5 days.** and a week grid.
+   Expected: **Here’s your plan: 17 hours over 5 days.** (6 late in the evening) and a week grid.
    Say: "Every session is validated independently; nothing is approved yet."
 5. Select **Approve this plan**. Expected: **Plan approved: 17 hours over 5
    days. Every deadline in these two weeks is covered.** and hero **You’re on
@@ -80,14 +80,21 @@ Open `http://127.0.0.1:8000/?demo=fresh`. Heading: **Let’s get you a plan.**
 ## Scenario 2: recovery after a missed work session
 
 Open `http://127.0.0.1:8000/?demo=missed`. The plan was approved yesterday, so
-its earlier sessions have passed. Only 30 minutes of **Problem Set 3** are
-logged. Heading: **Your plan needs a quick refresh.**
+its earlier sessions have passed and nobody has said how they went. Only 30
+minutes of **Problem Set 3** are logged. Heading: **Your plan needs a quick
+refresh.**
 
-1. Under **Your assignments**, **Problem Set 3** shows its progress. To log
-   more (optional), select **Log time**, a quick amount or **Minutes**, then
-   **Log completed work** ("Progress saved.").
+1. In **Your plan**, **How did it go?** lists the finished sessions, and the
+   same sessions on the week grid carry a **How did it go?** link. Each row has
+   **Done**, **Partly** (15, 30 or 45 minutes, or **Other minutes**) and
+   **Missed**.
 2. Say: "I missed yesterday's session, so some of this work is not done."
-3. Select **Replan, keeping what I can**.
+   Select **Missed** on the first row. Expected: "No problem, it happens. Want
+   to fit the rest into your week?" and the row disappears. After a reload
+   it does not come back. (**Done** would log the session's minutes instead.)
+3. Select **Replan the rest of my week** right away. The offer is not kept
+   across a reload; after one, use **Replan, keeping what I can**, which is
+   the same replan and is shown whenever the plan needs a refresh.
 4. Expected: status **Draft ready. Look it over, then approve it.** Most
    upcoming sessions are unchanged; open **Why sessions moved**: one line moves
    a session ("Final Presentation: moved from ... because other changes needed
@@ -147,7 +154,7 @@ and the plan still fits at 6 hours.
 
 Everything above runs without the chat model: intake, planning, approval,
 download, replan and the one-click fixes are deterministic. For scenario 2
-without chat, use **Log time** then **Replan, keeping what I can**, as written.
+without chat, use **Missed** then **Replan the rest of my week**, as written.
 Scenario 3's **Ask the assistant what to change** button needs the model; skip
 it and say so.
 

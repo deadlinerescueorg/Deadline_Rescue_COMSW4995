@@ -19,6 +19,7 @@
 import { useId, useRef, useState } from "react";
 import {
   clock,
+  checkInKey,
   clockRange,
   colorSlots,
   localDay,
@@ -104,7 +105,7 @@ function dayAndTime(iso, timeZone) {
 /**
  * Lay out one week: what falls on each day, and the hours worth showing.
  */
-function layout({ days, timeZone, sessions, busy, tasks, changes }) {
+function layout({ days, timeZone, sessions, busy, tasks, changes, awaiting }) {
   const blocks = mergeSessions(sessions);
   const movedFrom = new Map(
     (changes?.moved ?? []).map((m) => [sessionKey(m.current), m.previous]),
@@ -130,6 +131,7 @@ function layout({ days, timeZone, sessions, busy, tasks, changes }) {
         to: minuteOfDay(Date.parse(block.end), bounds),
         moved,
         isNew: block.parts.some((p) => added.has(sessionKey(p))),
+        waiting: awaiting?.has(checkInKey(block.task_id, block.start)) ?? false,
       });
     }
     for (const interval of busy ?? []) {
@@ -175,6 +177,8 @@ function layout({ days, timeZone, sessions, busy, tasks, changes }) {
  * @param {object[]} props.sessions Validated sessions (UTC timestamps).
  * @param {object} [props.changes] Difference from the previous version.
  * @param {object[]} [props.busy] Saved busy intervals `{source, start, end}`.
+ * @param {Set<string>} [props.awaiting] `checkInKey`s of finished sessions
+ *   still waiting for a check-in; each gets a gentle "How did it go?" link.
  * @param {boolean} [props.compact] Force the one-day agenda view.
  */
 export default function WeeklySchedule({
@@ -184,6 +188,7 @@ export default function WeeklySchedule({
   sessions,
   changes,
   busy = [],
+  awaiting,
   compact,
 }) {
   const [week, setWeek] = useState(0);
@@ -200,6 +205,7 @@ export default function WeeklySchedule({
     busy,
     tasks,
     changes,
+    awaiting,
   });
   const empty = columns.every(
     (day) => !day.items.some((i) => i.kind === "study"),
@@ -370,7 +376,7 @@ function GridItem({ item, style, timeZone, byTask, colors }) {
 }
 
 function StudyBlock({ item, style, timeZone, task, color, asRow = false }) {
-  const { block, moved, isNew } = item;
+  const { block, moved, isNew, waiting } = item;
   const title = task?.title ?? "Study session";
   const short = shortTitle(title);
   const time = clockRange(block.start, block.end, timeZone, item.shift);
@@ -402,6 +408,11 @@ function StudyBlock({ item, style, timeZone, task, color, asRow = false }) {
       </strong>
       <span className="block-time">{time}</span>
       {task?.course && asRow && <small>{task.course}</small>}
+      {waiting && (
+        <a className="tag tag--ask" href="#session-checkins">
+          How did it go?
+        </a>
+      )}
       {isNew && !moved.length && <span className="tag">New</span>}
       {moved.length > 0 && (
         <>

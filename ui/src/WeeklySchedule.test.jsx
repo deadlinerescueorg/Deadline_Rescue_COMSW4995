@@ -7,6 +7,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
+import { checkInKey } from "./plan.js";
 import WeeklySchedule from "./WeeklySchedule.jsx";
 
 const tasks = [
@@ -300,5 +301,29 @@ describe("WeeklySchedule", () => {
     const days = screen.getByRole("group", { name: "Choose a day" });
     await userEvent.click(within(days).getAllByRole("button")[0]);
     expect(screen.getByText("Nothing planned. A free day.")).toBeTruthy();
+  });
+
+  it("gently marks a finished session that is waiting for a check-in", () => {
+    const waiting = block(
+      "lab",
+      "2026-11-25T15:00:00Z",
+      "2026-11-25T16:00:00Z",
+    );
+    const ahead = block("lab", "2026-11-26T15:00:00Z", "2026-11-26T16:00:00Z");
+    render(
+      <WeeklySchedule
+        startDate={startDate}
+        timeZone={timeZone}
+        tasks={tasks}
+        sessions={[waiting, ahead]}
+        awaiting={new Set([checkInKey("lab", waiting.start)])}
+        compact={false}
+      />,
+    );
+    const prompts = screen.getAllByText("How did it go?");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0].closest("a").getAttribute("href")).toBe(
+      "#session-checkins",
+    );
   });
 });

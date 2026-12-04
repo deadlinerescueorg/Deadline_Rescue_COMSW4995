@@ -163,7 +163,7 @@ class RehearsalTests(Folder):
         for now in CLOCKS:
             with self.subTest(now=now.isoformat()):
                 checks = self.run_at(now)
-                self.assertEqual(len(checks), 9)
+                self.assertEqual(len(checks), 10)
                 failed = [f"{c.label}: {c.detail}" for c in checks if not c.passed]
                 self.assertEqual(failed, [])
 
@@ -325,7 +325,7 @@ class CommandTests(Folder):
         """A rehearsal prints one PASS line per expectation and exits 0."""
         code, out, _ = self.run_main("--rehearse")
         self.assertEqual(code, 0)
-        self.assertEqual(out.count("PASS"), 9)
+        self.assertEqual(out.count("PASS"), 10)
         self.assertNotIn("FAIL", out)
 
     def test_rehearse_fails_when_an_expectation_fails(self) -> None:

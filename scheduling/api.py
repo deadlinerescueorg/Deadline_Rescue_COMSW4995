@@ -8,9 +8,10 @@ from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, cast
+from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from intake.api import (
     Owner,
@@ -18,6 +19,7 @@ from intake.api import (
     PlanVersion,
     Short,
     expire_workspace_cookie,
+    log_work_capped,
     planning_inputs,
 )
 from intake.api import Session as HistorySession
@@ -25,11 +27,12 @@ from intake.api import app as intake_app
 from intake.api import database as intake_database
 from intake.api import delete_owner_data as delete_intake_data
 
+from .checkins import CheckIn, Outcome, session_blocks, session_id_for
 from .constraints import StudentConstraints, apply_constraints
 from .explain import STATUS_TEXT, explain_changes, explain_infeasible
 from .export import StoredPlanVersion, export_plan_ics
 from .intake_adapter import IntakeScheduleRequest, request_from_intake
-from .models import ScheduleRequest, Session
+from .models import ScheduleRequest, Session, as_utc
 from .plan_store import MAX_UNAPPROVED_DRAFTS, PlanStore, UnreadableVersionError
 from .replan import PlanDiff, ReplanResult, replan_schedule
 from .solver import SolveResult, SolveStatus, solve_schedule
@@ -93,6 +96,7 @@ class ApprovedSchedule:
     sessions: tuple[Session, ...]
     titles: dict[str, str]
     inputs_changed: bool
+    checkins: tuple[CheckIn, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -194,7 +198,7 @@ def _current_version(
 ) -> StoredPlanVersion:
     """Check that an owned version still matches the current inputs."""
     plan = _owned_version(owner, version_id, store)
-    if plan.input_revision != workspace_revision(owner, store):
+    if plan.input_revision != _plan_revision(owner, plan, store):
         raise HTTPException(409, "Workspace inputs changed. Generate a new draft.")
     return plan
 
@@ -202,6 +206,36 @@ def _current_version(
 def workspace_revision(owner: str, store: PlanStore) -> str:
     """Fingerprint the owner's current intake inputs and declared constraints."""
     return _input_revision(planning_inputs(owner), store.constraints(owner))
+
+
+def _plan_revision(owner: str, plan: StoredPlanVersion, store: PlanStore) -> str:
+    """Fingerprint the inputs as ``plan`` sees them.
+
+    Work the student checked in as ``done`` is exactly what the plan asked for,
+    so it is added back to the remaining minutes: doing the plan does not make
+    the plan look out of date. Partly work changes the remaining minutes, and a
+    missed session changes the fingerprint directly because it logs nothing,
+    so both leave the approval needing a refresh.
+    """
+    done: dict[str, int] = {}
+    missed: list[str] = []
+    for checkin in store.checkins(owner, plan.version_id):
+        if checkin.outcome == "done":
+            done[checkin.task_id] = (
+                done.get(checkin.task_id, 0) + checkin.logged_minutes
+            )
+        elif checkin.outcome == "missed":
+            missed.append(checkin.session_id)
+    inputs = planning_inputs(owner)
+    if done:
+        inputs["tasks"] = [
+            {**task, "minutes": task["minutes"] + done.get(task["id"], 0)}
+            for task in inputs["tasks"]
+        ]
+    revision = _input_revision(inputs, store.constraints(owner))
+    if not missed:
+        return revision
+    return sha256(json.dumps([revision, sorted(missed)]).encode()).hexdigest()
 
 
 def logged_work(owner: str) -> list[tuple[datetime, int]]:
@@ -466,6 +500,108 @@ def approve_version(
     return ApprovalReceipt(approved.version_id, cast("datetime", approved.approved_at))
 
 
+class CheckInRequest(BaseModel):
+    """How one planned session went; ``minutes`` only for ``partly``."""
+
+    model_config = ConfigDict(extra="forbid")
+    task_id: Short
+    start: AwareDatetime
+    outcome: Outcome
+    minutes: int | None = Field(default=None, gt=0, le=24 * 60)
+
+
+@dataclass(frozen=True)
+class CheckInReceipt:
+    """The stored check-in plus what the tap changed.
+
+    ``already_recorded`` marks a repeat tap or retry: nothing new was logged and
+    the original answer is returned. ``superseded`` marks a check-in on a
+    version that is no longer the latest approval; the work was still logged
+    but the client should not offer a replan from it.
+    """
+
+    session_id: str
+    task_id: str
+    start: datetime
+    end: datetime
+    outcome: Outcome
+    logged_minutes: int
+    already_recorded: bool
+    superseded: bool
+
+
+@router.post("/versions/{version_id}/checkins")
+def check_in_session(
+    version_id: str,
+    body: CheckInRequest,
+    owner: Owner,
+    now: PlanningTime,
+    store: PlanStorage,
+) -> CheckInReceipt:
+    """Record how a finished session went, logging completed work once.
+
+    Check-ins are idempotent per session and approved version: the first one
+    wins. They are accepted on any approved version, not only the latest,
+    because the student really did the work (or not) under that plan: work is
+    logged, and the receipt says ``superseded`` so no replan is offered from a
+    stale plan. A draft that was never approved is refused (409), as is a
+    session that has not ended (409). Raises 422 when the session is not in
+    the plan or ``minutes`` does not fit the outcome and session length.
+    """
+    plan = _owned_version(owner, version_id, store)
+    if plan.approved_at is None:
+        raise HTTPException(409, "Approve this plan before checking in on it.")
+    start = as_utc(body.start)
+    block = next(
+        (
+            b
+            for b in session_blocks(plan.sessions)
+            if b.task_id == body.task_id and b.start == start
+        ),
+        None,
+    )
+    if block is None:
+        raise HTTPException(422, "That session is not part of this plan.")
+    if block.end > now:
+        raise HTTPException(409, "That session has not ended yet.")
+    length = int((block.end - block.start).total_seconds() // 60)
+    planned = {"done": length, "partly": body.minutes, "missed": 0}[body.outcome]
+    if body.outcome == "partly" and (body.minutes is None or body.minutes > length):
+        raise HTTPException(422, f"Choose 1 to {length} minutes for a partial session.")
+    if body.outcome != "partly" and body.minutes is not None:
+        raise HTTPException(422, "Minutes only apply to a partly done session.")
+    session_id = session_id_for(block.task_id, block.start)
+    entry_id = str(uuid5(NAMESPACE_URL, f"checkin:{owner}:{version_id}:{session_id}"))
+    checkin = CheckIn(
+        session_id, block.task_id, block.start, block.end, body.outcome, 0
+    )
+    try:
+        stored, existed = store.record_checkin(
+            owner,
+            version_id,
+            checkin,
+            log_work=lambda: (
+                log_work_capped(owner, block.task_id, entry_id, planned or 0)
+                if planned
+                else 0
+            ),
+            recorded_at=now,
+        )
+    except LookupError as error:
+        raise HTTPException(404, str(error)) from error
+    latest = store.latest_approved(owner)
+    return CheckInReceipt(
+        stored.session_id,
+        stored.task_id,
+        stored.start,
+        stored.end,
+        stored.outcome,
+        stored.logged_minutes,
+        already_recorded=existed,
+        superseded=latest is None or latest.version_id != version_id,
+    )
+
+
 @router.get("/versions/latest-approved")
 def restore_approval(
     owner: Owner, store: PlanStorage, response: Response
@@ -485,7 +621,8 @@ def restore_approval(
             timezone=plan.request.timezone,
             sessions=plan.sessions,
             titles=dict(plan.titles),
-            inputs_changed=plan.input_revision != workspace_revision(owner, store),
+            inputs_changed=plan.input_revision != _plan_revision(owner, plan, store),
+            checkins=tuple(store.checkins(owner, plan.version_id)),
         )
     )
 
