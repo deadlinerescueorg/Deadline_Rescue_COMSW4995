@@ -271,7 +271,9 @@ class CheckInRulesTests(CheckInHarness):
     def test_unknown_session_and_version(self) -> None:
         """A session the plan never had, or a foreign version, is not found."""
         self.clock[0] = LATER
-        body = {"task_id": OTHER_ID, "start": NOW.isoformat(), "outcome": "missed"}
+        # The start of one of the other task's blocks, never one of OTHER_ID's.
+        start = next(s["start"] for s in self.sessions if s["task_id"] == TASK_ID)
+        body = {"task_id": OTHER_ID, "start": start, "outcome": "missed"}
         self.assertEqual(
             self.client.post(ROUTE.format(self.version), json=body).status_code, 422
         )

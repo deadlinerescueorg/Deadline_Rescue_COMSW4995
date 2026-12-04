@@ -42,6 +42,7 @@ Every returned schedule is checked by the independent validator first.
 """
 
 from bisect import bisect_right
+from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -464,6 +465,27 @@ def _validated(
     status: SolveStatus,
     solver_status: str,
 ) -> SolveResult:
+    """Regroup a slot assignment into contiguous sessions and validate it.
+
+    ``_contiguous`` first gives each task one run per local day where the
+    rules allow, at the same objective value. If that plan fails independent
+    validation, the assignment as solved is checked and released instead.
+    """
+    contiguous = _contiguous(request, objective, assignment)
+    if contiguous != assignment:
+        result = _checked(request, objective, contiguous, status, solver_status)
+        if result.status is not SolveStatus.INVALID_PLAN:
+            return result
+    return _checked(request, objective, assignment, status, solver_status)
+
+
+def _checked(
+    request: ScheduleRequest,
+    objective: "_Objective",
+    assignment: Assignment,
+    status: SolveStatus,
+    solver_status: str,
+) -> SolveResult:
     """Turn a slot assignment into sessions and release it only if it validates.
 
     A triage plan that leaves work unplanned is checked as a partial plan and
@@ -492,6 +514,91 @@ def _validated(
             SolveStatus.TRIAGE, solver_status, sessions, shortfalls=shortfalls
         )
     return SolveResult(status, solver_status, sessions)
+
+
+def _contiguous(
+    request: ScheduleRequest, objective: "_Objective", assignment: Assignment
+) -> Assignment:
+    """Regroup each local day's unretained blocks into one run per task.
+
+    The objective depends only on which slots are used (their soft costs and
+    each day's load), how many blocks each task gets (the triage shortfall)
+    and which (task, slot) pairs keep a previous block. So within one local
+    day the blocks that keep nothing can change hands at no cost, as long as
+    each task keeps as many of them on that day: per-task, per-day counts and
+    the set of used slots are unchanged, so are the daily limits, study
+    windows and triage shortfalls.
+
+    Each day's such blocks are dealt out in time order as runs, one task at a
+    time, earliest (tightened) horizon first among the tasks whose same-day
+    prerequisites have had their run. Ranking uses horizons tightened for
+    prerequisites even in triage, so a prerequisite is not crowded out by
+    unrelated work its dependent is waiting on. Retained blocks and blocks
+    across local midnight stay put. A day whose regrouping would end a block
+    after its task's deadline or put a dependent block before a prerequisite
+    block keeps its blocks as solved, and the whole regrouping is dropped if
+    it would somehow cost more. The caller still revalidates the result.
+    """
+    slots = objective.slots
+    limits = _tightened_limits(request, slots.limits)
+    tasks = {task.id: task for task in request.tasks if task.id in limits}
+    prerequisites = {
+        task_id: tuple(p for p in task.prerequisite_ids if p in tasks)
+        for task_id, task in tasks.items()
+    }
+    owner = {
+        index: task_id for task_id, indexes in assignment.items() for index in indexes
+    }
+    by_day: dict[int, list[int]] = {}
+    for index in sorted(owner):
+        day = slots.days[index]
+        if day >= 0 and not objective.retained(owner[index], index):
+            by_day.setdefault(day, []).append(index)
+    result = {task_id: set(indexes) for task_id, indexes in assignment.items()}
+    for indexes in by_day.values():
+        counts = Counter(owner[index] for index in indexes)
+        free = iter(indexes)
+        trial = {
+            task_id: chosen.difference(indexes) for task_id, chosen in result.items()
+        }
+        while counts:
+            ready = [
+                task_id
+                for task_id in counts
+                if not any(p in counts for p in prerequisites[task_id])
+            ]
+            task_id = min(ready, key=lambda key: (limits[key], tasks[key].due, key))
+            trial[task_id].update(next(free) for _ in range(counts.pop(task_id)))
+        if _keeps_rules(slots, tasks, prerequisites, trial):
+            result = trial
+    if objective.value(result) > objective.value(assignment):
+        return assignment
+    return result
+
+
+def _keeps_rules(
+    slots: _Slots,
+    tasks: Mapping[str, Task],
+    prerequisites: Mapping[str, Sequence[str]],
+    assignment: Assignment,
+) -> bool:
+    """Check the deadline and prerequisite order of a regrouped assignment.
+
+    Slots are chronological and never overlap, so a prerequisite's last slot
+    index below the dependent's first means its blocks all end first.
+    """
+    for task_id, indexes in assignment.items():
+        if not indexes:
+            continue
+        if slots.starts[max(indexes)] + BLOCK > tasks[task_id].due:
+            return False
+        first = min(indexes)
+        if any(
+            max(assignment.get(p, ()), default=-1) >= first
+            for p in prerequisites[task_id]
+        ):
+            return False
+    return True
 
 
 def _free_block_starts(request: ScheduleRequest) -> Iterator[datetime]:
