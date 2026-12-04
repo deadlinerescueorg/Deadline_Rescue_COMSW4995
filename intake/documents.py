@@ -74,7 +74,7 @@ NOT_A_DEPARTMENT = (
     "|DAY|GRADE|SCORE|POINTS|CLASS|LEVEL|TABLE|FIGURE|ITEM|STEP|PART"
 )
 COURSE = re.compile(
-    rf"\b(?!(?:{NOT_A_DEPARTMENT})\b)[A-Z]{{2,6}}\s{{0,3}}[A-Z]{{0,2}}\d{{3,4}}[A-Z]?\b"
+    rf"\b(?!(?:{NOT_A_DEPARTMENT})(?![A-Z]))[A-Z]{{2,6}}\s{{0,3}}[A-Z]{{0,2}}\d{{3,4}}[A-Z]?\b"
 )
 COURSE_LINE = re.compile(rf"^{COURSE.pattern}")
 TASK = re.compile(
@@ -95,7 +95,7 @@ DATE = re.compile(
     rf"\b(?:\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}/\d{{1,2}}/\d{{4}}"
     rf"|{MONTH}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?"
     # "29 November 2026": the year is required so "Lab 3 Mar 12" keeps March 12.
-    rf"|\d{{1,2}}(?:st|nd|rd|th)?\s+{MONTH}\.?,?\s+\d{{4}})(?![\dA-SU-Z])",
+    rf"|\d{{1,2}}(?:st|nd|rd|th)?[ \t]+{MONTH}\.?,?\s+\d{{4}})(?![\dA-SU-Z])",
     re.IGNORECASE,
 )
 # A numeric date with a two-digit year ("11/29/26"), which DATE does not read.

@@ -79,6 +79,13 @@ class CourseDenyTests(unittest.TestCase):
                 text = f"{word} 2026\nHomework 1 due Nov 29, 2026 at 5 PM\n"
                 self.assertEqual([r["course"] for r in rows(text)], [""])
 
+    def test_deny_words_glued_to_digits_are_refused(self) -> None:
+        """Deny words glued to their digits (FALL2026, TOTAL1000) are refused."""
+        for word in ("FALL2026", "TOTAL1000"):
+            with self.subTest(word=word):
+                text = f"{word}\nHomework 1 due Nov 29, 2026 at 5 PM\n"
+                self.assertEqual([r["course"] for r in rows(text)], [""])
+
     def test_real_codes_still_set_the_course(self) -> None:
         """Genuine codes are unaffected by the deny-set."""
         text = "HIST UN2001\nEssay 1 due Nov 29, 2026 at 5 PM\n"
@@ -126,6 +133,11 @@ class DateFormTests(unittest.TestCase):
         """A number before a month-day date is not read as a day-first date."""
         found = rows("Lab 3 due Mar 12, 2027 at 5 PM")
         self.assertEqual(found[0]["due"], "2027-03-12T17:00")
+
+    def test_day_first_date_cannot_span_a_line_break(self) -> None:
+        """An assignment number at a line end is not the day of the next line."""
+        found = rows("Lab 3\nNov 2026 at 5 PM")
+        self.assertTrue(all(r["due"] == "" for r in found))
 
     def test_two_digit_year_gets_a_clear_note(self) -> None:
         """A two-digit year is left blank with a note naming the problem."""
