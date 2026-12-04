@@ -43,7 +43,7 @@ Person 2 can read `planning_inputs(owner)` with the trusted identifier supplied 
 | POST /tasks/{task_id}/work | JSON with entry_id (retry UUID) and minutes | Log partial or completed work |
 | GET /workspace | Workspace cookie | Tasks with remaining effort, busy intervals, calendar windows and plan versions |
 | GET /search | q and optional course | Ranked task IDs matching title or source evidence |
-| DELETE /tasks/{task_id} | Task UUID | 204 after deleting the task and its logged work; 404 if it is not in this workspace |
+| DELETE /tasks/{task_id} | Task UUID | 204 after deleting the task (its logged minutes stay, detached, and still count against the day's limit); 404 if it is not in this workspace |
 | DELETE /calendars/{source} | Stored base filename, percent-encoded | 204 after deleting that calendar's window and busy intervals; 404 if unknown |
 | DELETE /workspace | Workspace cookie | 204 after deleting every intake record for the workspace (tasks, work, busy intervals, calendars, legacy plan snapshots); the response expires the cookie so the next request starts a fresh workspace |
 

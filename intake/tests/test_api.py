@@ -102,8 +102,8 @@ class ApiTestCase(unittest.TestCase):
 class DeleteTaskTests(ApiTestCase):
     """DELETE /tasks/{task_id}."""
 
-    def test_deletes_task_and_its_work(self) -> None:
-        """The task and its logged work disappear; other tasks stay."""
+    def test_deletes_task_but_keeps_its_logged_minutes(self) -> None:
+        """The task disappears and other tasks stay; its minutes remain logged."""
         keep, drop = task(title="Keep"), task(title="Drop")
         self.assertEqual(self.confirm(self.client, keep, drop).status_code, 200)
         work = {"entry_id": str(uuid4()), "minutes": 30}
@@ -115,8 +115,9 @@ class DeleteTaskTests(ApiTestCase):
             [t["title"] for t in self.state(self.client)["tasks"]], ["Keep"]
         )
         with closing(sqlite3.connect(self.db)) as db, db:
+            # The minutes stay (detached) so they still count against the day.
             self.assertEqual(
-                db.execute("SELECT COUNT(*) FROM intake_work").fetchone()[0], 0
+                db.execute("SELECT SUM(minutes) FROM intake_work").fetchone()[0], 30
             )
         self.assertEqual(self.client.delete(url).status_code, 404)
 
