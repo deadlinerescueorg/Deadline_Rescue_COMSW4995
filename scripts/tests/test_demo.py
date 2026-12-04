@@ -21,7 +21,7 @@ import uvicorn
 from fastapi.testclient import TestClient
 from starlette.types import Message, Receive, Scope, Send
 
-from intake.api import TOKEN
+from intake.api import TOKEN, database
 from intake.documents import extract, pdf_pages
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time
@@ -187,6 +187,17 @@ class RehearsalTests(Folder):
         self.assertEqual(fresh.get(f"{demo.INTAKE}/workspace").json()["tasks"], [])
         limits = fresh.get(f"{demo.API}/constraints").json()
         self.assertEqual(limits["daily_max_minutes"], demo.DAILY_LIMIT_MINUTES)
+
+    def test_seeded_work_is_stamped_with_the_frozen_clock(self) -> None:
+        """Logged work lands on the --now date, not the host's real date."""
+        now = datetime(2020, 3, 4, 15, 0, tzinfo=UTC)
+        prepared = demo.prepare(self.folder / "out", self.folder / "db", now)
+        demo.seed_workspaces(prepared, now)
+        with database() as db:
+            stamps = [r[0] for r in db.execute("SELECT recorded FROM intake_work")]
+        self.assertTrue(stamps)
+        for stamp in stamps:
+            self.assertEqual(datetime.fromisoformat(stamp), now)
 
     def test_confirm_refuses_a_candidate_that_needs_review(self) -> None:
         """An ambiguous deadline cannot be saved until the student fixes it."""
