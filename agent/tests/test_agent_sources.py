@@ -43,9 +43,18 @@ class SearchTests(unittest.TestCase):
 
     def test_course_filter_ignores_case_and_spacing(self) -> None:
         """A course filter keeps only that course."""
-        rows = [task(POLICY), task("Late work is never accepted.", "HIST 210")]
+        rows = [
+            task(POLICY),
+            task("Late work is never accepted.", "HIST 210"),
+            task("Late work is free.", "MCOMS 49950"),
+        ]
         found = search_passages(rows, "late", "coms4995")
         self.assertEqual({p.course for p in found}, {"COMS 4995"})
+
+    def test_first_id_keeps_ids_unique(self) -> None:
+        """A later search can number passages after earlier ones."""
+        (hit, *_) = search_passages([task(POLICY)], "late", first_id=4)
+        self.assertEqual(hit.id, "p4")
 
     def test_nothing_matches(self) -> None:
         """An unrelated question finds nothing; a stopword-only one too."""
@@ -120,6 +129,34 @@ class QuotedAnswerTests(AgentHarness):
         result = self.chat("Where do I park?")
         self.assertEqual(result["reply"], NOT_FOUND_REPLY)
         self.assertEqual(result["citations"], [])
+
+    def test_plan_in_same_turn_does_not_bypass_not_found(self) -> None:
+        """An unsupported answer is replaced even if a plan was drafted."""
+        self.confirm(assignment(excerpt=POLICY))
+        self.script(
+            call("search_documents", {"query": "parking permits"}),
+            call("generate_plan"),
+            say("Parking is free on weekends."),
+        )
+        result = self.chat("Where do I park? Also plan.")
+        self.assertEqual(result["reply"], NOT_FOUND_REPLY)
+
+    def test_second_search_does_not_overwrite_earlier_ids(self) -> None:
+        """Passage ids stay unique across searches in one turn."""
+        self.confirm(assignment(excerpt=POLICY))
+        result_steps = (
+            call("search_documents", {"query": "late policy"}),
+            call("search_documents", {"query": "final exam cumulative"}, "b"),
+            call(
+                "cite_quotes",
+                {"quotes": [{"passage": "p1", "quote": "lose 10% per day"}]},
+                "q",
+            ),
+            say("Ten percent a day."),
+        )
+        self.script(*result_steps)
+        result = self.chat("Late policy and final?")
+        self.assertEqual(len(result["citations"]), 1)
 
     def test_no_verified_quote_says_not_found(self) -> None:
         """Passages found but only a fabricated quote: still not found."""

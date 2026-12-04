@@ -67,9 +67,9 @@ class Passage:
 
 
 def _same_course(wanted: str, course: str) -> bool:
-    """Report whether ``course`` names ``wanted``, ignoring case and spacing."""
+    """Report whether ``course`` is ``wanted``, ignoring case and punctuation."""
     key = _NON_ALNUM.sub("", wanted.casefold())
-    return not key or key in _NON_ALNUM.sub("", course.casefold())
+    return not key or key == _NON_ALNUM.sub("", course.casefold())
 
 
 def cut(document: str) -> list[str]:
@@ -98,14 +98,18 @@ def cut(document: str) -> list[str]:
 
 
 def search_passages(
-    tasks: Iterable[Mapping[str, object]], query: str, course: str = ""
+    tasks: Iterable[Mapping[str, object]],
+    query: str,
+    course: str = "",
+    first_id: int = 1,
 ) -> list[Passage]:
     """Return the passages of saved assignment excerpts that answer ``query``.
 
     Each distinct (document, page, text) is searched once, however many
     assignments cite it. Only the ``tasks`` the caller passes are searched, so
     the caller's own workspace is the whole corpus. Passage ids (``p1``...)
-    follow rank order within this call.
+    follow rank order starting at ``first_id``, so a caller can keep them unique
+    across several searches.
     """
     found: dict[tuple[str, int | None, str], str] = {}
     for task in tasks:
@@ -146,7 +150,7 @@ def search_passages(
             text=rows[rowid - 1][4],
             document=rows[rowid - 1][3],
         )
-        for rank, rowid in enumerate(ranked, 1)
+        for rank, rowid in enumerate(ranked, first_id)
     ]
 
 

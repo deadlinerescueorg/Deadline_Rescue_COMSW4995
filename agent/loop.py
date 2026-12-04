@@ -526,7 +526,7 @@ def _final(turn: _Turn, text: str) -> TurnResult:
         return _finish(turn, "blocker", text, f"tool:{next(reversed(outstanding))}")
     if ctx.planned and all(s is SolveStatus.UNRESOLVED for s in ctx.planned):
         return _finish(turn, "blocker", text, "solver:unresolved")
-    if ctx.searched_documents and not ctx.citations and ctx.plan is None:
+    if ctx.searched_documents and not ctx.citations:
         # A document question with nothing verified: the model's own words
         # cannot stand in for a quote, so the answer is the fixed "not found".
         return _finish(turn, "answer", NOT_FOUND_REPLY)
