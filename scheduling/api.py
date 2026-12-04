@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
@@ -43,7 +44,9 @@ from .explain import (
     explain_changes,
     explain_head_starts,
     explain_infeasible,
+    explain_order,
     explain_triage,
+    explain_waiting,
 )
 from .export import StoredPlanVersion, export_feed_ics, export_plan_ics
 from .feed import (
@@ -204,10 +207,10 @@ def _history_entry(plan: StoredPlanVersion) -> PlanVersion:
 def _input_revision(
     inputs: PlanningInputs, constraints: StudentConstraints | None = None
 ) -> str:
-    """Fingerprint the current tasks, labels, occupied intervals and limits.
+    """Fingerprint the current tasks, labels, links, occupied intervals and limits.
 
-    Empty or absent student constraints leave the fingerprint unchanged, so
-    versions saved before constraints existed stay current.
+    Empty or absent student constraints and links leave the fingerprint
+    unchanged, so versions saved before either existed stay current.
     """
     tasks = sorted(
         (
@@ -224,6 +227,15 @@ def _input_revision(
     data: tuple[object, ...] = (tasks, busy)
     if busy or inputs["calendars"]:
         data += (inputs["calendars"],)
+    # Links (stage order) only join the fingerprint when there are some, so
+    # versions saved before they existed stay current.
+    links = sorted(
+        (task["id"], prerequisite)
+        for task in inputs["tasks"]
+        for prerequisite in task.get("prerequisites", [])
+    )
+    if links:
+        data += (("links", links),)
     if constraints is not None and not constraints.is_empty:
         data += (("constraints", constraints.fingerprint()),)
     return sha256(json.dumps(data).encode()).hexdigest()
@@ -386,6 +398,7 @@ def _explanation(
     result: SolveResult,
     changes: PlanDiff | None,
     titles: dict[str, str],
+    waiting: Sequence[str] = (),
 ) -> str | None:
     """Explain an outcome from the solved request (see ``SchedulePreview``)."""
     status = result.status
@@ -393,6 +406,8 @@ def _explanation(
         return explain_infeasible(request, titles)
     if status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL, SolveStatus.TRIAGE):
         lines = explain_head_starts(request, result.sessions, titles)
+        lines.extend(explain_order(request, result.sessions, titles))
+        lines.extend(explain_waiting(waiting, titles))
         if changes:
             lines.extend(explain_changes(changes, request, titles))
         if status == SolveStatus.TRIAGE:
@@ -421,10 +436,13 @@ def _draft_response(
         result = result.schedule
     version_id = None
     entry = None
+    names = {task["id"]: task["title"] for task in inputs["tasks"]}
+    waiting = [task_id for task_id, _ in adapted.waiting]
+    # Stored with the version: only tasks the request planned.
     titles = {
-        task["id"]: task["title"]
-        for task in inputs["tasks"]
-        if task["id"] not in adapted.excluded_task_ids
+        task_id: title
+        for task_id, title in names.items()
+        if task_id not in adapted.excluded_task_ids and task_id not in waiting
     }
     if (result.sessions or changes is not None) and result.status in (
         SolveStatus.FEASIBLE,
@@ -452,7 +470,7 @@ def _draft_response(
         version_id,
         changes,
         entry,
-        _explanation(adapted.request, result, changes, titles),
+        _explanation(adapted.request, result, changes, names, waiting),
     )
 
 
@@ -488,27 +506,23 @@ def replan_request(
 ) -> ReplanInputs:
     """Build the request a replan of ``version_id`` solves, for any caller.
 
-    The request uses current confirmed work, busy times and logged work, and
-    keeps the baseline's prerequisites and completed sessions. Declared
-    constraints replace the baseline's daily limit and study windows once a
-    workspace has saved them; otherwise the baseline's apply. Raises
-    HTTPException 404 for an unknown version, 409 for calendars that need a
-    reimport or prerequisites that no longer resolve, and 422 for bad input.
+    The request uses current confirmed work, busy times, logged work and
+    prerequisite links (stage order), and keeps the baseline's completed
+    sessions. Declared constraints replace the baseline's daily limit and
+    study windows once a workspace has saved them; otherwise the baseline's
+    apply. Raises HTTPException 404 for an unknown version, 409 for calendars
+    that need a reimport or a baseline that no longer fits the request, and
+    422 for bad input.
     """
     previous = _owned_version(owner, version_id, store)
     inputs = planning_inputs(owner)
     constraints = store.constraints(owner)
     adapted = _adapt_workspace(inputs, body, now, constraints, logged_work(owner))
     old_request = previous.request
-    prerequisites = {task.id: task.prerequisite_ids for task in old_request.tasks}
     request = adapted.request
     try:
         request = replace(
             request,
-            tasks=tuple(
-                replace(task, prerequisite_ids=prerequisites.get(task.id, ()))
-                for task in request.tasks
-            ),
             study_windows=(
                 old_request.study_windows
                 if constraints is None

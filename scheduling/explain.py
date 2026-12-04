@@ -400,3 +400,82 @@ def explain_changes(
             "needed or no longer fits."
         )
     return lines
+
+
+def explain_order(
+    request: ScheduleRequest,
+    sessions: Sequence[Session],
+    titles: Mapping[str, str],
+) -> list[str]:
+    """Say which planned work waits for other planned work (stage order).
+
+    Only links where both tasks have planned blocks are described, since the
+    plan only orders those. A simple chain (each step after exactly one other,
+    as an assignment's stages are) reads as one line in planned order; any
+    other task with links gets its own line naming what it follows.
+    """
+    planned = {session.task_id for session in sessions}
+    before = {
+        task.id: sorted(p for p in task.prerequisite_ids if p in planned)
+        for task in request.tasks
+        if task.id in planned
+    }
+    after: dict[str, list[str]] = {task_id: [] for task_id in before}
+    for task_id, prerequisites in before.items():
+        for prerequisite in prerequisites:
+            after[prerequisite].append(task_id)
+    first = {
+        task_id: min(s.start for s in sessions if s.task_id == task_id)
+        for task_id in before
+    }
+
+    def name(task_id: str) -> str:
+        return titles.get(task_id, "an assignment")
+
+    lines: list[str] = []
+    covered: set[str] = set()
+    heads = sorted(
+        (t for t in before if not before[t] and after[t]), key=first.__getitem__
+    )
+    for head in heads:
+        chain = [head]
+        while len(after[chain[-1]]) == 1 and len(before[after[chain[-1]][0]]) == 1:
+            chain.append(after[chain[-1]][0])
+        if len(chain) > 1 and len(after[chain[-1]]) == 0:
+            covered.update(chain[1:])
+            lines.append(
+                "In order: "
+                + ", then ".join(name(t) for t in chain)
+                + ". Each starts once the one before is planned to finish."
+            )
+    for task_id in sorted(before, key=first.__getitem__):
+        if before[task_id] and task_id not in covered:
+            names = sorted(name(p) for p in before[task_id])
+            joined = (
+                names[0]
+                if len(names) == 1
+                else (", ".join(names[:-1]) + " and " + names[-1])
+            )
+            verb = "is" if len(names) == 1 else "are"
+            lines.append(
+                f"{name(task_id)} starts once {joined} {verb} planned to finish."
+            )
+    return lines
+
+
+def explain_waiting(waiting: Sequence[str], titles: Mapping[str, str]) -> list[str]:
+    """Say which later steps are held back until the steps before them are done.
+
+    ``waiting`` are task ids the intake adapter left out of this plan because
+    an earlier step is unfinished (``IntakeScheduleRequest.waiting``).
+    """
+    if not waiting:
+        return []
+    names = [titles.get(task_id, "an assignment") for task_id in waiting]
+    joined = (
+        names[0] if len(names) == 1 else (", ".join(names[:-1]) + " and " + names[-1])
+    )
+    return [
+        f"Up next, once the steps before them are done: {joined}. They aren't "
+        "planned yet; make the plan again as you finish each step."
+    ]

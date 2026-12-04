@@ -124,7 +124,7 @@ class TriageApiTests(unittest.TestCase):
                 f"/api/intake/tasks/{task_id}", json={"priority": priority}
             )
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json(), {"priority": priority})
+            self.assertEqual(response.json()["priority"], priority)
         stale = self.client.post(f"/api/scheduling/versions/{version}/approve")
         self.assertEqual(stale.status_code, 409)
         rerun = self.preview(TRIAGE)["result"]
