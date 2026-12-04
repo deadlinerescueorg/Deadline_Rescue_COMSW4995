@@ -507,6 +507,7 @@ class FallbackTests(unittest.TestCase):
             ModelErrorKind.RATE_LIMITED,
             ModelErrorKind.UNAVAILABLE,
             ModelErrorKind.KEY_REJECTED,
+            ModelErrorKind.TRUNCATED,
         ):
             with self.subTest(kind=kind):
                 reading, _ = read(ModelError(kind, "x"))
