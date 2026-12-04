@@ -7,6 +7,7 @@ it. Unapproved drafts beyond the newest ``MAX_UNAPPROVED_DRAFTS`` per
 workspace are pruned; approved versions are never deleted.
 """
 
+import hmac
 import logging
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -50,6 +51,11 @@ CREATE TABLE IF NOT EXISTS plan_versions (
 CREATE TABLE IF NOT EXISTS workspace_constraints (
     owner TEXT PRIMARY KEY,
     data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS calendar_feeds (
+    owner TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
 );
 """
 _PLAN_TYPE: TypeAdapter[StoredPlanVersion] = TypeAdapter(StoredPlanVersion)
@@ -213,7 +219,7 @@ class PlanStore:
             return replace(plan, approved_at=stamp)
 
     def delete_owner(self, owner: str) -> None:
-        """Delete every version, approval and declared limit of ``owner``."""
+        """Delete every version, approval, declared limit and feed of ``owner``."""
         with self._database() as database:
             database.execute("BEGIN IMMEDIATE")
             database.execute("DELETE FROM plan_versions WHERE owner = ?", (owner,))
@@ -221,6 +227,50 @@ class PlanStore:
                 "DELETE FROM workspace_constraints WHERE owner = ?", (owner,)
             )
             database.execute("DELETE FROM session_checkins WHERE owner = ?", (owner,))
+            database.execute("DELETE FROM calendar_feeds WHERE owner = ?", (owner,))
+
+    def set_feed(self, owner: str, token_hash: str, created_at: datetime) -> None:
+        """Make ``token_hash`` the owner's one calendar-feed credential.
+
+        Only the SHA-256 hex digest of the token is stored, never the token. A
+        feed the owner already had is replaced in the same statement, which
+        revokes its token.
+        """
+        if not owner.strip():
+            raise ValueError("A workspace is required before creating a feed.")
+        with self._database() as database:
+            database.execute(
+                "INSERT INTO calendar_feeds (owner, token_hash, created_at)"
+                " VALUES (?, ?, ?) ON CONFLICT(owner) DO UPDATE SET"
+                " token_hash = excluded.token_hash, created_at = excluded.created_at",
+                (owner, token_hash, as_utc(created_at).isoformat()),
+            )
+
+    def clear_feed(self, owner: str) -> None:
+        """Revoke the owner's calendar feed, if any."""
+        with self._database() as database:
+            database.execute("DELETE FROM calendar_feeds WHERE owner = ?", (owner,))
+
+    def feed_created(self, owner: str) -> datetime | None:
+        """When the owner's current feed link was made, or None without one."""
+        with self._database() as database:
+            row = database.execute(
+                "SELECT created_at FROM calendar_feeds WHERE owner = ?", (owner,)
+            ).fetchone()
+        return None if row is None else datetime.fromisoformat(row[0])
+
+    def feed_owner(self, token_hash: str) -> str | None:
+        """Find the owner whose feed has this token hash, or None."""
+        with self._database() as database:
+            row = database.execute(
+                "SELECT owner, token_hash FROM calendar_feeds WHERE token_hash = ?",
+                (token_hash,),
+            ).fetchone()
+        # The lookup is already by hash, so timing reveals nothing about the
+        # token; compare again in constant time before trusting the row.
+        if row is None or not hmac.compare_digest(row[1], token_hash):
+            return None
+        return str(row[0])
 
     def checkins(self, owner: str, version_id: str) -> list[CheckIn]:
         """Read the owner's check-ins for one version, in session start order."""

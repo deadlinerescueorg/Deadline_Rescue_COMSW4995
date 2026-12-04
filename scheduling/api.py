@@ -1,6 +1,7 @@
 """Generate, revise, approve, and export workspace schedule versions."""
 
 import json
+import logging
 import os
 import sqlite3
 from dataclasses import dataclass, replace
@@ -10,7 +11,8 @@ from pathlib import Path
 from typing import Annotated, cast
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import PlainTextResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from intake.api import (
@@ -30,7 +32,15 @@ from intake.api import delete_owner_data as delete_intake_data
 from .checkins import CheckIn, Outcome, session_blocks, session_id_for
 from .constraints import StudentConstraints, apply_constraints
 from .explain import STATUS_TEXT, explain_changes, explain_infeasible, explain_triage
-from .export import StoredPlanVersion, export_plan_ics
+from .export import StoredPlanVersion, export_feed_ics, export_plan_ics
+from .feed import (
+    FEED_PATH,
+    FeedRateLimiter,
+    hash_token,
+    install_log_redaction,
+    is_well_formed,
+    new_token,
+)
 from .intake_adapter import IntakeScheduleRequest, request_from_intake
 from .models import ScheduleRequest, Session, as_utc
 from .plan_store import MAX_UNAPPROVED_DRAFTS, PlanStore, UnreadableVersionError
@@ -39,6 +49,11 @@ from .solver import SolveResult, SolveStatus, solve_schedule
 from .validation import TaskShortfall, task_shortfalls, validate_schedule
 
 router = APIRouter(prefix="/api/scheduling")
+logger = logging.getLogger(__name__)
+
+# The feed URL is a credential, and web servers log request paths: strip the
+# token from their access logs as soon as this module is loaded.
+install_log_redaction()
 
 
 class PreviewRequest(BaseModel):
@@ -679,6 +694,135 @@ def download_calendar(version_id: str, owner: Owner, store: PlanStorage) -> Resp
             "Cache-Control": "private, no-store",
         },
     )
+
+
+# --- Calendar subscription feed ------------------------------------------------
+# A student subscribes once in Google, Apple or Outlook Calendar. The URL holds
+# an unguessable token, so the read route needs no cookie (calendar apps cannot
+# send one). Creating and revoking the link are ordinary owner-scoped writes.
+
+CSRF_HEADER = "X-Requested-With"
+CSRF_VALUE = "deadline-rescue"
+# Calendar apps are asked to poll hourly; shared caches must never keep a copy,
+# and clients revalidate with the ETag so revocation takes effect at once.
+FEED_CACHE_CONTROL = "private, no-cache"
+# Sent on every answer from the public route, including errors.
+FEED_HEADERS = {
+    "Referrer-Policy": "no-referrer",
+    "X-Robots-Tag": "noindex, nofollow",
+    "X-Content-Type-Options": "nosniff",
+}
+_FEED_LIMITER = FeedRateLimiter()
+
+
+def feed_limiter() -> FeedRateLimiter:
+    """Provide the process-wide limiter for the public feed route."""
+    return _FEED_LIMITER
+
+
+FeedLimits = Annotated[FeedRateLimiter, Depends(feed_limiter)]
+
+
+def require_csrf_header(request: Request) -> None:
+    """Refuse a feed write that lacks the app's own ``X-Requested-With`` header.
+
+    A cross-site form or fetch cannot add the header without a CORS preflight,
+    which this app never grants. It is required outright (not only when the
+    browser marks the request cross-site) because these writes create or
+    destroy a credential.
+    """
+    if request.headers.get(CSRF_HEADER) != CSRF_VALUE:
+        raise HTTPException(
+            403,
+            "This request did not come from the Deadline Rescue page. "
+            "Reload the page and try again.",
+        )
+
+
+@router.get("/feed")
+def feed_status(
+    owner: Owner, store: PlanStorage, response: Response
+) -> dict[str, bool | str]:
+    """Say whether a feed link exists. The token is never returned again."""
+    response.headers["Cache-Control"] = "private, no-store"
+    created = store.feed_created(owner)
+    if created is None:
+        return {"active": False}
+    return {"active": True, "created_at": created.isoformat()}
+
+
+@router.post("/feed", status_code=201, dependencies=[Depends(require_csrf_header)])
+def create_feed(
+    owner: Owner, store: PlanStorage, now: PlanningTime, response: Response
+) -> dict[str, str]:
+    """Create the feed link, or replace it (which revokes the old one).
+
+    The response is the only time the token is shown; the server keeps its
+    SHA-256 digest. The URL is relative: the page adds its own origin.
+    """
+    response.headers["Cache-Control"] = "private, no-store"
+    token = new_token()
+    store.set_feed(owner, hash_token(token), now)
+    return {"url": f"{FEED_PATH}/{token}.ics", "created_at": now.isoformat()}
+
+
+@router.delete("/feed", status_code=204, dependencies=[Depends(require_csrf_header)])
+def revoke_feed(owner: Owner, store: PlanStorage) -> None:
+    """Turn the feed off. Repeating it is harmless."""
+    store.clear_feed(owner)
+
+
+def _feed_error(status: int, headers: dict[str, str] | None = None) -> Response:
+    """A plain-text answer that says nothing about why, with the feed headers."""
+    text = {404: "Not Found", 429: "Too Many Requests", 503: "Unavailable"}[status]
+    return PlainTextResponse(
+        text + "\n",
+        status,
+        headers={**FEED_HEADERS, "Cache-Control": "no-store", **(headers or {})},
+    )
+
+
+def _etag_matches(header: str | None, etag: str) -> bool:
+    """Whether an ``If-None-Match`` header lists ``etag`` (weak match, or ``*``)."""
+    if header is None:
+        return False
+    candidates = {part.strip().removeprefix("W/") for part in header.split(",")}
+    return "*" in candidates or etag in candidates
+
+
+@router.api_route("/feed/{token}.ics", methods=["GET", "HEAD"], response_class=Response)
+def read_feed(
+    token: str, request: Request, store: PlanStorage, limits: FeedLimits
+) -> Response:
+    """Serve an owner's latest approved plan to a calendar app, without sign-in.
+
+    Only the token in the URL authorizes it. Unknown, malformed and revoked
+    tokens all answer the same plain 404. The body is the latest approved
+    plan's events and nothing else, and it keeps being served after the
+    student's inputs change (the plan stays approved until they approve a new
+    one). With no approval yet it is a valid empty calendar.
+    """
+    digest = hash_token(token)
+    wait = limits.check(digest)
+    owner = store.feed_owner(digest) if is_well_formed(token) else None
+    if wait is None:
+        wait = limits.overall.hit() if owner else limits.unknown.hit()
+    if wait is not None:
+        return _feed_error(429, {"Retry-After": str(wait)})
+    if owner is None:
+        return _feed_error(404)
+    try:
+        body = export_feed_ics(store.latest_approved(owner), owner=owner)
+    except ValueError:
+        # Never log the owner or token. Answering with an error keeps what the
+        # subscriber's app already has, instead of emptying their calendar.
+        logger.warning("A subscribed plan failed validation and was not served.")
+        return _feed_error(503, {"Retry-After": "300"})
+    etag = f'"{sha256(body).hexdigest()[:32]}"'
+    headers = {**FEED_HEADERS, "Cache-Control": FEED_CACHE_CONTROL, "ETag": etag}
+    if _etag_matches(request.headers.get("If-None-Match"), etag):
+        return Response(status_code=304, headers=headers)
+    return Response(body, media_type="text/calendar", headers=headers)
 
 
 @router.get("/constraints")
