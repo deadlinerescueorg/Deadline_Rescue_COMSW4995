@@ -16,6 +16,14 @@ homeworks = "homeworks"
 # ("Milesone 3 presentation").
 Ned = "Ned"
 Milesone = "Milesone"
+# Deliberately misspelled student queries in the retrieval evaluation (the
+# `typo` query type in evaluation/retrieval/queries.py, echoed in results.json).
+Vritual = "Vritual"
+Confidance = "Confidance"
+Capaciters = "Capaciters"
+Equilibruim = "Equilibruim"
+Minimun = "Minimun"
+Regresion = "Regresion"
 
 [files]
 extend-exclude = [
