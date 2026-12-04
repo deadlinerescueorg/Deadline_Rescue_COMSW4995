@@ -311,6 +311,21 @@ class PureTests(unittest.TestCase):
         text = template_paragraph(facts(capacity=(180, 90)))
         self.assertIn("adds up to 3 h and only 1 h 30 min", text)
 
+    def test_a_greeting_and_sign_off_the_model_added_are_dropped(self) -> None:
+        """The server adds its own, so the model's are trimmed, not rejected."""
+        wrapped = f"Dear Professor [Name],\n\n{GOOD}\n\nBest regards,\n[Your Name]"
+        self.assertEqual(check_paragraph(wrapped, facts()), GOOD)
+
+    def test_decimal_hours_equal_to_the_facts_are_accepted(self) -> None:
+        """Writing 1.5 hours for 90 minutes matches the stated facts."""
+        text = GOOD.replace("1 h 30 min", "1.5 hours")
+        self.assertIsNotNone(check_paragraph(text, facts()))
+
+    def test_brackets_inside_a_sentence_are_still_rejected(self) -> None:
+        """A placeholder in the middle of the text is not a frame to trim."""
+        text = GOOD.replace("conflict", "conflict [reason]")
+        self.assertIsNone(check_paragraph(text, facts()))
+
     def test_may_the_verb_is_not_a_date(self) -> None:
         """Only a month with a day number counts as a date."""
         text = GOOD.replace("Would it", "May it")

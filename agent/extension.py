@@ -282,12 +282,38 @@ def allowed_numbers(facts: Facts) -> set[str]:
     figures = [facts.remaining_minutes, facts.planned_minutes, *(facts.capacity or ())]
     for minutes in figures:
         hours, rest = divmod(minutes, 60)
-        numbers |= {str(minutes), str(hours), str(rest)}
+        numbers |= {str(minutes), str(hours), str(rest), f"{minutes / 60:g}"}
     return numbers
+
+
+_GREETING = re.compile(
+    r"^\s*(?:subject:.*|(?:dear|hi|hello)\b[^.!?]*[,:]?)\s*$", re.IGNORECASE
+)
+_SIGN_OFF = re.compile(
+    r"^\s*(?:(?:thank you|thanks|best|sincerely|regards|kind regards|"
+    r"best regards|respectfully|warmly)\b[^.!?]{0,30}[,.!]?|\[[^\]]{1,40}\]|"
+    r"your name|student name)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _without_frame(text: str) -> str:
+    """Drop a greeting, subject line or sign-off the model added anyway.
+
+    The server supplies those, with the placeholders, so a model that writes
+    its own is not wrong; only what is left has to pass the checks.
+    """
+    lines = [line for line in text.strip().splitlines() if line.strip()]
+    while lines and _GREETING.match(lines[0]):
+        lines.pop(0)
+    while lines and _SIGN_OFF.match(lines[-1]):
+        lines.pop()
+    return "\n".join(lines)
 
 
 def _well_formed(text: str) -> str | None:
     """Return the paragraph on one line if it is plain text of a fitting size."""
+    text = _without_frame(text)
     if _MARKUP.search(text) or _LIST_LINE.search(text):
         return None
     paragraph = " ".join(text.split())

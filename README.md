@@ -120,6 +120,16 @@ Check details or on the checklist), never breaks a deadline or limit, and says
 plainly which assignments get less time or are skipped and why. Change a
 priority and make the plan again to see a different trade-off.
 
+When an assignment gets less time than it needs (or the whole plan does not
+fit), **Draft an email asking for more time** opens a calm dialog with an
+editable subject and email to the instructor. The server works out every fact
+itself (title, due date and time zone, remaining work, the real conflict, and
+the earliest later deadline at which the solver can give the assignment all its
+time). With a model key the assistant phrases the email; without one, or if its
+wording disagrees with those facts, a fixed template is used. **Copy** it or
+**Open in email app**; Deadline Rescue never sends email, so you review and send
+it yourself.
+
 ### Chat assistant
 
 The assistant turns plain-language updates into tool calls against the same

@@ -146,6 +146,14 @@ saved; **Your assignments** lists four).
    "Your limit is 4 h a day now."). **Study from 7 AM to 11 PM** is also offered.
    The plan is remade automatically: **Here’s your plan**. Say: "One click and
    the limit is saved in Settings under **Study limits**."
+4. Instead, before step 3, select **Draft an email asking for more time**. A
+   dialog opens with an editable **Subject** and **Email** (a short, polite note
+   with `[Instructor name]` and `[Your name]` to fill in, the real due date and
+   a specific new deadline the solver found), plus **Copy** and **Open in email
+   app**. Say: "You review and send it yourself; the app never sends email."
+   Without a model key this is a fixed template filled in by the server; with a
+   key the assistant phrases it, and any wording that disagrees with the plan is
+   replaced by the template. Press Escape to close.
 
 **Part B, alternative: when it cannot all fit.** Repeat steps 1-2, then instead
 of step 3:
@@ -157,7 +165,8 @@ of step 3:
    assignments**. Say: "It never says everything is covered; it says what was
    cut and why."
 2. Change **Priority for ...** on an assignment, then **Make the best plan
-   again** to see the trade-off move. **Approve this plan** and **Download
+   again** to see the trade-off move. The cut-short assignment also offers
+   **Draft an email asking for more time**. **Approve this plan** and **Download
    calendar (.ics)** work as usual. No model key needed.
 
 If you did part A's date entry, the extra Peer Review is a small assignment
