@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
+from uuid import NAMESPACE_URL, uuid5
 
 from fastapi.testclient import TestClient
 
@@ -29,7 +30,7 @@ from scheduling.plan_store import PaceTask, PlanStore
 
 ZONE = "America/New_York"
 HEADERS = {"X-Requested-With": "deadline-rescue"}
-IDS = [f"fd24e7ba-1d9c-4c55-bfa9-c8042ee23a{n:02d}" for n in range(8)]
+IDS = [str(uuid5(NAMESPACE_URL, f"pace-task-{n}")) for n in range(8)]
 
 
 def samples(course: str, *pairs: tuple[int, int]) -> list[PaceSample]:
@@ -191,7 +192,7 @@ class PaceApiTests(unittest.TestCase):
         self.client.post(
             f"/api/intake/tasks/{task_id}/work",
             json={
-                "entry_id": f"00000000-0000-4000-8000-0000000000{task_id[-2:]}",
+                "entry_id": str(uuid5(NAMESPACE_URL, f"work-{task_id}")),
                 "minutes": final,
             },
         ).raise_for_status()

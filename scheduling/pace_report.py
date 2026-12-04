@@ -7,10 +7,13 @@ through the intake handler, which keeps its own checks.
 """
 
 from datetime import datetime
-from typing import TypedDict
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
+
+# Pydantic needs typing_extensions.TypedDict on Python < 3.12 to build
+# response schemas from TypedDict return annotations.
+from typing_extensions import TypedDict
 
 from intake.api import Confirmation, PlanningInputs, Task, confirm, planning_inputs
 
