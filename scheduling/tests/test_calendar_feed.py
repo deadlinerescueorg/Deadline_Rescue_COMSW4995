@@ -61,8 +61,8 @@ def task(task_id: str, title: str, due: str) -> dict[str, str | int]:
 def summary(event: Event) -> tuple[str, str, datetime]:
     """An event's UID, title and start, the identity a calendar app tracks."""
     return (
-        str(event.decoded("UID").decode()),
-        str(event.decoded("SUMMARY").decode()),
+        str(event["UID"]),
+        str(event["SUMMARY"]),
         cast("datetime", event.decoded("DTSTART")),
     )
 
