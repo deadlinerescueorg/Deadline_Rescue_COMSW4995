@@ -8,8 +8,9 @@ Confirmed tasks and busy intervals are stored per *workspace* in SQLite:
 * ``intake_busy`` - half-open UTC intervals keyed by (owner, source file).
 * ``intake_calendars`` - the 14-day window and zone of each imported file.
 * ``intake_work`` - completed-work entries keyed by (owner, retry UUID).
-* ``intake_plans`` - deprecated intake-only plan snapshots (see
-  :func:`save_validated_plan`).
+* ``intake_plans`` - legacy intake-only plan snapshots. Nothing writes them any
+  more (scheduling keeps plan versions in its own store); they are still read
+  into plan history and deleted with the workspace.
 
 The schema is versioned with ``PRAGMA user_version`` and upgraded in place by
 :func:`migrate`. ``owner`` comes from the :func:`workspace` dependency, which
@@ -25,7 +26,7 @@ from collections.abc import Callable, Coroutine, Generator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal, cast
+from typing import Annotated, Any, Literal, NamedTuple, cast
 from uuid import UUID
 
 import httpx2
@@ -56,7 +57,16 @@ from .assisted import Reading, StudentReader, read_document, reader_for
 from .calendars import BusyInterval, CalendarError, busy_intervals, zone
 from .documents import Candidate, DocumentError, pdf_pages
 
+# Unfinished assignments due in the future that one workspace may hold. Finished
+# and past-due tasks are history and do not count, so a student is not blocked
+# mid-semester by work that no longer needs planning.
 MAX_TASKS = 30
+# Hard ceiling on every stored task, finished or not, so history cannot grow
+# without bound; "Clear finished" removes finished ones.
+MAX_STORED_TASKS = 300
+# The header the app's own pages send on writes (see ``require_csrf_header``).
+CSRF_HEADER = "X-Requested-With"
+CSRF_VALUE = "deadline-rescue"
 MAX_CALENDARS = 20
 MAX_PDF_BYTES = 5 * 1024 * 1024
 MAX_ICS_BYTES = 1024 * 1024
@@ -156,6 +166,11 @@ router = APIRouter(prefix="/api/intake", route_class=BodyLimitRoute)
 Short = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
 ]
+
+
+def utc_now() -> datetime:
+    """Return the current instant; tests replace it to freeze the clock."""
+    return datetime.now(UTC)
 
 
 def migrate(conn: sqlite3.Connection) -> None:
@@ -320,7 +335,7 @@ class SavedTask(TypedDict):
     due: str
     timezone: str
     minutes: int
-    priority: str
+    priority: Priority
     source: str
     page: int
     excerpt: str
@@ -576,47 +591,90 @@ def search_workspace(owner: Owner, q: Short, course: str = "") -> list[str]:
     return search_tasks(owner, q, course)
 
 
+class WorkState(NamedTuple):
+    """What a write transaction finds out before logging work.
+
+    ``entry`` is the ``(task, minutes)`` already stored under the entry id, or
+    ``None`` for a new entry. ``remaining`` is the minutes left on the task, or
+    ``None`` when this owner has no such task.
+    """
+
+    entry: tuple[str, int] | None
+    remaining: int | None
+
+
+def work_state(
+    db: sqlite3.Connection, owner: str, task_id: str, entry_id: str
+) -> WorkState:
+    """Read the idempotency and remaining-minutes facts for one work entry.
+
+    Call it inside a ``BEGIN IMMEDIATE`` transaction and write before it ends,
+    so concurrent callers see each other's entries. :func:`record_work` and
+    :func:`log_work_capped` differ only in what they do with the answer.
+    """
+    stored = db.execute(
+        "SELECT task,minutes FROM intake_work WHERE owner=? AND entry=?",
+        (owner, entry_id),
+    ).fetchone()
+    task = db.execute(
+        "SELECT minutes FROM intake_tasks WHERE owner=? AND id=?", (owner, task_id)
+    ).fetchone()
+    remaining = None
+    if task is not None:
+        done = db.execute(
+            "SELECT COALESCE(SUM(minutes),0) FROM intake_work WHERE owner=? AND task=?",
+            (owner, task_id),
+        ).fetchone()[0]
+        remaining = int(task[0]) - int(done)
+    return WorkState((stored[0], int(stored[1])) if stored else None, remaining)
+
+
+class WorkRow(NamedTuple):
+    """One completed-work entry to store."""
+
+    entry_id: str
+    task_id: str
+    minutes: int
+    recorded: datetime
+
+
+def append_work(db: sqlite3.Connection, owner: str, row: WorkRow) -> None:
+    """Insert one completed-work entry, stamped in UTC."""
+    db.execute(
+        "INSERT INTO intake_work(owner,entry,task,minutes,recorded) VALUES (?,?,?,?,?)",
+        (
+            owner,
+            row.entry_id,
+            row.task_id,
+            row.minutes,
+            row.recorded.astimezone(UTC).isoformat(),
+        ),
+    )
+
+
 @router.post("/tasks/{task_id}/work")
 def record_work(task_id: UUID, body: WorkEntry, owner: Owner) -> dict[str, int]:
     """Log completed minutes once, within the remaining estimate."""
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
-        entry = db.execute(
-            "SELECT task,minutes FROM intake_work WHERE owner=? AND entry=?",
-            (owner, str(body.entry_id)),
-        ).fetchone()
-        if entry:
-            if tuple(entry) != (str(task_id), body.minutes):
+        state = work_state(db, owner, str(task_id), str(body.entry_id))
+        if state.entry:
+            if state.entry != (str(task_id), body.minutes):
                 raise HTTPException(
                     409, "Work entry already used for a different update."
                 )
             return {"logged_minutes": body.minutes}
-        args = (owner, str(task_id))
-        task = db.execute(
-            "SELECT minutes FROM intake_tasks WHERE owner=? AND id=?", args
-        ).fetchone()
-        if task is None:
+        if state.remaining is None:
             raise HTTPException(404, "Assignment not found.")
-        done = db.execute(
-            "SELECT COALESCE(SUM(minutes),0) FROM intake_work WHERE owner=? AND task=?",
-            args,
-        ).fetchone()[0]
-        if done + body.minutes > task[0]:
+        if body.minutes > state.remaining:
             raise HTTPException(
                 409, "Remaining work changed. Refresh before logging progress."
             )
-        db.execute(
-            "INSERT INTO intake_work(owner,entry,task,minutes,recorded)"
-            " VALUES (?,?,?,?,?)",
-            (
-                owner,
-                str(body.entry_id),
-                str(task_id),
-                body.minutes,
-                datetime.now(UTC).isoformat(),
-            ),
+        append_work(
+            db,
+            owner,
+            WorkRow(str(body.entry_id), str(task_id), body.minutes, utc_now()),
         )
-
     return {"logged_minutes": body.minutes}
 
 
@@ -650,66 +708,20 @@ def log_work_capped(
     Callers that derive it should vet it with ``check_recorded`` first.
     Raises ValueError for a naive ``recorded``.
     """
-    stamp = datetime.now(UTC) if recorded is None else recorded
+    stamp = utc_now() if recorded is None else recorded
     if stamp.utcoffset() is None:
         raise ValueError("recorded must be timezone-aware.")
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
-        entry = db.execute(
-            "SELECT minutes FROM intake_work WHERE owner=? AND entry=?",
-            (owner, entry_id),
-        ).fetchone()
-        if entry:
-            return int(entry[0])
-        args = (owner, task_id)
-        task = db.execute(
-            "SELECT minutes FROM intake_tasks WHERE owner=? AND id=?", args
-        ).fetchone()
-        if task is None:
+        state = work_state(db, owner, task_id, entry_id)
+        if state.entry:
+            return state.entry[1]
+        if state.remaining is None:
             return 0
-        done = db.execute(
-            "SELECT COALESCE(SUM(minutes),0) FROM intake_work WHERE owner=? AND task=?",
-            args,
-        ).fetchone()[0]
-        logged = int(max(0, min(minutes, task[0] - done)))
+        logged = max(0, min(minutes, state.remaining))
         if logged:
-            db.execute(
-                "INSERT INTO intake_work(owner,entry,task,minutes,recorded)"
-                " VALUES (?,?,?,?,?)",
-                (owner, entry_id, task_id, logged, stamp.astimezone(UTC).isoformat()),
-            )
+            append_work(db, owner, WorkRow(entry_id, task_id, logged, stamp))
         return logged
-
-
-def save_validated_plan(owner: str, request_id: UUID, sessions: list[Session]) -> int:
-    """Archive a successful solver/validator result from trusted backend code.
-
-    Deprecated: the combined app stores plan versions in scheduling's own
-    store and merges these older ``intake_plans`` snapshots into history, so
-    this helper and table are kept only for earlier callers and data.
-    """
-    for slot in sessions:
-        if (
-            slot.start.utcoffset() is None
-            or slot.end.utcoffset() is None
-            or slot.start.timestamp() >= slot.end.timestamp()
-        ):
-            raise ValueError("Plan sessions require ordered, offset-qualified times.")
-    payload = json.dumps([v.model_dump(mode="json") for v in sessions], sort_keys=True)
-    with database() as db:
-        db.execute("BEGIN IMMEDIATE")
-        db.execute(
-            "INSERT INTO intake_plans(owner,request,recorded,sessions) VALUES (?,?,?,?)"
-            " ON CONFLICT(owner,request) DO NOTHING",
-            (owner, str(request_id), datetime.now(UTC).isoformat(), payload),
-        )
-        row = db.execute(
-            "SELECT version,sessions FROM intake_plans WHERE owner=? AND request=?",
-            (owner, str(request_id)),
-        ).fetchone()
-        if row[1] != payload:
-            raise ValueError("Plan request id already identifies a different snapshot.")
-        return int(row[0])
 
 
 @router.get("/workspace")
@@ -772,14 +784,6 @@ def confirm(body: Confirmation, owner: Owner) -> Confirmed:
         # Take the write lock before counting so concurrent batches cannot
         # jointly exceed the limit.
         db.execute("BEGIN IMMEDIATE")
-        existing = {
-            r[0]
-            for r in db.execute("SELECT id FROM intake_tasks WHERE owner=?", (owner,))
-        }
-        if len(existing | {r[1] for r in records}) > MAX_TASKS:
-            raise HTTPException(
-                422, f"A workspace supports up to {MAX_TASKS} confirmed tasks."
-            )
         completed = dict(
             db.execute(
                 "SELECT task,SUM(minutes) FROM intake_work WHERE owner=? GROUP BY task",
@@ -794,6 +798,31 @@ def confirm(body: Confirmation, owner: Owner) -> Confirmed:
             " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             records,
         )
+        # Count after the upsert so a re-confirmed task is not counted twice;
+        # raising rolls the whole batch back.
+        upcoming = db.execute(
+            "SELECT COUNT(*) FROM intake_tasks t LEFT JOIN"
+            " (SELECT task,SUM(minutes) AS done FROM intake_work WHERE owner=?"
+            "  GROUP BY task) w ON w.task=t.id"
+            " WHERE t.owner=? AND t.due>? AND t.minutes>COALESCE(w.done,0)",
+            (owner, owner, utc_now().isoformat(timespec="seconds")),
+        ).fetchone()[0]
+        if upcoming > MAX_TASKS:
+            raise HTTPException(
+                422,
+                f"A workspace supports up to {MAX_TASKS} unfinished assignments "
+                "that are not yet due. Remove past-due ones or clear finished "
+                "ones first.",
+            )
+        stored = db.execute(
+            "SELECT COUNT(*) FROM intake_tasks WHERE owner=?", (owner,)
+        ).fetchone()[0]
+        if stored > MAX_STORED_TASKS:
+            raise HTTPException(
+                422,
+                f"A workspace stores up to {MAX_STORED_TASKS} assignments. "
+                "Clear finished assignments first.",
+            )
     return {"confirmed": len(records)}
 
 
@@ -872,6 +901,53 @@ def update_priority(
         if not updated:
             raise HTTPException(404, "Assignment not found.")
     return {"priority": body.priority}
+
+
+def require_csrf_header(request: Request) -> None:
+    """Refuse a bulk write that lacks the app's own ``X-Requested-With`` header.
+
+    The workspace cookie is ``SameSite=Strict``; the header is a second guard
+    because a cross-site form cannot set it without a CORS preflight.
+
+    Raises:
+        HTTPException: 403 when the header is missing or has another value.
+    """
+    if request.headers.get(CSRF_HEADER) != CSRF_VALUE:
+        raise HTTPException(403, f"Send the {CSRF_HEADER}: {CSRF_VALUE} header.")
+
+
+@router.post("/tasks/clear-finished", dependencies=[Depends(require_csrf_header)])
+def clear_finished(owner: Owner) -> dict[str, int]:
+    """Delete this workspace's finished tasks and their logged work.
+
+    A task is finished when its logged minutes reach its estimate. Like a
+    single delete, it removes the task row and its ``intake_work`` entries;
+    plans and check-ins elsewhere refer to tasks by id only and simply stop
+    listing a task that no longer exists. Unfinished tasks, even past due, stay.
+
+    Returns:
+        ``{"removed": n}``, the number of tasks deleted (0 is a success).
+    """
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        ids = [
+            r[0]
+            for r in db.execute(
+                "SELECT t.id FROM intake_tasks t LEFT JOIN"
+                " (SELECT task,SUM(minutes) AS done FROM intake_work WHERE owner=?"
+                "  GROUP BY task) w ON w.task=t.id"
+                " WHERE t.owner=? AND t.minutes<=COALESCE(w.done,0)",
+                (owner, owner),
+            )
+        ]
+        db.executemany(
+            "DELETE FROM intake_work WHERE owner=? AND task=?",
+            [(owner, i) for i in ids],
+        )
+        db.executemany(
+            "DELETE FROM intake_tasks WHERE owner=? AND id=?", [(owner, i) for i in ids]
+        )
+    return {"removed": len(ids)}
 
 
 @router.delete("/tasks/{task_id}", status_code=204)

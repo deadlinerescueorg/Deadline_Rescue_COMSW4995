@@ -18,6 +18,7 @@ from httpx2 import Response
 from intake.api import app
 from intake.calendars import busy_intervals
 from intake.documents import extract
+from intake.tests.inline_sandbox import use_inline_sandbox
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 BASE = "/api/intake"
@@ -28,6 +29,7 @@ class IntakeTests(unittest.TestCase):
 
     def setUp(self) -> None:
         """Point the API at a throwaway SQLite database."""
+        use_inline_sandbox(self)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         env = patch.dict(os.environ, DEADLINE_DB=str(Path(tmp.name) / "data.db"))

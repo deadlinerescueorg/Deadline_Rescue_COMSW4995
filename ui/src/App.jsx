@@ -143,6 +143,8 @@ export default function App() {
     calendar: true,
     workspace: true,
   });
+  // "Clear finished" is a separate, newer route; losing it keeps single removal.
+  const [clearable, setClearable] = useState(true);
   // Incremented after deleting all data to remount stateful panels.
   const [generation, setGeneration] = useState(0);
   // Incremented by "Try again" to rerun the initial workspace load.
@@ -465,6 +467,34 @@ export default function App() {
         }
         await refresh();
         return `Removed “${task.title}”.`;
+      },
+      () => headings.checklist.current,
+    );
+  }
+
+  function clearFinished(count) {
+    const ok = window.confirm(
+      `Remove ${count} finished assignment${count === 1 ? "" : "s"}? ` +
+        "Their logged progress is deleted too. This cannot be undone.",
+    );
+    if (!ok) return;
+    return run(
+      "checklist",
+      async () => {
+        let result;
+        try {
+          result = await api("/tasks/clear-finished", { method: "POST" });
+        } catch (e) {
+          if (!isMissingRoute(e)) throw e;
+          setClearable(false);
+          throw Error(
+            "Clearing finished assignments is not available on this server.",
+            { cause: e },
+          );
+        }
+        await refresh();
+        const n = result.removed;
+        return `Removed ${n} finished assignment${n === 1 ? "" : "s"}.`;
       },
       () => headings.checklist.current,
     );
@@ -886,6 +916,7 @@ export default function App() {
                     disabled={busy || !ready}
                     onLog={logWork}
                     onRemove={removable.task ? removeTask : null}
+                    onClearFinished={clearable ? clearFinished : null}
                     onPriority={setPriority}
                     shortfalls={planState.shortfalls ?? []}
                     startDate={start}

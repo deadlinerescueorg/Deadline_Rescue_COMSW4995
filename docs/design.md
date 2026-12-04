@@ -38,7 +38,7 @@ follows the proposal (section 1):
 
 | In scope | Limit in the implementation |
 | --- | --- |
-| Confirmed tasks per workspace | At most 30 (`intake.api.MAX_TASKS`) |
+| Confirmed tasks per workspace | At most 30 unfinished assignments that are not yet due (`intake.api.MAX_TASKS`); finished and past-due ones do not count, and 300 in all (`MAX_STORED_TASKS`) |
 | Planning horizon | 14 local calendar days from a chosen start date, in an IANA time zone |
 | Block size | 30-minute study blocks; estimates round up to whole blocks |
 | Inputs | Selectable-text PDFs (5 MiB, 50 pages), pasted instructions, `.ics` calendars (1 MiB) |

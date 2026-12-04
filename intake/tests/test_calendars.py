@@ -167,6 +167,63 @@ class InProcessValidationTests(unittest.TestCase):
         )
 
 
+class AvailabilityTests(unittest.TestCase):
+    """Declined invitations and events shown as free do not block study time."""
+
+    BASE = "UID:{u}\nDTSTART:2026112{d}T150000Z\nDURATION:PT1H\n"
+
+    def busy(self, extra: str) -> bool:
+        """Return whether one event with the ``extra`` lines is busy."""
+        data = ics(self.BASE.format(u="a", d=3) + extra)
+        return bool(spans(data))
+
+    def test_declined_invitation_is_free(self) -> None:
+        """An invite the student declined (the only guest) is not busy."""
+        self.assertFalse(self.busy("ATTENDEE;PARTSTAT=DECLINED:mailto:me@school.edu"))
+
+    def test_declined_with_an_accepting_organizer_is_free(self) -> None:
+        """The organizer's own acceptance does not keep a declined guest busy."""
+        self.assertFalse(
+            self.busy(
+                "ORGANIZER:mailto:prof@school.edu\n"
+                "ATTENDEE;PARTSTAT=ACCEPTED:mailto:prof@school.edu\n"
+                "ATTENDEE;PARTSTAT=DECLINED:mailto:me@school.edu"
+            )
+        )
+
+    def test_other_responses_stay_busy(self) -> None:
+        """Accepted, tentative, needs-action and mixed replies still block."""
+        for lines in (
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:me@school.edu",
+            "ATTENDEE;PARTSTAT=TENTATIVE:mailto:me@school.edu",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:me@school.edu",
+            "ATTENDEE;PARTSTAT=DECLINED:mailto:a@school.edu\n"
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:b@school.edu",
+            "ATTENDEE:mailto:me@school.edu",
+        ):
+            with self.subTest(lines=lines):
+                self.assertTrue(self.busy(lines))
+
+    def test_microsoft_free_status_is_free(self) -> None:
+        """``X-MICROSOFT-CDO-BUSYSTATUS:FREE`` is treated like TRANSP."""
+        self.assertFalse(self.busy("X-MICROSOFT-CDO-BUSYSTATUS:FREE"))
+        self.assertFalse(self.busy("X-MICROSOFT-CDO-BUSYSTATUS:free"))
+
+    def test_other_microsoft_statuses_stay_busy(self) -> None:
+        """BUSY, TENTATIVE and OOF block time."""
+        for status in ("BUSY", "TENTATIVE", "OOF"):
+            with self.subTest(status=status):
+                self.assertTrue(self.busy(f"X-MICROSOFT-CDO-BUSYSTATUS:{status}"))
+
+    def test_declined_recurring_series_is_free(self) -> None:
+        """A declined weekly invitation is skipped for every occurrence."""
+        data = ics(
+            "UID:a\nDTSTART:20261123T150000Z\nDURATION:PT1H\nRRULE:FREQ=DAILY;COUNT=3\n"
+            "ATTENDEE;PARTSTAT=DECLINED:mailto:me@school.edu"
+        )
+        self.assertEqual(spans(data), [])
+
+
 class SemanticsTests(unittest.TestCase):
     """Recurrence semantics across DST, overrides and extreme offsets."""
 
