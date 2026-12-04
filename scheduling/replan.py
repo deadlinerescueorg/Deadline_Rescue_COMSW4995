@@ -42,10 +42,12 @@ def replan_schedule(
     previous_sessions: Sequence[Session] = (),
     time_limit_seconds: float = DEFAULT_TIME_LIMIT_SECONDS,
     deterministic_time_limit: float | None = None,
+    triage: bool = False,
 ) -> ReplanResult:
     """Solve remaining work and describe changes to the previous future plan.
 
-    The limits are passed to :func:`solve_schedule` unchanged.
+    The limits and ``triage`` are passed to :func:`solve_schedule` unchanged;
+    a triage plan's changes are described like a complete plan's.
     """
     previous = tuple(previous_sessions)
     schedule = solve_schedule(
@@ -53,9 +55,14 @@ def replan_schedule(
         time_limit_seconds=time_limit_seconds,
         preferred_sessions=previous,
         deterministic_time_limit=deterministic_time_limit,
+        triage=triage,
     )
     changes = None
-    if schedule.status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL):
+    if schedule.status in (
+        SolveStatus.FEASIBLE,
+        SolveStatus.OPTIMAL,
+        SolveStatus.TRIAGE,
+    ):
         changes = plan_changes(previous, schedule.sessions, request.now)
     return ReplanResult(schedule, request.completed_sessions, changes)
 

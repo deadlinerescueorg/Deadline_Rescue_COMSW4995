@@ -25,6 +25,19 @@ Two exact tools keep realistic workloads fast:
   seeds a complete solution hint. First drafts then get a short improvement
   phase, and a complete valid hint is returned if CP-SAT runs out of time.
 
+Triage (``triage=True``) is for work that cannot all fit. Each task may get
+fewer blocks than it needs, never more, and the objective puts the
+importance-weighted count of unplanned blocks ahead of everything above:
+shortfall, then retention, then quality. Every hard rule still holds, and a
+dependent's blocks follow all of its prerequisite's planned blocks.
+Prerequisite horizons are not tightened, since a dependent may be cut short.
+The flow gains a task -> sink bypass arc whose unit cost is the task's
+shortfall weight, so it stays exact without prerequisites and a lower bound
+with them; CP-SAT bounds each task's blocks from above instead of fixing
+them. A triage result that leaves work unplanned has status ``TRIAGE`` and
+lists each task's shortfall; one that plans everything is an ordinary
+complete plan.
+
 Every returned schedule is checked by the independent validator first.
 """
 
@@ -48,9 +61,10 @@ from .models import (
     WINDOW_DAYS,
     ScheduleRequest,
     Session,
+    Task,
     normalize_future_sessions,
 )
-from .validation import Violation, validate_schedule
+from .validation import TaskShortfall, Violation, task_shortfalls, validate_schedule
 
 DEFAULT_TIME_LIMIT_SECONDS = 5.0
 # CP-SAT workers for wall-clock solves; deterministic budgets use one worker.
@@ -83,6 +97,7 @@ class SolveStatus(StrEnum):
 
     FEASIBLE = "feasible"
     OPTIMAL = "optimal"
+    TRIAGE = "triage"
     INFEASIBLE = "infeasible"
     UNRESOLVED = "unresolved"
     SOLVER_ERROR = "solver_error"
@@ -91,12 +106,17 @@ class SolveStatus(StrEnum):
 
 @dataclass(frozen=True)
 class SolveResult:
-    """Only independently validated schedules carry work sessions."""
+    """Only independently validated schedules carry work sessions.
+
+    ``shortfalls`` is nonempty exactly when the status is ``TRIAGE``: the
+    plan is valid but leaves that remaining work unplanned.
+    """
 
     status: SolveStatus
     solver_status: str
     sessions: tuple[Session, ...] = ()
     violations: tuple[Violation, ...] = ()
+    shortfalls: tuple[TaskShortfall, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -107,7 +127,8 @@ class _Slots:
     when the block straddles a local midnight. ``day_caps`` holds the
     remaining whole blocks of each capped day. ``limits`` maps each task with
     work to the number of leading slots it may use: those ending by its
-    deadline, tightened so every dependent task still fits afterwards.
+    deadline, tightened so every dependent task still fits afterwards (not
+    tightened for triage, where a dependent may be cut short).
     """
 
     starts: tuple[datetime, ...]
@@ -136,8 +157,15 @@ def solve_schedule(
     time_limit_seconds: float = DEFAULT_TIME_LIMIT_SECONDS,
     preferred_sessions: Sequence[Session] = (),
     deterministic_time_limit: float | None = None,
+    triage: bool = False,
 ) -> SolveResult:
     """Find a complete plan, maximizing retained future blocks when supplied.
+
+    With ``triage`` the plan may leave work unplanned: it minimizes the
+    importance-weighted unplanned blocks first (see the module docstring),
+    is never INFEASIBLE, and is TRIAGE when anything is left out. The same
+    limits and the same validated-hint fallback apply; OPTIMAL then also
+    certifies the least attainable shortfall.
 
     When the exact flow or its prerequisite-respecting relabelling already
     reaches the flow lower bound, no search is needed and the limits do not
@@ -156,11 +184,13 @@ def solve_schedule(
             raise ValueError("The time limit must be finite and nonnegative.")
 
     deadline = monotonic() + time_limit_seconds
-    slots = _slots(request)
+    slots = _slots(request, triage=triage)
     tasks = [task for task in request.tasks if task.required_blocks]
-    if any(task.required_blocks > slots.limits[task.id] for task in tasks):
+    if not triage and any(
+        task.required_blocks > slots.limits[task.id] for task in tasks
+    ):
         return SolveResult(SolveStatus.INFEASIBLE, "INFEASIBLE")
-    objective = _Objective.build(request, slots, preferred_sessions)
+    objective = _Objective.build(request, slots, preferred_sessions, triage=triage)
     hint: Assignment | None = None
     bound: int | None = None
     if -1 not in slots.days:
@@ -172,18 +202,21 @@ def solve_schedule(
             hint = _best_hint(
                 request,
                 objective,
-                (_relabel(request, slots, hint), _repair(request, objective)),
+                (
+                    _relabel(request, slots, hint, triage=triage),
+                    _repair(request, objective),
+                ),
             )
         if hint is not None and objective.value(hint) == bound:
             status = (
                 SolveStatus.OPTIMAL if objective.retaining else SolveStatus.FEASIBLE
             )
-            return _validated(request, slots, hint, status, _FLOW_STATUS)
+            return _validated(request, objective, hint, status, _FLOW_STATUS)
     return _solve_cp_sat(
         request,
         objective,
         hint
-        or _best_hint(request, objective, (_greedy_assignment(request, slots),))
+        or _best_hint(request, objective, _greedy_candidates(request, slots, objective))
         or {},
         bound=bound,
         budget=_Budget(deadline, deterministic_time_limit),
@@ -222,8 +255,10 @@ class _StopAtBound(cp_model.CpSolverSolutionCallback):
     ``_Objective``), so a solution within the slack of a valid lower bound
     (the flow relaxation's cost or CP-SAT's own bound) has the best
     attainable retention. Quality then comes from the hint or CP-SAT's
-    improvements so far. Finding any plan uses the same slack; improving a
-    first draft uses zero, stopping only at a proven optimum or the budget.
+    improvements so far. Finding any plan uses the same slack, and so does
+    minimizing a triage shortfall, which outweighs retention the same way;
+    improving a first draft uses zero, stopping only at a proven optimum or
+    the budget.
     """
 
     def __init__(self, bound: int | None, slack: int) -> None:
@@ -309,17 +344,20 @@ def _solve_cp_sat(
 ) -> SolveResult:
     """Search with CP-SAT and map its status.
 
-    Replans search once, stopping when retention is certified optimal. A
-    first draft without a complete hint first searches for any plan the same
-    way. A first draft with a plan in hand then gets an improvement phase of
-    at most ``IMPROVE_SECONDS`` (``IMPROVE_DETERMINISTIC`` units with a
-    deterministic budget) that stops early only at a proven optimum. If the
-    final search runs out of time, a complete hint that validates is
-    returned instead of an unresolved result.
+    Replans search once, stopping when retention (and, for triage, the
+    shortfall) is certified optimal. A first draft without a complete hint
+    first searches for any plan the same way; a triage first draft, whose
+    every hint is a plan, first searches the same way for the least
+    shortfall. A first draft with a plan in hand then gets an improvement
+    phase of at most ``IMPROVE_SECONDS`` (``IMPROVE_DETERMINISTIC`` units
+    with a deterministic budget) that stops early only at a proven optimum.
+    If a search runs out of time without a solution, a complete hint that
+    validates is returned instead of an unresolved result.
     """
-    slots = objective.slots
     slack = objective.max_quality
-    if not objective.retaining and not _complete(request, hint):
+    if not objective.retaining and (
+        objective.triage or not objective.complete(request, hint)
+    ):
         found = _search(
             request,
             objective,
@@ -328,7 +366,7 @@ def _solve_cp_sat(
             (budget.wall(), budget.work()),
         )
         if found.assignment is None:
-            return _unsolved(found)
+            return _fallback(request, objective, hint, found)
         hint = found.assignment
         budget.spend(found.deterministic_time)
     limits = (budget.wall(), budget.work())
@@ -337,19 +375,29 @@ def _solve_cp_sat(
         limits = (budget.wall(IMPROVE_SECONDS), budget.work(IMPROVE_DETERMINISTIC))
     found = _search(request, objective, hint, _StopAtBound(bound, slack), limits)
     if found.assignment is None:
-        if found.code == cp_model.UNKNOWN and _complete(request, hint):
-            fallback = _validated(
-                request, slots, hint, SolveStatus.FEASIBLE, found.solver_status
-            )
-            if fallback.status == SolveStatus.FEASIBLE:
-                return fallback
-        return _unsolved(found)
+        return _fallback(request, objective, hint, found)
     status = (
         SolveStatus.OPTIMAL
         if objective.retaining and found.settled
         else SolveStatus.FEASIBLE
     )
-    return _validated(request, slots, found.assignment, status, found.solver_status)
+    return _validated(request, objective, found.assignment, status, found.solver_status)
+
+
+def _fallback(
+    request: ScheduleRequest,
+    objective: "_Objective",
+    hint: Assignment,
+    found: _Search,
+) -> SolveResult:
+    """Return a complete hint that validates when CP-SAT ran out of time."""
+    if found.code == cp_model.UNKNOWN and objective.complete(request, hint):
+        fallback = _validated(
+            request, objective, hint, SolveStatus.FEASIBLE, found.solver_status
+        )
+        if fallback.status in (SolveStatus.FEASIBLE, SolveStatus.TRIAGE):
+            return fallback
+    return _unsolved(found)
 
 
 def _unsolved(found: _Search) -> SolveResult:
@@ -361,22 +409,20 @@ def _unsolved(found: _Search) -> SolveResult:
     return SolveResult(SolveStatus.SOLVER_ERROR, found.solver_status)
 
 
-def _complete(request: ScheduleRequest, assignment: Assignment) -> bool:
-    """Report whether an assignment gives every task exactly its blocks."""
-    return all(
-        len(assignment.get(task.id, ())) == task.required_blocks
-        for task in request.tasks
-    )
-
-
 def _validated(
     request: ScheduleRequest,
-    slots: _Slots,
+    objective: "_Objective",
     assignment: Assignment,
     status: SolveStatus,
     solver_status: str,
 ) -> SolveResult:
-    """Turn a slot assignment into sessions and release it only if it validates."""
+    """Turn a slot assignment into sessions and release it only if it validates.
+
+    A triage plan that leaves work unplanned is checked as a partial plan and
+    labelled ``TRIAGE`` with its shortfalls; one that plans everything is
+    checked, and labelled, as a complete plan.
+    """
+    slots = objective.slots
     sessions = tuple(
         sorted(
             (
@@ -387,10 +433,15 @@ def _validated(
             key=lambda session: (session.start, session.task_id),
         )
     )
-    violations = validate_schedule(request, sessions)
+    shortfalls = task_shortfalls(request, sessions) if objective.triage else ()
+    violations = validate_schedule(request, sessions, partial=bool(shortfalls))
     if violations:
         return SolveResult(
             SolveStatus.INVALID_PLAN, solver_status, violations=violations
+        )
+    if shortfalls:
+        return SolveResult(
+            SolveStatus.TRIAGE, solver_status, sessions, shortfalls=shortfalls
         )
     return SolveResult(status, solver_status, sessions)
 
@@ -414,7 +465,7 @@ def _free_block_starts(request: ScheduleRequest) -> Iterator[datetime]:
         start = end
 
 
-def _slots(request: ScheduleRequest) -> _Slots:
+def _slots(request: ScheduleRequest, *, triage: bool = False) -> _Slots:
     """Collect free blocks, their soft costs, local days and task horizons."""
     starts = tuple(_free_block_starts(request))
     zone = ZoneInfo(request.timezone)
@@ -455,7 +506,7 @@ def _slots(request: ScheduleRequest) -> _Slots:
         tuple(day_index),
         day_caps,
         len(days),
-        _tightened_limits(request, deadline_limits),
+        deadline_limits if triage else _tightened_limits(request, deadline_limits),
     )
 
 
@@ -489,10 +540,20 @@ def _tightened_limits(
 class _Objective:
     """The lexicographic objective shared by the flow, the hints and CP-SAT.
 
-    Minimize ``quality - weight * retained``. ``quality`` is at most
-    ``max_quality`` and ``weight = 2 * max_quality + 1``, so one more retained
-    block always outweighs any quality difference, and a solution within
-    ``max_quality`` of a lower bound has the best attainable retention.
+    Minimize ``unplanned + quality - weight * retained``. ``quality`` is at
+    most ``max_quality`` and ``weight = 2 * max_quality + 1``, so one more
+    retained block always outweighs any quality difference, and a solution
+    within ``max_quality`` of a lower bound has the best attainable retention.
+
+    ``caps`` holds the most blocks each task with work may get: exactly its
+    required blocks, or for triage at most that and its horizon. Without
+    triage ``unplanned`` is zero. With triage it is the sum over tasks of
+    ``skip[task] * (caps[task] - planned blocks)``, where ``skip`` is the
+    task's importance weight times ``weight * blocks + 2 * max_quality + 1``.
+    The rest of the objective varies by at most ``weight * blocks +
+    max_quality``, so one less weighted unplanned block outweighs any
+    retention and quality difference, and a solution within ``max_quality``
+    of a lower bound also has the least attainable weighted shortfall.
     """
 
     slots: _Slots
@@ -500,12 +561,20 @@ class _Objective:
     weight: int
     max_quality: int
     retaining: bool
+    caps: Mapping[str, int]
+    triage: bool = False
+    skip: Mapping[str, int] = field(default_factory=dict)
 
     @classmethod
     def build(
-        cls, request: ScheduleRequest, slots: _Slots, previous: Sequence[Session]
+        cls,
+        request: ScheduleRequest,
+        slots: _Slots,
+        previous: Sequence[Session],
+        *,
+        triage: bool = False,
     ) -> "_Objective":
-        """Match previous future blocks by task and UTC start and size the weight."""
+        """Match previous future blocks by task and UTC start and size the weights."""
         preferred = frozenset(
             (session.task_id, session.start)
             for session in normalize_future_sessions(previous, request.now)
@@ -515,11 +584,42 @@ class _Objective:
             index_of.get(start, len(slots.starts)) < slots.limits.get(task_id, 0)
             for task_id, start in preferred
         )
-        blocks = sum(task.required_blocks for task in request.tasks)
+        caps = {
+            task.id: min(task.required_blocks, slots.limits[task.id])
+            if triage
+            else task.required_blocks
+            for task in request.tasks
+            if task.required_blocks
+        }
+        blocks = sum(caps.values())
+        if triage:
+            # At most one block per slot is planned, however much is needed.
+            blocks = min(blocks, len(slots.starts))
         # Each block adds at most the dearest slot plus the top tier's cost.
         top_tier = len(LOAD_TIERS) * _TIER_COST
         max_quality = blocks * (max(slots.costs, default=0) + top_tier)
-        return cls(slots, preferred, 2 * max_quality + 1, max_quality, retaining)
+        weight = 2 * max_quality + 1
+        skip: dict[str, int] = {}
+        if triage:
+            unit = weight * blocks + 2 * max_quality + 1
+            skip = {
+                task.id: unit * task.weight
+                for task in request.tasks
+                if task.required_blocks
+            }
+        return cls(slots, preferred, weight, max_quality, retaining, caps, triage, skip)
+
+    def complete(self, request: ScheduleRequest, assignment: Assignment) -> bool:
+        """Report whether an assignment is a whole plan rather than a partial hint.
+
+        Every task needs exactly its blocks, except in triage, where any
+        assignment built within the caps and hard rules is a plan (the
+        validator still checks it before release).
+        """
+        return self.triage or all(
+            len(assignment.get(task.id, ())) == task.required_blocks
+            for task in request.tasks
+        )
 
     def retained(self, task_id: str, index: int) -> bool:
         """Report whether placing the task in this slot keeps a previous block."""
@@ -539,7 +639,15 @@ class _Objective:
             for index in indexes:
                 total += self.arc_cost(task_id, index)
                 load[slots.days[index]] = load.get(slots.days[index], 0) + 1
-        return total + sum(load_cost(count) for day, count in load.items() if day >= 0)
+        unplanned = sum(
+            cost * (self.caps[task_id] - len(assignment.get(task_id, ())))
+            for task_id, cost in self.skip.items()
+        )
+        return (
+            total
+            + unplanned
+            + sum(load_cost(count) for day, count in load.items() if day >= 0)
+        )
 
 
 def _flow_assignment(
@@ -551,6 +659,8 @@ def _flow_assignment(
     which proves the request infeasible. Otherwise returns the assignment and
     its cost, a lower bound on the full objective. Without prerequisites the
     assignment is optimal. Requires every slot to lie within one local day.
+    For triage each task's unplanned blocks bypass the slots straight to the
+    sink at the task's ``skip`` cost, so the flow always carries everything.
     """
     tasks = [task for task in request.tasks if task.required_blocks]
     flow = min_cost_flow.SimpleMinCostFlow()
@@ -559,9 +669,12 @@ def _flow_assignment(
     day_base = slot_base + len(slots.starts)
     arcs: list[tuple[str, int, int]] = []
     for offset, task in enumerate(tasks):
-        flow.add_arc_with_capacity_and_unit_cost(
-            source, 2 + offset, task.required_blocks, 0
-        )
+        cap = objective.caps[task.id]
+        flow.add_arc_with_capacity_and_unit_cost(source, 2 + offset, cap, 0)
+        if objective.triage:
+            flow.add_arc_with_capacity_and_unit_cost(
+                2 + offset, sink, cap, objective.skip[task.id]
+            )
         for index in range(slots.limits[task.id]):
             arc = flow.add_arc_with_capacity_and_unit_cost(
                 2 + offset, slot_base + index, 1, objective.arc_cost(task.id, index)
@@ -582,7 +695,7 @@ def _flow_assignment(
                 flow.add_arc_with_capacity_and_unit_cost(
                     day_base + day, sink, min(high, cap) - low, tier * _TIER_COST
                 )
-    total = sum(task.required_blocks for task in tasks)
+    total = sum(objective.caps[task.id] for task in tasks)
     flow.set_node_supply(source, total)
     flow.set_node_supply(sink, -total)
     flow.solve_max_flow_with_min_cost()
@@ -596,7 +709,11 @@ def _flow_assignment(
 
 
 def _relabel(
-    request: ScheduleRequest, slots: _Slots, relaxed: Assignment
+    request: ScheduleRequest,
+    slots: _Slots,
+    relaxed: Assignment,
+    *,
+    triage: bool = False,
 ) -> Assignment | None:
     """Reassign tasks within the relaxation's slots so prerequisites come first.
 
@@ -604,8 +721,9 @@ def _relabel(
     every horizon and prerequisite has the relaxation's quality. Each slot, in
     time order, keeps its relaxed task when that task is ready (all
     prerequisites placed), which preserves retained blocks; otherwise it goes
-    to the ready task with the earliest tightened horizon. Returns None when
-    some slot cannot be used.
+    to the ready task with the earliest tightened horizon. Each task gets as
+    many blocks as the relaxation gave it. Returns None when some slot cannot
+    be used; for triage that slot is left empty instead.
     """
     order = sorted(
         (task for task in request.tasks if task.required_blocks),
@@ -614,7 +732,7 @@ def _relabel(
     owner = {
         index: task_id for task_id, indexes in relaxed.items() for index in indexes
     }
-    remaining = {task.id: task.required_blocks for task in order}
+    remaining = {task.id: len(relaxed.get(task.id, ())) for task in order}
     assignment: Assignment = {}
     for index in sorted(owner):
         ready = [
@@ -625,6 +743,8 @@ def _relabel(
             and all(not remaining.get(p, 0) for p in task.prerequisite_ids)
         ]
         if not ready:
+            if triage:
+                continue
             return None
         task = next((item for item in ready if item.id == owner[index]), ready[0])
         remaining[task.id] -= 1
@@ -641,7 +761,7 @@ def _best_hint(
     complete = [
         candidate
         for candidate in candidates
-        if candidate is not None and _complete(request, candidate)
+        if candidate is not None and objective.complete(request, candidate)
     ]
     if complete:
         return min(complete, key=objective.value)
@@ -656,7 +776,8 @@ def _repair(request: ScheduleRequest, objective: _Objective) -> Assignment | Non
     prerequisite's kept blocks. Missing blocks then go, prerequisites first,
     to the cheapest free slots after the task's prerequisites; a dependent's
     kept blocks that a refilled prerequisite now overtakes are refilled in
-    turn. Returns None when some work cannot be refilled.
+    turn. Returns None when some work cannot be refilled, except for triage,
+    which keeps whatever fits.
     """
     slots = objective.slots
     if not objective.retaining:
@@ -678,7 +799,7 @@ def _repair(request: ScheduleRequest, objective: _Objective) -> Assignment | Non
         for index in range(after + 1, slots.limits[task_id]):
             day = slots.days[index]
             if (
-                len(kept[task_id]) < tasks[task_id].required_blocks
+                len(kept[task_id]) < objective.caps[task_id]
                 and objective.retained(task_id, index)
                 and load.get(day, 0) < slots.day_caps.get(day, len(slots.starts))
             ):
@@ -692,7 +813,7 @@ def _repair(request: ScheduleRequest, objective: _Objective) -> Assignment | Non
             kept[task_id].discard(index)
             used.discard(index)
             load[slots.days[index]] -= 1
-        missing = tasks[task_id].required_blocks - len(kept[task_id])
+        missing = objective.caps[task_id] - len(kept[task_id])
         free = sorted(
             (
                 index
@@ -710,9 +831,17 @@ def _repair(request: ScheduleRequest, objective: _Objective) -> Assignment | Non
                 used.add(index)
                 load[day] = load.get(day, 0) + 1
                 missing -= 1
-        if missing:
+        if missing and not objective.triage:
             return None
     return kept
+
+
+def _edf_order(request: ScheduleRequest, slots: _Slots) -> list[Task]:
+    """Order tasks with work by (tightened) horizon, then deadline and ID."""
+    return sorted(
+        (task for task in request.tasks if task.required_blocks),
+        key=lambda task: (slots.limits[task.id], task.due, task.id),
+    )
 
 
 def _greedy_assignment(request: ScheduleRequest, slots: _Slots) -> Assignment:
@@ -723,37 +852,79 @@ def _greedy_assignment(request: ScheduleRequest, slots: _Slots) -> Assignment:
     within the day's remaining cap, once every prerequisite is fully placed
     earlier. The result may be partial; CP-SAT repairs or completes it.
     """
-    order = sorted(
-        (task for task in request.tasks if task.required_blocks),
-        key=lambda task: (slots.limits[task.id], task.due, task.id),
-    )
+    order = _edf_order(request, slots)
+    caps = {task.id: task.required_blocks for task in order}
     assignment: Assignment = {}
     for allow_night in (False, True):
-        remaining = {task.id: task.required_blocks for task in order}
-        last = dict.fromkeys(remaining, -1)
-        load: dict[int, int] = {}
-        assignment = {}
-        for index in range(len(slots.starts)):
-            day = slots.days[index]
-            if (slots.night[index] and not allow_night) or load.get(
-                day, 0
-            ) >= slots.day_caps.get(day, len(slots.starts)):
-                continue
-            for task in order:
-                ready = all(
-                    remaining.get(prerequisite, 0) == 0
-                    and last.get(prerequisite, -1) < index
-                    for prerequisite in task.prerequisite_ids
-                )
-                if remaining[task.id] and index < slots.limits[task.id] and ready:
-                    remaining[task.id] -= 1
-                    last[task.id] = index
-                    assignment.setdefault(task.id, set()).add(index)
-                    load[day] = load.get(day, 0) + 1
-                    break
-        if not any(remaining.values()):
+        assignment, placed_all = _greedy_pass(
+            slots, order, caps, allow_night=allow_night, triage=False
+        )
+        if placed_all:
             break
     return assignment
+
+
+def _greedy_candidates(
+    request: ScheduleRequest, slots: _Slots, objective: _Objective
+) -> tuple[Assignment, ...]:
+    """Build the greedy CP-SAT hints: EDF, plus importance-first for triage.
+
+    Triage keeps all four passes (EDF or importance first, with and without
+    night slots), since a partial pass is still a plan; the cheapest is used.
+    """
+    if not objective.triage:
+        return (_greedy_assignment(request, slots),)
+    edf = _edf_order(request, slots)
+    # sorted is stable, so equally important tasks keep their EDF order.
+    important_first = sorted(edf, key=lambda task: -task.weight)
+    return tuple(
+        _greedy_pass(slots, order, objective.caps, allow_night=night, triage=True)[0]
+        for order in (edf, important_first)
+        for night in (False, True)
+    )
+
+
+def _greedy_pass(
+    slots: _Slots,
+    order: Sequence[Task],
+    caps: Mapping[str, int],
+    *,
+    allow_night: bool,
+    triage: bool,
+) -> tuple[Assignment, bool]:
+    """Fill slots in time order with the first ready task in ``order``.
+
+    A task takes a slot before its horizon, within the day's remaining cap,
+    and up to its cap, once every prerequisite is placed earlier: fully, or
+    for triage as fully as it will be (its horizon has passed). Returns the
+    assignment and whether every cap was filled.
+    """
+    remaining = {task.id: caps[task.id] for task in order}
+    last = dict.fromkeys(remaining, -1)
+    load: dict[int, int] = {}
+    assignment: Assignment = {}
+    for index in range(len(slots.starts)):
+        day = slots.days[index]
+        if (slots.night[index] and not allow_night) or load.get(
+            day, 0
+        ) >= slots.day_caps.get(day, len(slots.starts)):
+            continue
+        for task in order:
+            ready = all(
+                (
+                    remaining.get(prerequisite, 0) == 0
+                    or (triage and index >= slots.limits.get(prerequisite, 0))
+                )
+                and last.get(prerequisite, -1) < index
+                for prerequisite in task.prerequisite_ids
+            )
+            if remaining[task.id] and index < slots.limits[task.id] and ready:
+                remaining[task.id] -= 1
+                last[task.id] = index
+                assignment.setdefault(task.id, set()).add(index)
+                load[day] = load.get(day, 0) + 1
+                break
+    return assignment, not any(remaining.values())
 
 
 @dataclass
@@ -793,7 +964,7 @@ class _Encoding:
 def _encode(
     request: ScheduleRequest, slots: _Slots, objective: _Objective
 ) -> _Encoding:
-    """Build hard constraints and the lexicographic retention/quality objective."""
+    """Build hard constraints and the lexicographic objective (see _Objective)."""
     model = cp_model.CpModel()
     tasks = [task for task in request.tasks if task.required_blocks]
     encoding = _Encoding(
@@ -808,9 +979,11 @@ def _encode(
         },
     )
     for task in tasks:
-        model.add(
-            cp_model.LinearExpr.sum(encoding.choices[task.id]) == task.required_blocks
-        )
+        planned = cp_model.LinearExpr.sum(encoding.choices[task.id])
+        if objective.triage:
+            model.add(planned <= objective.caps[task.id])
+        else:
+            model.add(planned == task.required_blocks)
     for index in range(len(slots.starts)):
         in_slot = [row[index] for row in encoding.choices.values() if index < len(row)]
         if len(in_slot) > 1:
@@ -823,9 +996,19 @@ def _encode(
         for index, selected in enumerate(row)
         if objective.retained(task_id, index)
     ]
-    model.minimize(
-        _quality(encoding) - objective.weight * cp_model.LinearExpr.sum(retained)
-    )
+    cost = _quality(encoding) - objective.weight * cp_model.LinearExpr.sum(retained)
+    if objective.triage:
+        cost += sum(
+            objective.skip[task.id] * objective.caps[task.id] for task in tasks
+        ) - cp_model.LinearExpr.weighted_sum(
+            [selected for task in tasks for selected in encoding.choices[task.id]],
+            [
+                objective.skip[task.id]
+                for task in tasks
+                for _ in encoding.choices[task.id]
+            ],
+        )
+    model.minimize(cost)
     return encoding
 
 

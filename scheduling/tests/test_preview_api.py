@@ -199,6 +199,7 @@ class PreviewApiTests(unittest.TestCase):
                 "solver_status": "UNKNOWN",
                 "sessions": [],
                 "violations": [],
+                "shortfalls": [],
             },
         )
 
