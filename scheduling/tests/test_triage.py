@@ -26,6 +26,7 @@ from scheduling.plan_store import PlanStore
 from scheduling.replan import replan_schedule
 from scheduling.solver import (
     SolveStatus,
+    _Limits,
     _Objective,
     _Search,
     _StopAtBound,
@@ -79,17 +80,21 @@ def brute_force_shortfall(request: ScheduleRequest) -> int:
     block to one task or to none and keeps those the partial validator
     accepts. Only for requests with a handful of blocks.
     """
-    assert request.study_windows is not None
+    windows = request.study_windows or ()
     starts: list[datetime] = []
-    for window_ in request.study_windows:
-        start = window_.start
-        while start + BLOCK <= window_.end:
-            if all(
+    # Blocks sit on the request's half-hour grid, wherever the windows start.
+    start = request.window_start
+    while start + BLOCK <= request.window_end:
+        if (
+            start >= request.now
+            and any(w.start <= start and start + BLOCK <= w.end for w in windows)
+            and all(
                 start + BLOCK <= busy.start or busy.end <= start
                 for busy in request.busy
-            ):
-                starts.append(start)
-            start += BLOCK
+            )
+        ):
+            starts.append(start)
+        start += BLOCK
     names = [task.id for task in request.tasks]
     best: int | None = None
     for choice in product([None, *names], repeat=len(starts)):
@@ -266,6 +271,14 @@ class TriageSolverTests(unittest.TestCase):
                 Task("other", instant(15), 60),
             ),
         }
+        cases["off-grid window"] = replace(
+            window(
+                1,
+                Task("a", instant(16), 60, importance=HIGH),
+                Task("b", instant(16), 60),
+            ),
+            study_windows=(TimeInterval(instant(14, 10), instant(15, 40)),),
+        )
         for name, request in cases.items():
             with self.subTest(name):
                 result = solve_schedule(request, triage=True)
@@ -326,6 +339,27 @@ class TriageSolverTests(unittest.TestCase):
                 self.assertEqual(result.solver_status, "UNKNOWN")
                 self.assertTrue(result.sessions)
 
+    def test_out_of_time_triage_keeps_the_cheapest_hint(self) -> None:
+        """A greedy hint that beats the relabelled flow hint is the fallback.
+
+        The relabelled flow hint plans only prep (shortfall 9 + 1); greedy
+        plans prep and extra (9). With time the solver finds the optimum
+        (3: draft first with prep skipped), but not with no budget at all.
+        """
+        request = window(
+            2,
+            Task("prep", instant(15), 30),
+            Task("draft", instant(14, 30), 30, ("prep",), importance=HIGH),
+            Task("extra", instant(15), 30, importance=LOW),
+        )
+        result = solve_schedule(request, time_limit_seconds=0.0, triage=True)
+        self.assertEqual(result.status, SolveStatus.TRIAGE)
+        self.assertEqual(result.solver_status, "UNKNOWN")
+        self.assertEqual(weighted_shortfall(request, result.sessions), 9)
+        optimal = solve_schedule(request, triage=True)
+        self.assertEqual(weighted_shortfall(request, optimal.sessions), 3)
+        self.assertEqual(brute_force_shortfall(request), 3)
+
     def test_a_spent_budget_skips_the_improvement_phase(self) -> None:
         """The first search's plan is released when no budget is left."""
         request = window(
@@ -340,7 +374,7 @@ class TriageSolverTests(unittest.TestCase):
             objective: _Objective,
             hint: dict[str, set[int]],
             stopper: _StopAtBound,
-            limits: tuple[float, float | None],
+            limits: _Limits,
         ) -> _Search:
             """Run the real search but report the whole budget as used."""
             result = real_search(request, objective, hint, stopper, limits)
@@ -435,32 +469,51 @@ class TriageExplanationTests(unittest.TestCase):
         self,
     ) -> None:
         """When only low-priority work is cut, the lead says so plainly."""
-        shortfalls = (TaskShortfall("quiz", LOW, 60, 30, 1),)
-        text = explain_triage(self.request, shortfalls, self.titles)
-        self.assertTrue(text.startswith("Everything important fits. Quiz prep "))
-        self.assertIn("gets 30 min of its 1 h.", text)
-
-    def test_high_priority_shortfall_does_not_claim_a_fit(self) -> None:
-        """A cut high-priority task gets a neutral lead and a combined reason."""
         request = replace(
             self.request,
             tasks=(
-                Task("read", instant(16), 60, importance=HIGH),
-                Task("essay", instant(16), 30, ("read",), importance=HIGH),
+                Task("essay", instant(16), 60, importance=HIGH),
+                Task("reading", instant(16), 60),
+                Task("quiz", instant(16), 60, importance=LOW),
             ),
         )
-        shortfalls = (
-            TaskShortfall("read", HIGH, 60, 30, 1),
-            TaskShortfall("essay", HIGH, 30, 0, 1),
-            TaskShortfall("quiz", LOW, 90, 60, 1),
+        result = solve_schedule(request, triage=True)
+        self.assertEqual(result.shortfalls, (TaskShortfall("quiz", LOW, 60, 0, 2),))
+        text = explain_triage(request, result.shortfalls, self.titles)
+        self.assertTrue(
+            text.startswith("Everything important fits. Quiz prep is skipped. ")
         )
-        text = explain_triage(request, shortfalls, {"read": "Read"})
-        self.assertTrue(text.startswith("Not everything fits, so this plan "))
         self.assertIn(
-            "Read gets 30 min of its 1 h, an assignment is skipped, and an "
-            "assignment gets 1 h of its 1 h 30 min.",
+            "Here's why: the work due by Wed Nov 25 11:00 needs 3 h, but only "
+            "2 h of study time is free before then.",
             text,
         )
+
+    def test_high_priority_shortfall_does_not_claim_a_fit(self) -> None:
+        """Order, not capacity, cuts a high task: neutral lead, combined reason."""
+        request = window(
+            3,
+            Task("read", instant(15), 30, importance=HIGH),
+            Task("essay", instant(14, 30), 30, ("read",), importance=HIGH),
+            Task("quiz", instant(16), 30, importance=LOW),
+        )
+        result = solve_schedule(request, triage=True)
+        self.assertEqual(result.status, SolveStatus.TRIAGE)
+        self.assertEqual(
+            [(item.importance, item.planned_minutes) for item in result.shortfalls],
+            [(HIGH, 0)],
+        )
+        titles = {"read": "Read", "essay": "Essay", "quiz": "Quiz"}
+        text = explain_triage(request, result.shortfalls, titles)
+        self.assertTrue(
+            text.startswith(
+                "Not everything is in this plan, so the most important work "
+                "comes first. "
+            )
+        )
+        skipped = titles[result.shortfalls[0].task_id]
+        self.assertIn(f"{skipped} is skipped. Here's why: no single deadline", text)
+        self.assertIn("together limit this plan.", text)
         self.assertNotIn("Everything", text)
 
 

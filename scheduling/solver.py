@@ -212,6 +212,12 @@ def solve_schedule(
                 SolveStatus.OPTIMAL if objective.retaining else SolveStatus.FEASIBLE
             )
             return _validated(request, objective, hint, status, _FLOW_STATUS)
+    if triage:
+        # The relabelled flow hint can be beaten by a greedy one when
+        # prerequisites bind; every triage candidate is a plan, so keep the
+        # cheapest.
+        greedy = _greedy_candidates(request, slots, objective)
+        hint = _best_hint(request, objective, (*greedy, hint) if hint else greedy)
     return _solve_cp_sat(
         request,
         objective,
@@ -221,6 +227,15 @@ def solve_schedule(
         bound=bound,
         budget=_Budget(deadline, deterministic_time_limit),
     )
+
+
+@dataclass(frozen=True)
+class _Limits:
+    """One search's caps (wall seconds, deterministic units) and the deadline."""
+
+    wall: float
+    work: float | None
+    deadline: float
 
 
 @dataclass
@@ -240,6 +255,12 @@ class _Budget:
         if self.deterministic is None:
             return None
         return self.deterministic if cap is None else min(self.deterministic, cap)
+
+    def limits(
+        self, wall_cap: float | None = None, work_cap: float | None = None
+    ) -> _Limits:
+        """Return the remaining limits, optionally capped, for one search."""
+        return _Limits(self.wall(wall_cap), self.work(work_cap), self.deadline)
 
     def exhausted(self) -> bool:
         """Report whether no wall-clock time or deterministic work is left."""
@@ -299,9 +320,13 @@ def _search(
     objective: "_Objective",
     hint: Assignment,
     stopper: _StopAtBound,
-    limits: tuple[float, float | None],
+    limits: "_Limits",
 ) -> _Search:
     """Run CP-SAT once from a hint under the given limits.
+
+    CP-SAT's clock only starts at ``solve()``, so once the model is built the
+    wall cap is also cut to what is left before the overall deadline; building
+    the model never pushes the call past it.
 
     Presolve is off: the encoding is already tight (tightened horizons and
     prefix chains), and on large models presolve alone could use the whole
@@ -313,12 +338,14 @@ def _search(
     encoding = _encode(request, objective.slots, objective)
     encoding.add_hint(hint)
     solver = cp_model.CpSolver()
-    solver.parameters.num_workers = 1 if limits[1] is not None else PARALLEL_WORKERS
+    solver.parameters.num_workers = 1 if limits.work is not None else PARALLEL_WORKERS
     solver.parameters.cp_model_presolve = False
     solver.parameters.cp_model_probing_level = 0
-    solver.parameters.max_time_in_seconds = limits[0]
-    if limits[1] is not None:
-        solver.parameters.max_deterministic_time = limits[1]
+    solver.parameters.max_time_in_seconds = min(
+        limits.wall, max(0.0, limits.deadline - monotonic())
+    )
+    if limits.work is not None:
+        solver.parameters.max_deterministic_time = limits.work
     code = solver.solve(encoding.model, stopper)
     assignment = None
     if code in (cp_model.OPTIMAL, cp_model.FEASIBLE):
@@ -368,22 +395,23 @@ def _solve_cp_sat(
             objective,
             hint,
             _StopAtBound(bound, slack),
-            (budget.wall(), budget.work()),
+            budget.limits(),
         )
         if found.assignment is None:
             return _fallback(request, objective, hint, found)
         hint = found.assignment
         budget.spend(found.deterministic_time)
-        if budget.exhausted():
-            # An improvement phase with no budget left could only re-encode
-            # the model and report UNKNOWN; release this solution as found.
+        if budget.exhausted() or (objective.triage and found.code == cp_model.OPTIMAL):
+            # With no budget left an improvement phase could only re-encode
+            # the model and report UNKNOWN, and after a proven triage optimum
+            # it has nothing to improve; release this solution as found.
             return _validated(
                 request, objective, hint, SolveStatus.FEASIBLE, found.solver_status
             )
-    limits = (budget.wall(), budget.work())
+    limits = budget.limits()
     if not objective.retaining:
         slack = 0
-        limits = (budget.wall(IMPROVE_SECONDS), budget.work(IMPROVE_DETERMINISTIC))
+        limits = budget.limits(IMPROVE_SECONDS, IMPROVE_DETERMINISTIC)
     found = _search(request, objective, hint, _StopAtBound(bound, slack), limits)
     if found.assignment is None:
         return _fallback(request, objective, hint, found)
