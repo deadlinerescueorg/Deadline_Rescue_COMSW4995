@@ -5,7 +5,7 @@ import logging
 import os
 import sqlite3
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -200,7 +200,9 @@ PlanStorage = Annotated[PlanStore, Depends(plan_store)]
 def _history_entry(plan: StoredPlanVersion) -> PlanVersion:
     """Present the same immutable draft used for validation and export in intake."""
     titles = dict(plan.titles)
-    return PlanVersion(
+    entry = PlanVersion(
+        start_date=plan.request.start_date.isoformat(),
+        timezone=plan.request.timezone,
         version=plan.version_id,
         recorded=plan.request.now.isoformat(),
         sessions=[
@@ -215,6 +217,11 @@ def _history_entry(plan: StoredPlanVersion) -> PlanVersion:
             for slot in plan.sessions
         ],
     )
+    if plan.triage:
+        gaps = task_shortfalls(plan.request, plan.sessions)
+        entry["shortfalls"] = [asdict(gap) for gap in gaps]
+        entry["explanation"] = explain_triage(plan.request, gaps, titles)
+    return entry
 
 
 def _input_revision(

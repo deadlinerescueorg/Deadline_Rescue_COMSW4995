@@ -41,7 +41,7 @@ from collections.abc import (
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal, NamedTuple, cast
+from typing import Annotated, Any, Literal, NamedTuple, NotRequired, cast
 from uuid import UUID, uuid4
 
 import httpx2
@@ -563,6 +563,11 @@ class PlanVersion(TypedDict):
     version: int | str
     recorded: str
     sessions: list[Session]
+    # Legacy intake snapshots predate the scheduling sidecar.
+    shortfalls: NotRequired[list[dict[str, int | str]]]
+    explanation: NotRequired[str]
+    start_date: NotRequired[str]
+    timezone: NotRequired[str]
 
 
 class WorkEntry(BaseModel):

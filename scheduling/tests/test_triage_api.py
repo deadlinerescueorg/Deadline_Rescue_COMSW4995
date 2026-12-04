@@ -92,6 +92,10 @@ class TriageApiTests(unittest.TestCase):
             ],
         )
         self.assertTrue(triage["version_id"])
+        history = self.client.get("/api/intake/workspace").json()["plans"][0]
+        self.assertEqual(history["shortfalls"], result["shortfalls"])
+        self.assertEqual(history["start_date"], PREVIEW["start_date"])
+        self.assertIn("Quiz is skipped", history["explanation"])
         self.assertTrue(
             triage["explanation"].startswith(
                 "Everything important fits. Quiz is skipped. Here's why: "

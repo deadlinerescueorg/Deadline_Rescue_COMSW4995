@@ -1668,6 +1668,54 @@ describe("calm defaults", () => {
     ).toHaveLength(1);
   });
 
+  it("keeps triage shortfalls on reload and can replan from history", async () => {
+    const history = {
+      version: "partial-a",
+      recorded: "2099-01-04T14:00:00Z",
+      start_date: "2099-01-05",
+      timezone: ZONE,
+      sessions: [
+        {
+          task_id: "lab",
+          title: "Lab report",
+          start: "2099-01-05T15:00:00Z",
+          end: "2099-01-05T15:30:00Z",
+        },
+      ],
+      shortfalls: [
+        { task_id: "lab", remaining_minutes: 60, planned_minutes: 30 },
+      ],
+      explanation: "The lab still needs 30 minutes.",
+    };
+    const route = "POST /api/scheduling/versions/partial-a/replan";
+    const fetchMock = serve({
+      [WORKSPACE]: ok({ tasks: [LATER], busy: [], plans: [history] }),
+      [route]: ok({
+        ...DRAFT,
+        version_id: "recovered",
+        start_date: history.start_date,
+      }),
+    });
+    await open();
+    expect(
+      await screen.findByText(/Gets 30 min of 1 h in this plan/i),
+    ).toBeTruthy();
+    const settings = await openSettings();
+    await userEvent.click(settings.getByText(/Latest plan, made/));
+    await userEvent.click(
+      settings.getByRole("button", { name: "Make a new draft from this plan" }),
+    );
+    await waitFor(() => expect(calls(fetchMock, route)).toHaveLength(1));
+    expect(JSON.parse(calls(fetchMock, route)[0][1].body)).toEqual({
+      start_date: history.start_date,
+      timezone: ZONE,
+      triage: true,
+    });
+    expect(
+      await plan().findByRole("button", { name: "Approve this plan" }),
+    ).toBeTruthy();
+  });
+
   it("does not restore a draft whose sessions already started", async () => {
     serve({
       [WORKSPACE]: ok({
