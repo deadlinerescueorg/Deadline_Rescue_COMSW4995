@@ -392,7 +392,7 @@ def _moment_patterns(moment: datetime, timezone: str) -> tuple[re.Pattern[str], 
     """Regexes for one instant as people write it: (date and time, date alone).
 
     The weekday is optional but, when present, must be this day's. The month
-    may be full or 3 letters, the day may carry ``st``/``nd``/``rd``/``th``,
+    may be full or 3 letters, the day may carry an ordinal suffix (27th),
     the year and zone are optional, and the time may read ``9 AM``,
     ``9:00 AM`` or ``9:00 a.m.``. A different day, hour or minute does not
     match, so it stays behind for the date check to reject.
