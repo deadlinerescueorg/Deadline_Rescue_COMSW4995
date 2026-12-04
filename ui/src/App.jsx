@@ -149,6 +149,8 @@ export default function App() {
     busy: useRef(null),
     data: useRef(null),
   };
+  // Counts completed "Delete everything" runs, to drop reloads that began earlier.
+  const deletions = useRef(0);
   const extractField = useRef(null);
   const settingsButton = useRef(null);
   const planControls = useRef(null);
@@ -380,11 +382,15 @@ export default function App() {
    * as planned should not.
    */
   const recordCheckIn = useCallback(async (version, receipt) => {
+    const deletionsBefore = deletions.current;
     setCheckIns((current) => ({
       ...current,
       [version]: [...(current[version] ?? []), receipt],
     }));
-    setSaved(workspaceShape(await api("/workspace")));
+    const data = await api("/workspace");
+    // "Delete everything" may have finished while this reload was in flight;
+    // an older answer must not bring the deleted work back.
+    if (deletions.current === deletionsBefore) setSaved(workspaceShape(data));
   }, []);
 
   /** Mark an optional delete route as missing and explain, or rethrow. */
@@ -468,7 +474,9 @@ export default function App() {
         setPreviousVersion(null);
         setPlanNotice("");
         setPlanState(NO_PLAN);
+        deletions.current += 1;
         setGeneration((n) => n + 1);
+        setCheckIns({});
         setWorkspaceRevision((n) => n + 1);
         setSaved(workspaceShape(await api("/workspace")));
         return "All your data was deleted. You’re starting fresh.";

@@ -20,8 +20,9 @@ from httpx2 import Response
 
 from intake.api import COOKIE_NAME
 from scheduling.api import app, planning_time
-from scheduling.checkins import session_blocks, session_id_for
+from scheduling.checkins import CheckIn, session_blocks, session_id_for
 from scheduling.models import Session
+from scheduling.plan_store import PlanStore
 
 ZONE = "America/New_York"
 # 09:00 local time on the first planning day.
@@ -220,6 +221,16 @@ class CheckInTests(CheckInHarness):
         latest = self.client.get("/api/scheduling/versions/latest-approved").json()
         self.assertFalse(latest["plan"]["inputs_changed"])
 
+    def test_missed_marks_the_plan_for_a_refresh_and_blocks_download(self) -> None:
+        """A missed session logs nothing, yet the approval is no longer current."""
+        self.check_in("missed").raise_for_status()
+        latest = self.client.get("/api/scheduling/versions/latest-approved").json()
+        self.assertTrue(latest["plan"]["inputs_changed"])
+        download = self.client.get(
+            f"/api/scheduling/versions/{self.version}/calendar.ics"
+        )
+        self.assertEqual(download.status_code, 409)
+
     def test_partly_marks_the_plan_for_a_refresh(self) -> None:
         """Less work than planned means the plan should be refreshed."""
         self.check_in("partly", 15).raise_for_status()
@@ -243,6 +254,19 @@ class CheckInRulesTests(CheckInHarness):
         )
         self.assertEqual(response.status_code, 409)
         self.assertEqual(logged_minutes(self.owner), 0)
+
+    def test_start_without_a_time_zone_is_a_422(self) -> None:
+        """A naive timestamp is a validation error, not a server error."""
+        self.clock[0] = LATER
+        response = self.client.post(
+            ROUTE.format(self.version),
+            json={
+                "task_id": self.block().task_id,
+                "start": "2026-11-25T14:00:00",
+                "outcome": "missed",
+            },
+        )
+        self.assertEqual(response.status_code, 422)
 
     def test_unknown_session_and_version(self) -> None:
         """A session the plan never had, or a foreign version, is not found."""
@@ -325,6 +349,41 @@ class CheckInDeleteTests(CheckInHarness):
                 "SELECT COUNT(*) FROM session_checkins WHERE owner = ?", (owner,)
             ).fetchone()
         self.assertEqual(left, 0)
+
+
+class CheckInDeletedWorkspaceTests(CheckInHarness):
+    """A check-in that loses the race with "Delete all my data" is refused."""
+
+    def test_no_row_is_written_for_a_deleted_version(self) -> None:
+        """The version is rechecked under the write lock, before logging work."""
+        block = self.block()
+        store = PlanStore(Path(os.environ["DEADLINE_PLAN_DB"]))
+        owner = self.owner
+        store.delete_owner(owner)
+        logged: list[int] = []
+
+        def log_work() -> int:
+            logged.append(1)
+            return 30
+
+        checkin = CheckIn(
+            session_id_for(block.task_id, block.start),
+            block.task_id,
+            block.start,
+            block.end,
+            "done",
+            0,
+        )
+        with self.assertRaises(LookupError):
+            store.record_checkin(
+                owner,
+                self.version,
+                checkin,
+                log_work=log_work,
+                recorded_at=LATER,
+            )
+        self.assertEqual(logged, [])
+        self.assertEqual(store.checkins(owner, self.version), [])
 
 
 class SessionIdTests(unittest.TestCase):

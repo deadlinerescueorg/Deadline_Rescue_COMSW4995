@@ -11,7 +11,7 @@ from typing import Annotated, cast
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from intake.api import (
     Owner,
@@ -213,21 +213,29 @@ def _plan_revision(owner: str, plan: StoredPlanVersion, store: PlanStore) -> str
 
     Work the student checked in as ``done`` is exactly what the plan asked for,
     so it is added back to the remaining minutes: doing the plan does not make
-    the plan look out of date. Partly and missed work does change the picture.
+    the plan look out of date. Partly work changes the remaining minutes, and a
+    missed session changes the fingerprint directly because it logs nothing,
+    so both leave the approval needing a refresh.
     """
     done: dict[str, int] = {}
+    missed: list[str] = []
     for checkin in store.checkins(owner, plan.version_id):
         if checkin.outcome == "done":
             done[checkin.task_id] = (
                 done.get(checkin.task_id, 0) + checkin.logged_minutes
             )
+        elif checkin.outcome == "missed":
+            missed.append(checkin.session_id)
     inputs = planning_inputs(owner)
     if done:
         inputs["tasks"] = [
             {**task, "minutes": task["minutes"] + done.get(task["id"], 0)}
             for task in inputs["tasks"]
         ]
-    return _input_revision(inputs, store.constraints(owner))
+    revision = _input_revision(inputs, store.constraints(owner))
+    if not missed:
+        return revision
+    return sha256(json.dumps([revision, sorted(missed)]).encode()).hexdigest()
 
 
 def logged_work(owner: str) -> list[tuple[datetime, int]]:
@@ -497,7 +505,7 @@ class CheckInRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     task_id: Short
-    start: datetime
+    start: AwareDatetime
     outcome: Outcome
     minutes: int | None = Field(default=None, gt=0, le=24 * 60)
 
@@ -567,17 +575,20 @@ def check_in_session(
     checkin = CheckIn(
         session_id, block.task_id, block.start, block.end, body.outcome, 0
     )
-    stored, existed = store.record_checkin(
-        owner,
-        version_id,
-        checkin,
-        log_work=lambda: (
-            log_work_capped(owner, block.task_id, entry_id, planned or 0)
-            if planned
-            else 0
-        ),
-        recorded_at=now,
-    )
+    try:
+        stored, existed = store.record_checkin(
+            owner,
+            version_id,
+            checkin,
+            log_work=lambda: (
+                log_work_capped(owner, block.task_id, entry_id, planned or 0)
+                if planned
+                else 0
+            ),
+            recorded_at=now,
+        )
+    except LookupError as error:
+        raise HTTPException(404, str(error)) from error
     latest = store.latest_approved(owner)
     return CheckInReceipt(
         stored.session_id,

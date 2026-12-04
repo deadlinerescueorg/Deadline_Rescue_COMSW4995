@@ -406,6 +406,23 @@ def load_syllabus(client: TestClient, files: DemoFiles, first_day: date) -> None
     import_calendar(client, files.calendar, first_day)
 
 
+def finished_sessions(blocks: Sequence[JSON], now: datetime) -> list[Session]:
+    """Return the whole sessions (merged blocks) that ended at or before ``now``.
+
+    Blocks are merged first, as the check-in endpoint does, so a session that
+    straddles ``now`` is not counted as finished.
+    """
+    whole = session_blocks(
+        Session(
+            b["task_id"],
+            datetime.fromisoformat(b["start"]),
+            datetime.fromisoformat(b["end"]),
+        )
+        for b in blocks
+    )
+    return [session for session in whole if session.end <= now]
+
+
 def seed_workspaces(prepared: Prepared, now: datetime) -> None:
     """Fill the three demo workspaces through the public API.
 
@@ -435,7 +452,7 @@ def seed_workspaces(prepared: Prepared, now: datetime) -> None:
     log_work(missed, "Problem Set 3", MISSED_LOGGED_MINUTES)
     # Scenario 2 starts at the "How did it go?" prompt, so a session must have ended.
     seeded = reply(missed.get(f"{API}/versions/latest-approved")).json()["plan"]
-    if not any(datetime.fromisoformat(s["end"]) <= now for s in seeded["sessions"]):
+    if not finished_sessions(seeded["sessions"], now):
         raise DemoError("No seeded session has ended, so nothing waits for a check-in.")
 
 
@@ -504,15 +521,9 @@ def scenario_missed(now: datetime) -> list[Check]:
     approved = reply(client.get(f"{API}/versions/latest-approved")).json()["plan"]
     previous = approved["sessions"]
     upcoming = [s for s in previous if datetime.fromisoformat(s["start"]) >= now]
-    waiting = session_blocks(
-        Session(
-            s["task_id"],
-            datetime.fromisoformat(s["start"]),
-            datetime.fromisoformat(s["end"]),
-        )
-        for s in previous
-        if datetime.fromisoformat(s["end"]) <= now
-    )
+    waiting = finished_sessions(previous, now)
+    if not waiting:
+        raise DemoError("No session of the seeded plan has ended.")
     checkin = {
         "task_id": waiting[0].task_id,
         "start": waiting[0].start.isoformat(),

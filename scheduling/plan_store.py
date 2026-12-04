@@ -232,10 +232,22 @@ class PlanStore:
         concurrent request cannot log twice. It must itself be idempotent:
         if the process stops after logging but before the check-in is saved,
         the retry calls it again. Returns the stored check-in and whether it
-        already existed (in which case ``checkin`` is ignored).
+        already existed (in which case ``checkin`` is ignored). Raises
+        ``LookupError`` when the version no longer exists (e.g. just deleted).
         """
         with self._database() as database:
             database.execute("BEGIN IMMEDIATE")
+            # The caller read the version before taking this lock; a deletion
+            # may have committed in between, and a check-in for a deleted
+            # workspace would never be removed.
+            if (
+                database.execute(
+                    "SELECT 1 FROM plan_versions WHERE owner = ? AND version_id = ?",
+                    (owner, version_id),
+                ).fetchone()
+                is None
+            ):
+                raise LookupError("The requested plan version is unavailable.")
             existing = _read_checkins(database, owner, version_id, checkin.session_id)
             if existing:
                 return existing[0], True

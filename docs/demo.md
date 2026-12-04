@@ -90,10 +90,11 @@ refresh.**
    **Missed**.
 2. Say: "I missed yesterday's session, so some of this work is not done."
    Select **Missed** on the first row. Expected: "No problem, it happens. Want
-   to fit the rest into your week?" and the row disappears. Reload the page:
+   to fit the rest into your week?" and the row disappears. After a reload
    it does not come back. (**Done** would log the session's minutes instead.)
-3. Select **Replan the rest of my week**. This is the same replan as **Replan,
-   keeping what I can**, so that button works too.
+3. Select **Replan the rest of my week** right away. The offer is not kept
+   across a reload; after one, use **Replan, keeping what I can**, which is
+   the same replan and is shown whenever the plan needs a refresh.
 4. Expected: status **Draft ready. Look it over, then approve it.** Most
    upcoming sessions are unchanged; open **Why sessions moved**: one line moves
    a session ("Final Presentation: moved from ... because other changes needed
