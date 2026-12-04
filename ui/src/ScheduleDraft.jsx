@@ -88,7 +88,7 @@ function approvalSummary(sessions, timeZone, excluded, triage = false) {
  *   Report a new validated draft version.
  * @param {(busy: boolean) => void} [props.onBusy] Report a request in flight.
  * @param {(state: object) => void} [props.onState] Report what is on screen:
- *   `{phase, approved, sessions, excluded, explanation, shortfalls}` where
+ *   `{phase, approved, sessions, excluded, explanation, shortfalls, version}` where
  *   phase is one of none, working, draft, approved, triage (a plan that
  *   leaves some work short, approved or not), stale, infeasible, failed.
  * @param {boolean} [props.triageWanted] The last plan was a triage plan, so
@@ -219,6 +219,7 @@ export default function ScheduleDraft({
       excluded,
       explanation: explanationText,
       shortfalls,
+      version: version ?? null,
     });
   }, [
     phase,
@@ -227,6 +228,7 @@ export default function ScheduleDraft({
     excluded,
     explanationText,
     shortfalls,
+    version,
     onState,
   ]);
 
@@ -433,6 +435,9 @@ export default function ScheduleDraft({
             schedule(previousVersion ? "replan" : "generate", true)
           }
           onAsk={onAsk}
+          tasks={tasks}
+          startDate={startDate}
+          timeZone={timeZone}
         />
       )}
       {isTriage && (

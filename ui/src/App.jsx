@@ -863,6 +863,8 @@ export default function App() {
                     onRemove={removable.task ? removeTask : null}
                     onPriority={setPriority}
                     shortfalls={planState.shortfalls ?? []}
+                    startDate={start}
+                    versionId={planState.version ?? null}
                     feedback={feedback}
                     headingRef={headings.checklist}
                   />
