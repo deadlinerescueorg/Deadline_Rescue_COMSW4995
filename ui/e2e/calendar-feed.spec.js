@@ -33,7 +33,11 @@ test("a student subscribes, the public feed serves the plan, and Turn off ends i
   expect(body).toContain("REFRESH-INTERVAL");
 
   await settings.getByRole("button", { name: "Turn off" }).click();
-  await expect(settings.getByRole("status")).toContainText("turned off");
+  await expect(
+    settings
+      .getByRole("region", { name: "Calendar", exact: true })
+      .getByRole("status"),
+  ).toContainText("turned off");
   expect((await anonymous.get(link)).status()).toBe(404);
   await anonymous.dispose();
 });

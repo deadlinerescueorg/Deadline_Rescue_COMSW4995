@@ -753,7 +753,11 @@ def feed_status(
 
 @router.post("/feed", status_code=201, dependencies=[Depends(require_csrf_header)])
 def create_feed(
-    owner: Owner, store: PlanStorage, now: PlanningTime, response: Response
+    owner: Owner,
+    store: PlanStorage,
+    now: PlanningTime,
+    response: Response,
+    limits: FeedLimits,
 ) -> dict[str, str]:
     """Create the feed link, or replace it (which revokes the old one).
 
@@ -761,6 +765,13 @@ def create_feed(
     SHA-256 digest. The URL is relative: the page adds its own origin.
     """
     response.headers["Cache-Control"] = "private, no-store"
+    wait = limits.creations.hit(hash_token(owner))
+    if wait is not None:
+        raise HTTPException(
+            429,
+            "You have made several calendar links in a row. Try again later.",
+            headers={"Retry-After": str(wait)},
+        )
     token = new_token()
     store.set_feed(owner, hash_token(token), now)
     return {"url": f"{FEED_PATH}/{token}.ics", "created_at": now.isoformat()}
@@ -780,6 +791,27 @@ def _feed_error(status: int, headers: dict[str, str] | None = None) -> Response:
         status,
         headers={**FEED_HEADERS, "Cache-Control": "no-store", **(headers or {})},
     )
+
+
+def _feed_access(
+    limits: FeedRateLimiter, digest: str, owner: str | None
+) -> str | Response:
+    """The owner to serve, or the 404 or 429 that refuses the request.
+
+    Guessers share one budget that real subscribers never draw on. A real
+    token is charged to its own window only once it matched a feed, so junk
+    tokens cannot evict that window from the bounded table and reset it.
+    """
+    if owner is None:
+        wait = limits.unknown.hit()
+        return _feed_error(404) if wait is None else _rate_limited(wait)
+    wait = limits.check(digest) or limits.overall.hit()
+    return owner if wait is None else _rate_limited(wait)
+
+
+def _rate_limited(wait: int) -> Response:
+    """A 429 telling the client how many seconds to wait."""
+    return _feed_error(429, {"Retry-After": str(wait)})
 
 
 def _etag_matches(header: str | None, etag: str) -> bool:
@@ -803,16 +835,15 @@ def read_feed(
     one). With no approval yet it is a valid empty calendar.
     """
     digest = hash_token(token)
-    wait = limits.check(digest)
-    owner = store.feed_owner(digest) if is_well_formed(token) else None
-    if wait is None:
-        wait = limits.overall.hit() if owner else limits.unknown.hit()
-    if wait is not None:
-        return _feed_error(429, {"Retry-After": str(wait)})
-    if owner is None:
-        return _feed_error(404)
     try:
-        body = export_feed_ics(store.latest_approved(owner), owner=owner)
+        owner = store.feed_owner(digest) if is_well_formed(token) else None
+        granted = _feed_access(limits, digest, owner)
+        if isinstance(granted, Response):
+            return granted
+        body = export_feed_ics(store.latest_approved(granted), owner=granted)
+    except sqlite3.Error:
+        logger.exception("The feed store could not be read.")
+        return _feed_error(503, {"Retry-After": "60"})
     except ValueError:
         # Never log the owner or token. Answering with an error keeps what the
         # subscriber's app already has, instead of emptying their calendar.

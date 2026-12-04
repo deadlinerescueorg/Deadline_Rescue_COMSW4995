@@ -107,6 +107,13 @@ describe("Settings → Calendar", () => {
       webcalUrl(`${window.location.origin}${PATH}`),
     );
     expect(open.getAttribute("href")).toMatch(/^webcal:\/\//);
+    // Google gets the secure https link, never the webcal form.
+    const google = screen.getByRole("link", {
+      name: "Open Google Calendar with this link",
+    });
+    expect(google.getAttribute("href")).toContain(
+      encodeURIComponent(`${window.location.origin}${PATH}`),
+    );
     for (const app of ["Google Calendar", "Apple Calendar", "Outlook"])
       expect(screen.getByText(app, { selector: "summary" })).toBeTruthy();
   });

@@ -128,12 +128,15 @@ class FeedRateLimiter:
 
     * ``per_token``: one link may be fetched ``30`` times a minute. Calendar
       apps poll hourly at most, so this only stops a runaway client. It is
-      keyed by a digest of whatever token was presented, known or not.
+      charged only once the token matched a real feed, so junk tokens cannot
+      push a real token's window out of the bounded table.
     * ``unknown``: ``60`` requests a minute across all links may name a token
       that does not exist. This bounds guessing and keeps the cost of a guess
       flood off real subscribers, because valid fetches do not draw on it.
-    * ``overall``: ``600`` successful fetches a minute across all links, a
+    * ``overall``: ``3000`` successful fetches a minute across all links, a
       backstop for the server's own capacity.
+    * ``creations``: one workspace may create or rotate its link ``10`` times
+      an hour.
 
     Each ``hit`` method returns None when allowed, otherwise the seconds to
     wait. The counts live in this process; with several workers each applies
@@ -149,7 +152,8 @@ class FeedRateLimiter:
         """Create the three windows with their default budgets."""
         self.per_token = KeyedWindows(30, 60.0, max_tracked, clock)
         self.unknown = SlidingWindow(60, 60.0, clock)
-        self.overall = SlidingWindow(600, 60.0, clock)
+        self.overall = SlidingWindow(3000, 60.0, clock)
+        self.creations = KeyedWindows(10, 3600.0, max_tracked, clock)
 
     def check(self, key: str) -> int | None:
         """Count a fetch against the presented token's own budget."""

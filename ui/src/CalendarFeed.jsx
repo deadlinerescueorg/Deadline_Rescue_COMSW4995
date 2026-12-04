@@ -21,7 +21,9 @@ function isLocalAddress(hostname) {
   return (
     hostname === "localhost" ||
     hostname.endsWith(".local") ||
-    /^(127\.|10\.|192\.168\.|::1$)/.test(hostname)
+    /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1\]?$)/.test(
+      hostname,
+    )
   );
 }
 
@@ -211,7 +213,7 @@ export default function CalendarFeed() {
                   servers, so they can only follow it once the app is online.
                 </p>
               )}
-              <Instructions webcal={webcal} />
+              <Instructions link={link} />
             </>
           )}
         </>
@@ -230,8 +232,8 @@ export default function CalendarFeed() {
 }
 
 /** Short, per-app steps for adding the link. */
-function Instructions({ webcal }) {
-  const google = `https://calendar.google.com/calendar/render?cid=${encodeURIComponent(webcal)}`;
+function Instructions({ link }) {
+  const google = `https://calendar.google.com/calendar/render?cid=${encodeURIComponent(link)}`;
   return (
     <div className="feed-steps">
       <details>

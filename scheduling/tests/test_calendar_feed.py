@@ -482,6 +482,43 @@ class RateLimitTests(FeedCase):
         codes = [self.client.get(u).status_code for u in (mine, theirs, mine, theirs)]
         self.assertEqual(codes, [200, 200, 429, 429])
 
+    def test_junk_tokens_cannot_reset_a_real_tokens_budget(self) -> None:
+        """Flooding unknown tokens must not evict a real token's window."""
+        self.use_limiter(FeedRateLimiter(max_tracked=8))
+        self.limiter.per_token.limit = 2
+        self.limiter.unknown.limit = 10_000
+        url = self.create_feed()
+        self.assertEqual(
+            [self.client.get(url).status_code for _ in range(2)], [200] * 2
+        )
+        for i in range(40):
+            self.client.get(f"{FEED}/{i:043d}.ics")
+        self.assertEqual(self.client.get(url).status_code, 429)
+
+    def test_creating_links_is_rate_limited_per_workspace(self) -> None:
+        """Rotating over and over is refused with 429 and Retry-After."""
+        self.limiter.creations.limit = 3
+        for _ in range(3):
+            self.create_feed()
+        refused = self.client.post(FEED, headers=CSRF)
+        self.assertEqual(refused.status_code, 429)
+        self.assertGreaterEqual(int(refused.headers["retry-after"]), 1)
+        self.assertNotIn("url", refused.json())
+        other = self.new_client()
+        self.assertEqual(other.post(FEED, headers=CSRF).status_code, 201)
+
+    def test_a_store_failure_is_a_uniform_503_without_the_token(self) -> None:
+        """A database error answers a plain 503 that still carries feed headers."""
+        url = self.create_feed()
+        with patch.object(
+            PlanStore, "feed_owner", side_effect=sqlite3.OperationalError
+        ):
+            response = self.client.get(url)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.headers["referrer-policy"], "no-referrer")
+        self.assertIn("no-store", response.headers["cache-control"])
+        self.assertNotIn(token_of(url), response.text)
+
     def test_memory_for_tracked_tokens_is_bounded(self) -> None:
         """Random tokens cannot grow the limiter without bound."""
         limiter = FeedRateLimiter(max_tracked=10)
