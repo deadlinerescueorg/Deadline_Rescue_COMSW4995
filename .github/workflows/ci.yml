@@ -75,7 +75,10 @@ jobs:
           curl -fsSL -o "${tmp}/checksums.txt" "${base}/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
           (cd "${tmp}" && grep " ${tarball}\$" checksums.txt | sha256sum --check --strict -)
           tar -xzf "${tmp}/${tarball}" -C "${tmp}" gitleaks
-          "${tmp}/gitleaks" git --redact --no-banner .
+          # Scan only the history reachable from the checked-out commit. With a
+          # full fetch every remote branch is present, and an unrelated open
+          # branch would otherwise fail every pull request.
+          "${tmp}/gitleaks" git --redact --no-banner --log-opts=HEAD .
       - name: mypy --strict
         run: mypy
       - name: requirements.lock satisfies the ranged requirements
