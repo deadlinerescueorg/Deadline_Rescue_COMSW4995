@@ -7,6 +7,7 @@ import {
   json,
   requestCalendar,
   requestJson,
+  requestJsonWithHeaders,
   requestNoContent,
 } from "./api.js";
 
@@ -206,6 +207,36 @@ describe("requestCalendar", () => {
     respond(200, "<html>Sign in</html>", "text/html");
     await expect(requestCalendar("/calendar.ics")).rejects.toThrow(
       "The server did not return a calendar file.",
+    );
+  });
+});
+
+describe("requestJsonWithHeaders", () => {
+  it("returns the body together with the response headers", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response("[1]", {
+            status: 200,
+            headers: { "X-Intake-Reader": "assistant" },
+          }),
+      ),
+    );
+    const { body, headers } = await requestJsonWithHeaders("/x");
+    expect(body).toEqual([1]);
+    expect(headers.get("X-Intake-Reader")).toBe("assistant");
+  });
+
+  it("fails like requestJson for errors and non-JSON bodies", async () => {
+    respond(422, { detail: "Too long." });
+    await expect(requestJsonWithHeaders("/x")).rejects.toMatchObject({
+      message: "Too long.",
+      status: 422,
+    });
+    respond(200, "<html>", "text/html");
+    await expect(requestJsonWithHeaders("/x")).rejects.toThrow(
+      "The server could not complete the request.",
     );
   });
 });

@@ -354,3 +354,124 @@ class DeadlineSearchTests(unittest.TestCase):
     def test_it_is_none_when_nothing_in_the_window_fits(self) -> None:
         """Twenty hours at one hour a day never fits in two weeks."""
         self.assertIsNone(suggest_deadline(limited(20 * 60), "t"))
+
+
+# Captured from live runs on 2026-12-03 (Midterm Review facts). The Gemini
+# replies stop mid-sentence because its hidden reasoning used up the output
+# budget; the other two are complete.
+LIVE = Facts(
+    title="Midterm Review",
+    course="COMSW4995",
+    timezone=ZONE,
+    due=datetime(2026, 11, 26, 14, tzinfo=UTC),
+    remaining_minutes=600,
+    planned_minutes=0,
+    new_due=datetime(2026, 11, 27, 14, tzinfo=UTC),
+    capacity=(2100, 1440),
+)
+LIVE_DUE = "Thu, Nov 26, 2026 at 9:00 AM EST"
+LIVE_NEW = "Fri, Nov 27, 2026 at 9:00 AM EST"
+NEMOTRON = (
+    "I am writing to request an extension for the Midterm Review assignment. "
+    f"The current deadline is {LIVE_DUE}, but my schedule has no room left for "
+    "the 10 hours I still need because my other work due by then totals 35 "
+    "hours while I only have 24 hours of free study time. "
+    f"Would it be possible to move the deadline to {LIVE_NEW}? "
+    "I can submit whatever partial work I have completed by the original deadline."
+)
+GEMINI_CUT = (
+    "I am writing to request an extension for the Midterm Review in COMSW4995. "
+    "My current schedule has no room left for the 10 h I still need to complete "
+    "this work. My other assignments due by then add up to 35 h, but I only "
+    "have 24 h of study time free. Would it be possible to move my deadline "
+    "from Thu"
+)
+OPENING = "I am writing to request an extension for the Midterm Review. "
+CLOSING = " I can submit my partial work by the current deadline."
+
+
+def live(middle: str) -> str | None:
+    """Check ``middle`` between a fixed opening and closing against LIVE."""
+    return check_paragraph(OPENING + middle + CLOSING, LIVE)
+
+
+class LiveReplyTests(unittest.TestCase):
+    """Replies as real models write them, and harmless variants of them."""
+
+    def test_a_captured_complete_reply_is_accepted(self) -> None:
+        """Nemotron's reply, with spelled-out hours that match the facts."""
+        self.assertEqual(check_paragraph(NEMOTRON, LIVE), NEMOTRON)
+
+    def test_a_reply_cut_off_by_the_token_limit_is_rejected(self) -> None:
+        """Gemini's truncated reply never states the new deadline."""
+        self.assertIsNone(check_paragraph(GEMINI_CUT, LIVE))
+
+    def test_the_new_deadline_may_be_written_out_in_full(self) -> None:
+        """Full weekday and month names, an ordinal day and a comma are fine."""
+        for text in (
+            "Could I have until Friday, November 27, 2026, at 9:00 AM EST?",
+            "Could I have until Friday, November 27th, 2026 at 9 AM EST?",
+            "Could I have until Fri, Nov. 27, 2026 at 9:00 a.m. EST?",
+            "Could I have until Friday, November 27 at 9:00 AM?",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNotNone(live(f"It is due {LIVE_DUE}. {text}"))
+
+    def test_the_current_deadline_may_be_named_by_its_date_or_weekday(self) -> None:
+        """The same day in another form, or its weekday name, is not new."""
+        for due in ("Thursday, November 26", "Thu, Nov 26th", "Thursday", "Friday"):
+            with self.subTest(due=due):
+                text = f"It is due {due}. Could I have until {LIVE_NEW}?"
+                self.assertIsNotNone(live(text))
+
+    def test_other_dates_and_weekdays_are_still_rejected(self) -> None:
+        """A date or weekday that is neither fact is unsafe."""
+        for wrong in (
+            "Friday, November 28, 2026 at 9:00 AM EST",
+            "Fri, Nov 27, 2026 at 11:00 AM EST",
+            "Saturday, November 28",
+            "Monday",
+            "Nov 30",
+            "11/30",
+            "the 30th",
+        ):
+            with self.subTest(wrong=wrong):
+                text = (
+                    f"It is due {LIVE_DUE}. Could I have until {LIVE_NEW}, or {wrong}?"
+                )
+                self.assertIsNone(live(text))
+
+    def test_the_wrong_weekday_for_the_right_date_is_rejected(self) -> None:
+        """Nov 27 is a Friday, so calling it Monday contradicts the facts."""
+        text = (
+            f"It is due {LIVE_DUE}. "
+            "Could I have until Monday, November 27, 2026 at 9:00 AM EST?"
+        )
+        self.assertIsNone(live(text))
+
+    def test_durations_not_in_the_facts_are_rejected(self) -> None:
+        """Day counts and spelled-out numbers are checked like digits."""
+        for wrong in (
+            "I need two weeks",
+            "I need three more days",
+            "I would be done in 2 days",
+            "I need eleven hours",
+            "I need thirteen hours",
+            "I need twenty-one days",
+            "I need twenty one hours",
+            "I need a few more days",
+        ):
+            with self.subTest(wrong=wrong):
+                text = f"It is due {LIVE_DUE}. {wrong}. Could I have until {LIVE_NEW}?"
+                self.assertIsNone(live(text))
+
+    def test_durations_derived_from_the_facts_are_accepted(self) -> None:
+        """The extension is one day long, and ten hours remain."""
+        for ok in (
+            "I am asking for one extra day",
+            "I need ten hours",
+            "a 1 day extension",
+        ):
+            with self.subTest(ok=ok):
+                text = f"It is due {LIVE_DUE}. {ok}. Could I have until {LIVE_NEW}?"
+                self.assertIsNotNone(live(text))

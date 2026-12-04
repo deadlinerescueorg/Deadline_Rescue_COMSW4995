@@ -96,12 +96,14 @@ class ApiValidationTests(unittest.TestCase):
         res = self.client.post(BASE + "/parse/pdf", files={"file": ("big.pdf", data)})
         self.assertEqual(res.status_code, 413)
 
-    def test_too_many_pasted_candidates_is_a_client_error(self) -> None:
-        """Extractor limits surface as 422 guidance, not a server error."""
+    def test_too_many_pasted_candidates_are_truncated_with_a_note(self) -> None:
+        """Past 100 candidates the API returns 100 and says so in the notes."""
         text = "\n".join(f"Lab {i} due Friday" for i in range(101))
         res = self.client.post(BASE + "/parse/text", json={"text": text})
-        self.assertEqual(res.status_code, 422)
-        self.assertIn("More than 100", res.json()["detail"])
+        self.assertEqual(res.status_code, 200)
+        drafts = res.json()
+        self.assertEqual(len(drafts), 100)
+        self.assertIn("first 100", drafts[0]["note"])
 
     def test_invalid_timezone_is_rejected(self) -> None:
         """Confirmation requires a real IANA zone."""
@@ -269,11 +271,11 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual(rows[0]["due"], "2026-12-01T09:00")
 
     def test_limits(self) -> None:
-        """Oversized inputs and runaway candidate counts are rejected."""
+        """Oversized inputs are rejected; runaway candidate counts are cut."""
         with self.assertRaisesRegex(ValueError, "80,000"):
             extract(["x" * 80_001], "Paste")
-        with self.assertRaisesRegex(ValueError, "More than 100"):
-            extract(["\n".join(f"Lab {i} due Friday" for i in range(101))], "Paste")
+        many = extract(["\n".join(f"Lab {i} due Friday" for i in range(101))], "Paste")
+        self.assertEqual(len(many), 100)
 
     def test_pdf_preflight(self) -> None:
         """Non-PDF bytes and unreadable PDFs produce friendly errors."""

@@ -7,11 +7,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx2
 from fastapi.testclient import TestClient
 
 from agent.api import CSRF_HEADER, CSRF_VALUE, app
 from agent.identity import owner_for
-from intake.api import COOKIE_NAME, TOKEN
+from evaluation.intake.make_pdfs import render
+from intake.api import COOKIE_NAME, TOKEN, model_transport
 from intake.api import app as intake_app
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time
@@ -259,3 +261,72 @@ class CrossSiteRequestTests(IdentityHarness):
                 ).status_code,
                 200,
             )
+
+
+MODEL_HEADERS = {
+    "X-Model-Provider": "openrouter",
+    "X-Model-Name": "vendor/model:free",
+    "X-Model-Key": "SENTINEL-identity-parse-test-value",
+    CSRF_HEADER: CSRF_VALUE,
+}
+
+
+class ParseIdentityTests(IdentityHarness):
+    """The parse routes need the workspace identity before any model call."""
+
+    def setUp(self) -> None:
+        """Record every provider request the intake app would make."""
+        super().setUp()
+        self.requests: list[httpx2.Request] = []
+
+        def handle(request: httpx2.Request) -> httpx2.Response:
+            self.requests.append(request)
+            body = {"choices": [{"message": {"content": '{"items": []}'}}]}
+            return httpx2.Response(200, json=body)
+
+        transport = patch.dict(
+            intake_app.dependency_overrides,
+            {model_transport: lambda: httpx2.MockTransport(handle)},
+        )
+        transport.start()
+        self.addCleanup(transport.stop)
+
+    def parse(self, client: TestClient) -> int:
+        """Post pasted text and a PDF with the model headers; return both codes."""
+        text = client.post(
+            "/api/intake/parse/text",
+            json={"text": "Lab 1 due Nov 29, 2026 at 5 PM"},
+            headers=MODEL_HEADERS,
+        ).status_code
+        pdf = client.post(
+            "/api/intake/parse/pdf",
+            files={"file": ("lab.pdf", render("Lab 1 due Nov 29, 2026 at 5 PM"))},
+            headers=MODEL_HEADERS,
+        ).status_code
+        self.assertEqual(text, pdf)
+        return text
+
+    def test_sign_in_mode_without_an_identity_refuses_before_any_call(self) -> None:
+        """No identity is a 401 and a weak secret a 503; neither calls the model."""
+        self.assertEqual(self.parse(self.client(None)), 401)
+        with patch.dict(os.environ, {"DEADLINE_IDENTITY_SECRET": "short"}):
+            self.assertEqual(self.parse(self.client("alice")), 503)
+        self.assertEqual(self.requests, [])
+        self.assertEqual(self.parse(self.client("alice")), 200)
+        self.assertEqual(len(self.requests), 2)
+
+    def test_the_standalone_intake_app_refuses_in_sign_in_mode(self) -> None:
+        """Intake's own app refuses an anonymous parse and calls nothing.
+
+        It answers 503 when served alone, or 401 once ``agent.api`` (imported
+        here) has installed its identity override on the same app object.
+        """
+        client = TestClient(intake_app)
+        self.addCleanup(client.close)
+        self.assertIn(self.parse(client), (401, 503))
+        self.assertEqual(self.requests, [])
+
+    def test_cookie_mode_still_parses(self) -> None:
+        """Without the header setting a cookie workspace parses as before."""
+        with patch.dict(os.environ, {"DEADLINE_IDENTITY_HEADER": ""}):
+            self.assertEqual(self.parse(self.client(None)), 200)

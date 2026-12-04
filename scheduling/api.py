@@ -20,6 +20,7 @@ from intake.api import (
     PlanningInputs,
     PlanVersion,
     Short,
+    check_recorded,
     expire_workspace_cookie,
     log_work_capped,
     planning_inputs,
@@ -591,7 +592,10 @@ def check_in_session(
     plan = _owned_version(owner, version_id, store)
     if plan.approved_at is None:
         raise HTTPException(409, "Approve this plan before checking in on it.")
-    start = as_utc(body.start)
+    try:
+        start = as_utc(body.start)
+    except (ValueError, OverflowError) as error:
+        raise HTTPException(422, "That session start is not a valid time.") from error
     block = next(
         (
             b
@@ -610,6 +614,7 @@ def check_in_session(
         raise HTTPException(422, f"Choose 1 to {length} minutes for a partial session.")
     if body.outcome != "partly" and body.minutes is not None:
         raise HTTPException(422, "Minutes only apply to a partly done session.")
+    check_recorded(block.start, (block.start, block.end))
     session_id = session_id_for(block.task_id, block.start)
     entry_id = str(uuid5(NAMESPACE_URL, f"checkin:{owner}:{version_id}:{session_id}"))
     checkin = CheckIn(
@@ -621,7 +626,17 @@ def check_in_session(
             version_id,
             checkin,
             log_work=lambda: (
-                log_work_capped(owner, block.task_id, entry_id, planned or 0)
+                # Stamp the session's start, not the tap: the work belongs to
+                # the local day it was planned on, and daily-limit capacity is
+                # charged by start (an end at midnight would land on the next
+                # day). The block comes from the stored plan, never the client.
+                log_work_capped(
+                    owner,
+                    block.task_id,
+                    entry_id,
+                    planned or 0,
+                    recorded=block.start,
+                )
                 if planned
                 else 0
             ),

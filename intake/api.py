@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
+import httpx2
 from fastapi import (
     APIRouter,
     Cookie,
@@ -51,8 +52,9 @@ from starlette.types import Message
 from typing_extensions import TypedDict
 
 from . import lexical
+from .assisted import Reading, StudentReader, read_document, reader_for
 from .calendars import BusyInterval, CalendarError, busy_intervals, zone
-from .documents import Candidate, DocumentError, extract, pdf_pages
+from .documents import Candidate, DocumentError, pdf_pages
 
 MAX_TASKS = 30
 MAX_CALENDARS = 20
@@ -392,13 +394,57 @@ class Imported(TypedDict):
     replaced: bool
 
 
-@router.post("/parse/text")
-def parse_text(body: Instructions) -> list[Candidate]:
-    """Extract editable candidates from pasted instructions."""
+def model_transport() -> httpx2.BaseTransport | None:
+    """Return the HTTP transport for model calls (None: the real network).
+
+    Tests override this dependency with a mock transport.
+    """
+    return None
+
+
+def student_reader(
+    request: Request,
+    transport: Annotated[httpx2.BaseTransport | None, Depends(model_transport)],
+) -> StudentReader:
+    """Pick this request's reader from its bring-your-own-key headers.
+
+    Only the student's own key is used; server environment keys never are.
+    """
+    return reader_for(request.headers, transport)
+
+
+ChosenReader = Annotated[StudentReader, Depends(student_reader)]
+
+
+def respond(reading: Reading, response: Response) -> list[Candidate]:
+    """Describe the reading in response headers and return its drafts."""
+    response.headers.update(reading.headers())
+    return reading.candidates
+
+
+# Parsing writes nothing, but it can spend the student's model key, so it is
+# tied to a workspace like every other route: in sign-in mode a request
+# without a valid identity is refused before any model call.
+@router.post("/parse/text", dependencies=[Depends(workspace)])
+def parse_text(
+    body: Instructions, chosen: ChosenReader, response: Response
+) -> list[Candidate]:
+    """Extract editable candidates from pasted instructions.
+
+    With a usable key in the BYOK headers the student's model reads the text
+    (see :mod:`intake.assisted`); otherwise, or if it fails, the rules do.
+    """
     try:
-        return extract([body.text], "Pasted instructions", body.timezone)
+        reading = read_document(
+            [body.text],
+            "Pasted instructions",
+            body.timezone,
+            chosen.model,
+            unusable=chosen.unusable,
+        )
     except DocumentError as exc:
         raise HTTPException(422, str(exc)) from exc
+    return respond(reading, response)
 
 
 def upload_bytes(file: UploadFile, suffix: str, limit: int) -> bytes:
@@ -420,14 +466,17 @@ def filename(file: UploadFile) -> str:
     return (file.filename or "Upload").replace("\\", "/").split("/")[-1][:200]
 
 
-@router.post("/parse/pdf")
+@router.post("/parse/pdf", dependencies=[Depends(workspace)])
 def parse_pdf(
     file: Annotated[UploadFile, File()],
+    chosen: ChosenReader,
+    response: Response,
     tz_name: Annotated[str | None, Form(alias="timezone", max_length=100)] = None,
 ) -> list[Candidate]:
     """Extract candidates, with page numbers, from a selectable-text PDF.
 
-    The optional ``timezone`` form field works like :class:`Instructions`'s.
+    The optional ``timezone`` form field and the reader choice work like
+    :func:`parse_text`'s.
     """
     if tz_name is not None:
         try:
@@ -436,9 +485,16 @@ def parse_pdf(
             raise HTTPException(422, str(exc)) from exc
     data = upload_bytes(file, ".pdf", MAX_PDF_BYTES)
     try:
-        return extract(pdf_pages(data), filename(file), tz_name)
+        reading = read_document(
+            pdf_pages(data),
+            filename(file),
+            tz_name,
+            chosen.model,
+            unusable=chosen.unusable,
+        )
     except DocumentError as exc:
         raise HTTPException(422, str(exc)) from exc
+    return respond(reading, response)
 
 
 def planning_inputs(owner: str) -> PlanningInputs:
@@ -564,7 +620,23 @@ def record_work(task_id: UUID, body: WorkEntry, owner: Owner) -> dict[str, int]:
     return {"logged_minutes": body.minutes}
 
 
-def log_work_capped(owner: str, task_id: str, entry_id: str, minutes: int) -> int:
+def check_recorded(recorded: datetime, within: tuple[datetime, datetime]) -> None:
+    """Refuse a work stamp outside the server-known ``within`` (start, end).
+
+    Stops a derived stamp from backdating work to an arbitrary day. Raises
+    ValueError when ``recorded`` is naive or outside the closed window.
+    """
+    if recorded.utcoffset() is None or not within[0] <= recorded <= within[1]:
+        raise ValueError("recorded must be an aware instant inside the session.")
+
+
+def log_work_capped(
+    owner: str,
+    task_id: str,
+    entry_id: str,
+    minutes: int,
+    recorded: datetime | None = None,
+) -> int:
     """Log up to ``minutes`` of work, never beyond the assignment's estimate.
 
     Used by session check-ins, where the student's answer must not fail just
@@ -572,7 +644,15 @@ def log_work_capped(owner: str, task_id: str, entry_id: str, minutes: int) -> in
     the call idempotent: when that entry already exists its minutes are
     returned unchanged. Returns the minutes logged, which is 0 when nothing is
     left or the assignment was deleted.
+
+    ``recorded`` is the timezone-aware instant stamped on the entry, which
+    decides the local day whose daily limit the work uses; it defaults to now.
+    Callers that derive it should vet it with ``check_recorded`` first.
+    Raises ValueError for a naive ``recorded``.
     """
+    stamp = datetime.now(UTC) if recorded is None else recorded
+    if stamp.utcoffset() is None:
+        raise ValueError("recorded must be timezone-aware.")
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         entry = db.execute(
@@ -596,7 +676,7 @@ def log_work_capped(owner: str, task_id: str, entry_id: str, minutes: int) -> in
             db.execute(
                 "INSERT INTO intake_work(owner,entry,task,minutes,recorded)"
                 " VALUES (?,?,?,?,?)",
-                (owner, entry_id, task_id, logged, datetime.now(UTC).isoformat()),
+                (owner, entry_id, task_id, logged, stamp.astimezone(UTC).isoformat()),
             )
         return logged
 

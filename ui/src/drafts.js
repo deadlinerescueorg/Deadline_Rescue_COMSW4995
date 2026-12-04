@@ -124,3 +124,46 @@ export function blankDraft() {
     note: "",
   };
 }
+
+const FALLBACK_NOTICE =
+  "The assistant couldn't read this, so the built-in reader was used.";
+// Short, kind reasons appended to the fallback notice for fixable cases.
+const FALLBACK_REASONS = {
+  rate_limited: "The assistant is busy right now.",
+  key_rejected: "Check your key in Settings → Assistant.",
+  settings: "Check your key in Settings → Assistant.",
+};
+const FLAGS_NOTICE =
+  "Parts of this document read like instructions; they were treated as text only.";
+
+/**
+ * Sentences that tell the student how a document was read, from the parse
+ * response headers: `X-Intake-Fallback` (a saved key was sent but the
+ * built-in reader answered) and `X-Intake-Flags` (instruction-like text).
+ *
+ * @param {Headers} headers Parse response headers.
+ * @returns {string[]} Zero or more calm sentences, to follow the result.
+ */
+export function parseNotices(headers) {
+  const notices = [];
+  const fallback = headers.get("X-Intake-Fallback");
+  if (fallback) {
+    notices.push(FALLBACK_NOTICE);
+    if (FALLBACK_REASONS[fallback]) notices.push(FALLBACK_REASONS[fallback]);
+  }
+  if (headers.get("X-Intake-Flags")) notices.push(FLAGS_NOTICE);
+  return notices;
+}
+
+/**
+ * A draft as the confirm endpoint expects it: `reader` only drives the
+ * review label, so it is not sent.
+ *
+ * @param {object} draft
+ * @returns {object}
+ */
+export function withoutReader(draft) {
+  const task = { ...draft };
+  delete task.reader;
+  return task;
+}

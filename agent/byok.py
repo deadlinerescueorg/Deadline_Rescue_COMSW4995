@@ -30,6 +30,7 @@ import httpx2
 
 from .llm import (
     DEFAULT_TIMEOUT_SECONDS,
+    MAX_OUTPUT_TOKENS,
     ChatCompletionsModel,
     ModelErrorKind,
     RequestLimits,
@@ -118,15 +119,18 @@ class UserModelSettings:
         self,
         transport: httpx2.BaseTransport | None = None,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        max_output_tokens: int = MAX_OUTPUT_TOKENS,
     ) -> ChatCompletionsModel:
         """Build the chat client for this request only."""
-        return ChatCompletionsModel(
+        model = ChatCompletionsModel(
             api_key=self.key,
             model=self.model,
             provider=self.provider,
             timeout_seconds=timeout_seconds,
             transport=transport,
         )
+        model.max_output_tokens = max_output_tokens
+        return model
 
 
 def _header(headers: Mapping[str, str], name: str) -> str:
