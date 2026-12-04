@@ -439,6 +439,20 @@ class PlanQualityTests(unittest.TestCase):
 _REAL_FLOW = min_cost_flow.SimpleMinCostFlow
 
 
+class BudgetLimitTests(unittest.TestCase):
+    """A deterministic budget governs a phase; a wall-only one keeps its cap."""
+
+    def test_deterministic_budget_ignores_the_wall_cap(self) -> None:
+        """Only the overall deadline bounds wall time beside a work budget."""
+        with patch("scheduling.solver.monotonic", return_value=100.0):
+            work = solver._Budget(deadline=160.0, deterministic=10.0)
+            wall_only = solver._Budget(deadline=160.0, deterministic=None)
+            limits = work.limits(1.0, 2.0)
+            capped = wall_only.limits(1.0, 2.0)
+        self.assertEqual((limits.wall, limits.work), (60.0, 2.0))
+        self.assertEqual((capped.wall, capped.work), (1.0, None))
+
+
 class _BrokenFlow:
     """A min-cost flow that reports a bad cost range and a short maximum flow.
 
