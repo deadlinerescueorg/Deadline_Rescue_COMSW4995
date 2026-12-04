@@ -482,7 +482,7 @@ def simulate(
             if assigned <= offset
             and task.due > start
             and remaining[task.id]
-            and (strategy == "head_start" or task.due <= window_end)
+            and (strategy == "head_start" or task.due < window_end)
         ]
         request = _request(today, case.timezone, tasks, study=case.study_hours)
         result = _solve(

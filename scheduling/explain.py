@@ -265,10 +265,11 @@ def explain_head_starts(
     """Explain each head start on work due after the window, in task order.
 
     A full head start is the task's fair share of the time until it is due
-    (``ScheduleRequest.head_start_targets``). A short or missing one is short
-    because the solver only plans head starts in daytime and never past six
-    hours on a day (see ``scheduling.solver``). Targets of zero (the window
-    is already over) are not mentioned.
+    (``ScheduleRequest.head_start_targets``). A short or missing one ran out
+    of free daytime: the solver plans head starts after work due sooner, in
+    daytime only and never past six hours on a day (see
+    ``scheduling.solver``), within busy time, study hours and daily limits.
+    Targets of zero (the window is already over) are not mentioned.
     """
     lines: list[str] = []
     for item in head_start_progress(request, sessions):
@@ -276,9 +277,17 @@ def explain_head_starts(
             continue
         name = titles.get(item.task_id, "an assignment")
         due = item.due.astimezone(ZoneInfo(request.timezone)).strftime("%a %b %d")
-        room = "no free daytime fits without a day going over six hours."
+        # The free daytime can run out for many reasons (busy time, study
+        # hours, the daily limit, work due sooner, the six-hour day), so the
+        # reason names the rules head starts follow, not one binding limit.
+        rule = (
+            "since head starts come after work due sooner and keep days to six hours."
+        )
         if not item.planned_minutes:
-            lines.append(f"No head start on {name}, due {due}, yet: {room}")
+            lines.append(
+                f"No head start on {name}, due {due}, yet: no free daytime is "
+                f"left, {rule}"
+            )
             continue
         lead = (
             f"A head start on {name}, due {due}: {duration(item.planned_minutes)} "
@@ -287,7 +296,7 @@ def explain_head_starts(
         if item.missing_blocks:
             lines.append(
                 f"{lead}. A fair share is {duration(item.target_minutes)}, but "
-                f"no more free daytime fits without a day going over six hours."
+                f"the rest doesn't fit in the free daytime left, {rule}"
             )
         else:
             lines.append(f"{lead}, its fair share of the time until then.")

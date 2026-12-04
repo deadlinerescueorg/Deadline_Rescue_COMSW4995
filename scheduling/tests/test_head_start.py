@@ -222,16 +222,30 @@ class SolverTests(unittest.TestCase):
         self.assertEqual(len(blocks_of(result.sessions, "thesis")), 10)
         self.assertEqual(validate_schedule(plan, result.sessions), ())
 
-    def test_replan_keeps_earlier_head_start_blocks(self) -> None:
-        """Previous head-start blocks are retained like any other block."""
+    def test_replan_never_keeps_a_head_start_over_new_deadline_work(self) -> None:
+        """New work due this morning takes the head start's daytime blocks.
+
+        Retaining the earlier 07:00 head start would push the quiz to night.
+        """
         plan = request(Task("thesis", day(28), 600))
         first = solve_schedule(plan)
-        later = request(Task("thesis", day(28), 600), Task("quiz", day(5), 60))
+        self.assertEqual(blocks_of(first.sessions, "thesis")[0].start, day(0, 7))
+        later = request(Task("thesis", day(28), 600), Task("quiz", day(0, 8), 60))
         outcome = replan_schedule(later, previous_sessions=first.sessions)
-        self.assertEqual(outcome.schedule.status, SolveStatus.OPTIMAL)
-        changes = outcome.changes
-        assert changes is not None
-        self.assertEqual((changes.moved, changes.removed), ((), ()))
+        sessions = outcome.schedule.sessions
+        self.assertIn(outcome.schedule.status, PLANNED)
+        self.assertEqual(
+            [session.start for session in blocks_of(sessions, "quiz")],
+            [day(0, 7), day(0, 7) + BLOCK],
+        )
+        self.assertEqual(len(blocks_of(sessions, "thesis")), 10)
+
+    def test_unchanged_replan_keeps_the_head_start(self) -> None:
+        """Placed afresh by the same costs, an unchanged head start stays put."""
+        plan = request(Task("quiz", day(3), 120), Task("thesis", day(28), 600))
+        first = solve_schedule(plan)
+        outcome = replan_schedule(plan, previous_sessions=first.sessions)
+        self.assertEqual(outcome.schedule.sessions, first.sessions)
 
 
 Item = TypeVar("Item")
@@ -390,10 +404,12 @@ class ExplanationTests(unittest.TestCase):
                 "A head start on Thesis, due Mon Jan 04: 20 h of its 40 h in "
                 "these two weeks, its fair share of the time until then.",
                 "A head start on Essay, due Mon Dec 28: 30 min of its 1 h in "
-                "these two weeks. A fair share is 1 h, but no more free "
-                "daytime fits without a day going over six hours.",
+                "these two weeks. A fair share is 1 h, but the rest doesn't "
+                "fit in the free daytime left, since head starts come after "
+                "work due sooner and keep days to six hours.",
                 "No head start on an assignment, due Mon Jan 18, yet: no free "
-                "daytime fits without a day going over six hours.",
+                "daytime is left, since head starts come after work due "
+                "sooner and keep days to six hours.",
             ],
         )
 

@@ -801,17 +801,23 @@ class _Objective:
         *,
         triage: bool = False,
     ) -> "_Objective":
-        """Match previous future blocks by task and UTC start and size the weights."""
+        """Match previous future blocks by task and UTC start and size the weights.
+
+        Previous head-start blocks are not retained: retention outweighs all
+        quality, so keeping one could push new deadline work into the night
+        or past six hours. Head starts are placed afresh by cost instead.
+        """
+        targets = request.head_start_targets()
         preferred = frozenset(
             (session.task_id, session.start)
             for session in normalize_future_sessions(previous, request.now)
+            if session.task_id not in targets
         )
         index_of = {start: index for index, start in enumerate(slots.starts)}
         retaining = any(
             index_of.get(start, len(slots.starts)) < slots.limits.get(task_id, 0)
             for task_id, start in preferred
         )
-        targets = request.head_start_targets()
         caps = {
             task.id: min(targets[task.id], slots.limits[task.id])
             if task.id in targets
@@ -1053,7 +1059,12 @@ def _repair(request: ScheduleRequest, objective: _Objective) -> Assignment | Non
         task_id: tuple(p for p in task.prerequisite_ids if p in tasks)
         for task_id, task in tasks.items()
     }
-    order = list(TopologicalSorter(graph).static_order())
+    # Head starts have no prerequisite links, so refilling them last keeps a
+    # topological order and leaves the cheapest slots to deadline work.
+    order = sorted(
+        TopologicalSorter(graph).static_order(),
+        key=lambda task_id: task_id in objective.paced,
+    )
     dependents: dict[str, list[str]] = {task_id: [] for task_id in tasks}
     for task_id, prerequisites in graph.items():
         for prerequisite_id in prerequisites:
