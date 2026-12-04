@@ -105,4 +105,32 @@ describe("summary", () => {
         "One assignment still has time left on it. Log what you finished, or remove what no longer matters.",
     });
   });
+
+  it("shows a calm triage summary instead of claiming full coverage", () => {
+    const explanation =
+      "Everything important fits. Reading 9 gets 1 h of its 2 h. Here’s why.\nMoved a session.";
+    const draft = state({
+      planState: {
+        phase: "triage",
+        sessions: SESSIONS,
+        excluded: 0,
+        explanation,
+      },
+    });
+    expect(draft.title).toBe("Here’s the best plan that fits.");
+    expect(draft.detail).toBe(
+      "Everything important fits. Reading 9 gets 1 h of its 2 h. Here’s why. Look it over, then approve it.",
+    );
+    expect(`${draft.title} ${draft.detail}`).not.toMatch(/Every deadline/);
+    const approved = state({
+      planState: {
+        phase: "triage",
+        approved: true,
+        sessions: SESSIONS,
+        explanation,
+      },
+    });
+    expect(approved.title).toBe("Your best plan is approved.");
+    expect(approved.detail).not.toMatch(/approve it/);
+  });
 });

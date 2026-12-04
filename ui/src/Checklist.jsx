@@ -7,6 +7,10 @@
  * amount is unchanged, so a resubmitted request cannot log the same work
  * twice. Each assignment has its own status region so "Progress saved." or
  * a conflict message appears beside the form that caused it.
+ *
+ * Each assignment also has a priority control (what a "best plan" weighs
+ * when not everything fits) and, when the current plan cuts it short, a
+ * note saying how much time it gets.
  */
 import { useId, useState } from "react";
 import { taskHeadingId } from "./drafts.js";
@@ -15,6 +19,18 @@ import SectionStatus from "./SectionStatus.jsx";
 import { formatInstant, newId } from "./time.js";
 
 const QUICK = [30, 60, 120];
+const PRIORITIES = [
+  ["low", "Low"],
+  ["normal", "Normal"],
+  ["high", "High"],
+];
+
+/** How the current plan treats a task it cuts short, or null if it fits. */
+function shortfallNote(shortfall) {
+  if (!shortfall) return null;
+  if (!shortfall.planned_minutes) return "Not in this plan";
+  return `Gets ${durationShort(shortfall.planned_minutes)} of ${durationShort(shortfall.remaining_minutes)} in this plan`;
+}
 
 /**
  * @param {object} props
@@ -23,6 +39,9 @@ const QUICK = [30, 60, 120];
  * @param {boolean} props.disabled Lock every control (page busy).
  * @param {(task: object, entryId: string, minutes: number, input: HTMLInputElement) => void} props.onLog
  * @param {((task: object) => void)|null} props.onRemove Null hides "Remove".
+ * @param {((task: object, priority: string) => void)|null} [props.onPriority]
+ *   Save a new priority; null shows it as text only.
+ * @param {object[]} [props.shortfalls] Tasks the current plan cuts short.
  * @param {object} props.feedback Latest action feedback (see SectionStatus).
  * @param {import("react").Ref<HTMLHeadingElement>} props.headingRef
  */
@@ -32,6 +51,8 @@ export default function Checklist({
   disabled,
   onLog,
   onRemove,
+  onPriority = null,
+  shortfalls = [],
   feedback,
   headingRef,
 }) {
@@ -62,6 +83,8 @@ export default function Checklist({
               disabled={disabled}
               onLog={onLog}
               onRemove={onRemove}
+              onPriority={onPriority}
+              shortfall={shortfalls.find((s) => s.task_id === t.id)}
               feedback={feedback}
             />
           ))}
@@ -78,6 +101,8 @@ function Assignment({
   disabled,
   onLog,
   onRemove,
+  onPriority,
+  shortfall,
   feedback,
 }) {
   const [logging, setLogging] = useState(false);
@@ -120,8 +145,29 @@ function Assignment({
       </div>
       <p className="meta">
         {t.course}, due {formatInstant(t.due, timeZone)}
-        {t.priority === "high" ? ", high priority" : ""}
+        {!onPriority && t.priority === "high" ? ", high priority" : ""}
       </p>
+      {onPriority && (
+        <label className="priority-pick">
+          <span>Priority</span>
+          <select
+            id={`task-${t.id}-priority`}
+            aria-label={`Priority for ${t.title}`}
+            value={t.priority ?? "normal"}
+            disabled={disabled}
+            onChange={(e) => onPriority(t, e.target.value)}
+          >
+            {PRIORITIES.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {shortfall && (
+        <p className="hint shortfall">{shortfallNote(shortfall)}</p>
+      )}
       <div
         className="progress"
         data-color={color}

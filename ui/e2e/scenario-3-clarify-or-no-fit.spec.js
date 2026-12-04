@@ -2,8 +2,9 @@
  * Scenario 3 of docs/demo.md: a case that needs clarification or cannot fit.
  *
  * Part A: an ambiguous deadline is flagged instead of guessed.
- * Part B: a 13 hour exam does not fit, and one click on a suggested fix
- * saves a higher daily limit and remakes the plan.
+ * Part B: a 13 hour exam does not fit. One click on a suggested fix saves a
+ * higher daily limit and remakes the plan; or "Make the best plan anyway"
+ * plans what fits and names what gets less time.
  */
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
@@ -13,6 +14,30 @@ import { seedFile } from "./inputs.js";
 test.beforeEach(async ({ page }) => {
   await freezeBrowserClock(page);
 });
+
+/** Part B up to the infeasible result, shared by both ways out. */
+async function overloadThatDoesNotFit(page) {
+  await page.getByRole("button", { name: "Add more" }).click();
+  await page
+    .getByLabel("Paste assignment instructions")
+    .fill(readFileSync(seedFile("overload.txt"), "utf8"));
+  await page.getByRole("button", { name: "Find assignments" }).click();
+  await page.getByRole("button", { name: "Save 1 assignment" }).click();
+  await page.getByRole("button", { name: "Make my plan" }).first().click();
+  await expect(
+    page.getByRole("heading", {
+      name: "This stretch is tight, but there are options.",
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("The work doesn’t fit in these two weeks as things stand."),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      /needs \d+ minutes, but only \d+ minutes of study time remain before then/,
+    ),
+  ).toBeVisible();
+}
 
 test("scenario 3: ask about an unclear date, then fix an overload", async ({
   page,
@@ -37,26 +62,7 @@ test("scenario 3: ask about an unclear date, then fix an overload", async ({
   await page.getByRole("button", { name: /Discard/ }).click();
 
   // Part B: a workload that does not fit.
-  await page.getByRole("button", { name: "Add more" }).click();
-  await page
-    .getByLabel("Paste assignment instructions")
-    .fill(readFileSync(seedFile("overload.txt"), "utf8"));
-  await page.getByRole("button", { name: "Find assignments" }).click();
-  await page.getByRole("button", { name: "Save 1 assignment" }).click();
-  await page.getByRole("button", { name: "Make my plan" }).first().click();
-  await expect(
-    page.getByRole("heading", {
-      name: "This stretch is tight, but there are options.",
-    }),
-  ).toBeVisible();
-  await expect(
-    page.getByText("The work doesn’t fit in these two weeks as things stand."),
-  ).toBeVisible();
-  await expect(
-    page.getByText(
-      /needs \d+ minutes, but only \d+ minutes of study time remain before then/,
-    ),
-  ).toBeVisible();
+  await overloadThatDoesNotFit(page);
 
   // One click raises the daily limit; the plan is remade automatically.
   await expect(page.getByText("Your limit is 4 h a day now.")).toBeVisible();
@@ -65,4 +71,44 @@ test("scenario 3: ask about an unclear date, then fix an overload", async ({
   ).toBeVisible();
   await page.getByRole("button", { name: /Allow up to 6 h a day/ }).click();
   await expect(page.getByText(/Here’s your plan/)).toBeVisible();
+});
+
+test("scenario 3: make the best plan anyway when it cannot all fit", async ({
+  page,
+}) => {
+  await page.goto("/?demo=loaded");
+  await expect(page.getByText("Your assignments")).toBeVisible();
+  // The demo seeds this shared workspace once; the first test may have
+  // raised its daily limit, so put the seeded limits (scripts/demo.py) back.
+  const reset = await page.request.put("/api/scheduling/constraints", {
+    headers: { "X-Requested-With": "deadline-rescue" },
+    data: {
+      daily_max_minutes: 240,
+      blocked: [],
+      study_start: "09:00",
+      study_end: "21:00",
+    },
+  });
+  expect(reset.ok()).toBeTruthy();
+  await page.reload();
+  await expect(page.getByText("Your assignments")).toBeVisible();
+  await overloadThatDoesNotFit(page);
+
+  // Plan what fits, most important first, and say what gets less time.
+  await page.getByRole("button", { name: "Make the best plan anyway" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Here’s the best plan that fits." }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Take-Home Exam gets .* of its 13 h/).first(),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/^Gets .* of .* in this plan$|^Not in this plan$/).first(),
+  ).toBeVisible();
+  await expect(page.getByText(/Every deadline/)).toHaveCount(0);
+
+  // It is a normal draft: approving it never claims everything is covered.
+  await page.getByRole("button", { name: "Approve this plan" }).click();
+  await expect(page.getByText(/Plan approved: /)).toBeVisible();
+  await expect(page.getByText(/Every deadline/)).toHaveCount(0);
 });

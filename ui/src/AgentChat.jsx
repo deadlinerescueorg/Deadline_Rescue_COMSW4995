@@ -67,7 +67,11 @@ const ACTION_NAMES = {
 const MODEL_LABEL = "Assistant";
 /** `blocked_step` of a turn whose model key the provider refused. */
 const KEY_REJECTED = "model:key_rejected";
-const STATUS_NAMES = { feasible: "ready", optimal: "ready" };
+const STATUS_NAMES = {
+  feasible: "ready",
+  optimal: "ready",
+  triage: "ready, with some work getting less time",
+};
 /** Starters shown in an empty conversation; a tap puts one in the box. */
 const STARTERS = [
   "Plan my week around what’s due.",

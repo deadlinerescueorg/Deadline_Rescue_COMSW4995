@@ -92,9 +92,9 @@ SELF_EXPLAINING = frozenset({ModelErrorKind.KEY_REJECTED, ModelErrorKind.RATE_LI
 MAX_MEMORY_CHARS = 16_000
 # Tool calls executed from one model reply; extra calls get an error result.
 MAX_TOOL_CALLS_PER_REPLY = 4
-# Solver runs (generate_plan or replan) per turn.
+# Solver runs (generate_plan, generate_triage_plan or replan) per turn.
 MAX_PLANNING_CALLS = 2
-PLANNING_TOOLS = frozenset({"generate_plan", "replan"})
+PLANNING_TOOLS = frozenset({"generate_plan", "generate_triage_plan", "replan"})
 
 logger = logging.getLogger(__name__)
 

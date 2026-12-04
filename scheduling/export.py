@@ -15,7 +15,12 @@ _SUMMARY_CONTROLS = dict.fromkeys((*range(32), 127), " ")
 
 @dataclass(frozen=True)
 class StoredPlanVersion:
-    """A version snapshot and approval obtained from server-side storage."""
+    """A version snapshot and approval obtained from server-side storage.
+
+    ``triage`` marks a plan that deliberately leaves some work unplanned; it
+    is validated as a partial plan. Snapshots saved before triage existed
+    decode as complete plans.
+    """
 
     owner: str
     version_id: str
@@ -24,6 +29,7 @@ class StoredPlanVersion:
     titles: tuple[tuple[str, str], ...] = ()
     approved_at: datetime | None = None
     input_revision: str | None = None
+    triage: bool = False
 
 
 def export_plan_ics(plan: StoredPlanVersion, *, owner: str, version_id: str) -> bytes:
@@ -43,7 +49,7 @@ def export_plan_ics(plan: StoredPlanVersion, *, owner: str, version_id: str) -> 
         raise PermissionError("The requested plan version is unavailable.")
     if plan.approved_at is None:
         raise PermissionError("Approve this plan version before exporting.")
-    if validate_schedule(plan.request, plan.sessions):
+    if validate_schedule(plan.request, plan.sessions, partial=plan.triage):
         raise ValueError("The approved plan failed independent validation.")
     if not plan.sessions:
         raise ValueError("The approved plan has no study sessions.")

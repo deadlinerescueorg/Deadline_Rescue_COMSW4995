@@ -1,8 +1,9 @@
 """Scheduling inputs and work sessions, independent of storage and OR-Tools."""
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from enum import StrEnum
 from functools import cache
 from graphlib import CycleError, TopologicalSorter
 from itertools import pairwise
@@ -67,27 +68,64 @@ def _merge_windows(windows: tuple[TimeInterval, ...]) -> tuple[TimeInterval, ...
     return tuple(merged)
 
 
+class Importance(StrEnum):
+    """How much an assignment matters when not all of the work can fit.
+
+    It is the intake task's ``priority``. Complete plans ignore it; a triage
+    plan (see ``solver.solve_schedule``) leaves the least important work
+    unplanned first.
+    """
+
+    LOW = "low"
+    NORMAL = "normal"
+    HIGH = "high"
+
+
+# Cost of leaving one 30-minute block of a task unplanned in a triage plan.
+# Each level weighs three times the one below, so one high block counts as
+# much as three normal blocks, and one normal block as much as three low ones.
+IMPORTANCE_WEIGHTS: Mapping[Importance, int] = {
+    Importance.LOW: 1,
+    Importance.NORMAL: 3,
+    Importance.HIGH: 9,
+}
+
+
 @dataclass(frozen=True)
 class Task:
-    """An in-scope confirmed task with its remaining study time in minutes."""
+    """An in-scope confirmed task with its remaining study time in minutes.
+
+    ``importance`` only matters for triage plans; it defaults to normal so
+    snapshots saved before it existed still decode.
+    """
 
     id: str
     due: datetime
     remaining_minutes: int
     prerequisite_ids: tuple[str, ...] = ()
+    importance: Importance = Importance.NORMAL
 
     def __post_init__(self) -> None:
-        """Validate the task identifier, effort and deadline."""
+        """Validate the task identifier, effort, deadline and importance."""
         if not self.id.strip():
             raise ValueError("A task identifier is required.")
         if self.remaining_minutes < 0:
             raise ValueError("Remaining minutes cannot be negative.")
         object.__setattr__(self, "due", as_utc(self.due))
+        try:
+            object.__setattr__(self, "importance", Importance(self.importance))
+        except ValueError as exc:
+            raise ValueError("Importance must be low, normal or high.") from exc
 
     @property
     def required_blocks(self) -> int:
         """Return the remaining effort rounded up to whole 30-minute blocks."""
         return (self.remaining_minutes + BLOCK_MINUTES - 1) // BLOCK_MINUTES
+
+    @property
+    def weight(self) -> int:
+        """Return the triage cost of leaving one of this task's blocks unplanned."""
+        return IMPORTANCE_WEIGHTS[self.importance]
 
 
 def _validate_task_graph(tasks: tuple[Task, ...]) -> None:

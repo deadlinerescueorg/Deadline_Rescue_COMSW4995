@@ -30,10 +30,12 @@ export const ASK_FOR_HELP =
  * @param {object} props
  * @param {boolean} props.disabled Lock the buttons (page busy).
  * @param {() => void} props.onFixed Remake the plan after a saved change.
+ * @param {() => void} props.onTriage Make the best plan that fits, most
+ *   important work first.
  * @param {(text: string) => void} [props.onAsk] Hand a question to the
  *   assistant; hidden when there is no assistant.
  */
-export default function InfeasibleHelp({ disabled, onFixed, onAsk }) {
+export default function InfeasibleHelp({ disabled, onFixed, onTriage, onAsk }) {
   const [limits, setLimits] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -98,6 +100,19 @@ export default function InfeasibleHelp({ disabled, onFixed, onAsk }) {
     <div className="fix-options">
       <h4>Ways to make it fit</h4>
       <ul>
+        <li>
+          <button
+            type="button"
+            disabled={disabled || saving}
+            onClick={onTriage}
+          >
+            Make the best plan anyway
+          </button>
+          <span className="hint">
+            Plan what fits, most important first. You’ll see exactly what gets
+            less time.
+          </span>
+        </li>
         {options.map((option) => (
           <li key={option.key}>
             <button
