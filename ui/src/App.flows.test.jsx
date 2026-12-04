@@ -1084,6 +1084,25 @@ describe("removing data", () => {
     expect(screen.queryByRole("button", { name: /Clear finished/ })).toBeNull();
   });
 
+  it("says so when clearing finished assignments empties the checklist", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const done = { ...TASK, minutes: 0 };
+    serve({
+      [WORKSPACE]: [
+        ok({ tasks: [done], busy: [] }),
+        ok({ tasks: [], busy: [] }),
+      ],
+      "POST /api/intake/tasks/clear-finished": ok({ removed: 1 }),
+    });
+    await open();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Clear finished (1)" }),
+    );
+    expect(
+      await screen.findByText("Removed 1 finished assignment."),
+    ).toBeTruthy();
+  });
+
   it("keeps single removal when only the bulk route is missing", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const done = { ...TASK, id: "done", title: "Old essay", minutes: 0 };

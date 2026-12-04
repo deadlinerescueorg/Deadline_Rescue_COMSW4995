@@ -446,7 +446,7 @@ export default function App() {
 
   function removeTask(task) {
     const ok = window.confirm(
-      `Remove “${task.title}”? Its logged progress is deleted too. ` +
+      `Remove “${task.title}”? Minutes already logged still count toward your daily limit. ` +
         "This cannot be undone.",
     );
     if (!ok) return;
@@ -475,7 +475,7 @@ export default function App() {
   function clearFinished(count) {
     const ok = window.confirm(
       `Remove ${count} finished assignment${count === 1 ? "" : "s"}? ` +
-        "Their logged progress is deleted too. This cannot be undone.",
+        "Minutes already logged still count toward your daily limit. This cannot be undone.",
     );
     if (!ok) return;
     return run(
@@ -774,6 +774,14 @@ export default function App() {
                           </button>
                         )}
                       </div>
+                      {/* The checklist is gone once it is empty, so its
+                          result (e.g. after "Clear finished") shows here. */}
+                      {tasks.length === 0 && (
+                        <SectionStatus
+                          section="checklist"
+                          feedback={feedback}
+                        />
+                      )}
                       <AddAssignments
                         onExtract={extract}
                         feedback={feedback}
