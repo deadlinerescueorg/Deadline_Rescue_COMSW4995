@@ -136,21 +136,26 @@ def _suggestions(owner: str, store: PlanStore, pace: Pace) -> list[Suggestion]:
 
 
 def apply_suggestions(
-    owner: str, store: PlanStore, wanted: dict[str, int]
+    owner: str, store: PlanStore, wanted: dict[str, tuple[int, int]]
 ) -> list[str]:
     """Apply the current suggestion for each task whose estimate is unchanged.
 
-    ``wanted`` maps task ids to the estimate the student saw. A task whose
-    estimate has since moved, or that no longer has a suggestion, is skipped.
+    ``wanted`` maps task ids to the (current, suggested) estimates the student
+    saw. A task whose estimate or suggestion has since moved, or that no longer
+    has a suggestion, is skipped, so only the change shown is ever applied.
     Returns the ids changed, in the order given.
     """
     report = build_report(owner, store)
     by_id = {s["task_id"]: s for s in report["suggestions"]}
     saved = {t["id"]: t for t in planning_inputs(owner)["tasks"]}
     applied: list[str] = []
-    for task_id, seen in wanted.items():
+    for task_id, (seen, offered) in wanted.items():
         suggestion = by_id.get(task_id)
-        if suggestion is None or suggestion["from_minutes"] != seen:
+        if (
+            suggestion is None
+            or suggestion["from_minutes"] != seen
+            or suggestion["to_minutes"] != offered
+        ):
             continue
         row = saved[task_id]
         zone = ZoneInfo(row["timezone"])

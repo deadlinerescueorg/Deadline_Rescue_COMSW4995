@@ -1941,7 +1941,7 @@ describe("pace suggestions", () => {
     await screen.findByText(/Updated 1 estimate/);
     const [[, options]] = calls(fetchMock, "POST /api/scheduling/pace/apply");
     expect(JSON.parse(options.body)).toEqual({
-      tasks: [{ task_id: "lab", from_minutes: 60 }],
+      tasks: [{ task_id: "lab", from_minutes: 60, to_minutes: 75 }],
     });
     await waitFor(() =>
       expect(

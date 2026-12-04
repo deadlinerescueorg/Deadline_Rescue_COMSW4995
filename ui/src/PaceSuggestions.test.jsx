@@ -73,7 +73,9 @@ describe("PaceSuggestions", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Use for Lab report" }),
     );
-    expect(onApply).toHaveBeenCalledWith([{ task_id: "b", from_minutes: 60 }]);
+    expect(onApply).toHaveBeenCalledWith([
+      { task_id: "b", from_minutes: 60, to_minutes: 75 },
+    ]);
   });
 
   it("accepts every remaining task at once", async () => {
@@ -82,8 +84,8 @@ describe("PaceSuggestions", () => {
       screen.getByRole("button", { name: "Use for all (2)" }),
     );
     expect(onApply).toHaveBeenCalledWith([
-      { task_id: "a", from_minutes: 100 },
-      { task_id: "b", from_minutes: 60 },
+      { task_id: "a", from_minutes: 100, to_minutes: 120 },
+      { task_id: "b", from_minutes: 60, to_minutes: 75 },
     ]);
   });
 

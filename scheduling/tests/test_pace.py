@@ -92,6 +92,11 @@ class EstimatorTests(unittest.TestCase):
         self.assertEqual(scaled_total(completed=0, remaining=100, ratio=1.0), 100)
         self.assertEqual(scaled_total(completed=0, remaining=61, ratio=1.2), 75)
 
+    def test_rounding_never_reverses_the_direction(self) -> None:
+        """A small ratio on a tiny remainder cannot shrink the estimate."""
+        self.assertEqual(scaled_total(completed=0, remaining=6, ratio=1.05), 6)
+        self.assertEqual(scaled_total(completed=0, remaining=9, ratio=0.95), 9)
+
     def test_scaled_total_never_exceeds_the_api_limit(self) -> None:
         """The estimate field tops out at two weeks of minutes."""
         self.assertEqual(scaled_total(completed=0, remaining=20_000, ratio=2.0), 20_160)
@@ -274,7 +279,15 @@ class PaceApiTests(unittest.TestCase):
             self.finish(IDS[n], 60, 90)
         self.confirm(task(IDS[5], 100))
         (suggestion,) = self.pace()["suggestions"]
-        body = {"tasks": [{"task_id": IDS[5], "from_minutes": 100}]}
+        body = {
+            "tasks": [
+                {
+                    "task_id": IDS[5],
+                    "from_minutes": 100,
+                    "to_minutes": suggestion["to_minutes"],
+                }
+            ]
+        }
         first = self.client.post(
             "/api/scheduling/pace/apply", json=body, headers=HEADERS
         )
@@ -298,7 +311,27 @@ class PaceApiTests(unittest.TestCase):
         self.confirm(task(IDS[5], 100))
         self.pace()
         self.confirm(task(IDS[5], 120))
-        body = {"tasks": [{"task_id": IDS[5], "from_minutes": 100}]}
+        body = {"tasks": [{"task_id": IDS[5], "from_minutes": 100, "to_minutes": 130}]}
+        result = self.client.post(
+            "/api/scheduling/pace/apply", json=body, headers=HEADERS
+        )
+        self.assertEqual(result.json()["applied"], [])
+
+    def test_apply_skips_when_the_offer_moved(self) -> None:
+        """A target the student did not see is never applied."""
+        for n in range(3):
+            self.finish(IDS[n], 60, 90)
+        self.confirm(task(IDS[5], 100))
+        (suggestion,) = self.pace()["suggestions"]
+        body = {
+            "tasks": [
+                {
+                    "task_id": IDS[5],
+                    "from_minutes": 100,
+                    "to_minutes": suggestion["to_minutes"] + 5,
+                }
+            ]
+        }
         result = self.client.post(
             "/api/scheduling/pace/apply", json=body, headers=HEADERS
         )
@@ -306,7 +339,7 @@ class PaceApiTests(unittest.TestCase):
 
     def test_apply_needs_the_csrf_header(self) -> None:
         """A bare cross-site style write is refused."""
-        body = {"tasks": [{"task_id": IDS[5], "from_minutes": 100}]}
+        body = {"tasks": [{"task_id": IDS[5], "from_minutes": 100, "to_minutes": 130}]}
         self.assertEqual(
             self.client.post("/api/scheduling/pace/apply", json=body).status_code, 403
         )

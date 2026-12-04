@@ -88,9 +88,12 @@ def scaled_total(completed: int, remaining: int, ratio: float) -> int:
     """Return a new total estimate: logged minutes plus scaled remaining time.
 
     Finished work stays as it was; only the remaining minutes are scaled and
-    rounded to the nearest ``ROUND_TO``. The total never exceeds the limit the
+    rounded to the nearest ``ROUND_TO`` but never moved against the direction
+    of ``ratio``. The total never exceeds the limit the
     intake API accepts.
     """
     step = ROUND_TO
     scaled = max(step, round(remaining * ratio / step) * step)
+    # Rounding must never turn "more time" into less, or the reverse.
+    scaled = max(scaled, remaining) if ratio >= 1 else min(scaled, remaining)
     return min(MAX_ESTIMATE, completed + scaled)

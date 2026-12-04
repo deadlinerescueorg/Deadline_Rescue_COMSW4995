@@ -53,7 +53,7 @@ function saveDismissed(keys) {
  * @param {object} props
  * @param {object[]} props.suggestions From `GET /api/scheduling/pace`.
  * @param {boolean} [props.disabled] Lock the buttons (page busy).
- * @param {(items: {task_id: string, from_minutes: number}[]) => Promise<void>|void} props.onApply
+ * @param {(items: {task_id: string, from_minutes: number, to_minutes: number}[]) => Promise<void>|void} props.onApply
  * @param {object} props.feedback Latest action feedback (see SectionStatus).
  */
 export default function PaceSuggestions({
@@ -76,7 +76,11 @@ export default function PaceSuggestions({
 
   const apply = (items) =>
     onApply(
-      items.map((s) => ({ task_id: s.task_id, from_minutes: s.from_minutes })),
+      items.map((s) => ({
+        task_id: s.task_id,
+        from_minutes: s.from_minutes,
+        to_minutes: s.to_minutes,
+      })),
     );
 
   if (!shown.length)
