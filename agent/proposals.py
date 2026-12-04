@@ -8,8 +8,9 @@ the same intake and scheduling handlers the UI uses, so their checks
 Task edits are optimistic: the payload carries the task revision the student
 saw when the proposal was made, and the write is refused (``StaleTask``, 409)
 if the task has been edited since, including by another tab landing between
-the read and the write. Limit changes still read and write the constraint
-store (``scheduling.plan_store``) in separate steps, which that store owns.
+the read and the write. Limit changes read and write the constraint store
+(``scheduling.plan_store``) in one transaction, so a concurrent save cannot be
+lost.
 Logging progress is not an edit of the task's fields: it is capped against the
 remaining minutes inside one transaction, so it cannot overwrite anything.
 """
@@ -99,7 +100,13 @@ def _update_task(owner: str, proposal: Proposal) -> None:
             "source": saved["source"],
             "page": saved["page"],
             "excerpt": saved["excerpt"],
-            # Legacy proposals without a revision still close the read-write gap.
+            # Proposals made before revisions existed (a short window on
+            # 2026-12-04) carry none. They are applied against the current
+            # revision, so the read-write gap is closed but a change made since
+            # the proposal was created is not detected. Treating "missing" as
+            # stale would instead make every such pending proposal fail with a
+            # 409 and no way to tell old from new, and the agent always sets a
+            # revision now, so the risk is limited to those few proposals.
             "revision": payload.revision or saved["revision"],
         }
     )
