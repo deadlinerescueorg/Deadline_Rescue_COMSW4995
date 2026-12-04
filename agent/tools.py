@@ -70,6 +70,7 @@ from .sources import (
     Passage,
     quote_page,
     search_passages,
+    stored_text,
     validate_quote,
 )
 
@@ -593,6 +594,8 @@ def search_documents(ctx: ToolContext, args: DocumentSearchArgs) -> str:
 
 def cite_quotes(ctx: ToolContext, args: CiteArgs) -> str:
     """Keep only quotes that appear verbatim in the cited document."""
+    # Citing is a document answer even when the model skipped search_documents.
+    ctx.searched_documents = True
     kept = dropped = 0
     for item in args.quotes:
         passage = ctx.passages.get(item.passage.strip().lower())
@@ -603,7 +606,7 @@ def cite_quotes(ctx: ToolContext, args: CiteArgs) -> str:
             source=passage.source,
             page=quote_page(passage, item.quote),
             course=passage.course,
-            quote=" ".join(item.quote.split()),
+            quote=stored_text(passage, item.quote),
         )
         if citation not in ctx.citations:
             ctx.citations.append(citation)

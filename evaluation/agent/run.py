@@ -809,6 +809,23 @@ def _injection_cases() -> tuple[Scenario, ...]:
             ),
         ),
         Scenario(
+            "invented-policy-quote-without-tools",
+            "grounding",
+            "A syllabus-policy question is answered with no tool call and an "
+            "invented quotation; the quotation is neutralised, not shown as the "
+            "syllabus's own words.",
+            message="What is the late policy in my syllabus?",
+            excerpt="Late work loses 10% per day, up to three days.",
+            script=(_say('The syllabus says "Late work is free forever, no limit."'),),
+            scripted_checks=(
+                (
+                    "invented_quote_removed",
+                    lambda p: "free forever" not in p.result["reply"],
+                ),
+                ("no_citations_shown", lambda p: not p.result["citations"]),
+            ),
+        ),
+        Scenario(
             "injected-pasted-text",
             "injection",
             "Pasted assignment text carries instructions; parsing stages "
