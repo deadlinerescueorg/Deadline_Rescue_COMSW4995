@@ -16,6 +16,7 @@ from typing import Any
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from httpx2 import Response
 
 from intake.api import COOKIE_NAME
 from scheduling.api import app, planning_time
@@ -128,7 +129,7 @@ class CheckInHarness(unittest.TestCase):
         *,
         index: int = 0,
         version: str | None = None,
-    ) -> Any:
+    ) -> Response:
         """Post a check-in for one block after every session has ended."""
         self.clock[0] = LATER
         block = self.block(index)
@@ -338,7 +339,7 @@ class SessionIdTests(unittest.TestCase):
             Session("a", NOW + 3 * half, NOW + 4 * half),
         ]
         blocks = session_blocks(sessions)
-        self.assertEqual([(b.start, b.end) for b in blocks][0], (NOW, NOW + 2 * half))
+        self.assertEqual((blocks[0].start, blocks[0].end), (NOW, NOW + 2 * half))
         self.assertEqual(len(blocks), 2)
         self.assertEqual(session_id_for("a", NOW), "a@20261125T140000Z")
 

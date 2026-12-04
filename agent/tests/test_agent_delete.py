@@ -11,6 +11,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -50,7 +51,6 @@ PLAN_COUNTS = {
     "workspace_constraints": (
         "SELECT COUNT(*) FROM workspace_constraints WHERE owner=?"
     ),
-    "session_checkins": "SELECT COUNT(*) FROM session_checkins WHERE owner=?",
 }
 AGENT_COUNTS = {
     "agent_messages": "SELECT COUNT(*) FROM agent_messages WHERE owner=?",
@@ -251,14 +251,34 @@ class SchedulingAppDeleteTests(unittest.TestCase):
         ).raise_for_status()
         draft = self.client.post("/api/scheduling/preview", json=WINDOW)
         draft.raise_for_status()
+        version = draft.json()["version_id"]
+        self.client.post(
+            f"/api/scheduling/versions/{version}/approve"
+        ).raise_for_status()
+        # Once the first session has ended, a check-in is stored for it.
+        first = draft.json()["result"]["sessions"][0]
+        later = NOW + timedelta(days=3)
+        scheduling_app.dependency_overrides[planning_time] = lambda: later
+        self.client.post(
+            f"/api/scheduling/versions/{version}/checkins",
+            json={
+                "task_id": first["task_id"],
+                "start": first["start"],
+                "outcome": "missed",
+            },
+        ).raise_for_status()
         owner = self.client.cookies[COOKIE_NAME]
         seeded = stored(owner, agent=False)
         for table in ("intake_tasks", "plan_versions", "workspace_constraints"):
             self.assertGreater(seeded[table], 0, table)
+        checkins = "SELECT COUNT(*) FROM session_checkins WHERE owner=?"
+        plans = os.environ["DEADLINE_PLAN_DB"]
+        self.assertEqual(count(plans, checkins, owner), 1)
 
         self.client.delete(WORKSPACE).raise_for_status()
 
         self.assertEqual(set(stored(owner, agent=False).values()), {0})
+        self.assertEqual(count(plans, checkins, owner), 0)
 
     def test_store_error_is_a_retryable_503(self) -> None:
         """A failing plan store keeps the intake records and the cookie."""

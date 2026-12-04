@@ -550,6 +550,43 @@ def record_work(task_id: UUID, body: WorkEntry, owner: Owner) -> dict[str, int]:
     return {"logged_minutes": body.minutes}
 
 
+def log_work_capped(owner: str, task_id: str, entry_id: str, minutes: int) -> int:
+    """Log up to ``minutes`` of work, never beyond the assignment's estimate.
+
+    Used by session check-ins, where the student's answer must not fail just
+    because the assignment has less left than the session. ``entry_id`` makes
+    the call idempotent: when that entry already exists its minutes are
+    returned unchanged. Returns the minutes logged, which is 0 when nothing is
+    left or the assignment was deleted.
+    """
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        entry = db.execute(
+            "SELECT minutes FROM intake_work WHERE owner=? AND entry=?",
+            (owner, entry_id),
+        ).fetchone()
+        if entry:
+            return int(entry[0])
+        args = (owner, task_id)
+        task = db.execute(
+            "SELECT minutes FROM intake_tasks WHERE owner=? AND id=?", args
+        ).fetchone()
+        if task is None:
+            return 0
+        done = db.execute(
+            "SELECT COALESCE(SUM(minutes),0) FROM intake_work WHERE owner=? AND task=?",
+            args,
+        ).fetchone()[0]
+        logged = int(max(0, min(minutes, task[0] - done)))
+        if logged:
+            db.execute(
+                "INSERT INTO intake_work(owner,entry,task,minutes,recorded)"
+                " VALUES (?,?,?,?,?)",
+                (owner, entry_id, task_id, logged, datetime.now(UTC).isoformat()),
+            )
+        return logged
+
+
 def save_validated_plan(owner: str, request_id: UUID, sessions: list[Session]) -> int:
     """Archive a successful solver/validator result from trusted backend code.
 

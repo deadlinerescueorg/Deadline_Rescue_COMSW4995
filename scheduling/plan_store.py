@@ -9,23 +9,34 @@ workspace are pruned; approved versions are never deleted.
 
 import logging
 import sqlite3
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from typing import cast
 from uuid import uuid4
 
 from pydantic import TypeAdapter, ValidationError
 
+from .checkins import CheckIn, Outcome
 from .constraints import StudentConstraints
 from .export import StoredPlanVersion
 from .models import ScheduleRequest, Session, as_utc
 from .validation import validate_schedule
 
 MAX_UNAPPROVED_DRAFTS = 50
-# PRAGMA user_version 1 added plan_versions.approval_seq.
-_SCHEMA_VERSION = 1
+# PRAGMA user_version 1 added plan_versions.approval_seq; 2 added session_checkins.
+_APPROVAL_SEQUENCE_VERSION = 1
+_CHECKINS_VERSION = 2
+_SCHEMA_VERSION = _CHECKINS_VERSION
+_CHECKINS_TABLE = (
+    "CREATE TABLE IF NOT EXISTS session_checkins ("
+    " owner TEXT NOT NULL, version_id TEXT NOT NULL, session_id TEXT NOT NULL,"
+    " task_id TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL,"
+    " outcome TEXT NOT NULL, logged_minutes INTEGER NOT NULL, recorded TEXT NOT NULL,"
+    " PRIMARY KEY (owner, version_id, session_id))"
+)
 _LOG = logging.getLogger(__name__)
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS plan_versions (
@@ -197,6 +208,55 @@ class PlanStore:
             database.execute(
                 "DELETE FROM workspace_constraints WHERE owner = ?", (owner,)
             )
+            database.execute("DELETE FROM session_checkins WHERE owner = ?", (owner,))
+
+    def checkins(self, owner: str, version_id: str) -> list[CheckIn]:
+        """Read the owner's check-ins for one version, in session start order."""
+        with self._database() as database:
+            return _read_checkins(database, owner, version_id)
+
+    def record_checkin(
+        self,
+        owner: str,
+        version_id: str,
+        checkin: CheckIn,
+        *,
+        log_work: Callable[[], int],
+        recorded_at: datetime,
+    ) -> tuple[CheckIn, bool]:
+        """Record ``checkin`` once per session and version, logging its work.
+
+        ``log_work`` adds the work to the assignment and returns the minutes
+        actually logged. It runs under this store's write lock and only when
+        the session has no check-in yet, so a second tap, a retry or a
+        concurrent request cannot log twice. It must itself be idempotent:
+        if the process stops after logging but before the check-in is saved,
+        the retry calls it again. Returns the stored check-in and whether it
+        already existed (in which case ``checkin`` is ignored).
+        """
+        with self._database() as database:
+            database.execute("BEGIN IMMEDIATE")
+            existing = _read_checkins(database, owner, version_id, checkin.session_id)
+            if existing:
+                return existing[0], True
+            stored = replace(checkin, logged_minutes=log_work())
+            database.execute(
+                "INSERT INTO session_checkins (owner, version_id, session_id,"
+                " task_id, start, end, outcome, logged_minutes, recorded)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    owner,
+                    version_id,
+                    stored.session_id,
+                    stored.task_id,
+                    stored.start.isoformat(),
+                    stored.end.isoformat(),
+                    stored.outcome,
+                    stored.logged_minutes,
+                    as_utc(recorded_at).isoformat(),
+                ),
+            )
+            return stored, False
 
     def constraints(self, owner: str) -> StudentConstraints | None:
         """Read the owner's declared constraints, or None if never saved."""
@@ -222,36 +282,68 @@ class PlanStore:
 
 
 def _migrate(database: sqlite3.Connection) -> None:
-    """Upgrade an older database in place, once, under a write lock.
+    """Upgrade an older database in place, once per step, under a write lock.
 
     Version 1 adds ``approval_seq`` and numbers existing approvals in their
     timestamp order (draft order for ties), matching the old ordering.
+    Version 2 adds the ``session_checkins`` table.
     """
     if database.execute("PRAGMA user_version").fetchone()[0] >= _SCHEMA_VERSION:
         return
     with database:
         database.execute("BEGIN IMMEDIATE")
-        if database.execute("PRAGMA user_version").fetchone()[0] >= _SCHEMA_VERSION:
+        version = database.execute("PRAGMA user_version").fetchone()[0]
+        if version >= _SCHEMA_VERSION:
             return
-        columns = {
-            row[1] for row in database.execute("PRAGMA table_info(plan_versions)")
-        }
-        if "approval_seq" not in columns:
-            database.execute(
-                "ALTER TABLE plan_versions ADD COLUMN approval_seq INTEGER"
-            )
-        rows = database.execute(
-            "SELECT rowid FROM plan_versions WHERE approved_at IS NOT NULL"
-            " AND approval_seq IS NULL ORDER BY approved_at, rowid"
-        ).fetchall()
-        (last,) = database.execute(
-            "SELECT COALESCE(MAX(approval_seq), 0) FROM plan_versions"
-        ).fetchone()
-        database.executemany(
-            "UPDATE plan_versions SET approval_seq = ? WHERE rowid = ?",
-            [(last + offset, rowid) for offset, (rowid,) in enumerate(rows, 1)],
-        )
+        if version < _APPROVAL_SEQUENCE_VERSION:
+            _add_approval_sequence(database)
+        if version < _CHECKINS_VERSION:
+            database.execute(_CHECKINS_TABLE)
         database.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+
+
+def _add_approval_sequence(database: sqlite3.Connection) -> None:
+    """Migration 1: add ``approval_seq`` and number the existing approvals."""
+    columns = {row[1] for row in database.execute("PRAGMA table_info(plan_versions)")}
+    if "approval_seq" not in columns:
+        database.execute("ALTER TABLE plan_versions ADD COLUMN approval_seq INTEGER")
+    rows = database.execute(
+        "SELECT rowid FROM plan_versions WHERE approved_at IS NOT NULL"
+        " AND approval_seq IS NULL ORDER BY approved_at, rowid"
+    ).fetchall()
+    (last,) = database.execute(
+        "SELECT COALESCE(MAX(approval_seq), 0) FROM plan_versions"
+    ).fetchone()
+    database.executemany(
+        "UPDATE plan_versions SET approval_seq = ? WHERE rowid = ?",
+        [(last + offset, rowid) for offset, (rowid,) in enumerate(rows, 1)],
+    )
+
+
+def _read_checkins(
+    database: sqlite3.Connection,
+    owner: str,
+    version_id: str,
+    session_id: str | None = None,
+) -> list[CheckIn]:
+    """Read check-ins for one version, or the one for ``session_id``."""
+    rows = database.execute(
+        "SELECT session_id, task_id, start, end, outcome, logged_minutes"
+        " FROM session_checkins WHERE owner = ? AND version_id = ?"
+        " AND (? IS NULL OR session_id = ?) ORDER BY start, session_id",
+        (owner, version_id, session_id, session_id),
+    ).fetchall()
+    return [
+        CheckIn(
+            sid,
+            task,
+            datetime.fromisoformat(start),
+            datetime.fromisoformat(end),
+            cast("Outcome", outcome),
+            minutes,
+        )
+        for sid, task, start, end, outcome, minutes in rows
+    ]
 
 
 def _readable(
