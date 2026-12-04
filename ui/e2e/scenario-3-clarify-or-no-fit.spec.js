@@ -73,6 +73,20 @@ test("scenario 3: make the best plan anyway when it cannot all fit", async ({
 }) => {
   await page.goto("/?demo=loaded");
   await expect(page.getByText("Your assignments")).toBeVisible();
+  // The demo seeds this shared workspace once; the first test may have
+  // raised its daily limit, so put the seeded limits (scripts/demo.py) back.
+  const reset = await page.request.put("/api/scheduling/constraints", {
+    headers: { "X-Requested-With": "deadline-rescue" },
+    data: {
+      daily_max_minutes: 240,
+      blocked: [],
+      study_start: "09:00",
+      study_end: "21:00",
+    },
+  });
+  expect(reset.ok()).toBeTruthy();
+  await page.reload();
+  await expect(page.getByText("Your assignments")).toBeVisible();
   await overloadThatDoesNotFit(page);
 
   // Plan what fits, most important first, and say what gets less time.

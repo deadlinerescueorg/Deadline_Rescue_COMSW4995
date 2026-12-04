@@ -144,6 +144,11 @@ export default function ScheduleDraft({
   const isTriage = shortfalls.length > 0;
   // A plan on screen decides; otherwise remember what the last one was.
   const wantsTriage = plan && !stale ? isTriage : triageWanted;
+  // Report it for adopted (assistant or restored) plans too, so a remount
+  // after a priority edit keeps asking for triage.
+  useEffect(() => {
+    if (plan && !stale) onTriage(isTriage);
+  }, [plan, stale, isTriage, onTriage]);
 
   useEffect(() => () => activeRequest.current?.abort(), []);
 

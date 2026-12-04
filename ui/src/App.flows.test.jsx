@@ -1408,6 +1408,62 @@ describe("calm defaults", () => {
     expect(sent.at(-1).triage).toBe(true);
   });
 
+  it("keeps asking for triage after a restored triage plan and a priority edit", async () => {
+    const restored = {
+      version_id: "triage-a",
+      approved_at: "2026-11-25T15:00:00Z",
+      start_date: START,
+      timezone: ZONE,
+      sessions: [],
+      titles: { lab: "Lab report" },
+      shortfalls: [
+        {
+          task_id: "lab",
+          importance: "normal",
+          remaining_minutes: 60,
+          planned_minutes: 0,
+          missing_blocks: 2,
+        },
+      ],
+      explanation: "Everything important fits. Lab report is skipped.",
+    };
+    const fetchMock = serve({
+      [WORKSPACE]: [
+        ok({ tasks: [LATER], busy: [] }),
+        ok({ tasks: [{ ...LATER, priority: "high" }], busy: [] }),
+      ],
+      "GET /api/scheduling/versions/latest-approved": [
+        ok({ plan: { ...restored, inputs_changed: false } }),
+        ok({ plan: { ...restored, inputs_changed: true } }),
+      ],
+      "PATCH /api/intake/tasks/lab": ok({ priority: "high" }),
+      "POST /api/scheduling/versions/triage-a/replan": ok({
+        ...DRAFT,
+        version_id: "triage-b",
+      }),
+    });
+    await open();
+    await screen.findByText("Not in this plan");
+    await userEvent.selectOptions(
+      screen.getByLabelText("Priority for Lab report"),
+      "high",
+    );
+    await screen.findByText("Priority saved. Make the plan again to use it.");
+    await userEvent.click(
+      await plan().findByRole("button", { name: "Replan, keeping what I can" }),
+    );
+    await waitFor(() =>
+      expect(
+        calls(fetchMock, "POST /api/scheduling/versions/triage-a/replan"),
+      ).toHaveLength(1),
+    );
+    const [[, options]] = calls(
+      fetchMock,
+      "POST /api/scheduling/versions/triage-a/replan",
+    );
+    expect(JSON.parse(options.body).triage).toBe(true);
+  });
+
   it("clears the saved-assignments status once a plan exists", async () => {
     const infeasible = {
       ...DRAFT,
