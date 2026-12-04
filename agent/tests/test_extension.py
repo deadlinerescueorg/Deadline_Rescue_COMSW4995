@@ -456,6 +456,9 @@ class LiveReplyTests(unittest.TestCase):
             "I need three more days",
             "I would be done in 2 days",
             "I need eleven hours",
+            "I need thirteen hours",
+            "I need twenty-one days",
+            "I need twenty one hours",
             "I need a few more days",
         ):
             with self.subTest(wrong=wrong):

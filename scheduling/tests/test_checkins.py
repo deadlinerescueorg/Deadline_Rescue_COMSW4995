@@ -10,15 +10,16 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 from httpx2 import Response
 
-from intake.api import COOKIE_NAME
+from intake.api import COOKIE_NAME, check_recorded, log_work_capped
 from scheduling.api import app, planning_time
 from scheduling.checkins import CheckIn, session_blocks, session_id_for
 from scheduling.models import Session
@@ -322,6 +323,103 @@ class CheckInRulesTests(CheckInHarness):
                 },
             )
         self.assertEqual(response.status_code, 404)
+
+
+class CheckInDayTests(CheckInHarness):
+    """Check-ins charge the session's own local day, not the day of the tap."""
+
+    AFTER_MIDNIGHT = datetime(2026, 11, 26, 5, 30, tzinfo=UTC)  # 00:30 local
+
+    def setUp(self) -> None:
+        """Make intake's wall clock read the harness clock, as a real tap would."""
+        super().setUp()
+        clock = self.clock
+
+        class Frozen(datetime):
+            """A ``datetime`` whose ``now`` follows the movable server clock."""
+
+            @classmethod
+            def now(cls, tz: tzinfo | None = None) -> Self:
+                """Return the harness clock in ``tz`` (or UTC)."""
+                return cls.fromtimestamp(clock[0].timestamp(), tz or UTC)
+
+        frozen = patch("intake.api.datetime", Frozen)
+        frozen.start()
+        self.addCleanup(frozen.stop)
+
+    def check_in_after_midnight(self) -> Response:
+        """Check in on the 60-minute session of Nov 25 at 00:30 local on Nov 26."""
+        self.clock[0] = self.AFTER_MIDNIGHT
+        block = self.block(1)
+        return self.client.post(
+            ROUTE.format(self.version),
+            json={
+                "task_id": block.task_id,
+                "start": block.start.isoformat(),
+                "outcome": "done",
+            },
+        )
+
+    def test_late_check_in_is_stamped_with_the_session_start(self) -> None:
+        """The work entry is recorded at the session's start, not at the tap."""
+        self.assertEqual(self.check_in_after_midnight().status_code, 200)
+        with closing(sqlite3.connect(os.environ["DEADLINE_DB"])) as db:
+            (recorded,) = db.execute(
+                "SELECT recorded FROM intake_work WHERE owner = ?", (self.owner,)
+            ).fetchone()
+        self.assertEqual(datetime.fromisoformat(recorded), self.block(1).start)
+
+    def test_replan_keeps_todays_daily_limit_untouched(self) -> None:
+        """Last night's session must not eat today's capacity at replan."""
+        self.client.put(
+            "/api/scheduling/constraints", json={"daily_max_minutes": 60, "blocked": []}
+        ).raise_for_status()
+        self.assertEqual(self.check_in_after_midnight().status_code, 200)
+        # 60 of 180 minutes are done, so 120 remain for Nov 26 and 27 at
+        # 60 a day: feasible only when Nov 26 keeps its full 60 minutes.
+        replan = self.client.post(
+            f"/api/scheduling/versions/{self.version}/replan",
+            json={"start_date": "2026-11-26", "timezone": ZONE},
+        )
+        self.assertEqual(replan.status_code, 200, replan.text)
+        result = replan.json()["result"]
+        self.assertEqual(result["status"], "feasible", result)
+        today = sum(
+            (
+                datetime.fromisoformat(s["end"]) - datetime.fromisoformat(s["start"])
+            ).total_seconds()
+            / 60
+            for s in result["sessions"]
+            if datetime.fromisoformat(s["start"]).astimezone(ZoneInfo(ZONE)).day == 26
+        )
+        self.assertEqual(today, 60)
+
+    def test_log_work_capped_rejects_bad_stamps(self) -> None:
+        """A naive stamp, or one outside the session window, is refused."""
+        block = self.block()
+        window = (block.start, block.end)
+        naive = block.start.replace(tzinfo=None)
+        with self.assertRaises(ValueError):
+            log_work_capped(self.owner, TASK_ID, "e1", 30, naive)
+        with self.assertRaises(ValueError):
+            check_recorded(naive, window)
+        with self.assertRaises(ValueError):
+            check_recorded(block.start - timedelta(days=1), window)
+        check_recorded(block.start, window)
+        self.assertEqual(logged_minutes(self.owner), 0)
+
+    def test_extreme_start_is_a_422_not_a_500(self) -> None:
+        """A year-1 start overflows UTC conversion; it is a validation error."""
+        self.clock[0] = LATER
+        response = self.client.post(
+            ROUTE.format(self.version),
+            json={
+                "task_id": self.block().task_id,
+                "start": "0001-01-01T00:00:00+05:00",
+                "outcome": "missed",
+            },
+        )
+        self.assertEqual(response.status_code, 422)
 
 
 class CheckInDeleteTests(CheckInHarness):
