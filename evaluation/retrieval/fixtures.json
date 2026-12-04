@@ -1,0 +1,515 @@
+[
+ {
+  "name": "sam",
+  "assignments": [
+   {
+    "key": "os_hw1",
+    "title": "Homework 1: Processes and Threads",
+    "course": "COMS W4118 Operating Systems",
+    "excerpt": "Answer the written questions on fork, exec and thread creation. Submit as PDF."
+   },
+   {
+    "key": "os_hw2",
+    "title": "Homework 2: Virtual Memory",
+    "course": "COMS W4118 Operating Systems",
+    "excerpt": "Questions on page tables, TLB misses and page replacement algorithms."
+   },
+   {
+    "key": "os_proj",
+    "title": "Project 1: Build a Shell",
+    "course": "COMS W4118 Operating Systems",
+    "excerpt": "Implement a Unix shell supporting pipes and background jobs in C. Submit shell.c and a README."
+   },
+   {
+    "key": "os_midterm",
+    "title": "Midterm Exam",
+    "course": "COMS W4118 Operating Systems",
+    "excerpt": "In-class exam covering scheduling, synchronization and memory management. Closed book."
+   },
+   {
+    "key": "db_lab3",
+    "title": "Lab Report 3 (query optimization)",
+    "course": "COMS W4111 Databases",
+    "excerpt": "Write up the EXPLAIN plans for the six queries and explain the join order the optimizer chose."
+   },
+   {
+    "key": "db_lab4",
+    "title": "Lab Report 4 (indexing benchmark)",
+    "course": "COMS W4111 Databases",
+    "excerpt": "Benchmark B-tree and hash indexes on the provided dataset and report lookup latency in a table."
+   },
+   {
+    "key": "db_pset1",
+    "title": "Problem Set 1: Relational Algebra",
+    "course": "COMS W4111 Databases",
+    "excerpt": "Express each query in relational algebra and in SQL."
+   },
+   {
+    "key": "db_proj",
+    "title": "Final Project Proposal",
+    "course": "COMS W4111 Databases",
+    "excerpt": "One page describing the dataset, schema and three queries your group will build."
+   },
+   {
+    "key": "st_hw1",
+    "title": "Homework 1: Descriptive Statistics",
+    "course": "STAT UN1201 Statistics",
+    "excerpt": "Compute means, medians and standard deviations for the survey data and draw histograms."
+   },
+   {
+    "key": "st_hw2",
+    "title": "Homework 2: Probability Distributions",
+    "course": "STAT UN1201 Statistics",
+    "excerpt": "Binomial and normal distribution problems with R code."
+   },
+   {
+    "key": "st_hw3",
+    "title": "Homework 3: Confidence Intervals",
+    "course": "STAT UN1201 Statistics",
+    "excerpt": "Construct and interpret confidence intervals for the sample means."
+   },
+   {
+    "key": "st_quiz",
+    "title": "Quiz 2: Hypothesis Testing",
+    "course": "STAT UN1201 Statistics",
+    "excerpt": "Online quiz on p-values, type I and type II errors."
+   },
+   {
+    "key": "en_essay1",
+    "title": "Essay 1: Personal Narrative",
+    "course": "ENGL CC1010 Writing",
+    "excerpt": "Write a 1000 word narrative essay about a formative experience."
+   },
+   {
+    "key": "en_essay2",
+    "title": "Essay 2: Argument Analysis",
+    "course": "ENGL CC1010 Writing",
+    "excerpt": "Analyze the rhetorical strategies of an op-ed of your choice, 1200 words."
+   },
+   {
+    "key": "en_draft",
+    "title": "Peer Review Draft",
+    "course": "ENGL CC1010 Writing",
+    "excerpt": "Bring a complete draft of Essay 2 to class for a workshop with a classmate."
+   },
+   {
+    "key": "en_portfolio",
+    "title": "Final Portfolio",
+    "course": "ENGL CC1010 Writing",
+    "excerpt": "Submit revised essays together with a reflective cover letter."
+   }
+  ],
+  "decisions": [
+   {
+    "key": "thu",
+    "kind": "constraint",
+    "text": "No studying on Thursday evenings because of orchestra rehearsal."
+   },
+   {
+    "key": "shell",
+    "kind": "clarification",
+    "text": "The shell project is due Friday at 11:59 PM Eastern, not midnight."
+   },
+   {
+    "key": "sun",
+    "kind": "constraint",
+    "text": "Keep Sundays free until noon."
+   }
+  ]
+ },
+ {
+  "name": "priya",
+  "assignments": [
+   {
+    "key": "ca_ps3",
+    "title": "Problem Set 3",
+    "course": "MATH UN1102 Calculus II",
+    "excerpt": "Integration by parts, trigonometric substitution and improper integrals, problems 1-12."
+   },
+   {
+    "key": "ca_ps4",
+    "title": "Problem Set 4",
+    "course": "MATH UN1102 Calculus II",
+    "excerpt": "Sequences, series and convergence tests, problems 1-10."
+   },
+   {
+    "key": "ca_ps5",
+    "title": "Problem Set 5",
+    "course": "MATH UN1102 Calculus II",
+    "excerpt": "Power series and Taylor polynomials, problems 1-9."
+   },
+   {
+    "key": "ca_midterm",
+    "title": "Midterm 1",
+    "course": "MATH UN1102 Calculus II",
+    "excerpt": "Covers techniques of integration and applications such as arc length and volume."
+   },
+   {
+    "key": "ca_final",
+    "title": "Final Project: Series Applications",
+    "course": "MATH UN1102 Calculus II",
+    "excerpt": "Short paper on a real-world use of Taylor series with worked examples."
+   },
+   {
+    "key": "ph_ps3",
+    "title": "Problem Set 3",
+    "course": "PHYS UN1402 Physics II",
+    "excerpt": "Gauss's law and electric potential, textbook chapter 23."
+   },
+   {
+    "key": "ph_lab2",
+    "title": "Lab 2: Capacitors",
+    "course": "PHYS UN1402 Physics II",
+    "excerpt": "Measure capacitance of parallel plates and record the voltage decay of an RC circuit."
+   },
+   {
+    "key": "ph_lab3",
+    "title": "Lab 3: Magnetic Fields",
+    "course": "PHYS UN1402 Physics II",
+    "excerpt": "Use a Hall probe to map the field around a solenoid."
+   },
+   {
+    "key": "ph_quiz",
+    "title": "Weekly Quiz 5",
+    "course": "PHYS UN1402 Physics II",
+    "excerpt": "Short quiz on induction and Faraday's law."
+   },
+   {
+    "key": "ch_hw4",
+    "title": "Homework 4: Equilibrium",
+    "course": "CHEM UN1604 General Chemistry",
+    "excerpt": "Calculate equilibrium constants and use Le Chatelier's principle."
+   },
+   {
+    "key": "ch_hw5",
+    "title": "Homework 5: Acids and Bases",
+    "course": "CHEM UN1604 General Chemistry",
+    "excerpt": "pH calculations, buffers and titration curves."
+   },
+   {
+    "key": "ch_lab",
+    "title": "Titration Lab Report",
+    "course": "CHEM UN1604 General Chemistry",
+    "excerpt": "Report the concentration of the unknown acid with an error analysis."
+   },
+   {
+    "key": "ch_prelab",
+    "title": "Pre-lab Questions: Calorimetry",
+    "course": "CHEM UN1604 General Chemistry",
+    "excerpt": "Answer the safety and procedure questions before attending lab."
+   },
+   {
+    "key": "ch_final",
+    "title": "Final Exam",
+    "course": "CHEM UN1604 General Chemistry",
+    "excerpt": "Cumulative exam covering all units, bring a calculator."
+   }
+  ],
+  "decisions": [
+   {
+    "key": "sat",
+    "kind": "constraint",
+    "text": "Prefers to do lab reports on Saturday mornings, not Sunday."
+   },
+   {
+    "key": "mid",
+    "kind": "clarification",
+    "text": "Midterm 1 is moved to the following Wednesday per the professor's email."
+   },
+   {
+    "key": "cap",
+    "kind": "constraint",
+    "text": "Max three hours of study per weekday evening."
+   }
+  ]
+ },
+ {
+  "name": "marcus",
+  "assignments": [
+   {
+    "key": "ec_ps1",
+    "title": "Problem Set 1",
+    "course": "ECON UN1105 Principles of Economics",
+    "excerpt": "Supply and demand, elasticity and consumer surplus."
+   },
+   {
+    "key": "ec_ps2",
+    "title": "Problem Set 2",
+    "course": "ECON UN1105 Principles of Economics",
+    "excerpt": "Perfect competition and monopoly pricing."
+   },
+   {
+    "key": "ec_memo",
+    "title": "Policy Memo: Minimum Wage",
+    "course": "ECON UN1105 Principles of Economics",
+    "excerpt": "Two page memo summarizing the evidence on minimum wage effects on employment."
+   },
+   {
+    "key": "ec_midterm",
+    "title": "Midterm Exam",
+    "course": "ECON UN1105 Principles of Economics",
+    "excerpt": "Multiple choice and short answer on micro foundations."
+   },
+   {
+    "key": "ac_hw1",
+    "title": "Homework 1: Balance Sheet",
+    "course": "BUSI UN3000 Accounting",
+    "excerpt": "Prepare a balance sheet and income statement from the trial balance."
+   },
+   {
+    "key": "ac_hw2",
+    "title": "Homework 2: Cash Flow Statement",
+    "course": "BUSI UN3000 Accounting",
+    "excerpt": "Prepare the statement of cash flows using the indirect method."
+   },
+   {
+    "key": "ac_case",
+    "title": "Case Study: Enron",
+    "course": "BUSI UN3000 Accounting",
+    "excerpt": "Write a 3 page analysis of the accounting failures at Enron."
+   },
+   {
+    "key": "ac_final",
+    "title": "Final Exam",
+    "course": "BUSI UN3000 Accounting",
+    "excerpt": "Comprehensive exam on financial statements and ratio analysis."
+   },
+   {
+    "key": "st_hw1",
+    "title": "Homework 1: Sampling",
+    "course": "STAT UN1101 Statistics",
+    "excerpt": "Describe sampling methods and bias in the provided polls."
+   },
+   {
+    "key": "st_hw2",
+    "title": "Homework 2: Regression",
+    "course": "STAT UN1101 Statistics",
+    "excerpt": "Fit a simple linear regression and interpret the slope and R squared."
+   },
+   {
+    "key": "st_proj",
+    "title": "Data Analysis Project",
+    "course": "STAT UN1101 Statistics",
+    "excerpt": "Analyze a dataset of your choice and present findings in a 5 page report."
+   },
+   {
+    "key": "st_quiz",
+    "title": "Quiz 1: Sampling",
+    "course": "STAT UN1101 Statistics",
+    "excerpt": "Ten question quiz on sampling distributions."
+   }
+  ],
+  "decisions": [
+   {
+    "key": "enron",
+    "kind": "clarification",
+    "text": "Treat the Enron case study as due the Monday after spring break."
+   },
+   {
+    "key": "job",
+    "kind": "constraint",
+    "text": "No work on Fridays after 6 PM, I have a part-time job."
+   },
+   {
+    "key": "blocks",
+    "kind": "constraint",
+    "text": "Use 90 minute blocks for regression homework."
+   }
+  ]
+ },
+ {
+  "name": "lena",
+  "assignments": [
+   {
+    "key": "ds_hw1",
+    "title": "Homework 1: Linked Lists",
+    "course": "COMS W3134 Data Structures",
+    "excerpt": "Implement a doubly linked list in Java with iterators."
+   },
+   {
+    "key": "ds_hw2",
+    "title": "Homework 2: Hash Tables",
+    "course": "COMS W3134 Data Structures",
+    "excerpt": "Build a hash table with chaining and measure load factor effects."
+   },
+   {
+    "key": "ds_hw3",
+    "title": "Homework 3: Binary Search Trees",
+    "course": "COMS W3134 Data Structures",
+    "excerpt": "Implement insert, delete and traversal for an AVL tree."
+   },
+   {
+    "key": "ds_proj",
+    "title": "Programming Project: Autocomplete",
+    "course": "COMS W3134 Data Structures",
+    "excerpt": "Build an autocomplete engine using a trie and report its performance."
+   },
+   {
+    "key": "ds_exam",
+    "title": "Midterm Exam",
+    "course": "COMS W3134 Data Structures",
+    "excerpt": "Covers lists, stacks, queues, hashing and trees."
+   },
+   {
+    "key": "la_ps1",
+    "title": "Problem Set 1",
+    "course": "MATH UN2010 Linear Algebra",
+    "excerpt": "Systems of linear equations and row reduction."
+   },
+   {
+    "key": "la_ps2",
+    "title": "Problem Set 2",
+    "course": "MATH UN2010 Linear Algebra",
+    "excerpt": "Vector spaces, span and linear independence."
+   },
+   {
+    "key": "la_ps3",
+    "title": "Problem Set 3",
+    "course": "MATH UN2010 Linear Algebra",
+    "excerpt": "Eigenvalues, eigenvectors and diagonalization."
+   },
+   {
+    "key": "la_quiz",
+    "title": "Quiz: Determinants",
+    "course": "MATH UN2010 Linear Algebra",
+    "excerpt": "Compute determinants by cofactor expansion."
+   },
+   {
+    "key": "dm_hw1",
+    "title": "Homework 1: Logic and Proofs",
+    "course": "COMS W3203 Discrete Math",
+    "excerpt": "Truth tables and direct proofs."
+   },
+   {
+    "key": "dm_hw2",
+    "title": "Homework 2: Induction",
+    "course": "COMS W3203 Discrete Math",
+    "excerpt": "Prove statements by mathematical induction."
+   },
+   {
+    "key": "dm_hw3",
+    "title": "Homework 3: Graph Theory",
+    "course": "COMS W3203 Discrete Math",
+    "excerpt": "Graph coloring, trees and shortest paths."
+   },
+   {
+    "key": "dm_final",
+    "title": "Final Exam",
+    "course": "COMS W3203 Discrete Math",
+    "excerpt": "Cumulative exam including counting and probability."
+   },
+   {
+    "key": "ap_lab1",
+    "title": "Lab 1: C Pointers",
+    "course": "COMS W3157 Advanced Programming",
+    "excerpt": "Write C programs that use pointers and dynamic memory."
+   },
+   {
+    "key": "ap_lab2",
+    "title": "Lab 2: Makefiles and Debugging",
+    "course": "COMS W3157 Advanced Programming",
+    "excerpt": "Debug a segfaulting program with gdb and write a Makefile."
+   },
+   {
+    "key": "ap_proj",
+    "title": "Final Project: Mini Database",
+    "course": "COMS W3157 Advanced Programming",
+    "excerpt": "Build a key value store in C++ with a command line interface."
+   }
+  ],
+  "decisions": [
+   {
+    "key": "la_due",
+    "kind": "clarification",
+    "text": "Linear Algebra problem sets are due Tuesdays at noon."
+   },
+   {
+    "key": "late",
+    "kind": "constraint",
+    "text": "I cannot work between 9 PM and midnight on weekdays."
+   },
+   {
+    "key": "auto",
+    "kind": "clarification",
+    "text": "Treat the autocomplete project as high priority."
+   }
+  ]
+ },
+ {
+  "name": "omar",
+  "assignments": [
+   {
+    "key": "hi_essay1",
+    "title": "Essay 1: Causes of the First World War",
+    "course": "HIST UN1020 Modern World History",
+    "excerpt": "1500 word essay on alliances, militarism and nationalism."
+   },
+   {
+    "key": "hi_essay2",
+    "title": "Essay 2: The Cold War",
+    "course": "HIST UN1020 Modern World History",
+    "excerpt": "Compare US and Soviet strategy 1947-1962."
+   },
+   {
+    "key": "hi_reading",
+    "title": "Reading Response 3",
+    "course": "HIST UN1020 Modern World History",
+    "excerpt": "Respond to the assigned chapters on decolonization in 500 words."
+   },
+   {
+    "key": "hi_exam",
+    "title": "Final Exam",
+    "course": "HIST UN1020 Modern World History",
+    "excerpt": "Blue book exam with identification and essay sections."
+   },
+   {
+    "key": "so_paper",
+    "title": "Ethnography Paper",
+    "course": "SOCI UN1000 Intro Sociology",
+    "excerpt": "Observe a public space for five hours and write up field notes and analysis."
+   },
+   {
+    "key": "so_resp",
+    "title": "Reading Response 3",
+    "course": "SOCI UN1000 Intro Sociology",
+    "excerpt": "Respond to Durkheim's chapter on suicide and social integration."
+   },
+   {
+    "key": "so_midterm",
+    "title": "Midterm Exam",
+    "course": "SOCI UN1000 Intro Sociology",
+    "excerpt": "Short answer questions on classical theorists."
+   },
+   {
+    "key": "ps_exp",
+    "title": "Experiment Participation Credits",
+    "course": "PSYC UN1001 Intro Psychology",
+    "excerpt": "Complete four hours of research participation through the department pool."
+   },
+   {
+    "key": "ps_paper",
+    "title": "Research Proposal",
+    "course": "PSYC UN1001 Intro Psychology",
+    "excerpt": "Propose an experiment on memory with hypotheses and methods."
+   },
+   {
+    "key": "ps_quiz",
+    "title": "Quiz 4: Cognition and Memory",
+    "course": "PSYC UN1001 Intro Psychology",
+    "excerpt": "Online quiz on working memory and attention."
+   }
+  ],
+  "decisions": [
+   {
+    "key": "credits",
+    "kind": "constraint",
+    "text": "Research participation hours must be finished before the semester ends in December."
+   },
+   {
+    "key": "weekend",
+    "kind": "constraint",
+    "text": "Essays should be drafted over a weekend, never on a weeknight."
+   }
+  ]
+ }
+]
