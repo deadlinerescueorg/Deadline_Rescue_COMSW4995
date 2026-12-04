@@ -507,6 +507,32 @@ class RateLimitTests(FeedCase):
         other = self.new_client()
         self.assertEqual(other.post(FEED, headers=CSRF).status_code, 201)
 
+    def test_an_unreadable_latest_approval_is_a_503_not_an_empty_calendar(self) -> None:
+        """An undecodable newest approval neither blanks nor rolls back the feed."""
+        self.approve("Older plan")
+        self.client.post(
+            "/api/intake/confirm",
+            json={
+                "timezone": ZONE,
+                "tasks": [task(SECOND_ID, "Newer plan", "2026-11-26T10:30:00")],
+            },
+        ).raise_for_status()
+        draft = self.client.post("/api/scheduling/preview", json=PREVIEW).json()
+        newest = draft["version_id"]
+        self.client.post(
+            f"/api/scheduling/versions/{newest}/approve"
+        ).raise_for_status()
+        url = self.create_feed()
+        with closing(sqlite3.connect(self.plan_path)) as database, database:
+            database.execute(
+                "UPDATE plan_versions SET snapshot = ? WHERE version_id = ?",
+                (b"not json", newest),
+            )
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn(b"Older plan", response.content)
+        self.assertIn("retry-after", response.headers)
+
     def test_a_store_failure_is_a_uniform_503_without_the_token(self) -> None:
         """A database error answers a plain 503 that still carries feed headers."""
         url = self.create_feed()

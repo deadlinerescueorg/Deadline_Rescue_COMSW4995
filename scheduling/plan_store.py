@@ -181,6 +181,23 @@ class PlanStore:
             None,
         )
 
+    def latest_approved_strict(self, owner: str) -> StoredPlanVersion | None:
+        """Read the owner's most recent approval, never falling back to an older one.
+
+        Returns None only when the owner has no approval at all. Raises
+        ``UnreadableVersionError`` (or ``ValueError``) when the newest approval
+        exists but no longer decodes, so a caller that must not silently serve
+        something else (the calendar feed) can tell the two cases apart.
+        """
+        with self._database() as database:
+            row = database.execute(
+                "SELECT version_id, snapshot, approved_at FROM plan_versions"
+                " WHERE owner = ? AND approved_at IS NOT NULL"
+                " ORDER BY approval_seq DESC, rowid DESC LIMIT 1",
+                (owner,),
+            ).fetchone()
+        return None if row is None else _restore_version(owner, *row)
+
     def approve(
         self, owner: str, version_id: str, approved_at: datetime
     ) -> StoredPlanVersion:

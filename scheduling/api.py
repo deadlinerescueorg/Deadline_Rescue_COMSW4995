@@ -840,14 +840,16 @@ def read_feed(
         granted = _feed_access(limits, digest, owner)
         if isinstance(granted, Response):
             return granted
-        body = export_feed_ics(store.latest_approved(granted), owner=granted)
+        body = export_feed_ics(store.latest_approved_strict(granted), owner=granted)
     except sqlite3.Error:
         logger.exception("The feed store could not be read.")
         return _feed_error(503, {"Retry-After": "60"})
     except ValueError:
+        # Covers a plan that fails validation and one that no longer decodes.
         # Never log the owner or token. Answering with an error keeps what the
-        # subscriber's app already has, instead of emptying their calendar.
-        logger.warning("A subscribed plan failed validation and was not served.")
+        # subscriber's app already has, instead of emptying their calendar or
+        # serving an older approval.
+        logger.warning("A subscribed plan could not be served.")
         return _feed_error(503, {"Retry-After": "300"})
     etag = f'"{sha256(body).hexdigest()[:32]}"'
     headers = {**FEED_HEADERS, "Cache-Control": FEED_CACHE_CONTROL, "ETag": etag}

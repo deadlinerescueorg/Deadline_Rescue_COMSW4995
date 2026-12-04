@@ -88,7 +88,10 @@ refresh on their own schedule, often within a few hours). The link is a
 secret: anyone who has it can see your study-session titles and times. **Get a
 new link** replaces it, **Turn off** stops it, and **Delete all my data** also
 removes it. Details: [calendar feed](docs/scheduling.md#calendar-subscription-feed).
-No new environment variables are involved.
+Calendar services such as Google Calendar and Outlook fetch the link from
+their own servers, so they can only follow it when the app is served at a
+public HTTPS address; a link to `127.0.0.1` will not update them. No new
+environment variables are involved.
 
 The server needs no model key to run. The chat assistant is bring-your-own-key:
 each student pastes their own Gemini or OpenRouter key under **Settings →
