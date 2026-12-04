@@ -69,7 +69,7 @@ Open `http://127.0.0.1:8000/?demo=fresh`. Heading: **Let’s get you a plan.**
    needed (hours)** already filled and a note "Converted from ET to
    America/New_York. Verify the deadline." Open **See where this came from** to
    show the source line. Select **Save 4 assignments**.
-4. Hero reads **You have 17 hours of work before Fri, Dec 11.** Select **Make my plan**.
+4. Hero reads **You have 17 hours of work before Wed, Dec 16.** (the last deadline; Final Presentation is nine days out) Select **Make my plan**.
    Expected: **Here’s your plan: 17 hours over 5 days.** (6 late in the evening) and a week grid.
    Say: "Every session is validated independently; nothing is approved yet."
 5. Select **Approve this plan**. Expected: **Plan approved: 17 hours over 5
@@ -77,6 +77,16 @@ Open `http://127.0.0.1:8000/?demo=fresh`. Heading: **Let’s get you a plan.**
    track.**
 6. Select **Download calendar (.ics)**; `deadline-rescue.ics` downloads with
    one event per session.
+7. Optional, **Break into steps**: under **Final Presentation** in **Your
+   assignments**, open **Break into steps**, add "Outline the slides" with 2
+   hours and select **Add step**. The assignment now shows **Step 1: Outline
+   the slides** (the time is carved out of the same total) and the approved plan
+   is set aside with "Replan to update it". Say: "Big work gets ordered steps;
+   nothing is lost." Replan to bring a fresh draft.
+8. Optional, **Settings → Saved documents**: the syllabus text kept for
+   answering questions with quotes (**syllabus.pdf · COMS W4995**), with a
+   **Delete document** button; deleting it keeps the assignments. Quoted answers
+   need your own model key, so they are not part of the offline demo.
    Optional: **Settings → Calendar → Subscribe in your calendar app** makes a
    private subscription link instead, so later approvals reach the calendar
    without another download. Say: "Anyone with the link can see session titles
@@ -102,13 +112,17 @@ refresh.**
    the same replan and is shown whenever the plan needs a refresh.
 4. Expected: status **Draft ready. Look it over, then approve it.** Most
    upcoming sessions are unchanged; open **About this plan**: one line moves
-   a session ("Final Presentation: moved from ... because other changes needed
-   that time.") and the rest are "added" lines for the missed work.
+   the lines are mostly "added" lines for the missed work ("Problem Set 3: added
+   Mon Dec 07 14:30-15:00."); depending on the hour, one line may instead move a
+   session ("... moved from ... because other changes needed that time."). The
+   **What changed from the previous version** list under the grid shows the
+   same changes.
    The grid highlights the changes.
 5. Select **Approve this plan** to finish.
 
-The rehearsal asserts this: about 25 upcoming sessions kept, 1 moved, 7 added,
-every change explained.
+The rehearsal asserts this: nearly all upcoming sessions kept, missed work moved
+or added back, every change explained. Counts vary with the hour (for example
+24 kept, 0 moved, 9 added at 10 AM).
 
 ### Optional: the chat path
 
@@ -151,7 +165,8 @@ saved; **Your assignments** lists four).
    "Your limit is 4 h a day now."). **Study from 7 AM to 11 PM** is also offered.
    The plan is remade automatically: **Here’s your plan**. Say: "One click and
    the limit is saved in Settings under **Study limits**."
-4. Instead, before step 3, select **Draft an email asking for more time**. A
+4. Instead, before step 3, pick **Take-Home Exam** under **Which assignment?**
+   and select **Draft an email asking for more time**. A
    dialog opens with an editable **Subject** and **Email** (a short, polite note
    with `[Instructor name]` and `[Your name]` to fill in, the real due date and
    a specific new deadline the solver found), plus **Copy** and **Open in email
