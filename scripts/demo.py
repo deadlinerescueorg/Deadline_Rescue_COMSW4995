@@ -21,6 +21,10 @@ goes stale. The inputs land in ``demo-output/`` (git-ignored):
   4-hour daily limit but fits once the limit is raised by one click
   (scenario 3).
 
+``--now <ISO instant with offset>`` freezes the clock for tests (the Playwright
+suite uses it): inputs, seed and planner all use that instant. It is a flag of
+this script only, so the app cannot be told to freeze time in production.
+
 ``--serve`` pins every browser to one pre-configured demo workspace (a 4-hour
 daily limit and 9 AM to 9 PM study hours) by supplying the workspace cookie
 when the browser has none. ``--preapprove`` additionally loads the syllabus,
@@ -716,17 +720,37 @@ def describe(prepared: Prepared, host: str, port: int) -> str:
     )
 
 
-def serve(prepared: Prepared, host: str, port: int) -> None:
+def serve(
+    prepared: Prepared, host: str, port: int, frozen: datetime | None = None
+) -> None:
     """Seed the workspaces and run the combined app until interrupted.
+
+    ``frozen`` (the ``--now`` flag, for tests) seeds at that instant and also
+    pins the planner's clock to it for the life of the server. Without it the
+    seed and the planner use the real clock. Nothing but this function's
+    argument can turn the freeze on, so the app itself never reads it.
 
     Raises:
         DemoError: If the React UI has not been built, so the page would 404.
     """
     if not (ROOT / "ui" / "dist" / "index.html").exists():
         raise DemoError("Build the UI first: cd ui && npm ci && npm run build")
-    seed_workspaces(prepared, datetime.now(UTC))
+    seed_workspaces(prepared, frozen or datetime.now(UTC))
+    if frozen is not None:
+        scheduling_app.dependency_overrides[planning_time] = lambda: frozen
     print(describe(prepared, host, port), flush=True)
     uvicorn.run(DemoWorkspaces(agent_app), host=host, port=port, log_level="warning")
+
+
+def aware_instant(text: str) -> datetime:
+    """Parse an ISO 8601 instant that carries a UTC offset (for ``--now``)."""
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"not an ISO 8601 instant: {text}") from error
+    if moment.tzinfo is None:
+        raise argparse.ArgumentTypeError(f"needs a UTC offset, e.g. -05:00: {text}")
+    return moment
 
 
 def parser() -> argparse.ArgumentParser:
@@ -740,18 +764,25 @@ def parser() -> argparse.ArgumentParser:
     cli.add_argument("--port", type=int, default=DEFAULT_PORT)
     cli.add_argument("--db-dir", type=Path, help="folder for the three databases")
     cli.add_argument("--output", type=Path, default=OUTPUT_DIR, help="inputs folder")
+    cli.add_argument(
+        "--now",
+        type=aware_instant,
+        help="TEST ONLY: freeze the clock at this instant, e.g. "
+        "2026-12-07T10:00:00-05:00 (default: the real clock)",
+    )
     return cli
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Prepare the demo, then serve it, rehearse it or just print the inputs."""
     args = parser().parse_args(argv)
-    prepared = prepare(args.output, args.db_dir)
+    moment: datetime = args.now or datetime.now(UTC)
+    prepared = prepare(args.output, args.db_dir, moment)
     try:
         if args.serve:
-            serve(prepared, HOST, args.port)
+            serve(prepared, HOST, args.port, args.now)
         elif args.rehearse:
-            checks = rehearse(prepared, datetime.now(UTC))
+            checks = rehearse(prepared, moment)
             for check in checks:
                 print(f"{'PASS' if check.passed else 'FAIL'}  {check.label}")
                 print(f"      {check.detail}")

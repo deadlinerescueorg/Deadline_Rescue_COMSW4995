@@ -5,7 +5,12 @@
  * four assignments, make a plan, approve it and download the calendar.
  */
 import { expect, test } from "@playwright/test";
+import { freezeBrowserClock } from "./clock.js";
 import { seedFile } from "./inputs.js";
+
+test.beforeEach(async ({ page }) => {
+  await freezeBrowserClock(page);
+});
 
 test("scenario 1: from an empty workspace to an approved plan", async ({
   page,
@@ -53,16 +58,14 @@ test("scenario 1: from an empty workspace to an approved plan", async ({
   // The hero and the plan panel both offer it; the hero's comes first.
   await page.getByRole("button", { name: "Make my plan" }).first().click();
   await expect(
-    // The day count depends on the time of day: late in the evening the
-    // first sessions move to the next day, so it is 5 or 6.
-    page.getByText(/Here’s your plan: 17 hours over [56] days\./),
+    page.getByText("Here’s your plan: 17 hours over 5 days."),
   ).toBeVisible();
 
   // 5. Approve.
   await page.getByRole("button", { name: "Approve this plan" }).click();
   await expect(
     page.getByText(
-      /Plan approved: 17 hours over [56] days\. Every deadline in these two weeks is covered\./,
+      "Plan approved: 17 hours over 5 days. Every deadline in these two weeks is covered.",
     ),
   ).toBeVisible();
   await expect(

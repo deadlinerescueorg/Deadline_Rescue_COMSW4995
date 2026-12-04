@@ -7,7 +7,12 @@
  */
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { freezeBrowserClock } from "./clock.js";
 import { seedFile } from "./inputs.js";
+
+test.beforeEach(async ({ page }) => {
+  await freezeBrowserClock(page);
+});
 
 test("scenario 3: ask about an unclear date, then fix an overload", async ({
   page,
