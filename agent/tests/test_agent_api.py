@@ -1829,3 +1829,31 @@ class StudyHoursTests(AgentHarness):
         result = self.chat("Limit me to four hours a day")
         self.assertEqual(result["proposals"], [])
         self.assertIn("nothing to change", model.tool_results()[0])
+
+
+class HeadStartExplanationTests(AgentHarness):
+    """The plan tool tells the model which sessions are head starts, and when due."""
+
+    def test_plan_report_names_head_starts_and_real_due_dates(self) -> None:
+        """Work due after the window shows as a head start, never as due now."""
+        far = "9f0c1f7e-3a54-4d7e-8c11-5b6a2f0d4e55"
+        self.confirm(
+            assignment(),
+            {
+                **assignment(far, due="2026-12-30T10:30:00", minutes=600),
+                "title": "Thesis draft",
+            },
+        )
+        model = self.script(call("generate_plan"), say("Here is your plan."))
+        result = self.chat("Why am I studying the thesis now?")
+        self.assertEqual(result["outcome"], "plan")
+        (report,) = model.tool_results()
+        self.assertIn("A head start on", report)
+        self.assertIn("Thesis draft, due Wed Dec 30", report)
+        self.assertIn('"head_start_due": "', report)
+        self.assertIn("2026-12-30 10:30 EST", report)
+        # The near assignment's sessions carry no head-start due date.
+        self.assertIn(
+            '{"title": "Lab report", "start": "2026-11-25 09:00 EST (UTC-05:00, Wed)"}',
+            report,
+        )

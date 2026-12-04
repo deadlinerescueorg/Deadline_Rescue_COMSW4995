@@ -60,9 +60,9 @@ from scheduling.models import ScheduleRequest
 from scheduling.pace_report import build_report
 from scheduling.plan_store import PlanStore
 from scheduling.solver import SolveStatus
-from scheduling.validation import validate_schedule
+from scheduling.validation import head_start_progress, validate_schedule
 
-from .explain import STATUS_TEXT, explain_changes, explain_infeasible
+from .explain import STATUS_TEXT, explain_infeasible
 from .guardrails import clip, fence, injection_signals
 from .memory import AgentStore, Proposal
 from .sources import (
@@ -729,11 +729,9 @@ def _plan_report(
         stored = (
             ctx.plans.get(ctx.owner, preview.version_id) if preview.version_id else None
         )
-        if status == SolveStatus.TRIAGE:
-            # The API's summary of what fits, what is cut short and why.
-            explanation = (preview.explanation or "").splitlines()
-        elif preview.changes is not None and stored is not None:
-            explanation = explain_changes(preview.changes, stored.request, titles)
+        # The API's own explanation: head starts on work due after the window,
+        # the triage summary of what fits and what is cut short, then changes.
+        explanation = (preview.explanation or "").splitlines()
         if stored is not None:
             saved_as = f"saved as {version_label(stored, ctx.timezone)}"
             lines += [
@@ -745,10 +743,25 @@ def _plan_report(
             lines.append("No study time is free for this work in this window.")
         else:
             lines.append("No study sessions are needed in this window.")
+        # A session for work due after the window is a head start; report its
+        # real due date so the model never presents it as due in this window.
+        due_later = (
+            {
+                item.task_id: when(item.due, ctx.timezone)
+                for item in head_start_progress(stored.request, preview.result.sessions)
+            }
+            if stored is not None
+            else {}
+        )
         sessions = [
             {
                 "title": titles.get(s.task_id, "Study"),
                 "start": when(s.start, ctx.timezone),
+                **(
+                    {"head_start_due": due_later[s.task_id]}
+                    if s.task_id in due_later
+                    else {}
+                ),
             }
             for s in preview.result.sessions[:40]
         ]
