@@ -233,6 +233,28 @@ class DateSourceTests(unittest.TestCase):
         )
         self.assertEqual(reading.candidates[0]["due"], "2025-02-03T23:59")
 
+    def test_a_table_row_joins_a_date_only_due_text_and_the_works_time(self) -> None:
+        """A date-cell ``due_text`` takes the time from the work's own due note."""
+        row = "| 9 | Feb 3 2025 | code and circuits | Homework 1 due 11:59 pm |"
+        reading, _ = read(
+            reply(item(due_text="Feb 3 2025", source_quote=row)), pages=[row]
+        )
+        self.assertEqual(reading.candidates[0]["due"], "2025-02-03T23:59")
+
+    def test_a_row_does_not_lend_another_works_time(self) -> None:
+        """An exam in a row whose due note names other work stays for review."""
+        row = "| Feb 3 2025 | Exam 1 | Homework 1 due 11:59 pm |"
+        reading, _ = read(
+            reply(item(title="Exam 1", due_text="Feb 3 2025", source_quote=row)),
+            pages=[row],
+        )
+        self.assertEqual(reading.candidates[0]["due"], "")
+        tenth = "| Feb 3 2025 | Homework 10 due 11:59 pm |"
+        reading, _ = read(
+            reply(item(due_text="Feb 3 2025", source_quote=tenth)), pages=[tenth]
+        )
+        self.assertEqual(reading.candidates[0]["due"], "")
+
     def test_prose_never_borrows_a_date_for_a_time_only_due_text(self) -> None:
         """Outside a table row a bare time stays for review."""
         line = "On Feb 3, 2025 we start; Homework 1 due 11:59 pm"
