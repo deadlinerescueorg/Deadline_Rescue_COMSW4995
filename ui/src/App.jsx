@@ -309,10 +309,19 @@ export default function App() {
     return run(
       "pace",
       async () => {
-        const { applied } = await requestJson(
-          "/api/scheduling/pace/apply",
-          json({ tasks: items }),
-        );
+        let applied;
+        try {
+          ({ applied } = await requestJson(
+            "/api/scheduling/pace/apply",
+            json({ tasks: items }),
+          ));
+        } catch (e) {
+          if (e?.status !== 409) throw e;
+          // The task changed after the suggestion was shown. Reload, which
+          // learns the pace again, so the updated suggestion is offered.
+          await refresh();
+          return e.message;
+        }
         await refresh();
         if (!applied.length) return "Those estimates had already changed.";
         setReplanWanted(true);
@@ -482,10 +491,17 @@ export default function App() {
     return run(
       `task:${task.id}`,
       async () => {
-        await api(
-          `/tasks/${encodeURIComponent(task.id)}`,
-          json({ priority }, "PATCH"),
-        );
+        try {
+          await api(
+            `/tasks/${encodeURIComponent(task.id)}`,
+            json({ priority, revision: task.revision }, "PATCH"),
+          );
+        } catch (e) {
+          if (e?.status !== 409) throw e;
+          // Edited elsewhere since this list loaded: show the latest.
+          await refresh();
+          return e.message;
+        }
         await refresh();
         return "Priority saved. Make the plan again to use it.";
       },

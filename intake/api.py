@@ -5,6 +5,8 @@ Confirmed tasks and busy intervals are stored per *workspace* in SQLite:
 
 * ``intake_tasks`` - one row per (owner, candidate UUID); ``due`` is UTC ISO
   8601 and ``timezone`` records the zone the student confirmed it in.
+  ``revision`` counts writes to the row; callers that carry the revision they
+  saw get a 409 (:class:`StaleTask`) instead of overwriting a newer edit.
 * ``intake_busy`` - half-open UTC intervals keyed by (owner, source file).
 * ``intake_calendars`` - the 14-day window and zone of each imported file.
 * ``intake_work`` - completed-work entries keyed by (owner, retry UUID).
@@ -119,6 +121,12 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE TABLE IF NOT EXISTS intake_document_chunks ("
         " owner TEXT, document TEXT, seq INTEGER, page INTEGER, text TEXT,"
         " PRIMARY KEY(owner,document,seq))",
+    ),
+    (
+        # Optimistic concurrency: bumped by every write to a task's fields, so
+        # a write based on an older read (a pace suggestion, an agent
+        # proposal, a second tab) can be refused instead of overwriting.
+        "ALTER TABLE intake_tasks ADD COLUMN revision INTEGER NOT NULL DEFAULT 1",
     ),
 )
 SCHEMA_VERSION = len(MIGRATIONS)
@@ -303,12 +311,28 @@ class Instructions(BaseModel):
 
 Priority = Literal["low", "normal", "high"]
 
+STALE_MESSAGE = "This task changed since you looked. Here is the latest version."
+
+
+class StaleTask(HTTPException):
+    """409: the task was edited after the revision the caller saw.
+
+    Callers that carry the revision they showed the student (pace apply, agent
+    proposals, the task list) get this instead of overwriting the newer edit.
+    """
+
+    def __init__(self, message: str = STALE_MESSAGE) -> None:
+        """Answer 409 with a calm, student-facing message."""
+        super().__init__(409, message)
+
 
 class PriorityUpdate(BaseModel):
     """A new priority for one confirmed task (``PATCH /tasks/{id}``)."""
 
     model_config = ConfigDict(extra="forbid")
     priority: Priority
+    # Revision the student saw; when given, a newer edit makes this a 409.
+    revision: int | None = Field(default=None, ge=1)
 
 
 class Task(BaseModel):
@@ -325,6 +349,10 @@ class Task(BaseModel):
     excerpt: str = Field(max_length=80_000)
     # Id of the staged document this draft was read from (see intake.library).
     document: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    # Revision of the saved task this edit was based on. Omit it to save a new
+    # task or to deliberately replace the saved one (last write wins); when
+    # given, the save is refused with 409 if the task has changed since.
+    revision: int | None = Field(default=None, ge=1)
 
     @field_validator("due", mode="before")
     @classmethod
@@ -362,6 +390,8 @@ class SavedTask(TypedDict):
 
     completed_minutes: int
     estimated_minutes: int
+    # Counts writes to the task's own fields (not logged work); see StaleTask.
+    revision: int
 
 
 class SavedBusy(BusyInterval):
@@ -573,7 +603,7 @@ def planning_inputs(owner: str) -> PlanningInputs:
         db.execute("BEGIN")
         tasks = db.execute(
             "SELECT id,title,course,due,timezone,t.minutes AS estimated_minutes,"
-            " COALESCE(w.done,0) AS completed_minutes,"
+            " COALESCE(w.done,0) AS completed_minutes, t.revision AS revision,"
             " MAX(0,t.minutes-COALESCE(w.done,0)) AS minutes,priority,source,"
             " page,excerpt FROM intake_tasks t LEFT JOIN"
             " (SELECT task,SUM(minutes) AS done FROM intake_work WHERE owner=?"
@@ -845,6 +875,15 @@ def confirm(body: Confirmation, owner: Owner) -> Confirmed:
         # Take the write lock before counting so concurrent batches cannot
         # jointly exceed the limit.
         db.execute("BEGIN IMMEDIATE")
+        # Refuse an edit based on an older read before writing anything.
+        stored_revisions = dict(
+            db.execute("SELECT id,revision FROM intake_tasks WHERE owner=?", (owner,))
+        )
+        if any(
+            t.revision is not None and stored_revisions.get(str(t.id)) != t.revision
+            for t in body.tasks
+        ):
+            raise StaleTask
         completed = dict(
             db.execute(
                 "SELECT task,SUM(minutes) FROM intake_work WHERE owner=? GROUP BY task",
@@ -854,9 +893,14 @@ def confirm(body: Confirmation, owner: Owner) -> Confirmed:
         if any(r[6] < completed.get(r[1], 0) for r in records):
             raise HTTPException(409, "Estimate is below the work already completed.")
         db.executemany(
-            "INSERT OR REPLACE INTO intake_tasks(owner,id,title,course,due,"
+            "INSERT INTO intake_tasks(owner,id,title,course,due,"
             "timezone,minutes,priority,source,page,excerpt,document)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
+            " ON CONFLICT(owner,id) DO UPDATE SET title=excluded.title,"
+            "course=excluded.course,due=excluded.due,timezone=excluded.timezone,"
+            "minutes=excluded.minutes,priority=excluded.priority,"
+            "source=excluded.source,page=excluded.page,excerpt=excluded.excerpt,"
+            "document=excluded.document,revision=intake_tasks.revision+1",
             records,
         )
         # Count after the upsert so a re-confirmed task is not counted twice;
@@ -966,12 +1010,19 @@ def update_priority(
     """
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
-        updated = db.execute(
-            "UPDATE intake_tasks SET priority=? WHERE owner=? AND id=?",
-            (body.priority, owner, str(task_id)),
-        ).rowcount
-        if not updated:
+        row = db.execute(
+            "SELECT revision FROM intake_tasks WHERE owner=? AND id=?",
+            (owner, str(task_id)),
+        ).fetchone()
+        if row is None:
             raise HTTPException(404, "Assignment not found.")
+        if body.revision is not None and body.revision != row[0]:
+            raise StaleTask
+        db.execute(
+            "UPDATE intake_tasks SET priority=?,revision=revision+1"
+            " WHERE owner=? AND id=?",
+            (body.priority, owner, str(task_id)),
+        )
     return {"priority": body.priority}
 
 

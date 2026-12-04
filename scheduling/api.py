@@ -949,6 +949,8 @@ class PaceApplyItem(BaseModel):
     task_id: str = Field(max_length=64)
     from_minutes: int = Field(gt=0, le=20_160)
     to_minutes: int = Field(gt=0, le=20_160)
+    # The task revision the student saw; see ``intake.api.StaleTask``.
+    revision: int = Field(ge=1)
 
 
 class PaceApply(BaseModel):
@@ -970,12 +972,16 @@ def apply_pace(
 ) -> dict[str, list[str]]:
     """Accept suggestions: change those estimates, which invalidates old drafts.
 
-    A suggestion is applied only when the task's estimate still equals the
-    ``from_minutes`` and the pace still suggests the ``to_minutes`` the
-    student saw. The student then replans through the normal path, so the
-    independent validator checks the new plan.
+    A suggestion is applied only when the task still has the ``revision`` the
+    student saw and the pace still suggests the ``from_minutes`` to
+    ``to_minutes`` change they saw. Otherwise nothing is written and the answer
+    is 409, so the page refreshes and re-offers. The student then replans
+    through the normal path, so the independent validator checks the new plan.
     """
-    wanted = {item.task_id: (item.from_minutes, item.to_minutes) for item in body.tasks}
+    wanted = {
+        item.task_id: (item.from_minutes, item.to_minutes, item.revision)
+        for item in body.tasks
+    }
     return {"applied": apply_suggestions(owner, store, wanted)}
 
 

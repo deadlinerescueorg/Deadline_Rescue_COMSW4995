@@ -546,6 +546,7 @@ def replay(
             timezone=ZONE,
             estimated_minutes=90,
             completed_minutes=0,
+            revision=1,
         )
         return saved.get(task["id"]) == want
 

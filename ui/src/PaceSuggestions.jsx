@@ -9,6 +9,9 @@
  * offered), so a different suggestion later is shown again. The wording stays
  * about the estimate, never the student.
  *
+ * Each item carries the task revision the student saw; the server answers 409
+ * if the task changed since, and the page then refreshes and re-offers.
+ *
  * Accepting is the page's job (`onApply`): it edits estimates through the
  * server and replans through the normal path.
  */
@@ -53,7 +56,7 @@ function saveDismissed(keys) {
  * @param {object} props
  * @param {object[]} props.suggestions From `GET /api/scheduling/pace`.
  * @param {boolean} [props.disabled] Lock the buttons (page busy).
- * @param {(items: {task_id: string, from_minutes: number, to_minutes: number}[]) => Promise<void>|void} props.onApply
+ * @param {(items: {task_id: string, from_minutes: number, to_minutes: number, revision: number}[]) => Promise<void>|void} props.onApply
  * @param {object} props.feedback Latest action feedback (see SectionStatus).
  */
 export default function PaceSuggestions({
@@ -80,6 +83,7 @@ export default function PaceSuggestions({
         task_id: s.task_id,
         from_minutes: s.from_minutes,
         to_minutes: s.to_minutes,
+        revision: s.revision,
       })),
     );
 

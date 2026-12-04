@@ -416,7 +416,7 @@ class AgentStore:
         task_id = newer.payload.get("task_id")
         if task_id is None or newer.kind in ADDITIVE_KINDS:
             return []
-        fields = set(newer.payload) - {"task_id"}
+        fields = set(newer.payload) - {"task_id", "revision"}
         with self._database() as database:
             database.execute("BEGIN IMMEDIATE")
             rows = [
@@ -428,7 +428,7 @@ class AgentStore:
                     " AND json_extract(payload, '$.task_id')=? ORDER BY rowid",
                     (owner, newer.kind, newer.id, str(task_id)),
                 )
-                if set(json.loads(row["payload"])) - {"task_id"} <= fields
+                if set(json.loads(row["payload"])) - {"task_id", "revision"} <= fields
             ]
             database.executemany(
                 "UPDATE agent_proposals SET status='dismissed'"
@@ -496,6 +496,10 @@ class AgentStore:
     def finish_proposal(self, owner: str, proposal_id: str) -> bool:
         """Mark a claimed proposal as applied."""
         return self._transition(owner, proposal_id, "applying", "applied")
+
+    def retire_proposal(self, owner: str, proposal_id: str) -> bool:
+        """Dismiss a claimed proposal whose task changed, so it is not re-applied."""
+        return self._transition(owner, proposal_id, "applying", "dismissed")
 
     def dismiss_proposal(self, owner: str, proposal_id: str) -> bool:
         """Dismiss a pending proposal; False if it was claimed or settled."""
