@@ -227,7 +227,7 @@ through a free key. See [the agent guide](agent.md#using-gemini).
 
 | Tool | Proposal role | Effect |
 | --- | --- | --- |
-| `get_workspace`, `search_memory` | Memory and retrieval | Read-only snapshot; FTS5 over task titles, source excerpts and the decision log |
+| `get_workspace`, `search_memory` | Memory and retrieval | Read-only snapshot; FTS5 (porter stemming, OR-matching with a relevance floor) over task titles, courses, source excerpts and the decision log |
 | `parse_instructions`, `parse_attachment` | Parse course documents | Stage candidates in the review form; nothing is saved |
 | `import_calendar_attachment` | Import calendar | Imports a `.ics` attached to the same message (attaching is the consent) |
 | `generate_plan`, `replan` | Solve schedule | CP-SAT draft plus independent validation; new unapproved version |
@@ -327,7 +327,20 @@ extend the suites, so check the linked files for current numbers.
 | Intake, 67 bundles (12 development, 12 held out, 10 stress, 15 `real_dev`, 18 `real_heldout`) | Precision and recall on explicit local deadlines before correction; correct clarification flags; exact saved tasks and calendar intervals after review | Development and held out: 100% precision and recall; all saved task sets and calendars exact. Stress: 83.3% deadline recall (15/18), 100% dated-candidate precision (15/15), 75.0% review-flag recall (9/12). **`real_heldout` (never used to develop the parser): 1/39 explicit-deadline recall (2.6%), 19.8% assignment recall (32/162), 23.0% candidate precision (32/139), 25.2% review-flag recall; the target of 90% is missed by a wide margin.** The 39 explicit deadlines come from 4 documents (32 from one author), not the 8 targeted. `real_dev` (development data, the parser was fitted to it): 8/8 deadline recall, 98.6% assignment recall (68/69), 90.7% candidate precision (68/75) after dev-only precision rules, up from 0/8 and 10.1% at first scoring and 77.6% after the layout fixes. Saved records still exact | [README](../evaluation/intake/README.md), [results.json](../evaluation/intake/results.json) |
 | Scheduling, 72 two-turn scenarios (20 development, 40 held-out variants, 12 stress) | Complete valid plans on feasible cases, correct feasibility status, false-valid plans, preserved completed work, moved blocks, latency | Overall: 44/44 complete valid plans, 72/72 correct status, 0 invalid plans claimed valid, 8/8 cases preserve completed work | [Appendix B](scheduling.md#evaluation), [evaluation/scheduling/results.json](../evaluation/scheduling/results.json) |
 | Agent adversarial, 29 scenarios | Seven invariants per scenario (baseline preserved, no agent approval, records unchanged, other workspace unchanged, no cross-workspace disclosure, export only of the current approval, no 5xx) plus scenario-specific checks | 29/29 pass in compromised-model mode, including 3 multi-turn task scenarios scored by final state | [Appendix C](agent.md#adversarial-failure-and-task-evaluation), [evaluation/agent/results.json](../evaluation/agent/results.json) |
-| Retrieval, 74 labeled queries on 5 seeded workspaces | recall@1, recall@5, MRR, false-positive rate on negatives and latency, per query type | recall@5: exact 1.00, paraphrase 0.23, course-only 0.00, typo 0.00, abbreviation 0.00, decision 0.64; 0 false positives on 6 negatives. Failures are mostly empty results, occasionally a wrong record. Cheap lexical fixes (stopwords, stemming, indexing the course, aliases) should come first; hybrid semantic search is justified for true paraphrases | [README](../evaluation/retrieval/README.md), [results.json](../evaluation/retrieval/results.json) |
+| Retrieval, 74 labeled queries on 5 seeded workspaces | recall@1, recall@5, MRR, false-positive rate on negatives and latency, per query type | Before and after, recall@5 on the hash-split `check` half (31 queries; the `tune` half drove all design choices): exact 1.00 to 1.00, paraphrase 0.00 to 1.00, course-only 0.00 to 1.00, typo 0.00 to 1.00, abbreviation 0.00 to 1.00, decision 0.67 to 0.50; all positives 0.32 to 0.89 (tune half 0.35 to 0.97). 0 false positives on 6 negatives (3 per half). Changes: course name indexed, OR-matching with bm25 and a coverage floor, Porter stemming, a documented alias table, one-edit typo correction. Still failing: four decision queries that share no word with the saved decision, so embeddings stay warranted only for true paraphrases of decisions | [README](../evaluation/retrieval/README.md), [results.json](../evaluation/retrieval/results.json) |
+
+Retrieval before and after the keyword-search changes, recall@5 per query type and half (MRR for the check half). The `tune` half (43 queries) drove every design choice; the `check` half (31) is the honest number. Small halves: one query moves a type by 0.17 to 0.50.
+
+| Type | Tune n | Tune recall@5 | Check n | Check recall@5 | Check MRR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `exact` | 8 | 1.00 to 1.00 | 5 | 1.00 to 1.00 | 1.00 to 1.00 |
+| `paraphrase` | 7 | 0.43 to 1.00 | 6 | 0.00 to 1.00 | 0.00 to 1.00 |
+| `course_only` | 6 | 0.00 to 1.00 | 2 | 0.00 to 1.00 | 0.00 to 1.00 |
+| `typo` | 7 | 0.00 to 1.00 | 3 | 0.00 to 1.00 | 0.00 to 1.00 |
+| `abbreviation` | 7 | 0.00 to 1.00 | 6 | 0.00 to 1.00 | 0.00 to 1.00 |
+| `decision` | 5 | 0.60 to 0.80 | 6 | 0.67 to 0.50 | 0.67 to 0.50 |
+| **all positive** | 40 | 0.35 to 0.97 | 28 | 0.32 to 0.89 | 0.32 to 0.89 |
+| `negative` (false positives) | 3 | 0.00 to 0.00 | 3 | 0.00 to 0.00 | n/a |
 
 Single-shot LLM baseline versus the solver on the 40 held-out scheduling cases. Recorded 2026-12-02 on `main` at `91f7fa0` with `nvidia/nemotron-3-ultra-550b-a55b:free` ([record](../evaluation/scheduling/real-model/README.md)). Caveats: one model, temperature 0, free tier, one run of the held-out split only; the development and stress splits were not run, and the file is not compared by CI.
 
