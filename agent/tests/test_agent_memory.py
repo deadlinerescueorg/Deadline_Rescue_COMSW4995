@@ -39,9 +39,11 @@ class AgentStoreTests(unittest.TestCase):
 
     def test_assistant_citations_round_trip_and_default_empty(self) -> None:
         """Validated quotes come back with their message, per owner."""
-        cited = Citation(source="s.pdf", page=2, course="COMS 4995", quote="10% per day")
+        cited = Citation(
+            source="s.pdf", page=2, course="COMS 4995", quote="10% per day"
+        )
         self.store.add_message("alice", "t", "user", "late?", NOW)
-        self.store.add_message("alice", "t", "assistant", "Yes.", NOW, [cited])
+        self.store.add_answer("alice", "t", "Yes.", NOW, [cited])
         user, assistant = self.store.messages("alice")
         self.assertEqual((user.citations, assistant.citations), ([], [cited]))
 
@@ -57,7 +59,9 @@ class AgentStoreTests(unittest.TestCase):
                 (NOW.isoformat(),),
             )
         self.store.add_message("alice", "t", "assistant", "ok", NOW)
-        self.assertEqual([m.content for m in self.store.messages("alice")], ["hi", "ok"])
+        self.assertEqual(
+            [m.content for m in self.store.messages("alice")], ["hi", "ok"]
+        )
 
     def test_actions_round_trip(self) -> None:
         """Action-log entries keep their fields."""

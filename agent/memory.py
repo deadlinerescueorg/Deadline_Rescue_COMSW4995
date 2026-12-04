@@ -177,21 +177,36 @@ class AgentStore:
             yield database
 
     def add_message(
+        self, owner: str, turn: str, role: Role, content: str, now: datetime
+    ) -> None:
+        """Append one chat message."""
+        self._insert_message(owner, (turn, role, content, now), None)
+
+    def add_answer(
         self,
         owner: str,
         turn: str,
-        role: Role,
         content: str,
         now: datetime,
-        citations: Sequence[Citation] = (),
+        citations: Sequence[Citation],
     ) -> None:
-        """Append one chat message, with the validated quotes of an answer."""
+        """Append an assistant message with the validated quotes shown under it."""
         stored = json.dumps([c.model_dump() for c in citations]) if citations else None
+        self._insert_message(owner, (turn, "assistant", content, now), stored)
+
+    def _insert_message(
+        self,
+        owner: str,
+        message: tuple[str, Role, str, datetime],
+        citations: str | None,
+    ) -> None:
+        """Insert one ``agent_messages`` row; ``citations`` is stored JSON."""
+        turn, role, content, now = message
         with self._database() as database:
             database.execute(
                 "INSERT INTO agent_messages(owner,turn,role,content,created,citations)"
                 " VALUES (?,?,?,?,?,?)",
-                (owner, turn, role, content, now.isoformat(), stored),
+                (owner, turn, role, content, now.isoformat(), citations),
             )
 
     def messages(self, owner: str, limit: int = 50) -> list[ChatMessage]:

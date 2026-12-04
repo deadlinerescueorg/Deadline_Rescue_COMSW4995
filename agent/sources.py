@@ -14,7 +14,6 @@ same approach ``intake.assisted`` uses for extraction:
    dropped; the model's wording of the answer is never trusted as evidence.
 """
 
-import re
 import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -42,8 +41,6 @@ NOT_FOUND_REPLY = (
     "with the rest of your plan in the meantime."
 )
 
-_NON_ALNUM = re.compile(r"[\W_]+")
-
 
 class Citation(BaseModel):
     """One validated quote and where it came from."""
@@ -64,12 +61,6 @@ class Passage:
     course: str
     text: str
     document: str
-
-
-def _same_course(wanted: str, course: str) -> bool:
-    """Report whether ``course`` is ``wanted``, ignoring case and punctuation."""
-    key = _NON_ALNUM.sub("", wanted.casefold())
-    return not key or key == _NON_ALNUM.sub("", course.casefold())
 
 
 def cut(document: str) -> list[str]:
@@ -115,7 +106,7 @@ def search_passages(
     for task in tasks:
         text = str(task.get("excerpt") or "")
         task_course = str(task.get("course") or "")
-        if not text.strip() or not _same_course(course, task_course):
+        if not text.strip() or not lexical.same_course(course, task_course):
             continue
         raw_page = task.get("page")
         page = raw_page if isinstance(raw_page, int) else None

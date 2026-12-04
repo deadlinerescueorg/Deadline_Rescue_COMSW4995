@@ -575,10 +575,15 @@ def search_tasks(owner: str, query: str, course: str = "") -> list[str]:
             "CREATE VIRTUAL TABLE temp.lookup USING fts5("
             f"id UNINDEXED,title,course,excerpt,tokenize='{lexical.TOKENIZER}')"
         )
-        db.execute(
-            "INSERT INTO lookup SELECT id,title,course,excerpt FROM intake_tasks"
-            " WHERE owner=? AND (?='' OR course=?)",
-            (owner, course, course),
+        # The course filter is applied in Python so "COMS 4995" also finds
+        # "COMS W4995" (see lexical.same_course); the owner filter stays in SQL.
+        rows = db.execute(
+            "SELECT id,title,course,excerpt FROM intake_tasks WHERE owner=?",
+            (owner,),
+        )
+        db.executemany(
+            "INSERT INTO lookup VALUES (?,?,?,?)",
+            [tuple(r) for r in rows if lexical.same_course(course, r["course"])],
         )
         rowids = lexical.ranked_rowids(db, query, TASK_WEIGHTS)
         ids = {r[0]: r[1] for r in db.execute("SELECT rowid,id FROM lookup")}

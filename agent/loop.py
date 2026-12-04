@@ -416,9 +416,7 @@ def _finish(
     """Record the reply and decision, and package the result."""
     ctx = turn.ctx
     text = reply.strip()
-    ctx.memory.add_message(
-        ctx.owner, ctx.turn, "assistant", text, ctx.now, ctx.citations
-    )
+    ctx.memory.add_answer(ctx.owner, ctx.turn, text, ctx.now, ctx.citations)
     if outcome in ("clarification", "blocker"):
         ctx.memory.add_decision(ctx.owner, ctx.turn, outcome, text, ctx.now)
     approved = ctx.plans.latest_approved(ctx.owner)
