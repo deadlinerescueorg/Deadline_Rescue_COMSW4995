@@ -3,6 +3,11 @@
 A complete plan gives every task exactly its remaining blocks. A triage
 (``partial``) plan may give a task fewer, never more; every other hard rule
 still applies, and ``task_shortfalls`` lists what it leaves unplanned.
+
+A task due after the window (``ScheduleRequest.head_start_targets``) is a
+soft goal in both kinds of plan: any number of blocks up to its target is
+valid, more is an ``EFFORT`` violation, and ``head_start_progress`` reports
+how much of the target a plan covers. Head starts are never shortfalls.
 """
 
 from collections import Counter, defaultdict
@@ -71,6 +76,22 @@ class TaskShortfall:
         return self.remaining_minutes - self.planned_minutes
 
 
+@dataclass(frozen=True)
+class HeadStart:
+    """How much of a paced task's fair share a plan covers (a soft goal).
+
+    Minutes are capped at the remaining work, as for ``TaskShortfall``.
+    """
+
+    task_id: str
+    due: datetime
+    importance: Importance
+    remaining_minutes: int
+    target_minutes: int
+    planned_minutes: int
+    missing_blocks: int
+
+
 def _normalized(sessions: Sequence[Session], issues: list[Violation]) -> list[Session]:
     """Return positive UTC sessions, recording unreadable ones as issues."""
     normalized: list[Session] = []
@@ -103,6 +124,7 @@ def task_shortfalls(
     them.
     """
     blocks = _planned_blocks(_normalized(sessions, []))
+    paced = request.head_start_targets()
     return tuple(
         TaskShortfall(
             task.id,
@@ -112,7 +134,32 @@ def task_shortfalls(
             task.required_blocks - blocks[task.id],
         )
         for task in request.tasks
-        if blocks[task.id] < task.required_blocks
+        if task.id not in paced and blocks[task.id] < task.required_blocks
+    )
+
+
+def head_start_progress(
+    request: ScheduleRequest, sessions: Sequence[Session]
+) -> tuple[HeadStart, ...]:
+    """Report each paced task's planned blocks against its target, in task order.
+
+    Unreadable sessions count for nothing here; ``validate_schedule`` reports
+    them.
+    """
+    blocks = _planned_blocks(_normalized(sessions, []))
+    targets = request.head_start_targets()
+    return tuple(
+        HeadStart(
+            task.id,
+            task.due,
+            task.importance,
+            task.remaining_minutes,
+            min(task.remaining_minutes, targets[task.id] * BLOCK_MINUTES),
+            min(task.remaining_minutes, blocks[task.id] * BLOCK_MINUTES),
+            max(0, targets[task.id] - blocks[task.id]),
+        )
+        for task in request.tasks
+        if task.id in targets
     )
 
 
@@ -131,9 +178,11 @@ def validate_schedule(
     """Return violations found in a candidate plan, or an empty tuple.
 
     A complete plan (the default) must give every task exactly its remaining
-    blocks. With ``partial`` (a triage plan) a task may get fewer but never
-    more, and a dependent may not start before any planned block of its
-    prerequisite ends; all other hard rules are the same.
+    blocks, except that a paced task (due after the window) may get any
+    number up to its head-start target. With ``partial`` (a triage plan) a
+    task may get fewer but never more, and a dependent may not start before
+    any planned block of its prerequisite ends; all other hard rules are the
+    same.
     """
     issues: list[Violation] = []
     normalized = _normalized(sessions, issues)
@@ -147,11 +196,16 @@ def validate_schedule(
         issues.extend(_session_violations(request, session, tasks.get(session.task_id)))
 
     blocks = _planned_blocks(normalized)
+    paced = request.head_start_targets()
     issues.extend(
         Violation(ViolationCode.EFFORT, task.id)
         for task in request.tasks
-        if blocks[task.id] > task.required_blocks
-        or (not partial and blocks[task.id] < task.required_blocks)
+        if (
+            blocks[task.id] > paced[task.id]
+            if task.id in paced
+            else blocks[task.id] > task.required_blocks
+            or (not partial and blocks[task.id] < task.required_blocks)
+        )
     )
     issues.extend(_prerequisite_violations(tasks, normalized, blocks, partial=partial))
     issues.extend(_daily_violations(request, normalized))

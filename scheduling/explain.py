@@ -16,7 +16,7 @@ from .checkins import session_blocks
 from .models import BLOCK, BLOCK_MINUTES, Importance, ScheduleRequest, Session
 from .replan import MovedSession, PlanDiff
 from .solver import SolveStatus
-from .validation import TaskShortfall
+from .validation import TaskShortfall, head_start_progress
 
 STATUS_TEXT: dict[SolveStatus, str] = {
     SolveStatus.FEASIBLE: "A complete schedule passed independent validation.",
@@ -120,8 +120,15 @@ def capacity_shortfalls(request: ScheduleRequest) -> list[Shortfall]:
     free = request.free_block_starts()
     limits = {day_start: limit for _, day_start, _, limit in request.daily_capacity()}
     days = [(begin, end) for _, begin, end in request.local_days()]
+    # Head starts (work due after the window) are never required, so they
+    # cannot make a plan infeasible.
+    paced = request.head_start_targets()
     pending = sorted(
-        (task for task in request.tasks if task.required_blocks),
+        (
+            task
+            for task in request.tasks
+            if task.required_blocks and task.id not in paced
+        ),
         key=lambda task: task.due,
     )
     shortfalls: list[Shortfall] = []
@@ -189,7 +196,12 @@ def _triage_lead(request: ScheduleRequest, shortfalls: Sequence[TaskShortfall]) 
     actually has and that no shortfall touches.
     """
     worst = max(_RANK[item.importance] for item in shortfalls)
-    present = {_RANK[task.importance] for task in request.tasks if task.required_blocks}
+    paced = request.head_start_targets()
+    present = {
+        _RANK[task.importance]
+        for task in request.tasks
+        if task.required_blocks and task.id not in paced
+    }
     if worst == _RANK[Importance.LOW] and present - {worst}:
         return "Everything important fits."
     if worst == _RANK[Importance.NORMAL] and _RANK[Importance.HIGH] in present:
@@ -243,6 +255,43 @@ def explain_triage(
         f"Here's why: {reason} You can change an assignment's priority and make "
         "the plan again."
     )
+
+
+def explain_head_starts(
+    request: ScheduleRequest,
+    sessions: Sequence[Session],
+    titles: Mapping[str, str],
+) -> list[str]:
+    """Explain each head start on work due after the window, in task order.
+
+    A full head start is the task's fair share of the time until it is due
+    (``ScheduleRequest.head_start_targets``). A short or missing one is short
+    because the solver only plans head starts in daytime and never past six
+    hours on a day (see ``scheduling.solver``). Targets of zero (the window
+    is already over) are not mentioned.
+    """
+    lines: list[str] = []
+    for item in head_start_progress(request, sessions):
+        if not item.target_minutes:
+            continue
+        name = titles.get(item.task_id, "an assignment")
+        due = item.due.astimezone(ZoneInfo(request.timezone)).strftime("%a %b %d")
+        room = "no free daytime fits without a day going over six hours."
+        if not item.planned_minutes:
+            lines.append(f"No head start on {name}, due {due}, yet: {room}")
+            continue
+        lead = (
+            f"A head start on {name}, due {due}: {duration(item.planned_minutes)} "
+            f"of its {duration(item.remaining_minutes)} in these two weeks"
+        )
+        if item.missing_blocks:
+            lines.append(
+                f"{lead}. A fair share is {duration(item.target_minutes)}, but "
+                f"no more free daytime fits without a day going over six hours."
+            )
+        else:
+            lines.append(f"{lead}, its fair share of the time until then.")
+    return lines
 
 
 def _overlaps_busy(session: Session, request: ScheduleRequest) -> bool:

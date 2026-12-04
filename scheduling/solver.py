@@ -38,6 +38,19 @@ them. A triage result that leaves work unplanned has status ``TRIAGE`` and
 lists each task's shortfall; one that plans everything is an ordinary
 complete plan.
 
+Head starts pace work due after the window (``ScheduleRequest.
+head_start_targets``): each such task may get up to its fair-share target of
+blocks, and each block it misses costs ``_HEAD_START_COST`` (less a small
+importance tie-break) at the quality level, below retention and below every
+triage shortfall. That cost exceeds any daytime block on a day of at most six
+hours but not a night block or one past six hours, so a head start is planned
+exactly where it is cheap and never makes deadline work infeasible, since
+the target is never required. Its blocks also cost a little more on earlier
+days (``WINDOW_DAYS - 1 - day``), so where blocks are interchangeable work
+due inside the window comes first. The flow gives these tasks the same
+task -> sink bypass arc as triage, CP-SAT bounds them from above, and the
+validator accepts any count up to the target.
+
 Before release, each local day's unretained blocks are regrouped into one
 run per task (``_contiguous``), at the same objective value. Every returned
 schedule is checked by the independent validator first; a regrouped plan
@@ -61,8 +74,10 @@ from ortools.sat.python import cp_model
 
 from .models import (
     BLOCK,
+    IMPORTANCE_WEIGHTS,
     SECOND,
     WINDOW_DAYS,
+    Importance,
     ScheduleRequest,
     Session,
     Task,
@@ -91,6 +106,18 @@ _TIER_COST = _WAIT_SPAN + 1
 # Any daytime block, even late in the window on the heaviest day, costs less
 # than one night block.
 _NIGHT_COST = _WAIT_SPAN + len(LOAD_TIERS) * _TIER_COST + 1
+# A head-start block left unplanned costs this much for a high-priority task
+# and up to eight less for lower priorities, which only breaks ties between
+# head starts. Waiting plus the earlier-day tie-break is at most _WAIT_SPAN
+# (one hour of a fall-back DST window over _WAIT_SPAN - 1, less the day's
+# tie-break), so with one load tier it stays below this: a high-priority head
+# start fills daytime up to six hours a day (lower ones skip a day past four
+# hours only in the window's last few hours). A block in a day's second tier
+# costs 2 * _TIER_COST plus a positive wait and tie-break (the first day's
+# tie-break, or later days' waiting), and a night block at least _NIGHT_COST,
+# both more than any of these, so a head start never makes a day pass six
+# hours and never goes at night.
+_HEAD_START_COST = _WAIT_SPAN + _TIER_COST + 1
 _FLOW_STATUS = "OPTIMAL"
 
 Assignment = dict[str, set[int]]
@@ -159,6 +186,16 @@ def is_night(start: datetime, timezone: str) -> bool:
     return hour >= NIGHT_START_HOUR or hour < NIGHT_END_HOUR
 
 
+def _head_start_cost(importance: Importance) -> int:
+    """Return the cost of leaving one head-start block of this priority unplanned.
+
+    A high-priority head start costs ``_HEAD_START_COST``; each lower level of
+    triage weight (9, 3, 1) costs a few units less, only enough to break ties.
+    """
+    top = max(IMPORTANCE_WEIGHTS.values())
+    return _HEAD_START_COST - (top - IMPORTANCE_WEIGHTS[importance])
+
+
 def solve_schedule(
     request: ScheduleRequest,
     *,
@@ -194,11 +231,13 @@ def solve_schedule(
     deadline = monotonic() + time_limit_seconds
     slots = _slots(request, triage=triage)
     tasks = [task for task in request.tasks if task.required_blocks]
+    objective = _Objective.build(request, slots, preferred_sessions, triage=triage)
     if not triage and any(
-        task.required_blocks > slots.limits[task.id] for task in tasks
+        task.required_blocks > slots.limits[task.id]
+        for task in tasks
+        if task.id not in objective.paced
     ):
         return SolveResult(SolveStatus.INFEASIBLE, "INFEASIBLE")
-    objective = _Objective.build(request, slots, preferred_sessions, triage=triage)
     hint: Assignment | None = None
     bound: int | None = None
     if -1 not in slots.days:
@@ -735,6 +774,12 @@ class _Objective:
     max_quality``, so one less weighted unplanned block outweighs any
     retention and quality difference, and a solution within ``max_quality``
     of a lower bound also has the least attainable weighted shortfall.
+
+    ``paced`` tasks (due after the window) are capped at their head-start
+    target in both modes, and their ``skip`` is ``_head_start_cost``: part of
+    the quality, which therefore also counts each missed head-start block and
+    the earlier-day tie-break of each planned one (``max_quality`` covers
+    both). Without paced tasks every weight is exactly as before.
     """
 
     slots: _Slots
@@ -745,6 +790,7 @@ class _Objective:
     caps: Mapping[str, int]
     triage: bool = False
     skip: Mapping[str, int] = field(default_factory=dict)
+    paced: frozenset[str] = frozenset()
 
     @classmethod
     def build(
@@ -765,8 +811,11 @@ class _Objective:
             index_of.get(start, len(slots.starts)) < slots.limits.get(task_id, 0)
             for task_id, start in preferred
         )
+        targets = request.head_start_targets()
         caps = {
-            task.id: min(task.required_blocks, slots.limits[task.id])
+            task.id: min(targets[task.id], slots.limits[task.id])
+            if task.id in targets
+            else min(task.required_blocks, slots.limits[task.id])
             if triage
             else task.required_blocks
             for task in request.tasks
@@ -778,7 +827,17 @@ class _Objective:
             blocks = min(blocks, len(slots.starts))
         # Each block adds at most the dearest slot plus the top tier's cost.
         top_tier = len(LOAD_TIERS) * _TIER_COST
-        max_quality = blocks * (max(slots.costs, default=0) + top_tier)
+        head_starts = {
+            task.id: _head_start_cost(task.importance)
+            for task in request.tasks
+            if task.id in targets
+        }
+        # A paced block also adds its earlier-day tie-break when planned, or
+        # its head-start cost when not.
+        max_quality = blocks * (max(slots.costs, default=0) + top_tier) + sum(
+            caps[task_id] * (WINDOW_DAYS - 1 + cost)
+            for task_id, cost in head_starts.items()
+        )
         weight = 2 * max_quality + 1
         skip: dict[str, int] = {}
         if triage:
@@ -788,28 +847,51 @@ class _Objective:
                 for task in request.tasks
                 if task.required_blocks
             }
-        return cls(slots, preferred, weight, max_quality, retaining, caps, triage, skip)
+        skip.update(head_starts)
+        return cls(
+            slots,
+            preferred,
+            weight,
+            max_quality,
+            retaining,
+            caps,
+            triage,
+            skip,
+            frozenset(head_starts),
+        )
 
     def complete(self, request: ScheduleRequest, assignment: Assignment) -> bool:
         """Report whether an assignment is a whole plan rather than a partial hint.
 
         Every task needs exactly its blocks, except in triage, where any
         assignment built within the caps and hard rules is a plan (the
-        validator still checks it before release).
+        validator still checks it before release). A head start (a paced
+        task) is never required.
         """
         return self.triage or all(
             len(assignment.get(task.id, ())) == task.required_blocks
             for task in request.tasks
+            if task.id not in self.paced
         )
 
     def retained(self, task_id: str, index: int) -> bool:
         """Report whether placing the task in this slot keeps a previous block."""
         return (task_id, self.slots.starts[index]) in self.preferred
 
+    def earlier_day_cost(self, task_id: str, index: int) -> int:
+        """Return a paced task's tie-break cost of a slot: more on earlier days.
+
+        Blocks straddling local midnight belong to no day and cost nothing.
+        """
+        day = self.slots.days[index]
+        if task_id not in self.paced or day < 0:
+            return 0
+        return WINDOW_DAYS - 1 - day
+
     def arc_cost(self, task_id: str, index: int) -> int:
         """Return the per-block cost of placing a task in a slot."""
         bonus = self.weight if self.retained(task_id, index) else 0
-        return self.slots.costs[index] - bonus
+        return self.slots.costs[index] + self.earlier_day_cost(task_id, index) - bonus
 
     def value(self, assignment: Assignment) -> int:
         """Evaluate an assignment exactly as the flow and CP-SAT do."""
@@ -843,7 +925,8 @@ def _flow_assignment(
     Without prerequisites the assignment is optimal. Requires every slot to
     lie within one local day.
     For triage each task's unplanned blocks bypass the slots straight to the
-    sink at the task's ``skip`` cost, so the flow always carries everything.
+    sink at the task's ``skip`` cost, so the flow always carries everything;
+    a head start's unplanned blocks bypass them the same way in every mode.
     """
     tasks = [task for task in request.tasks if task.required_blocks]
     flow = min_cost_flow.SimpleMinCostFlow()
@@ -854,7 +937,7 @@ def _flow_assignment(
     for offset, task in enumerate(tasks):
         cap = objective.caps[task.id]
         flow.add_arc_with_capacity_and_unit_cost(source, 2 + offset, cap, 0)
-        if objective.triage:
+        if task.id in objective.skip:
             flow.add_arc_with_capacity_and_unit_cost(
                 2 + offset, sink, cap, objective.skip[task.id]
             )
@@ -959,8 +1042,8 @@ def _repair(request: ScheduleRequest, objective: _Objective) -> Assignment | Non
     prerequisite's kept blocks. Missing blocks then go, prerequisites first,
     to the cheapest free slots after the task's prerequisites; a dependent's
     kept blocks that a refilled prerequisite now overtakes are refilled in
-    turn. Returns None when some work cannot be refilled, except for triage,
-    which keeps whatever fits.
+    turn. Returns None when some work cannot be refilled, except for triage
+    and head starts, which keep whatever fits.
     """
     slots = objective.slots
     if not objective.retaining:
@@ -1014,7 +1097,7 @@ def _repair(request: ScheduleRequest, objective: _Objective) -> Assignment | Non
                 used.add(index)
                 load[day] = load.get(day, 0) + 1
                 missing -= 1
-        if missing and not objective.triage:
+        if missing and not objective.triage and task_id not in objective.paced:
             return None
     return kept
 
@@ -1027,21 +1110,22 @@ def _edf_order(request: ScheduleRequest, slots: _Slots) -> list[Task]:
     )
 
 
-def _greedy_assignment(request: ScheduleRequest, slots: _Slots) -> Assignment:
+def _greedy_assignment(
+    request: ScheduleRequest, slots: _Slots, objective: _Objective
+) -> Assignment:
     """Assign blocks earliest-(tightened)-deadline-first as a CP-SAT hint.
 
     The first attempt uses daytime slots only; if it cannot place every block
     the second uses all slots. A task may take a slot before its horizon,
     within the day's remaining cap, once every prerequisite is fully placed
-    earlier. The result may be partial; CP-SAT repairs or completes it.
+    earlier. Head starts get up to their target in daytime only and are not
+    needed for a full pass. The result may be partial; CP-SAT repairs or
+    completes it.
     """
     order = _edf_order(request, slots)
-    caps = {task.id: task.required_blocks for task in order}
     assignment: Assignment = {}
     for allow_night in (False, True):
-        assignment, placed_all = _greedy_pass(
-            slots, order, caps, allow_night=allow_night, triage=False
-        )
+        assignment, placed_all = _greedy_pass(objective, order, allow_night=allow_night)
         if placed_all:
             break
     return assignment
@@ -1056,33 +1140,34 @@ def _greedy_candidates(
     night slots), since a partial pass is still a plan; the cheapest is used.
     """
     if not objective.triage:
-        return (_greedy_assignment(request, slots),)
+        return (_greedy_assignment(request, slots, objective),)
     edf = _edf_order(request, slots)
-    # sorted is stable, so equally important tasks keep their EDF order.
-    important_first = sorted(edf, key=lambda task: -task.weight)
+    # sorted is stable, so equally important tasks keep their EDF order; head
+    # starts still come after all deadline work.
+    important_first = sorted(
+        edf, key=lambda task: (task.id in objective.paced, -task.weight)
+    )
     return tuple(
-        _greedy_pass(slots, order, objective.caps, allow_night=night, triage=True)[0]
+        _greedy_pass(objective, order, allow_night=night)[0]
         for order in (edf, important_first)
         for night in (False, True)
     )
 
 
 def _greedy_pass(
-    slots: _Slots,
-    order: Sequence[Task],
-    caps: Mapping[str, int],
-    *,
-    allow_night: bool,
-    triage: bool,
+    objective: _Objective, order: Sequence[Task], *, allow_night: bool
 ) -> tuple[Assignment, bool]:
     """Fill slots in time order with the first ready task in ``order``.
 
     A task takes a slot before its horizon, within the day's remaining cap,
-    and up to its cap, once every prerequisite is placed earlier: fully, or
-    for triage as fully as it will be (its horizon has passed). Returns the
-    assignment and whether every cap was filled.
+    and up to its cap (``objective.caps``), once every prerequisite is placed
+    earlier: fully, or for triage as fully as it will be (its horizon has
+    passed). Head starts (``objective.paced``) never take night slots.
+    Returns the assignment and whether every cap except the head starts'
+    was filled.
     """
-    remaining = {task.id: caps[task.id] for task in order}
+    slots, triage, optional = objective.slots, objective.triage, objective.paced
+    remaining = {task.id: objective.caps[task.id] for task in order}
     last = dict.fromkeys(remaining, -1)
     load: dict[int, int] = {}
     assignment: Assignment = {}
@@ -1105,13 +1190,17 @@ def _greedy_pass(
                 and last.get(prerequisite, -1) < index
                 for prerequisite in task.prerequisite_ids
             )
+            if task.id in optional and slots.night[index]:
+                continue
             if remaining[task.id] and index < slots.limits[task.id] and ready:
                 remaining[task.id] -= 1
                 last[task.id] = index
                 assignment.setdefault(task.id, set()).add(index)
                 load[day] = load.get(day, 0) + 1
                 break
-    return assignment, not any(remaining.values())
+    return assignment, not any(
+        left for task_id, left in remaining.items() if task_id not in optional
+    )
 
 
 @dataclass
@@ -1167,7 +1256,7 @@ def _encode(
     )
     for task in tasks:
         planned = cp_model.LinearExpr.sum(encoding.choices[task.id])
-        if objective.triage:
+        if objective.triage or task.id in objective.paced:
             model.add(planned <= objective.caps[task.id])
         else:
             model.add(planned == task.required_blocks)
@@ -1184,16 +1273,27 @@ def _encode(
         if objective.retained(task_id, index)
     ]
     cost = _quality(encoding) - objective.weight * cp_model.LinearExpr.sum(retained)
-    if objective.triage:
+    skipped = [task for task in tasks if task.id in objective.skip]
+    if skipped:
         cost += sum(
-            objective.skip[task.id] * objective.caps[task.id] for task in tasks
+            objective.skip[task.id] * objective.caps[task.id] for task in skipped
         ) - cp_model.LinearExpr.weighted_sum(
-            [selected for task in tasks for selected in encoding.choices[task.id]],
+            [selected for task in skipped for selected in encoding.choices[task.id]],
             [
                 objective.skip[task.id]
-                for task in tasks
+                for task in skipped
                 for _ in encoding.choices[task.id]
             ],
+        )
+    paced = [
+        (selected, objective.earlier_day_cost(task_id, index))
+        for task_id, row in encoding.choices.items()
+        if task_id in objective.paced
+        for index, selected in enumerate(row)
+    ]
+    if paced:
+        cost += cp_model.LinearExpr.weighted_sum(
+            [selected for selected, _ in paced], [extra for _, extra in paced]
         )
     model.minimize(cost)
     return encoding

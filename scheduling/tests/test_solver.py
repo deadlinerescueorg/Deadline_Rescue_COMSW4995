@@ -126,7 +126,10 @@ class SolverTests(unittest.TestCase):
         )
         later_due = Task("lab", end + timedelta(minutes=30), 30)
         beyond_window = replace(request, now=end, tasks=(later_due,))
-        self.assertEqual(solve_schedule(beyond_window).status, SolveStatus.INFEASIBLE)
+        # Work due after the window only gets a head start, which is never
+        # required, so a window with no slots left plans nothing at all.
+        result = solve_schedule(beyond_window)
+        self.assertEqual((result.status, result.sessions), (SolveStatus.FEASIBLE, ()))
 
     def test_zero_remaining_work_has_an_empty_feasible_schedule(self) -> None:
         """An already complete task does not occupy a block."""

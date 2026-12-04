@@ -125,7 +125,7 @@ class PreviewApiTests(unittest.TestCase):
         """Return an effective schedule based on the workspace's stored input."""
         self.confirm(
             task(ASSIGNMENT_ID, "2026-11-25T11:00:00"),
-            task(OUTSIDE_ID, "2026-12-12T11:00:00"),
+            task(OUTSIDE_ID, "2026-11-24T11:00:00"),
         )
         self.import_busy()
         response = self.client.post("/api/scheduling/preview", json=PREVIEW)
@@ -148,6 +148,23 @@ class PreviewApiTests(unittest.TestCase):
             [NOW, NOW.replace(hour=15), NOW.replace(hour=15, minute=30)],
         )
         self.assertNotIn("Private source passage", response.text)
+
+    def test_preview_gives_work_due_after_the_window_a_head_start(self) -> None:
+        """Work due in four weeks gets its fair share now, and says so."""
+        self.confirm(task(OUTSIDE_ID, "2026-12-23T11:00:00"))
+        response = self.client.post("/api/scheduling/preview", json=PREVIEW)
+        self.assertEqual(response.status_code, 200)
+        preview = response.json()
+        self.assertEqual(preview["excluded_task_ids"], [])
+        self.assertEqual(preview["result"]["status"], "feasible")
+        sessions = preview["result"]["sessions"]
+        # About half of the four weeks lies in this window: 2 of 3 blocks.
+        self.assertEqual([item["task_id"] for item in sessions], [OUTSIDE_ID] * 2)
+        self.assertEqual(
+            preview["explanation"],
+            "A head start on Lab report, due Wed Dec 23: 1 h of its 1 h 30 min "
+            "in these two weeks, its fair share of the time until then.",
+        )
 
     def test_preview_is_isolated_between_browser_workspaces(self) -> None:
         """Another browser session receives only its own saved inputs."""
@@ -483,7 +500,7 @@ class PreviewApiTests(unittest.TestCase):
         revision = self.draft()
         old_path = f"/api/scheduling/versions/{revision}"
         self.client.post(old_path + "/approve").raise_for_status()
-        self.confirm(task(ASSIGNMENT_ID, "2026-12-12T11:00:00"))
+        self.confirm(task(ASSIGNMENT_ID, "2026-11-24T11:00:00"))
 
         response = self.client.post(old_path + "/replan", json=PREVIEW)
         response.raise_for_status()

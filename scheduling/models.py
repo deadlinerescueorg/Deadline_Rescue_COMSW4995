@@ -212,6 +212,8 @@ class LoggedWork:
 class ScheduleRequest:
     """Confirmed hard inputs for the 14 local days beginning on start_date.
 
+    Tasks due inside the window must fit in it. A task due after the window
+    gets a soft head-start target instead (see ``head_start_targets``).
     Study windows are absolute intervals. None allows any unoccupied time and
     an empty tuple allows no study time. An absent daily limit is unrestricted.
     Prerequisites refer to tasks in this request. Zero remaining minutes mark
@@ -294,6 +296,42 @@ class ScheduleRequest:
                 free.append(start)
             start = end
         return tuple(free)
+
+    def head_start_targets(self) -> dict[str, int]:
+        """Return each paced task's head-start target in whole blocks.
+
+        A task is paced when it has remaining work, is due after the
+        window's end and has no prerequisite links (a linked task keeps the
+        rule that all of its work fits in the window). Its target is its fair
+        share of the remaining blocks: the planning window's share of the time
+        from the start of planning (``now``, or the window start if later)
+        until the deadline, rounded up so even far-off work gets at least one
+        block (zero only once the window is over). The target is a soft goal:
+        the solver plans up to it where daytime room allows and never more,
+        and the validator accepts fewer.
+        """
+        linked = {
+            prerequisite_id
+            for task in self.tasks
+            for prerequisite_id in task.prerequisite_ids
+        } | {task.id for task in self.tasks if task.prerequisite_ids}
+        origin = max(self.now, self.window_start)
+        window = max(0, (self.window_end - origin) // SECOND)
+        targets: dict[str, int] = {}
+        for task in self.tasks:
+            if (
+                not task.required_blocks
+                or task.due <= self.window_end
+                or task.id in linked
+            ):
+                continue
+            until_due = (task.due - origin) // SECOND
+            # Ceiling division keeps the arithmetic exact on whole seconds; a
+            # window already over (``now`` past its end) shares nothing.
+            targets[task.id] = (
+                -(-task.required_blocks * window // until_due) if window else 0
+            )
+        return targets
 
     def local_days(self) -> Iterator[tuple[date, datetime, datetime]]:
         """Yield each local date and its corresponding UTC start and end."""

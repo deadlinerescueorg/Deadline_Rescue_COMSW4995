@@ -22,7 +22,12 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class IntakeScheduleRequest:
-    """An in-scope scheduling request and the IDs excluded by its window."""
+    """An in-scope scheduling request and the IDs excluded by its window.
+
+    Only work due before the window starts is excluded; work due after it
+    ends stays in the request with a head-start target (see
+    ``ScheduleRequest.head_start_targets``).
+    """
 
     request: ScheduleRequest
     excluded_task_ids: tuple[str, ...]
@@ -57,11 +62,14 @@ def request_from_intake(
 ) -> IntakeScheduleRequest:
     """Adapt tasks and busy times returned by intake.api.planning_inputs.
 
-    The deadline window starts at local midnight and ends just before the
-    midnight after the fourteenth day. In-scope overdue tasks stay in the
-    request so the solver can detect infeasibility. Use the confirmed effort
-    in minutes and let the scheduler round to blocks. ``logged`` work entries
-    (recorded instant, minutes) count against their local day's daily limit.
+    The deadline window starts at local midnight and ends at the midnight
+    after the fourteenth day. Tasks due before it starts are excluded; tasks
+    due later than its end stay in the request, and the solver gives them a
+    fair-share head start instead of requiring all of their work. In-scope
+    overdue tasks stay in the request so the solver can detect infeasibility.
+    Use the confirmed effort in minutes and let the scheduler round to
+    blocks. ``logged`` work entries (recorded instant, minutes) count against
+    their local day's daily limit.
     A task's ``priority`` (low, normal or high) becomes its importance.
     """
     request = ScheduleRequest(
@@ -88,7 +96,7 @@ def request_from_intake(
     included: list[Task] = []
     excluded: list[str] = []
     for task in request.tasks:
-        if request.window_start <= task.due < request.window_end:
+        if request.window_start <= task.due:
             included.append(task)
         else:
             excluded.append(task.id)
