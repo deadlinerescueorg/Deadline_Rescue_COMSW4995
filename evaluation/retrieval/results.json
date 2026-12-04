@@ -1,0 +1,1063 @@
+{
+  "top_k": 5,
+  "workspaces": {
+    "sam": {
+      "assignments": 16,
+      "courses": 4,
+      "decisions": 3
+    },
+    "priya": {
+      "assignments": 14,
+      "courses": 3,
+      "decisions": 3
+    },
+    "marcus": {
+      "assignments": 12,
+      "courses": 3,
+      "decisions": 3
+    },
+    "lena": {
+      "assignments": 16,
+      "courses": 4,
+      "decisions": 3
+    },
+    "omar": {
+      "assignments": 10,
+      "courses": 3,
+      "decisions": 2
+    }
+  },
+  "overall": {
+    "queries": 74,
+    "positive_queries": 68,
+    "negative_queries": 6,
+    "recall_at_1": 0.3235,
+    "recall_at_5": 0.3382,
+    "mrr": 0.3382,
+    "false_positive_rate": 0.0,
+    "latency_ms_mean": 0.628,
+    "latency_ms_p95": 0.726
+  },
+  "by_type": {
+    "exact": {
+      "queries": 13,
+      "positive_queries": 13,
+      "negative_queries": 0,
+      "recall_at_1": 0.9231,
+      "recall_at_5": 1.0,
+      "mrr": 1.0,
+      "false_positive_rate": null,
+      "latency_ms_mean": 0.776,
+      "latency_ms_p95": 2.354
+    },
+    "paraphrase": {
+      "queries": 13,
+      "positive_queries": 13,
+      "negative_queries": 0,
+      "recall_at_1": 0.2308,
+      "recall_at_5": 0.2308,
+      "mrr": 0.2308,
+      "false_positive_rate": null,
+      "latency_ms_mean": 0.627,
+      "latency_ms_p95": 0.726
+    },
+    "course_only": {
+      "queries": 8,
+      "positive_queries": 8,
+      "negative_queries": 0,
+      "recall_at_1": 0.0,
+      "recall_at_5": 0.0,
+      "mrr": 0.0,
+      "false_positive_rate": null,
+      "latency_ms_mean": 0.627,
+      "latency_ms_p95": 0.759
+    },
+    "typo": {
+      "queries": 10,
+      "positive_queries": 10,
+      "negative_queries": 0,
+      "recall_at_1": 0.0,
+      "recall_at_5": 0.0,
+      "mrr": 0.0,
+      "false_positive_rate": null,
+      "latency_ms_mean": 0.606,
+      "latency_ms_p95": 0.686
+    },
+    "abbreviation": {
+      "queries": 13,
+      "positive_queries": 13,
+      "negative_queries": 0,
+      "recall_at_1": 0.0,
+      "recall_at_5": 0.0,
+      "mrr": 0.0,
+      "false_positive_rate": null,
+      "latency_ms_mean": 0.584,
+      "latency_ms_p95": 0.642
+    },
+    "decision": {
+      "queries": 11,
+      "positive_queries": 11,
+      "negative_queries": 0,
+      "recall_at_1": 0.6364,
+      "recall_at_5": 0.6364,
+      "mrr": 0.6364,
+      "false_positive_rate": null,
+      "latency_ms_mean": 0.545,
+      "latency_ms_p95": 0.612
+    },
+    "negative": {
+      "queries": 6,
+      "positive_queries": 0,
+      "negative_queries": 6,
+      "recall_at_1": null,
+      "recall_at_5": null,
+      "mrr": null,
+      "false_positive_rate": 0.0,
+      "latency_ms_mean": 0.598,
+      "latency_ms_p95": 0.669
+    }
+  },
+  "queries": [
+    {
+      "id": "sam-01",
+      "workspace": "sam",
+      "type": "exact",
+      "surface": "tasks",
+      "query": "Build a Shell",
+      "gold": [
+        "sam.os_proj"
+      ],
+      "returned": [
+        "sam.os_proj"
+      ],
+      "latency_ms": 2.354
+    },
+    {
+      "id": "sam-02",
+      "workspace": "sam",
+      "type": "exact",
+      "surface": "tasks",
+      "query": "Lab Report 4 indexing benchmark",
+      "gold": [
+        "sam.db_lab4"
+      ],
+      "returned": [
+        "sam.db_lab4"
+      ],
+      "latency_ms": 0.733
+    },
+    {
+      "id": "sam-03",
+      "workspace": "sam",
+      "type": "exact",
+      "surface": "tasks",
+      "query": "Quiz 2 Hypothesis Testing",
+      "gold": [
+        "sam.st_quiz"
+      ],
+      "returned": [
+        "sam.st_quiz"
+      ],
+      "latency_ms": 0.68
+    },
+    {
+      "id": "sam-04",
+      "workspace": "sam",
+      "type": "paraphrase",
+      "surface": "tasks",
+      "query": "the databases lab about indexes",
+      "gold": [
+        "sam.db_lab4"
+      ],
+      "returned": [],
+      "latency_ms": 0.646
+    },
+    {
+      "id": "sam-05",
+      "workspace": "sam",
+      "type": "paraphrase",
+      "surface": "tasks",
+      "query": "my shell assignment",
+      "gold": [
+        "sam.os_proj"
+      ],
+      "returned": [],
+      "latency_ms": 0.611
+    },
+    {
+      "id": "sam-06",
+      "workspace": "sam",
+      "type": "paraphrase",
+      "surface": "tasks",
+      "query": "the exam on scheduling and memory",
+      "gold": [
+        "sam.os_midterm"
+      ],
+      "returned": [],
+      "latency_ms": 0.663
+    },
+    {
+      "id": "sam-07",
+      "workspace": "sam",
+      "type": "course_only",
+      "surface": "tasks",
+      "query": "my stats homework",
+      "gold": [
+        "sam.st_hw1",
+        "sam.st_hw2",
+        "sam.st_hw3"
+      ],
+      "returned": [],
+      "latency_ms": 0.625
+    },
+    {
+      "id": "sam-08",
+      "workspace": "sam",
+      "type": "course_only",
+      "surface": "tasks",
+      "query": "OS homework",
+      "gold": [
+        "sam.os_hw1",
+        "sam.os_hw2"
+      ],
+      "returned": [],
+      "latency_ms": 0.615
+    },
+    {
+      "id": "sam-09",
+      "workspace": "sam",
+      "type": "typo",
+      "surface": "tasks",
+      "query": "Vritual Memory homework",
+      "gold": [
+        "sam.os_hw2"
+      ],
+      "returned": [],
+      "latency_ms": 0.686
+    },
+    {
+      "id": "sam-10",
+      "workspace": "sam",
+      "type": "typo",
+      "surface": "tasks",
+      "query": "Confidance intervals",
+      "gold": [
+        "sam.st_hw3"
+      ],
+      "returned": [],
+      "latency_ms": 0.613
+    },
+    {
+      "id": "sam-11",
+      "workspace": "sam",
+      "type": "abbreviation",
+      "surface": "tasks",
+      "query": "OS project",
+      "gold": [
+        "sam.os_proj"
+      ],
+      "returned": [],
+      "latency_ms": 0.555
+    },
+    {
+      "id": "sam-12",
+      "workspace": "sam",
+      "type": "abbreviation",
+      "surface": "tasks",
+      "query": "HW2 stats",
+      "gold": [
+        "sam.st_hw2"
+      ],
+      "returned": [],
+      "latency_ms": 0.606
+    },
+    {
+      "id": "sam-13",
+      "workspace": "sam",
+      "type": "abbreviation",
+      "surface": "tasks",
+      "query": "pset 1 for DB",
+      "gold": [
+        "sam.db_pset1"
+      ],
+      "returned": [],
+      "latency_ms": 0.591
+    },
+    {
+      "id": "sam-14",
+      "workspace": "sam",
+      "type": "decision",
+      "surface": "decisions",
+      "query": "what did I say about Thursday evenings",
+      "gold": [
+        "sam.thu"
+      ],
+      "returned": [
+        "sam.thu"
+      ],
+      "latency_ms": 0.548
+    },
+    {
+      "id": "sam-15",
+      "workspace": "sam",
+      "type": "decision",
+      "surface": "decisions",
+      "query": "when is the shell project due",
+      "gold": [
+        "sam.shell"
+      ],
+      "returned": [
+        "sam.shell"
+      ],
+      "latency_ms": 0.505
+    },
+    {
+      "id": "sam-16",
+      "workspace": "sam",
+      "type": "decision",
+      "surface": "decisions",
+      "query": "Sunday morning",
+      "gold": [
+        "sam.sun"
+      ],
+      "returned": [],
+      "latency_ms": 0.501
+    },
+    {
+      "id": "sam-17",
+      "workspace": "sam",
+      "type": "negative",
+      "surface": "tasks",
+      "query": "tax return deadline",
+      "gold": [],
+      "returned": [],
+      "latency_ms": 0.623
+    },
+    {
+      "id": "priya-01",
+      "workspace": "priya",
+      "type": "exact",
+      "surface": "tasks",
+      "query": "Problem Set 4",
+      "gold": [
+        "priya.ca_ps4"
+      ],
+      "returned": [
+        "priya.ca_ps4"
+      ],
+      "latency_ms": 0.628
+    },
+    {
+      "id": "priya-02",
+      "workspace": "priya",
+      "type": "exact",
+      "surface": "tasks",
+      "query": "Problem Set 3",
+      "gold": [
+        "priya.ca_ps3",
+        "priya.ph_ps3"
+      ],
+      "returned": [
+        "priya.ph_ps3",
+        "priya.ca_ps3"
+      ],
+      "latency_ms": 0.675
+    },
+    {
+      "id": "priya-03",
+      "workspace": "priya",
+      "type": "exact",
+      "surface": "tasks",
+      "query": "Titration Lab Report",
+      "gold": [
+        "priya.ch_lab"
+      ],
+      "returned": [
+        "priya.ch_lab"
+      ],
+      "latency_ms": 0.599
+    },
+    {
+      "id": "priya-04",
+      "workspace": "priya",
+      "type": "paraphrase",
+      "surface": "tasks",
+      "query": "the Taylor series paper",
+      "gold": [
+        "priya.ca_final"
+      ],
+      "returned": [],
+      "latency_ms": 0.63
+    },
+    {
+      "id": "priya-05",
+      "workspace": "priya",
+      "type": "paraphrase",
+      "surface": "tasks",
+      "query": "Faraday quiz",
+      "gold": [
+        "priya.ph_quiz"
+      ],
+      "returned": [
+        "priya.ph_quiz"
+      ],
+      "latency_ms": 0.652
+    },
+    {
+      "id": "priya-06",
+      "workspace": "priya",
+      "type": "paraphrase",
+      "surface": "tasks",
+      "query": "acid buffer assignment",
+      "gold": [
+        "priya.ch_hw5"
+      ],
+      "returned": [],
+      "latency_ms": 0.613
+    },
+    {
+      "id": "priya-07",
+      "workspace": "priya",
+      "type": "course_only",
+      "surface": "tasks",
+      "query": "my calc homework",
+      "gold": [
+        "priya.ca_ps3",
+        "priya.ca_ps4",
+        "priya.ca_ps5"
+      ],
+      "returned": [],
+      "latency_ms": 0.612
+    },
+    {
+      "id": "priya-08",
+      "workspace": "priya",
+      "type": "course_only",
+      "surface": "tasks",
+      "query": "physics labs",
+      "gold": [
+        "priya.ph_lab2",
+        "priya.ph_lab3"
+      ],
+      "returned": [],
+      "latency_ms": 0.661
+    },
+    {
+      "id": "priya-09",
+      "workspace": "priya",
+      "type": "typo",
+      "surface": "tasks",
+      "query": "Capaciters lab",
+      "gold": [
+        "priya.ph_lab2"
+      ],
+      "returned": [],
+      "latency_ms": 0.611
+    },
+    {
+      "id": "priya-10",
+      "workspace": "priya",
+      "type": "typo",
+      "surface": "tasks",
+      "query": "Equilibruim homework",
+      "gold": [
+        "priya.ch_hw4"
+      ],
+      "returned": [],
+      "latency_ms": 0.544
+    },
+    {
+      "id": "priya-11",
+      "workspace": "priya",
+      "type": "abbreviation",
+      "surface": "tasks",
+      "query": "pset 5",
+      "gold": [
+        "priya.ca_ps5"
+      ],
+      "returned": [],
+      "latency_ms": 0.568
+    },
+    {
+      "id": "priya-12",
+      "workspace": "priya",
+      "type": "abbreviation",
+      "surface": "tasks",
+      "query": "HW5 chem",
+      "gold": [
+        "priya.ch_hw5"
+      ],
+      "returned": [],
+      "latency_ms": 0.599
+    },
+    {
+      "id": "priya-13",
+      "workspace": "priya",
+      "type": "abbreviation",
+      "surface": "tasks",
+      "query": "prelab",
+      "gold": [
+        "priya.ch_prelab"
+      ],
+      "returned": [],
+      "latency_ms": 0.533
+    },
+    {
+      "id": "priya-14",
+      "workspace": "priya",
+      "type": "decision",
+      "surface": "decisions",
+      "query": "when did the professor move the midterm",
+      "gold": [
+        "priya.mid"
+      ],
+      "returned": [
+        "priya.mid"
+      ],
+      "latency_ms": 0.548
+    },
+    {
+      "id": "priya-15",
+      "workspace": "priya",
+      "type": "decision",
+      "surface": "decisions",
+      "query": "how long can I study at night",
+      "gold": [
+        "priya.cap"
+      ],
+      "returned": [
+        "priya.cap"
+      ],
+      "latency_ms": 0.584
+    },
+    {
+      "id": "priya-16",
+      "workspace": "priya",
+      "type": "negative",
+      "surface": "tasks",
+      "query": "Spanish oral presentation",
+      "gold": [],
+      "returned": [],
+      "latency_ms": 0.628
+    },
+    {
+      "id": "marcus-01",
+      "workspace": "marcus",
+      "type": "exact",
+      "surface": "tasks",
+      "query": "Case Study Enron",
+      "gold": [
+        "marcus.ac_case"
+      ],
+      "returned": [
+        "marcus.ac_case"
+      ],
+      "latency_ms": 0.655
+    },
+    {
+      "id": "marcus-02",
+      "workspace": "marcus",
+      "type": "exact",
+      "surface": "tasks",
+      "query": "Cash Flow Statement",
+      "gold": [
+        "marcus.ac_hw2"
+      ],
+      "returned": [
+        "marcus.ac_hw2"
+      ],
+      "latency_ms": 0.626
+    },
+    {
+      "id": "marcus-03",
+      "workspace": "marcus",
+      "type": "paraphrase",
+      "surface": "tasks",
+      "query": "the minimum wage paper",
+      "gold": [
+        "marcus.ec_memo"
+      ],
+      "returned": [],
+      "latency_ms": 0.599
+    },
+    {
+      "id": "marcus-04",
+      "workspace": "marcus",
+      "type": "paraphrase",
+      "surface": "tasks",
+      "query": "linear fit homework",
+      "gold": [
+        "marcus.st_hw2"
+      ],
+      "returned": [
+        "marcus.st_hw2"
+      ],
+      "latency_ms": 0.641
+    },
+    {
+      "id": "marcus-05",
+      "workspace": "marcus",
+      "type": "course_only",
+      "surface": "tasks",
+      "query": "my accounting homework",
+      "gold": [
+        "marcus.ac_hw1",
+        "marcus.ac_hw2"
+      ],
+      "returned": [],
+      "latency_ms": 0.576
+    },
+    {
+      "id": "marcus-06",
+      "workspace": "marcus",
+      "type": "course_only",
+      "surface": "tasks",
+      "query": "econ problem sets",
+      "gold": [
+        "marcus.ec_ps1",
+        "marcus.ec_ps2"
+      ],
+      "returned": [],
+      "latency_ms": 0.759
+    },
+    {
+      "id": "marcus-07",
+      "workspace": "marcus",
+      "type": "typo",
+      "surface": "tasks",
+      "query": "Minimun wage memo",
+      "gold": [
+        "marcus.ec_memo"
+      ],
+      "returned": [],
+      "latency_ms": 0.606
+    },
+    {
+      "id": "marcus-08",
+      "workspace": "marcus",
+      "type": "typo",
+      "surface": "tasks",
+      "query": "Regresion homework",
+      "gold": [
+        "marcus.st_hw2"
+      ],
+      "returned": [],
+      "latency_ms": 0.575
+    },
+    {
+      "id": "marcus-09",
+      "workspace": "marcus",
+      "type": "abbreviation",
+      "surface": "tasks",
+      "query": "ps1 econ",
+      "gold": [
+        "marcus.ec_ps1"
+      ],
+      "returned": [],
+      "latency_ms": 0.63
+    },
+    {
+      "id": "marcus-10",
+      "workspace": "marcus",
+      "type": "abbreviation",
+      "surface": "tasks",
+      "query": "acct final",
+      "gold": [
+        "marcus.ac_final"
+      ],
+      "returned": [],
+      "latency_ms": 0.583
+    },
+    {
+      "id": "marcus-11",
+      "workspace": "marcus",
+      "type": "decision",
+      "surface": "decisions",
+      "query": "what about my job on Friday",
+      "gold": [
+        "marcus.job"
+      ],
+      "returned": [
+        "marcus.job"
+      ],
+      "latency_ms": 0.563
+    },
+    {
+      "id": "marcus-12",
+      "workspace": "marcus",
+      "type": "decision",
+      "surface": "decisions",
+      "query": "how long should work sessions be",
+      "gold": [
+        "marcus.blocks"
+      ],
+      "returned": [
+        "marcus.job"
+      ],
+      "latency_ms": 0.612
+    },
+    {
+      "id": "marcus-13",
+      "workspace": "marcus",
+      "type": "negative",
+      "surface": "tasks",
+      "query": "chemistry lab safety",
+      "gold": [],
+      "returned": [],
+      "latency_ms": 0.613
+    },
+    {
+      "id": "lena-01",
+      "workspace": "lena",
+      "type": "exact",
+      "surface": "tasks",
+      "query": "Autocomplete",
+      "gold": [
+        "lena.ds_proj"
+      ],
+      "returned": [
+        "lena.ds_proj"
+      ],
+      "latency_ms": 0.639
+    },
+    {
+      "id": "lena-02",
+      "workspace": "lena",
+      "type": "exact",
+      "surface": "tasks",
+      "query": "Binary Search Trees",
+      "gold": [
+        "lena.ds_hw3"
+      ],
+      "returned": [
+        "lena.ds_hw3"
+      ],
+      "latency_ms": 0.627
+    },
+    {
+      "id": "lena-03",
+      "workspace": "lena",
+      "type": "exact",
+      "surface": "tasks",
+      "query": "Lab 2 Makefiles",
+      "gold": [
+        "lena.ap_lab2"
+      ],
+      "returned": [
+        "lena.ap_lab2"
+      ],
+      "latency_ms": 0.618
+    },
+    {
+      "id": "lena-04",
+      "workspace": "lena",
+      "type": "paraphrase",
+      "surface": "tasks",
+      "query": "the proofs by induction homework",
+      "gold": [
+        "lena.dm_hw2"
+      ],
+      "returned": [],
+      "latency_ms": 0.563
+    },
+    {
+      "id": "lena-05",
+      "workspace": "lena",
+      "type": "paraphrase",
+      "surface": "tasks",
+      "query": "key value store project",
+      "gold": [
+        "lena.ap_proj"
+      ],
+      "returned": [
+        "lena.ap_proj"
+      ],
+      "latency_ms": 0.726
+    },
+    {
+      "id": "lena-06",
+      "workspace": "lena",
+      "type": "paraphrase",
+      "surface": "tasks",
+      "query": "balanced tree implementation",
+      "gold": [
+        "lena.ds_hw3"
+      ],
+      "returned": [],
+      "latency_ms": 0.636
+    },
+    {
+      "id": "lena-07",
+      "workspace": "lena",
+      "type": "course_only",
+      "surface": "tasks",
+      "query": "discrete math homework",
+      "gold": [
+        "lena.dm_hw1",
+        "lena.dm_hw2",
+        "lena.dm_hw3"
+      ],
+      "returned": [],
+      "latency_ms": 0.598
+    },
+    {
+      "id": "lena-08",
+      "workspace": "lena",
+      "type": "typo",
+      "surface": "tasks",
+      "query": "Autocompelte project",
+      "gold": [
+        "lena.ds_proj"
+      ],
+      "returned": [],
+      "latency_ms": 0.591
+    },
+    {
+      "id": "lena-09",
+      "workspace": "lena",
+      "type": "typo",
+      "surface": "tasks",
+      "query": "Determinents quiz",
+      "gold": [
+        "lena.la_quiz"
+      ],
+      "returned": [],
+      "latency_ms": 0.633
+    },
+    {
+      "id": "lena-10",
+      "workspace": "lena",
+      "type": "abbreviation",
+      "surface": "tasks",
+      "query": "BST homework",
+      "gold": [
+        "lena.ds_hw3"
+      ],
+      "returned": [],
+      "latency_ms": 0.614
+    },
+    {
+      "id": "lena-11",
+      "workspace": "lena",
+      "type": "abbreviation",
+      "surface": "tasks",
+      "query": "DM final",
+      "gold": [
+        "lena.dm_final"
+      ],
+      "returned": [],
+      "latency_ms": 0.593
+    },
+    {
+      "id": "lena-12",
+      "workspace": "lena",
+      "type": "abbreviation",
+      "surface": "tasks",
+      "query": "pset 2 linear algebra",
+      "gold": [
+        "lena.la_ps2"
+      ],
+      "returned": [],
+      "latency_ms": 0.642
+    },
+    {
+      "id": "lena-13",
+      "workspace": "lena",
+      "type": "decision",
+      "surface": "decisions",
+      "query": "when are linear algebra psets due",
+      "gold": [
+        "lena.la_due"
+      ],
+      "returned": [
+        "lena.la_due"
+      ],
+      "latency_ms": 0.582
+    },
+    {
+      "id": "lena-14",
+      "workspace": "lena",
+      "type": "decision",
+      "surface": "decisions",
+      "query": "late night restrictions",
+      "gold": [
+        "lena.late"
+      ],
+      "returned": [],
+      "latency_ms": 0.487
+    },
+    {
+      "id": "lena-15",
+      "workspace": "lena",
+      "type": "negative",
+      "surface": "tasks",
+      "query": "organic chemistry",
+      "gold": [],
+      "returned": [],
+      "latency_ms": 0.669
+    },
+    {
+      "id": "omar-01",
+      "workspace": "omar",
+      "type": "exact",
+      "surface": "tasks",
+      "query": "Ethnography Paper",
+      "gold": [
+        "omar.so_paper"
+      ],
+      "returned": [
+        "omar.so_paper"
+      ],
+      "latency_ms": 0.64
+    },
+    {
+      "id": "omar-02",
+      "workspace": "omar",
+      "type": "exact",
+      "surface": "tasks",
+      "query": "Reading Response 3",
+      "gold": [
+        "omar.hi_reading",
+        "omar.so_resp"
+      ],
+      "returned": [
+        "omar.hi_reading",
+        "omar.so_resp"
+      ],
+      "latency_ms": 0.614
+    },
+    {
+      "id": "omar-03",
+      "workspace": "omar",
+      "type": "paraphrase",
+      "surface": "tasks",
+      "query": "the WWI essay",
+      "gold": [
+        "omar.hi_essay1"
+      ],
+      "returned": [],
+      "latency_ms": 0.605
+    },
+    {
+      "id": "omar-04",
+      "workspace": "omar",
+      "type": "paraphrase",
+      "surface": "tasks",
+      "query": "psych memory quiz",
+      "gold": [
+        "omar.ps_quiz"
+      ],
+      "returned": [],
+      "latency_ms": 0.566
+    },
+    {
+      "id": "omar-05",
+      "workspace": "omar",
+      "type": "course_only",
+      "surface": "tasks",
+      "query": "history essays",
+      "gold": [
+        "omar.hi_essay1",
+        "omar.hi_essay2"
+      ],
+      "returned": [],
+      "latency_ms": 0.568
+    },
+    {
+      "id": "omar-06",
+      "workspace": "omar",
+      "type": "typo",
+      "surface": "tasks",
+      "query": "Ethnogrpahy paper",
+      "gold": [
+        "omar.so_paper"
+      ],
+      "returned": [],
+      "latency_ms": 0.579
+    },
+    {
+      "id": "omar-07",
+      "workspace": "omar",
+      "type": "typo",
+      "surface": "tasks",
+      "query": "Durkhiem reading",
+      "gold": [
+        "omar.so_resp"
+      ],
+      "returned": [],
+      "latency_ms": 0.62
+    },
+    {
+      "id": "omar-08",
+      "workspace": "omar",
+      "type": "abbreviation",
+      "surface": "tasks",
+      "query": "soc midterm",
+      "gold": [
+        "omar.so_midterm"
+      ],
+      "returned": [],
+      "latency_ms": 0.539
+    },
+    {
+      "id": "omar-09",
+      "workspace": "omar",
+      "type": "abbreviation",
+      "surface": "tasks",
+      "query": "hist final",
+      "gold": [
+        "omar.hi_exam"
+      ],
+      "returned": [],
+      "latency_ms": 0.535
+    },
+    {
+      "id": "omar-10",
+      "workspace": "omar",
+      "type": "decision",
+      "surface": "decisions",
+      "query": "when should I finish SONA credits",
+      "gold": [
+        "omar.credits"
+      ],
+      "returned": [
+        "omar.weekend"
+      ],
+      "latency_ms": 0.539
+    },
+    {
+      "id": "omar-11",
+      "workspace": "omar",
+      "type": "decision",
+      "surface": "decisions",
+      "query": "what did I say about writing essays on weeknights",
+      "gold": [
+        "omar.weekend"
+      ],
+      "returned": [
+        "omar.weekend"
+      ],
+      "latency_ms": 0.523
+    },
+    {
+      "id": "omar-12",
+      "workspace": "omar",
+      "type": "negative",
+      "surface": "decisions",
+      "query": "what did I decide about my internship",
+      "gold": [],
+      "returned": [],
+      "latency_ms": 0.428
+    },
+    {
+      "id": "omar-13",
+      "workspace": "omar",
+      "type": "negative",
+      "surface": "tasks",
+      "query": "calculus derivative",
+      "gold": [],
+      "returned": [],
+      "latency_ms": 0.631
+    }
+  ]
+}

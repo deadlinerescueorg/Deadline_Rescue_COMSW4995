@@ -74,6 +74,7 @@ convention = "google"
 "scheduling/tests/**" = ["PT009", "PT027", "PLR2004", "S101"]
 "agent/tests/**" = ["PT009", "PT027", "PLR2004", "S101"]
 "scripts/tests/**" = ["PT009", "PT027", "PLR2004", "S101"]
+"evaluation/retrieval/tests/**" = ["PLR2004", "S101"]
 
 [tool.ruff.format]
 docstring-code-format = true
@@ -97,7 +98,13 @@ module = ["ortools.graph.python.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
-testpaths = ["intake/tests", "scheduling/tests", "agent/tests", "scripts/tests"]
+testpaths = [
+  "intake/tests",
+  "scheduling/tests",
+  "agent/tests",
+  "scripts/tests",
+  "evaluation/retrieval/tests",
+]
 pythonpath = ["."]
 # importlib mode imports test files without putting their folders on sys.path,
 # so same-named test modules in different packages cannot shadow each other.
