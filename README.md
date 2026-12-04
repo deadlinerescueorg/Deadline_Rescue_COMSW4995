@@ -113,6 +113,16 @@ moves. Each successful draft or replan appears in Plan history, including after
 a page reload. A work update makes the prior approval stale, so replan and
 approve the new version before downloading.
 
+### Reading syllabi with your own key
+
+When a model key is saved in Settings → Assistant, Find assignments sends the
+document to that model, which may only point at deadlines: each draft must
+quote the document word for word, and its date is still computed by the
+built-in parser from that text (a title the model reworded is marked for you
+to check). Drafts say whether the assistant or the built-in reader read
+them. Without a key, or if the model fails, the built-in reader is used and
+the page says so. See [docs/intake.md](docs/intake.md#grounded-model-assisted-reading-optional).
+
 ### Chat assistant
 
 The assistant turns plain-language updates into tool calls against the same
@@ -135,6 +145,7 @@ routes.
 | `DEADLINE_AGENT_MODEL` | evaluations only | unset (`gemini-3-flash-preview` for Gemini) | Tool-capable model ID for the evaluation scripts; the app ignores it, and students choose a model in Settings. For OpenRouter the team uses `nvidia/nemotron-3-ultra-550b-a55b:free`; the fallback is `google/gemma-4-31b-it:free`. |
 | `DEADLINE_AGENT_DAILY_TURNS` | agent | unset | Server-wide cap on chat turns per day across all workspaces, on top of the per-workspace limits (6 a minute, 100 a day). It protects the server, not a shared quota, because every student uses their own key. Unset, malformed or non-positive values mean no shared cap. |
 | `DEADLINE_AGENT_TIMEOUT` | agent | `30` | Seconds per model call. Values outside 0 to 120, or not numbers, fall back to 30. |
+| `DEADLINE_EXTRACT_TIMEOUT` | intake | `60` | Seconds for one grounded model extraction on the student's key (`/parse/text`, `/parse/pdf`) before the built-in reader is used. Values outside 0 to 240, or not numbers, fall back to 60. |
 | `DEADLINE_IDENTITY_HEADER` | agent | unset | Trusted header set by an authenticating reverse proxy, for example `X-Forwarded-User`. When set, cookies are ignored, and standalone `intake.api:app` and `scheduling.api:app` answer 503. |
 | `DEADLINE_IDENTITY_SECRET` | agent | unset | HMAC key of at least 32 characters, used with the identity header. It is a permanent pseudonymization key: back it up and do not rotate it without migrating data. |
 
@@ -163,7 +174,7 @@ caveats.
 
 | Evaluation | What it covers | Write-up | Committed results |
 | --- | --- | --- | --- |
-| Intake extraction | 67 annotated document and calendar bundles (12 development, 12 held out, 10 stress, 15 real-syllabus development excerpts, 18 real-syllabus held-out excerpts under open licenses). **Headline: on the 18 real held-out excerpts the parser reaches only 1/39 explicit-deadline recall (2.6%), 19.8% assignment recall and 23.0% candidate precision, far below the 90% target.** The same parser scores 90.7% precision and 98.6% recall on the 15 development excerpts it was tuned on. Templated splits score 100% | [evaluation/intake/README.md](evaluation/intake/README.md) | [results.json](evaluation/intake/results.json) |
+| Intake extraction | 67 annotated document and calendar bundles (12 development, 12 held out, 10 stress, 15 real-syllabus development excerpts, 18 real-syllabus held-out excerpts under open licenses). **Headline: on the 18 real held-out excerpts the parser reaches only 1/39 explicit-deadline recall (2.6%), 19.8% assignment recall and 23.0% candidate precision, far below the 90% target.** The same parser scores 90.7% precision and 98.6% recall on the 15 development excerpts it was tuned on. Templated splits score 100%. **With the student's own model key, grounded extraction (every item must quote the document; dates still come from the parser) reaches 29/39 explicit deadlines (74.4%), 80.2% assignment recall and 75.6% candidate precision on the same held-out excerpts** in one frozen run with a free model; a second free model reaches 33/39 ([real-model record](evaluation/intake/real-model/README.md)) | [evaluation/intake/README.md](evaluation/intake/README.md) | [results.json](evaluation/intake/results.json) |
 | Scheduling | 72 two-turn planning scenarios (20 development, 40 held-out variants, 12 open-horizon stress): valid plans, feasibility status, preserved work, moved blocks, latency | [docs/scheduling.md](docs/scheduling.md#evaluation) | [evaluation/scheduling/results.json](evaluation/scheduling/results.json) |
 | Agent adversarial | 29 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/agent.md](docs/agent.md#adversarial-failure-and-task-evaluation) | [evaluation/agent/results.json](evaluation/agent/results.json) |
 | Retrieval | 74 labeled queries over 5 seeded workspaces (exact, paraphrase, course-only, typo, abbreviation, decision, negative) against the agent's keyword search. **Headline: recall@5 is 1.00 for exact titles but 0.23 for paraphrases and 0.00 for course-only, typos and abbreviations.** Measurement only | [evaluation/retrieval/README.md](evaluation/retrieval/README.md) | [results.json](evaluation/retrieval/results.json) |
