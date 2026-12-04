@@ -25,9 +25,9 @@ STATUS_TEXT: dict[SolveStatus, str] = {
         "earlier study blocks as possible."
     ),
     SolveStatus.TRIAGE: (
-        "Not all of the confirmed work fits. This plan passed independent "
-        "validation and fits as much as possible, most important first; the "
-        "work it leaves out is listed."
+        "This plan leaves some confirmed work unplanned. It passed independent "
+        "validation and plans as much as the solver found room for, most "
+        "important first; the work it leaves out is listed."
     ),
     SolveStatus.INFEASIBLE: "The solver proved that the confirmed work cannot fit.",
     SolveStatus.UNRESOLVED: (
@@ -170,7 +170,7 @@ def _triage_lead(request: ScheduleRequest, shortfalls: Sequence[TaskShortfall]) 
         return "Everything important fits."
     if worst == _RANK[Importance.NORMAL] and _RANK[Importance.HIGH] in present:
         return "Everything marked high priority fits."
-    return "Not everything fits, so this plan covers as much as it can."
+    return "Not everything is in this plan, so the most important work comes first."
 
 
 def explain_triage(
@@ -208,9 +208,11 @@ def explain_triage(
             "then."
         )
     else:
+        # No capacity certificate: name the binding rules without claiming
+        # that no better plan exists (a timed-out search may return a hint).
         reason = (
-            "deadlines, the daily limit, busy times and task order together "
-            "leave no more room."
+            "no single deadline is over capacity, but the deadlines, daily "
+            "limit, busy times and task order together limit this plan."
         )
     return (
         f"{_triage_lead(request, shortfalls)} {details[0].upper()}{details[1:]}. "

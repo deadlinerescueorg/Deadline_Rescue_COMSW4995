@@ -20,7 +20,7 @@ Three techniques keep realistic workloads (30 tasks over all 672 open blocks) fa
 | --- | --- |
 | `feasible` | A complete schedule passed independent validation. This includes every first draft (there is no retention score to certify). |
 | `optimal` | A complete schedule passed validation and the flow or CP-SAT proved the best attainable retention score. Quality is the best found, not necessarily proven optimal. |
-| `triage` | Only when triage was requested: the work cannot all fit, and this valid partial schedule leaves the listed `shortfalls` unplanned with the least importance-weighted shortfall found (proved least when CP-SAT or the flow settles it; every evaluation case reaches the exhaustive optimum). |
+| `triage` | Only when triage was requested: a valid partial schedule that leaves the listed `shortfalls` unplanned, with the least importance-weighted shortfall found (proved least when CP-SAT or the flow settles it; every evaluation case reaches the exhaustive optimum). It is not itself a proof that the work cannot fit, which is why the UI offers triage only after an `infeasible` result. |
 | `infeasible` | The flow bound or CP-SAT proved that the constraints admit no complete schedule. |
 | `unresolved` | Search ended without proving infeasibility or returning a usable schedule. |
 | `solver_error` / `invalid_plan` | CP-SAT reported an unexpected status or the result failed independent validation. |
