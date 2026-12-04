@@ -18,16 +18,22 @@ public fields and decides feasibility in one of three sound ways:
 ``brute_force`` enumerates every assignment of tiny requests and is used in
 tests to cross-check the other methods. A request none of these settles is
 reported as undetermined, and scenario construction rejects it.
+
+``triage_optimum`` labels the triage split: an exhaustive, memoized search
+over small requests for the least importance-weighted count of unplanned
+blocks when each task may get fewer blocks than it needs. Only the weights
+come from ``scheduling.models``, as part of the problem's definition.
 """
 
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from functools import cache
 from itertools import product
 from zoneinfo import ZoneInfo
 
-from scheduling.models import ScheduleRequest, Session
+from scheduling.models import IMPORTANCE_WEIGHTS, ScheduleRequest, Session
 
 HALF_HOUR = timedelta(minutes=30)
 _MINUTES_PER_BLOCK = 30
@@ -259,8 +265,14 @@ def list_schedule(request: ScheduleRequest) -> tuple[Session, ...]:
     return tuple(sessions)
 
 
-def check(request: ScheduleRequest, sessions: Sequence[Session]) -> list[str]:
-    """Return every hard-rule problem with a schedule (independent checker)."""
+def check(
+    request: ScheduleRequest, sessions: Sequence[Session], *, partial: bool = False
+) -> list[str]:
+    """Return every hard-rule problem with a schedule (independent checker).
+
+    With ``partial`` (a triage plan) a task may have fewer blocks than it
+    needs, never more; every other rule is unchanged.
+    """
     problems: list[str] = []
     open_slots = set(_open_slots(request))
     tasks = {task.id: task for task in request.tasks}
@@ -287,7 +299,8 @@ def check(request: ScheduleRequest, sessions: Sequence[Session]) -> list[str]:
         day = _local_date(session.start, request.timezone)
         per_day[day] = per_day.get(day, 0) + 1
     for task in request.tasks:
-        if count.get(task.id, 0) != _blocks_needed(task.remaining_minutes):
+        have, need = count.get(task.id, 0), _blocks_needed(task.remaining_minutes)
+        if have > need or (not partial and have != need):
             problems.append(f"{task.id} has the wrong number of blocks")
         problems.extend(
             f"{task.id} starts before {prerequisite} ends"
@@ -317,6 +330,69 @@ def label(request: ScheduleRequest) -> Label:
     if flow_schedule(request, tightened=True) is None:
         return Label(False, None, "tightened_flow")
     return Label(None, None, "undetermined")
+
+
+def triage_optimum(
+    request: ScheduleRequest, *, max_slots: int = 16
+) -> tuple[int, tuple[Session, ...]]:
+    """Return the least weighted shortfall of any triage plan and one witness.
+
+    Slots are decided in time order: each holds one task or nothing. A task
+    may take a slot that ends by its deadline while it still needs blocks,
+    the local day has room under the daily limit, and no task that depends
+    on it has been placed yet; placing a task therefore closes its direct
+    prerequisites to later blocks. The search is memoized on the slot index,
+    blocks placed per task, closed tasks and the current day's load.
+    """
+    slots = _open_slots(request)
+    if len(slots) > max_slots:
+        raise ValueError("The request is too large to search exhaustively.")
+    tasks = [task for task in request.tasks if task.remaining_minutes]
+    need = [_blocks_needed(task.remaining_minutes) for task in tasks]
+    weight = [IMPORTANCE_WEIGHTS[task.importance] for task in tasks]
+    position = {task.id: index for index, task in enumerate(tasks)}
+    prerequisites = [
+        frozenset(position[p] for p in task.prerequisite_ids if p in position)
+        for task in tasks
+    ]
+    caps = _day_caps(request)
+    days = [_local_date(start, request.timezone) for start in slots]
+
+    @cache
+    def best(
+        index: int, placed: tuple[int, ...], closed: frozenset[int], load: int
+    ) -> tuple[int, tuple[int | None, ...]]:
+        """Return (most weighted blocks still placeable, choices) from ``index``."""
+        if index == len(slots):
+            return 0, ()
+        if index and days[index] != days[index - 1]:
+            load = 0
+        room = caps is None or load < caps.get(days[index], 0)
+        value, rest = best(index + 1, placed, closed, load)
+        options = [(value, (None, *rest))]
+        for task, item in enumerate(tasks):
+            if (
+                room
+                and placed[task] < need[task]
+                and task not in closed
+                and slots[index] + HALF_HOUR <= item.due
+            ):
+                after = (*placed[:task], placed[task] + 1, *placed[task + 1 :])
+                value, rest = best(
+                    index + 1, after, closed | prerequisites[task], load + 1
+                )
+                options.append((value + weight[task], (task, *rest)))
+        # Most weight first; ties go to the earliest option for determinism.
+        return max(options, key=lambda option: option[0])
+
+    placed, choices = best(0, (0,) * len(tasks), frozenset(), 0)
+    total = sum(w * n for w, n in zip(weight, need, strict=True))
+    witness = tuple(
+        Session(tasks[task].id, start, start + HALF_HOUR)
+        for task, start in zip(choices, slots, strict=True)
+        if task is not None
+    )
+    return total - placed, witness
 
 
 def brute_force(request: ScheduleRequest, *, max_slots: int = 8) -> bool:
