@@ -758,6 +758,12 @@ export default function App() {
               <ErrorBoundary name="assignment intake">
                 <fieldset disabled={busy || !ready} className="intake">
                   <legend className="visually-hidden">Assignment intake</legend>
+                  {/* The checklist is gone once it is empty, so its result
+                      (e.g. after "Clear finished") shows here, whichever of
+                      Add work or its summary is displayed. */}
+                  {ready && tasks.length === 0 && (
+                    <SectionStatus section="checklist" feedback={feedback} />
+                  )}
                   {showAdd ? (
                     <section aria-labelledby="add-title" className="panel">
                       <div className="panel-head">
@@ -774,14 +780,6 @@ export default function App() {
                           </button>
                         )}
                       </div>
-                      {/* The checklist is gone once it is empty, so its
-                          result (e.g. after "Clear finished") shows here. */}
-                      {tasks.length === 0 && (
-                        <SectionStatus
-                          section="checklist"
-                          feedback={feedback}
-                        />
-                      )}
                       <AddAssignments
                         onExtract={extract}
                         feedback={feedback}

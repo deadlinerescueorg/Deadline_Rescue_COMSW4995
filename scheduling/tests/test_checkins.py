@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any, Self
 from unittest.mock import patch
+from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
@@ -562,6 +563,13 @@ class SplitByLocalDayTests(unittest.TestCase):
             [("2026-10-31T23:30-04:00", 30), ("2026-11-01T00:00-04:00", 30)],
         )
 
+    def test_skipped_local_midnight_does_not_fail(self) -> None:
+        """Santiago skips midnight on 2026-09-06; the split still terminates."""
+        start = datetime(2026, 9, 6, 3, 30, tzinfo=UTC)  # 23:30 local, Sep 5
+        pieces = split_by_local_day(start, 120, "America/Santiago")
+        self.assertEqual(sum(minutes for _, minutes in pieces), 120)
+        self.assertEqual(pieces[0][0], start)
+
     def test_zero_minutes_is_nothing(self) -> None:
         """A missed session logs no pieces."""
         self.assertEqual(split_by_local_day(NOW, 0, ZONE), [])
@@ -611,6 +619,19 @@ class CheckInAcrossMidnightTests(CheckInHarness):
         again = self.crossing_check_in("done")
         self.assertEqual(again.json()["logged_minutes"], 60)
         self.assertEqual(len(self.stamps()), 2)
+
+    def test_interrupted_whole_session_entry_is_kept_not_doubled(self) -> None:
+        """A whole-session entry left by the old release is not added to again."""
+        start = datetime(2026, 11, 26, 4, 30, tzinfo=UTC)
+        task_id = self.block(0).task_id
+        session_id = session_id_for(task_id, start)
+        legacy = str(
+            uuid5(NAMESPACE_URL, f"checkin:{self.owner}:{self.version}:{session_id}")
+        )
+        log_work_capped(self.owner, task_id, legacy, 60, recorded=start)
+        res = self.crossing_check_in("done")
+        self.assertEqual(res.json()["logged_minutes"], 60)
+        self.assertEqual(self.stamps(), [("2026-11-26T04:30:00+00:00", 60)])
 
     def test_partly_done_fills_from_the_start(self) -> None:
         """45 minutes are 30 before midnight and 15 after."""

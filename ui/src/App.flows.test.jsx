@@ -1103,6 +1103,28 @@ describe("removing data", () => {
     ).toBeTruthy();
   });
 
+  it("says so when clearing the last task while a draft is open", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    serve({
+      [WORKSPACE]: [
+        ok({ tasks: [{ ...TASK, minutes: 0 }], busy: [] }),
+        ok({ tasks: [], busy: [] }),
+      ],
+      "POST /api/intake/tasks/clear-finished": ok({ removed: 1 }),
+    });
+    await open();
+    await userEvent.click(screen.getByRole("button", { name: "Add more" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Type one in by hand" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Clear finished (1)" }),
+    );
+    expect(
+      await screen.findByText("Removed 1 finished assignment."),
+    ).toBeTruthy();
+  });
+
   it("keeps single removal when only the bulk route is missing", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const done = { ...TASK, id: "done", title: "Old essay", minutes: 0 };

@@ -634,12 +634,23 @@ def check_in_session(
     )
 
     def log_pieces() -> int:
-        """Log each day's share once; the first keeps the session's entry id."""
+        """Log each day's share once and return the minutes logged in all.
+
+        A session within one day keeps the session's own entry id. A session
+        over midnight gives each piece an id derived from it, and first looks
+        for an entry under the session's own id: one left by a release that
+        stamped the whole session on its start day, when the process stopped
+        before the check-in was saved. That total is kept, with nothing added.
+        """
+        if len(pieces) > 1:
+            legacy = log_work_capped(owner, block.task_id, entry_id, 0)
+            if legacy:
+                return legacy
         total = 0
         for index, (at, minutes) in enumerate(pieces):
             piece_id = (
                 entry_id
-                if index == 0
+                if len(pieces) == 1
                 else str(uuid5(NAMESPACE_URL, f"{entry_id}:{index}"))
             )
             total += log_work_capped(

@@ -13,7 +13,7 @@ student chose and ``missed`` logs nothing.
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from math import ceil
 from typing import Literal, get_args
 from zoneinfo import ZoneInfo
@@ -66,10 +66,12 @@ def split_by_local_day(
     while left > 0:
         local = cursor.astimezone(zone)
         midnight = datetime.combine(local.date() + timedelta(days=1), time(), zone)
-        # A skipped midnight resolves to an earlier instant; never stall on it.
-        while as_utc(midnight) <= cursor:
+        # A skipped midnight resolves to an earlier instant (and ``as_utc`` would
+        # refuse it); never stall on it.
+        while midnight.astimezone(UTC) <= cursor:
             midnight += timedelta(days=1)
-        take = min(left, max(1, ceil((as_utc(midnight) - cursor).total_seconds() / 60)))
+        gap = midnight.astimezone(UTC) - cursor
+        take = min(left, max(1, ceil(gap.total_seconds() / 60)))
         pieces.append((cursor, take))
         cursor += timedelta(minutes=take)
         left -= take
