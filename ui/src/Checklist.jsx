@@ -14,6 +14,7 @@
  */
 import { useId, useState } from "react";
 import { taskHeadingId } from "./drafts.js";
+import ExtensionEmailButton from "./ExtensionEmail.jsx";
 import { cleanTitle, colorSlots, durationShort } from "./plan.js";
 import SectionStatus from "./SectionStatus.jsx";
 import { formatInstant, newId } from "./time.js";
@@ -42,6 +43,9 @@ function shortfallNote(shortfall) {
  * @param {((task: object, priority: string) => void)|null} [props.onPriority]
  *   Save a new priority; null shows it as text only.
  * @param {object[]} [props.shortfalls] Tasks the current plan cuts short.
+ * @param {string} [props.startDate] First day of the planning window.
+ * @param {string|null} [props.versionId] The plan on screen, for the
+ *   "Draft an email asking for more time" action on a cut-short task.
  * @param {object} props.feedback Latest action feedback (see SectionStatus).
  * @param {import("react").Ref<HTMLHeadingElement>} props.headingRef
  */
@@ -53,6 +57,8 @@ export default function Checklist({
   onRemove,
   onPriority = null,
   shortfalls = [],
+  startDate = "",
+  versionId = null,
   feedback,
   headingRef,
 }) {
@@ -85,6 +91,8 @@ export default function Checklist({
               onRemove={onRemove}
               onPriority={onPriority}
               shortfall={shortfalls.find((s) => s.task_id === t.id)}
+              startDate={startDate}
+              versionId={versionId}
               feedback={feedback}
             />
           ))}
@@ -103,6 +111,8 @@ function Assignment({
   onRemove,
   onPriority,
   shortfall,
+  startDate,
+  versionId,
   feedback,
 }) {
   const [logging, setLogging] = useState(false);
@@ -166,7 +176,16 @@ function Assignment({
         </label>
       )}
       {shortfall && (
-        <p className="hint shortfall">{shortfallNote(shortfall)}</p>
+        <div className="shortfall-row">
+          <p className="hint shortfall">{shortfallNote(shortfall)}</p>
+          <ExtensionEmailButton
+            taskId={t.id}
+            versionId={versionId}
+            startDate={startDate}
+            timeZone={timeZone}
+            disabled={disabled}
+          />
+        </div>
       )}
       <div
         className="progress"

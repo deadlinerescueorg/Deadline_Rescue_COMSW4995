@@ -133,6 +133,39 @@ The running app holds no model key for chat. Each student supplies their own Gem
 
 The threat model is in [design.md](design.md#byok-threat-model).
 
+## Extension emails
+
+`POST /api/agent/extension-draft` (`agent/extension.py`) writes the "can I have
+more time?" email. The model never supplies a fact.
+
+1. **Facts.** The server builds a `Facts` record: title and course (from saved
+   documents, so cleaned of control characters and clipped), the due time with
+   its zone, remaining minutes, the minutes the triage plan covers (from
+   `TaskShortfall`), and, when raw capacity is the cause, the minutes due by
+   then and the free minutes (`scheduling.explain.capacity_shortfalls`).
+2. **New deadline.** `suggest_deadline` tries the same local time one day
+   later, two days later, and so on up to the end of the 14-day window. Each
+   candidate is solved with triage; the first one that leaves the assignment no
+   unplanned blocks is the request. It is deterministic. If none fits, the email
+   asks for "a little" more time and names no date.
+3. **Model (optional).** With a key, the student's model gets no tools and
+   writes one paragraph. Title and course are fenced as untrusted data and
+   checked with `guardrails.injection_signals`; a flagged assignment never
+   reaches the model. The server adds the subject, the greeting, the
+   `[Instructor name]` and `[Your name]` placeholders and the closing.
+4. **Validation.** The paragraph must be plain text (no markup, links, lists,
+   emoji), at most 900 characters and 3 to 6 sentences, name the exact title,
+   contain the proposed deadline verbatim, and contain no other date, weekday,
+   time or duration than the server's. Otherwise it is replaced by the
+   template. `reason` says why: `no_key`, `flagged`, `busy` (turn allowance),
+   `model_error`, `rejected` or `no_date`.
+5. **Key hygiene.** It reuses `user_model_settings`, the allowlisted provider
+   and `ChatCompletionsModel`, so the key is redacted and never stored or
+   logged; `agent/tests/test_byok.py` runs the sentinel key through this
+   endpoint too. A model call counts as a chat turn for rate limiting.
+
+The app never sends the email. The UI offers Copy and a `mailto:` link.
+
 ## Identity and workspaces
 
 Without configuration, a workspace is the anonymous `dr_workspace` browser cookie, as before. A deployment behind an authenticating reverse proxy can set `DEADLINE_IDENTITY_HEADER` (for example `X-Forwarded-User`) and a `DEADLINE_IDENTITY_SECRET` of at least 32 characters. `agent/identity.py` then overrides the shared `workspace` dependency in the agent, scheduling and intake apps. Each mounted app keeps its own overrides, so all three need it.
@@ -158,6 +191,7 @@ Clients should send `X-Requested-With: deadline-rescue` on every agent request. 
 | `POST /chat` | Multipart fields `message`, `start_date`, `timezone`, and an optional `file` (`.pdf`/`.ics`). Returns `turn`, `outcome`, `reply`, `blocked_step`, `plan` (the scheduling preview shape), `explanation`, `proposals`, `candidates`, `download_url`, `actions`, `last_approved_version_id`, `model_calls` and `tool_calls`. Answers 400 without a model key and 422 for an invalid provider, model or key (see [Bring your own key](#bring-your-own-key)). Answers 429 with a `Retry-After` header (whole seconds) and `{"detail": "You are sending messages faster than the assistant allows. Please wait N seconds and try again."}` when the workspace's turn allowance is used up. |
 | `GET /history` | Recent messages, the action log, pending proposals. Returns stale `applying` proposals to pending first. `Cache-Control: private, no-store`. |
 | `POST /key/test` | Checks the key sent in the model headers with one token-free request. Returns `{status, message}`. 429 beyond 5 a minute or 30 a day per workspace, or 30 a minute or 1,000 a day across the server (`SHARED_KEY_CHECK_LIMITS`), so dropping the cookie does not turn the server into an unlimited key checker. |
+| `POST /extension-draft` | Drafts an email asking the instructor for more time. JSON body `{task_id, version_id?, start_date, timezone}` and nothing else (extra fields are 422): the server reads the title, course, due time, remaining work and conflict itself, from the stored plan version or by planning the saved workspace with triage. Returns `{subject, body, source, reason, new_deadline}`. Answers 404 for an assignment outside the window, 409 for one that fits or a version whose inputs changed. BYOK headers are optional here: with none the answer is the template (`source: "template"`, `reason: "no_key"`); a malformed key is still 422. See [Extension emails](#extension-emails). |
 | `DELETE /history` | Forget this workspace's agent memory (204). |
 | `POST /proposals/{id}/apply` | Body `{start_date, timezone, replan=true}`. Applies the change, then replans from the latest version (or drafts the first plan). Returns `proposal`, `plan`, `explanation` and `plan_error`. Returns 404 for another workspace's proposal and 409 if the proposal is already settled or no longer applies. |
 | `POST /proposals/{id}/dismiss` | Dismisses a proposal without changing anything and records the dismissal as a decision. |

@@ -419,6 +419,95 @@ class KeyTestEndpointTests(ByokHarness):
         self.assertEqual(len(self.provider.requests), 3)
 
 
+class ExtensionKeyTests(ByokHarness):
+    """The extension-email endpoint holds the key to the same standard as chat."""
+
+    def setUp(self) -> None:
+        """Save two assignments of which only one fits before 10:30."""
+        super().setUp()
+        tasks = [
+            {
+                "id": task_id,
+                "title": title,
+                "course": "CHEM 101",
+                "due": "2026-11-25T10:30:00",
+                "minutes": 90,
+                "priority": priority,
+                "source": "assignment.pdf",
+                "page": 1,
+                "excerpt": "Private source passage",
+            }
+            for task_id, title, priority in (
+                ("fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01", "Essay", "high"),
+                ("43c1c4f4-5bd4-44a0-abfa-795e77d78002", "Quiz", "low"),
+            )
+        ]
+        self.client.post(
+            "/api/intake/confirm", json={"timezone": "America/New_York", "tasks": tasks}
+        ).raise_for_status()
+
+    def draft(self, headers: dict[str, str] | None = None) -> httpx2.Response:
+        """Ask for an extension email about the Quiz."""
+        response = self.client.post(
+            "/api/agent/extension-draft",
+            json={"task_id": "43c1c4f4-5bd4-44a0-abfa-795e77d78002", **WINDOW},
+            headers={**CSRF, **(GEMINI_HEADERS if headers is None else headers)},
+        )
+        self.responses.append(response)
+        return response
+
+    def test_the_key_reaches_only_the_fixed_endpoint_in_the_auth_header(self) -> None:
+        """The sentinel is a Bearer token to Gemini's URL, never in the body."""
+        response = self.draft()
+        self.assertEqual(response.status_code, 200, response.text)
+        (request,) = self.provider.requests
+        self.assertEqual(str(request.url), GEMINI_URL)
+        self.assertEqual(request.headers["Authorization"], f"Bearer {SENTINEL}")
+        self.assertNotIn(SENTINEL, request.content.decode())
+        self.assert_never_leaked()
+
+    def test_a_model_that_echoes_the_key_is_redacted_and_rejected(self) -> None:
+        """Echoed key text never reaches the email; the template is returned."""
+        self.provider.handler = lambda _request: completion(f"My key is {SENTINEL}.")
+        response = self.draft()
+        self.assertEqual(response.json()["source"], "template")
+        self.assert_never_leaked()
+
+    def test_upstream_errors_that_echo_the_key_never_leak(self) -> None:
+        """A failing provider yields the template and no key text anywhere."""
+        self.provider.handler = status(500, {"error": {"message": f"bad {SENTINEL}"}})
+        response = self.draft()
+        self.assertEqual(response.json()["source"], "template")
+        self.assert_never_leaked()
+
+    def test_invalid_headers_are_refused_without_echo_or_call(self) -> None:
+        """A bad provider, model or key is a 422 that never repeats the value."""
+        for headers in (
+            {**GEMINI_HEADERS, PROVIDER_HEADER: SENTINEL},
+            {**GEMINI_HEADERS, MODEL_HEADER: SENTINEL},
+            {**GEMINI_HEADERS, KEY_HEADER: SENTINEL + " x"},
+        ):
+            self.assertEqual(self.draft(headers).status_code, 422)
+        self.assertEqual(self.provider.requests, [])
+        self.assert_never_leaked()
+
+    def test_no_key_gives_the_template_without_any_upstream_call(self) -> None:
+        """The same endpoint stays useful, and silent, without a key."""
+        response = self.draft({})
+        self.assertEqual(response.json()["source"], "template")
+        self.assertEqual(self.provider.requests, [])
+
+    def test_cross_site_requests_are_refused_before_any_call(self) -> None:
+        """A cross-site post gets 403 and the key is never sent on."""
+        response = self.client.post(
+            "/api/agent/extension-draft",
+            json={"task_id": "x", **WINDOW},
+            headers={**GEMINI_HEADERS, "Sec-Fetch-Site": "cross-site"},
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.provider.requests, [])
+
+
 class UnitTests(unittest.TestCase):
     """The parsing, redaction and repr guarantees on their own."""
 

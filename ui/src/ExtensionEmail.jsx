@@ -1,0 +1,262 @@
+/**
+ * "Draft an email asking for more time": a calm dialog with an email the
+ * student can edit, copy, or open in their own email app.
+ *
+ * The button asks `POST /api/agent/extension-draft` for a draft of one
+ * assignment. Only identifiers are sent (assignment, plan version, planning
+ * window); the server works out every fact in the email itself. When the
+ * student has saved a model key, it travels in the usual headers so the
+ * assistant can phrase the email; without one the server fills a fixed
+ * template, so the feature works for everyone.
+ *
+ * Deadline Rescue never sends email. The dialog says so, and the only ways
+ * out are Copy and a `mailto:` link that opens the student's own mail app.
+ *
+ * Accessibility: the dialog is modal, moves focus to its heading, keeps Tab
+ * inside, closes on Escape, and returns focus to the button that opened it.
+ */
+import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { json, modelHeaders, requestJson } from "./api.js";
+import {
+  COPIED,
+  COPY_FAILED,
+  EXTENSION_DRAFT,
+  mailtoHref,
+  REASONS,
+  SEND_NOTE,
+} from "./emailDraft.js";
+import { useModelKey } from "./modelKey.js";
+
+/**
+ * @param {object} props
+ * @param {string} props.taskId The assignment to write about.
+ * @param {string|null} [props.versionId] The plan version on screen, if any.
+ * @param {string} props.startDate First day of the planning window.
+ * @param {string} props.timeZone IANA zone of the planning window.
+ * @param {boolean} [props.disabled] Lock the button (page busy).
+ */
+export default function ExtensionEmailButton({
+  taskId,
+  versionId = null,
+  startDate,
+  timeZone,
+  disabled = false,
+}) {
+  const [open, setOpen] = useState(false);
+  const opener = useRef(null);
+  return (
+    <>
+      <button
+        type="button"
+        className="secondary"
+        ref={opener}
+        disabled={disabled}
+        onClick={() => setOpen(true)}
+      >
+        Draft an email asking for more time
+      </button>
+      {open && (
+        <ExtensionEmailDialog
+          request={{
+            task_id: taskId,
+            start_date: startDate,
+            timezone: timeZone,
+            ...(versionId ? { version_id: versionId } : {}),
+          }}
+          onClose={() => {
+            setOpen(false);
+            opener.current?.focus();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * The dialog itself: loads one draft, then lets the student edit it.
+ *
+ * @param {object} props
+ * @param {object} props.request Body for the extension-draft endpoint.
+ * @param {() => void} props.onClose
+ */
+export function ExtensionEmailDialog({ request, onClose }) {
+  const titleId = useId();
+  const noteId = useId();
+  const subjectId = useId();
+  const bodyId = useId();
+  const panel = useRef(null);
+  const heading = useRef(null);
+  const modelKey = useModelKey();
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState({ phase: "loading" });
+  const [subject, setSubject] = useState("");
+  const [body, setBody] = useState("");
+  const [copy, setCopy] = useState("");
+  const requestJsonBody = JSON.stringify(request);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    requestJson(EXTENSION_DRAFT, {
+      ...json(JSON.parse(requestJsonBody)),
+      headers: {
+        "Content-Type": "application/json",
+        ...(modelKey ? modelHeaders(modelKey) : {}),
+      },
+      signal: controller.signal,
+    }).then(
+      (draft) => {
+        setSubject(draft.subject);
+        setBody(draft.body);
+        setState({ phase: "ready", draft });
+      },
+      (error) => {
+        if (controller.signal.aborted) return;
+        setState({
+          phase: "failed",
+          message:
+            error.message || "Couldn’t write the draft. Please try again.",
+        });
+      },
+    );
+    return () => controller.abort();
+  }, [requestJsonBody, modelKey, attempt]);
+
+  useEffect(() => {
+    heading.current?.focus();
+    const listener = (event) => onKeyDown(event, panel.current, onClose);
+    document.addEventListener("keydown", listener);
+    return () => document.removeEventListener("keydown", listener);
+  }, [onClose]);
+
+  async function copyEmail() {
+    try {
+      await navigator.clipboard.writeText(`Subject: ${subject}\n\n${body}`);
+      setCopy(COPIED);
+    } catch {
+      setCopy(COPY_FAILED);
+    }
+  }
+
+  const draft = state.phase === "ready" ? state.draft : null;
+  const source =
+    draft?.source === "assistant"
+      ? "Written by your assistant from the facts in your plan."
+      : "A ready-made draft, filled in from the facts in your plan.";
+  return createPortal(
+    <>
+      <button
+        type="button"
+        className="drawer-backdrop"
+        aria-label="Close"
+        tabIndex={-1}
+        onClick={onClose}
+      />
+      <div
+        ref={panel}
+        className="email-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={noteId}
+      >
+        <h2 id={titleId} ref={heading} tabIndex={-1}>
+          Ask for more time
+        </h2>
+        <p id={noteId} className="hint">
+          {SEND_NOTE} Deadline Rescue never sends email.
+        </p>
+        <div role="status" aria-live="polite">
+          {state.phase === "loading" && <p>Writing your draft…</p>}
+        </div>
+        {state.phase === "failed" && (
+          <div className="error" role="alert">
+            <p>{state.message}</p>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setState({ phase: "loading" });
+                setAttempt((n) => n + 1);
+              }}
+            >
+              Try again
+            </button>
+          </div>
+        )}
+        {draft && (
+          <>
+            <p className="hint">
+              {source}
+              {draft.reason && REASONS[draft.reason]
+                ? ` ${REASONS[draft.reason]}`
+                : ""}{" "}
+              Fill in the [bracketed] names, and change anything you like.
+            </p>
+            <label htmlFor={subjectId}>Subject</label>
+            <input
+              id={subjectId}
+              type="text"
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
+            />
+            <label htmlFor={bodyId}>Email</label>
+            <textarea
+              id={bodyId}
+              rows={12}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+            />
+            <div className="actions">
+              <button type="button" onClick={copyEmail}>
+                Copy
+              </button>
+              <a className="button secondary" href={mailtoHref(subject, body)}>
+                Open in email app
+              </a>
+            </div>
+            <p role="status" className="hint">
+              {copy}
+            </p>
+          </>
+        )}
+        <div className="actions">
+          <button type="button" className="secondary" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    </>,
+    document.body,
+  );
+}
+
+/** Keep Tab inside the dialog and close on Escape. */
+function onKeyDown(event, panel, onClose) {
+  if (event.key === "Escape") {
+    event.stopPropagation();
+    onClose();
+    return;
+  }
+  if (event.key !== "Tab" || !panel) return;
+  const focusable = [
+    ...panel.querySelectorAll(
+      "button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])",
+    ),
+  ].filter((el) => !el.disabled);
+  if (!focusable.length) return;
+  const first = focusable[0];
+  const last = focusable.at(-1);
+  // The heading holds focus on open but is not a tab stop, so treat any
+  // element outside the list like the edge it sits before.
+  const active = document.activeElement;
+  const inList = focusable.includes(active);
+  if (event.shiftKey && (active === first || !inList)) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (active === last || !inList)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
