@@ -18,6 +18,7 @@ root::
 """
 
 import argparse
+import hashlib
 import json
 import sys
 import tempfile
@@ -45,7 +46,18 @@ ZONE = "America/New_York"
 # per-turn decision lookup both cap at five).
 TOP_K = 5
 FIRST_DUE = datetime(2027, 3, 1, 23, 59, tzinfo=UTC).replace(tzinfo=None)
+SPLITS = ("tune", "check")
 NOW = datetime(2027, 2, 1, 12, 0, tzinfo=UTC)
+
+
+def split_of(query_id: str) -> str:
+    """Assign a query to the ``tune`` or ``check`` half, deterministically.
+
+    The parity of the first byte of ``sha256(query_id)`` decides, so the split
+    does not depend on query order, text, or labels. Retrieval design choices
+    are made on the ``tune`` half only; the ``check`` half is the honest number.
+    """
+    return "tune" if hashlib.sha256(query_id.encode()).digest()[0] % 2 == 0 else "check"
 
 
 def seed(store: AgentStore, workspace: Workspace) -> None:
@@ -116,6 +128,7 @@ def evaluate() -> dict[str, Any]:
                     "id": query.id,
                     "workspace": query.workspace,
                     "type": query.type,
+                    "split": split_of(query.id),
                     "surface": query.surface,
                     "query": query.text,
                     "gold": list(query.gold),
@@ -126,6 +139,12 @@ def evaluate() -> dict[str, Any]:
     groups: dict[str, list[Scored]] = defaultdict(list)
     for query, outcome in scored:
         groups[query.type].append(outcome)
+    halves: dict[str, list[Scored]] = defaultdict(list)
+    half_types: dict[tuple[str, str], list[Scored]] = defaultdict(list)
+    for query, outcome in scored:
+        half = split_of(query.id)
+        halves[half].append(outcome)
+        half_types[(half, query.type)].append(outcome)
     return {
         "top_k": TOP_K,
         "workspaces": {
@@ -138,6 +157,15 @@ def evaluate() -> dict[str, Any]:
         },
         "overall": summarize([outcome for _, outcome in scored]),
         "by_type": {t: summarize(groups[t]) for t in QUERY_TYPES},
+        "by_split": {h: summarize(halves[h]) for h in SPLITS},
+        "by_split_type": {
+            h: {
+                t: summarize(half_types[(h, t)])
+                for t in QUERY_TYPES
+                if (h, t) in half_types
+            }
+            for h in SPLITS
+        },
         "queries": per_query,
     }
 
