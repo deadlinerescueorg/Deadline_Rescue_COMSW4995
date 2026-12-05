@@ -145,6 +145,7 @@ _EN: Final[dict[str, str]] = {
         "I could not complete {name} after {count} attempts: {summary} {changes}"
     ),
     "try_again": " Please try again in a moment.",
+    "ask_due_time": "What time on {date} is it due?",
     "model_failure": "{detail} {changes}{again}",
     "busy_daily": "The assistant is busy and has reached its daily message limit.",
     "too_fast": "You are sending messages faster than the assistant allows.",
@@ -189,6 +190,7 @@ _ES: Final[dict[str, str]] = {
         "No pude completar {name} después de {count} intentos: {summary} {changes}"
     ),
     "try_again": " Inténtalo de nuevo en un momento.",
+    "ask_due_time": "¿A qué hora vence el {date}?",
     "model_failure": "{detail} {changes}{again}",
     "busy_daily": (
         "El asistente está muy ocupado y llegó a su límite diario de mensajes."

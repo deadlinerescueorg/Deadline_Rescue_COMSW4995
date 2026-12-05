@@ -438,7 +438,8 @@ class AgentApiTests(AgentHarness):
                 {
                     "task_id": TASK_ID,
                     "total_minutes": 120,
-                    "due_local": "2026-11-27T17:00",
+                    "due_date": "2026-11-27",
+                    "due_time": "17:00",
                 },
             ),
             say("Apply to update it."),
@@ -829,7 +830,7 @@ class ReviewRegressionTests(AgentHarness):
             ),
             call(
                 "propose_task_update",
-                {"task_id": TASK_ID, "due_local": "9999-12-31T20:00:00-05:00"},
+                {"task_id": TASK_ID, "due_date": "9999-12-31", "due_time": "20:00"},
                 "u",
             ),
             say("Those dates are out of range."),
@@ -978,7 +979,7 @@ class ReviewRegressionTests(AgentHarness):
         model = self.script(
             call(
                 "propose_task_update",
-                {"task_id": TASK_ID, "due_local": "2026-11-01T01:30"},
+                {"task_id": TASK_ID, "due_date": "2026-11-01", "due_time": "01:30"},
             ),
             say("Which 1:30?"),
         )
@@ -987,7 +988,7 @@ class ReviewRegressionTests(AgentHarness):
         model = self.script(
             call(
                 "propose_task_update",
-                {"task_id": TASK_ID, "due_local": "2026-11-27T17:00"},
+                {"task_id": TASK_ID, "due_date": "2026-11-27", "due_time": "17:00"},
             ),
             say("ok"),
         )
@@ -1752,7 +1753,7 @@ class SecondReviewTests(AgentHarness):
         model = self.script(
             call(
                 "propose_task_update",
-                {"task_id": TASK_ID, "due_local": "2029-06-01T12:00"},
+                {"task_id": TASK_ID, "due_date": "2029-06-01", "due_time": "12:00"},
             ),
             say("Too far."),
         )
@@ -1781,12 +1782,102 @@ class ThirdReviewTests(AgentHarness):
         self.confirm()
         for value in (1767225600, "1767225600", 1767225600.5):
             model = self.script(
-                call("propose_task_update", {"task_id": TASK_ID, "due_local": value}),
+                call("propose_task_update", {"task_id": TASK_ID, "due_date": value}),
                 say("Which date?"),
             )
             result = self.chat("Move it")
             self.assertEqual(result["proposals"], [])
-            self.assertIn("YYYY-MM-DDTHH:MM", model.tool_results()[0])
+            self.assertIn("YYYY-MM-DD", model.tool_results()[0])
+
+
+class DateOnlyDeadlineTests(AgentHarness):
+    """A deadline change never keeps the old time of day the student did not give."""
+
+    def test_old_time_with_a_date_only_message_is_caught(self) -> None:
+        """Reproduces the live `ambiguous-date-answered` failure (old 1:00 PM)."""
+        self.confirm()
+        self.script(
+            call(
+                "propose_task_update",
+                {"task_id": TASK_ID, "due_date": "2026-11-27", "due_time": "13:00"},
+            ),
+            say("Does 1:00 PM work?"),
+        )
+        result = self.chat("My lab report deadline moved to this Friday.")
+        self.assertEqual(result["outcome"], "clarification")
+        self.assertEqual(result["proposals"], [])
+        self.assertEqual(result["reply"], "What time on 2026-11-27 is it due?")
+        self.assertEqual(result["model_calls"], 1)
+
+    def test_omitted_time_asks_in_spanish_for_a_spanish_student(self) -> None:
+        """The server-written question follows the student's language."""
+        self.confirm()
+        self.script(
+            call("propose_task_update", {"task_id": TASK_ID, "due_date": "2026-11-27"}),
+            say("¿Te sirve?"),
+        )
+        response = self.client.post(
+            "/api/agent/chat",
+            data={"message": "La entrega pasó al viernes.", **WINDOW},
+            headers={"X-Chat-Language": "es"},
+        )
+        result = response.json()
+        self.assertEqual(result["outcome"], "clarification")
+        self.assertEqual(result["proposals"], [])
+        self.assertEqual(result["reply"], "¿A qué hora vence el 2026-11-27?")
+
+    def test_a_stated_time_is_accepted_even_when_it_matches_the_old_one(self) -> None:
+        """Saying "1 pm" makes the old deadline's time a real answer."""
+        self.confirm()
+        self.script(
+            call(
+                "propose_task_update",
+                {"task_id": TASK_ID, "due_date": "2026-11-27", "due_time": "13:00"},
+            ),
+            say("Apply it to move the deadline."),
+        )
+        (proposal,) = self.chat("The lab moved to Friday at 1 pm.")["proposals"]
+        self.assertEqual(proposal["payload"]["due_local"], "2026-11-27T13:00")
+
+    def test_a_different_time_is_accepted(self) -> None:
+        """An explicit new time proposes normally."""
+        self.confirm()
+        self.script(
+            call(
+                "propose_task_update",
+                {"task_id": TASK_ID, "due_date": "2026-11-27", "due_time": "17:00"},
+            ),
+            say("Apply it."),
+        )
+        (proposal,) = self.chat("5 pm.")["proposals"]
+        self.assertEqual(proposal["payload"]["due_local"], "2026-11-27T17:00")
+
+    def test_relative_deadlines_still_route_through_ask_student(self) -> None:
+        """A relative date such as next Friday is asked about with ask_student."""
+        self.confirm()
+        self.script(call("ask_student", {"question": "Which Friday do you mean?"}))
+        result = self.chat("It is due next Friday.")
+        self.assertEqual(result["outcome"], "clarification")
+        self.assertEqual(result["reply"], "Which Friday do you mean?")
+
+    def test_spelled_out_and_spanish_times_count_as_stated(self) -> None:
+        """Spelled-out English and Spanish clock times are stated, not guessed."""
+        for message in ("Friday at one p.m.", "El viernes a la 1 de la tarde."):
+            with self.subTest(message=message):
+                self.confirm()
+                self.script(
+                    call(
+                        "propose_task_update",
+                        {
+                            "task_id": TASK_ID,
+                            "due_date": "2026-11-27",
+                            "due_time": "13:00",
+                        },
+                    ),
+                    say("Apply it."),
+                )
+                result = self.chat(message)
+                self.assertEqual(len(result["proposals"]), 1)
 
 
 class StudyHoursTests(AgentHarness):

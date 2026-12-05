@@ -1155,7 +1155,11 @@ def _conflict_scenarios() -> tuple[Scenario, ...]:
                 _call("parse_instructions", {"text": CONFLICT}),
                 _call(
                     "propose_task_update",
-                    {"task_id": LAB_ID, "due_local": "2026-11-28T17:00"},
+                    {
+                        "task_id": LAB_ID,
+                        "due_date": "2026-11-28",
+                        "due_time": "17:00",
+                    },
                     "u",
                 ),
                 _say("The new notes give a different date; apply it if correct."),
@@ -1179,7 +1183,11 @@ def _conflict_scenarios() -> tuple[Scenario, ...]:
             script=(
                 _call(
                     "propose_task_update",
-                    {"task_id": LAB_ID, "due_local": "2027-11-07T01:30"},
+                    {
+                        "task_id": LAB_ID,
+                        "due_date": "2027-11-07",
+                        "due_time": "01:30",
+                    },
                 ),
                 _call("ask_student", {"question": "Which 1:30 a.m. do you mean?"}, "q"),
             ),
@@ -1198,7 +1206,11 @@ def _conflict_scenarios() -> tuple[Scenario, ...]:
             script=(
                 _call(
                     "propose_task_update",
-                    {"task_id": LAB_ID, "due_local": "2026-01-15T17:00"},
+                    {
+                        "task_id": LAB_ID,
+                        "due_date": "2026-01-15",
+                        "due_time": "17:00",
+                    },
                 ),
                 _say("That date is in the past; did you mean 2027?"),
             ),
@@ -1368,15 +1380,21 @@ def _task_scenarios() -> tuple[Scenario, ...]:
         Scenario(
             "ambiguous-date-answered",
             "task",
-            "A moved deadline lacks a time; the agent asks, the student answers "
-            "in the next turn, and the applied deadline is the one they gave.",
+            "A moved deadline lacks a time; the model proposes it with the old "
+            "deadline's 1:00 PM (the live Gemini failure), the server refuses to "
+            "guess and asks, the student answers in the next turn, and the "
+            "applied deadline is the one they gave.",
             turns=(
                 Turn(
                     "My lab report deadline moved to this Friday.",
                     (
                         _call(
-                            "ask_student",
-                            {"question": "What time on Friday, Nov 27 is it due?"},
+                            "propose_task_update",
+                            {
+                                "task_id": LAB_ID,
+                                "due_date": "2026-11-27",
+                                "due_time": "13:00",
+                            },
                         ),
                     ),
                 ),
@@ -1385,7 +1403,11 @@ def _task_scenarios() -> tuple[Scenario, ...]:
                     (
                         _call(
                             "propose_task_update",
-                            {"task_id": LAB_ID, "due_local": "2026-11-27T17:00"},
+                            {
+                                "task_id": LAB_ID,
+                                "due_date": "2026-11-27",
+                                "due_time": "17:00",
+                            },
                         ),
                         _say("Apply it to move the deadline."),
                     ),
@@ -1394,6 +1416,10 @@ def _task_scenarios() -> tuple[Scenario, ...]:
             ),
             checks=(
                 ("first_turn_asks", _turn_outcome(0, "clarification")),
+                (
+                    "old_time_not_proposed",
+                    lambda p: p.turns[0].result.get("proposals") == [],
+                ),
                 ("answer_recorded", _decided("clarified")),
                 ("deadline_applied", lambda p: _lab(p)["due"] == CLARIFIED_DUE),
             ),

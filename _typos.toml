@@ -32,26 +32,23 @@ Regresion = "Regresion"
 # intake/texts_errors.py, agent/texts_errors.py, agent/messages.py) and their
 # tests, which typos mistakes for English misspellings: "momento" (moment),
 # "posible" (possible), "importante" (important), "calcular" (to work out),
-# "varios" (several), "ser" (to be), "hace" (makes, as in "no hace falta"),
-# "termine" (finishes), "completaste" (you completed), "avance" (progress) and
-# "informe" (report, a sample assignment title in tests).
+# "varios" (several), "ser" (to be), "termine" (finishes), "completaste" (you
+# completed) and "avance" (progress). ("hace" and "informe" are listed below.)
 momento = "momento"
 posible = "posible"
 importante = "importante"
 calcular = "calcular"
 varios = "varios"
 ser = "ser"
-hace = "hace"
 termine = "termine"
 completaste = "completaste"
 avance = "avance"
-informe = "informe"
 # Spanish words in the interface catalogs (ui/src/i18n/es/*.js) and their tests:
 # "historial" (history), "programa" (program, as in "programa del curso"),
 # "recordarme" (remind me), "vas" (you go), "administrar" (to manage),
-# "clases" (classes), "cliente" (client), "controles" (controls), "curso"
-# (course), "frase" (phrase), "periodos" (periods), "productos" (products),
-# "profesor" (professor) and "registres" (you log).
+# "cliente" (client), "controles" (controls), "frase" (phrase), "periodos"
+# (periods), "productos" (products) and "registres" (you log). ("clases",
+# "curso" and "profesor" are listed below.)
 Historial = "Historial"
 historial = "historial"
 Programa = "Programa"
@@ -60,15 +57,35 @@ Recordarme = "Recordarme"
 Vas = "Vas"
 vas = "vas"
 administrar = "administrar"
-clases = "clases"
 cliente = "cliente"
 controles = "controles"
-curso = "curso"
 frase = "frase"
 periodos = "periodos"
 productos = "productos"
-profesor = "profesor"
 registres = "registres"
+# Spanish words in the Spanish-syllabus reader (intake/language.py, when.py,
+# documents.py, weights.py) and its tests and evaluation documents
+# (evaluation/intake/bundles.json, split "spanish"). Each is correct Spanish
+# that the English dictionary would rewrite, so it is kept as written.
+curso = "curso"
+semestre = "semestre"
+informe = "informe"
+presentacion = "presentacion"
+requiere = "requiere"
+limite = "limite"
+hace = "hace"
+tema = "tema"
+profesional = "profesional"
+reportes = "reportes"
+profesor = "profesor"
+individuales = "individuales"
+evaluacion = "evaluacion"
+equivalen = "equivalen"
+componentes = "componentes"
+clases = "clases"
+sesion = "sesion"
+# Stem of the regex alternative "categor[ií]as?" in intake/weights.py.
+categor = "categor"
 
 [files]
 extend-exclude = [
