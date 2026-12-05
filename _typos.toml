@@ -46,6 +46,29 @@ termine = "termine"
 completaste = "completaste"
 avance = "avance"
 informe = "informe"
+# Spanish words in the interface catalogs (ui/src/i18n/es/*.js) and their tests:
+# "historial" (history), "programa" (program, as in "programa del curso"),
+# "recordarme" (remind me), "vas" (you go), "administrar" (to manage),
+# "clases" (classes), "cliente" (client), "controles" (controls), "curso"
+# (course), "frase" (phrase), "periodos" (periods), "productos" (products),
+# "profesor" (professor) and "registres" (you log).
+Historial = "Historial"
+historial = "historial"
+Programa = "Programa"
+programa = "programa"
+Recordarme = "Recordarme"
+Vas = "Vas"
+vas = "vas"
+administrar = "administrar"
+clases = "clases"
+cliente = "cliente"
+controles = "controles"
+curso = "curso"
+frase = "frase"
+periodos = "periodos"
+productos = "productos"
+profesor = "profesor"
+registres = "registres"
 
 [files]
 extend-exclude = [
