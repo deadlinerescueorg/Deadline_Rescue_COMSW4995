@@ -899,6 +899,15 @@ summary {
   outline-offset: 2px;
 }
 
+/* Forced colours drop backgrounds and shadows; mark the choice by outline. */
+@media (forced-colors: active) {
+  .swatches label:has(input:checked),
+  .segmented input:checked + span {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
 /* ---------- Assignments: progress, not paperwork ---------- */
 
 .assignments {
