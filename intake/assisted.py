@@ -81,6 +81,7 @@ from .documents import (
     workspace_zone,
 )
 from .kinds import annotate_kinds
+from .language import is_spanish
 from .layout import row
 from .suggest import add_suggestions, suggest_draft, upload_date
 from .weights import (
@@ -366,6 +367,8 @@ class _Document:
             self.starts.append(offset)
             offset += len(text) + 1
         self.text = " ".join(normalized)
+        # A Spanish document reads numeric dates day-first (intake.language).
+        self.day_first = is_spanish(self.text)
         # Each physical line, normalized and raw (tabs kept for table rows).
         self.lines = [
             (normalize(line), line) for page in pages for line in page.splitlines()
@@ -403,8 +406,10 @@ class _Document:
         return [raw for line, raw in self.lines if quote in line]
 
 
-# An AM/PM marker right after a time ("09:00 PM", "9 p.m.").
-MERIDIEM = re.compile(r" ?[ap]\.? ?m\b\.?", re.IGNORECASE)
+# An AM/PM marker right after a time ("09:00 PM", "9 p.m.", "9 de la noche").
+MERIDIEM = re.compile(
+    r" ?[ap]\.? ?m\b\.?| de la (?:ma[ñn]ana|madrugada|tarde|noche)\b", re.IGNORECASE
+)
 # Characters that join the parts of one date or time ("11/25", "11:59").
 _JOINERS = frozenset("/:")
 
@@ -527,7 +532,11 @@ def read_due(
         return "", NOTE_MISSING
     text = document.text
     readings = {
-        deadline(text[start:end] + _clock_tail(text[end:]), workspace)
+        deadline(
+            text[start:end] + _clock_tail(text[end:]),
+            workspace,
+            day_first=document.day_first,
+        )
         for start, end in spans
     }
     return readings.pop() if len(readings) == 1 else ("", NOTE_MULTIPLE)
@@ -567,7 +576,7 @@ def when_due(
     if result[0] or not due_text:
         return result
     readings = {
-        _row_reading(cells, due_text, title, workspace)
+        _row_reading(cells, due_text, title, (workspace, document.day_first))
         for line in document.lines_with(normalize(quote))
         if (cells := row(line)) is not None
     }
@@ -576,9 +585,13 @@ def when_due(
 
 
 def _row_reading(
-    cells: list[str], due_text: str, title: str, workspace: ZoneInfo | None
+    cells: list[str], due_text: str, title: str, context: tuple[ZoneInfo | None, bool]
 ) -> tuple[str, str] | None:
-    """Read one table row's date cell with this work's due time, if it has both."""
+    """Read one table row's date cell with this work's due time, if it has both.
+
+    ``context`` is the workspace zone and whether the document is day-first.
+    """
+    workspace, day_first = context
     dated = [cell for cell in cells if DATE.search(cell)]
     if len(dated) != 1 or len(DATE.findall(dated[0])) != 1:
         return None
@@ -589,7 +602,7 @@ def _row_reading(
         after = cell[cue.end() :]
         if DATE.search(after) or not _points_at(due_text, dated[0], after):
             return None
-        return deadline(f"{dated[0]} {after}", workspace)
+        return deadline(f"{dated[0]} {after}", workspace, day_first=day_first)
     return None
 
 

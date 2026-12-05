@@ -28,6 +28,15 @@ same row); tables whose header names a work and a date column; a lone ``Due``
 line that names the work on the next line; and lines that mention an
 assignment without assigning one (cancelled rows, exam review sessions, policy
 sentences with ``must`` or ``no``). Ambiguity still leaves ``due`` blank.
+
+Spanish syllabi use the same rules with Spanish words: due cues (``fecha
+límite``, ``entrega``, ``se entrega``, ``vence``), assignment nouns (``tarea``,
+``examen``, ``parcial``, ``proyecto``, ``laboratorio``, ``prueba``), course
+headings (``Curso:``) and table headers, with the dates and times of
+:mod:`intake.when`. :func:`extract` decides the document's language once
+(:func:`intake.language.is_spanish`); in a Spanish document a numeric date such
+as ``07/12/2026`` is read day-first and the note says so, and in any other
+document it is read exactly as before.
 """
 
 import re
@@ -41,6 +50,7 @@ from zoneinfo import ZoneInfo
 from typing_extensions import TypedDict
 
 from .calendars import CalendarError, zone
+from .language import is_spanish
 from .layout import Table, cells, header, is_separator, plain, row
 from .pdf import (
     MAX_CONTENT,
@@ -67,6 +77,7 @@ from .when import (
     NOTE_VERIFY,
     NOTE_ZONED,
     RELATIVE,
+    WEEKDAY_ES,
     ZONE_SUFFIX,
     convert,
     deadline,
@@ -115,6 +126,8 @@ NOT_A_DEPARTMENT = (
     "FALL|SPRING|SUMMER|WINTER|TERM|YEAR|JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP"
     "|SEPT|OCT|NOV|DEC|JUNE|JULY|MARCH|APRIL|AUGUST|TOTAL|ROOM|PAGE|WEEK|UNIT"
     "|DAY|GRADE|SCORE|POINTS|CLASS|LEVEL|TABLE|FIGURE|ITEM|STEP|PART"
+    # Spanish layout words ("CURSO 2026", "AULA 1012", "TEMA 1234").
+    "|CURSO|AULA|SALA|TEMA|GRUPO|CLASE|SEMANA|SESION|PAGINA|NOTA|TOTAL|ENE|ABR|AGO|DIC"
 )
 COURSE = re.compile(
     rf"\b(?!(?:{NOT_A_DEPARTMENT})(?![A-Z]))[A-Z]{{2,6}}\s{{0,3}}[A-Z]{{0,2}}\d{{3,4}}[A-Z]?\b"
@@ -122,32 +135,59 @@ COURSE = re.compile(
 COURSE_LINE = re.compile(rf"^{COURSE.pattern}")
 TASK = re.compile(
     r"\b(?:problem set|assignment|homework|lab|essay|report|project|quiz|exam"
-    r"|draft|worksheet|presentation|reflection|paper|midterm|pset|hw)\d*\b",
+    r"|draft|worksheet|presentation|reflection|paper|midterm|pset|hw"
+    # Spanish: "Entrega 3" names work (see DUE), "trabajo" only with a kind.
+    r"|tareas?|laboratorios?|pr[aá]cticas?|proyectos?|ensayos?|informes?"
+    r"|reportes?|presentaci[oó]n|presentaciones|ex[aá]men(?:es)?|parcial(?:es)?"
+    r"|pruebas?|cuestionarios?|talleres|taller|entrega[ \t]{1,3}\d+"
+    r"|trabajos?[ \t]{1,3}(?:pr[aá]cticos?|finales?|en[ \t]{1,3}grupo|grupal))"
+    r"\d*\b",
     re.IGNORECASE,
 )
+# "entrega" is a cue unless it names the work ("Entrega 3:", "Entrega 3 –").
 DUE = re.compile(
-    r"\b(?:due(?:\s+(?:date|by|on))?|deadline|submit\s+by|hand\s+in\s+by)\b"
+    r"\b(?:due(?:\s+(?:date|by|on))?|deadline|submit\s+by|hand\s+in\s+by"
+    r"|fecha[ \t]{1,3}(?:l[ií]mite|de[ \t]{1,3}entrega|tope)"
+    r"|(?:se[ \t]{1,3})?entrega(?![ \t]{1,3}\d{1,2}(?:[ \t]{0,3}[:.)–-]|[ \t]{0,3}$))"
+    r"(?:[ \t]{1,3}(?:para[ \t]{1,3})?el)?"
+    r"|vence|vencen|vencimiento|plazo[ \t]{1,3}de[ \t]{1,3}entrega)\b"
     r"\s*[:–-]?\s*",
     re.IGNORECASE,
 )
-HEADING = re.compile(r"Course:\s*(.+)", re.IGNORECASE)
+HEADING = re.compile(r"(?:Course|Curso|Asignatura|Materia):\s*(.+)", re.IGNORECASE)
 LEAD_HASH = re.compile(r"#{1,6}\s")
 # A line that is only a due cue ("Due"): the work is named on the next line.
-BARE_DUE = re.compile(r"(?:due|deadline)s?\s*[:–-]?", re.IGNORECASE)
+BARE_DUE = re.compile(
+    r"(?:due|deadline|entrega|fecha[ \t]{1,3}l[ií]mite|vence)s?\s*[:–-]?",
+    re.IGNORECASE,
+)
 # Exam review sessions and cancelled meetings are not assignments. "Peer
 # review" and "critical review" are, so review needs an exam word before it.
 REVIEW = re.compile(
     r"\b(?:exam|midterm|quiz|test|final)\b[^.|]{0,12}\breview\b"
-    r"|\breview\s+sessions?\b",
+    r"|\breview\s+sessions?\b"
+    r"|\b(?:examen|parcial|quiz|prueba)\b[^.|]{0,12}\b(?:repaso|revisi[oó]n)\b"
+    r"|\brepaso[ \t]{1,3}(?:del?|para)[ \t]{1,3}(?:el[ \t]{1,3})?"
+    r"(?:examen|parcial|final|quiz|prueba)\b"
+    r"|\bsesi[oó]n(?:es)?[ \t]{1,3}de[ \t]{1,3}(?:repaso|revisi[oó]n)\b",
     re.IGNORECASE,
 )
-CANCELLED = re.compile(r"\bcancell?ed\b", re.IGNORECASE)
+CANCELLED = re.compile(
+    r"\bcancell?ed\b|\b(?:cancelad|suspendid|pospuest)[oa]s?\b", re.IGNORECASE
+)
 # Registrar deadlines ("add deadline", "last day to drop") are not coursework,
 # even beside a date.
 ADMIN = re.compile(
     r"\b(?:add|drop|withdraw(?:al)?|registration)\b[^.|]{0,20}"
-    r"\bdeadline\b",
+    r"\bdeadline\b"
+    # "fecha límite para dar de baja / matricularse / retirar la asignatura".
+    r"|\bfecha[ \t]{1,3}l[ií]mite\b[^.|]{0,40}\b(?:baja|retiro|retirar|matr[ií]cula"
+    r"|matricular(?:se)?|inscripci[oó]n|inscribirse|a[ñn]adir|agregar)\b",
     re.IGNORECASE,
+)
+# "El martes 3 de noviembre" before a date: a weekday that is not part of a title.
+WEEKDAY_BEFORE_DATE = re.compile(
+    rf"[ \t]{{1,3}}(?:{WEEKDAY_ES})[ \t,]{{0,3}}$", re.IGNORECASE
 )
 # "by 1:00 PM that lab day" and "on the following lab day" repeat every week
 # and name no single assignment.
@@ -156,18 +196,30 @@ RECURRING = re.compile(
     re.IGNORECASE,
 )
 # A clock time at the start of a line: "11:59pm", "5 PM", "17:00", "noon".
-WHEN = re.compile(r"\d{1,2}:\d{2}|\d{1,2}\s?[ap]\.?m\b|noon", re.IGNORECASE)
+WHEN = re.compile(
+    r"\d{1,2}:\d{2}|\d{1,2}\s?[ap]\.?m\b|noon|medianoche|mediod[ií]a",
+    re.IGNORECASE,
+)
 # Verbs that make the start of a line a descriptive sentence ("Problem sets are
 # programming assignments", "Entries can be revised") rather than a name.
-DESCRIBING = frozenset({"are", "can", "will", "may"})
+DESCRIBING = frozenset(
+    {"are", "can", "will", "may", "son", "pueden", "podrán", "serán", "será"}
+)
 # A leading size requirement ("2,000-2,500 words") is not an assignment name.
-LENGTH_UNITS = frozenset({"word", "words", "page", "pages", "slide", "slides"})
+LENGTH_UNITS = frozenset(
+    {"word", "words", "page", "pages", "slide", "slides"}
+    | {"palabra", "palabras", "página", "páginas", "diapositivas", "pagina", "paginas"}
+)
 # Rules and negations ("must", "there will be", "no final exam") describe
 # policy rather than name an assignment.
 POLICY = re.compile(
     r"\b(?:must|shall|should|cannot|can't|won't|never|not|required)\b"
     r"|\bno\b(?!\.)"
-    r"|\b(?:there|you|your|each|every|students?)\b.*\b(?:will|can|may)\b",
+    r"|\b(?:there|you|your|each|every|students?)\b.*\b(?:will|can|may)\b"
+    r"|\b(?:debe|deben|deber[aá]n?|nunca|tampoco|obligatori[oa]s?)\b"
+    r"|\bse[ \t]{1,3}requiere\b"
+    r"|\b(?:los[ \t]{1,3}estudiantes|cada|el[ \t]{1,3}estudiante)\b.*"
+    r"\b(?:podr[aá]n?|pueden|puede)\b",
     re.IGNORECASE,
 )
 # An assignment noun must be among the first words of a line, or the line has
@@ -178,7 +230,7 @@ JUNK = " #•|:–—-\t(*["
 LIST_NUMBER = re.compile(r"^\d+[.)]\s+")
 # A sentence ends at a period after a word of three or more letters, so "no."
 # and "Dr." do not end a title.
-SENTENCE = re.compile(r"(?<=[A-Za-z]{3})[.?!]\s+(?=[A-Z])")
+SENTENCE = re.compile(r"(?<=[A-Za-zÀ-ÿ]{3})[.?!]\s+(?=[A-ZÁÉÍÓÚÑ¿¡])")
 # A label that ends in a number is the whole title when six or more words of
 # description follow its colon, or three or more that end in a full stop: a
 # long description or an instruction is not part of the name.
@@ -187,11 +239,15 @@ MIN_DESCRIPTION_WORDS = 6
 MIN_INSTRUCTION_WORDS = 3
 # A title stops where its date starts, and loses a trailing verb or preposition
 # ("Homework 4 is", "Midterm on").
-TRAILING = frozenset({"is", "are", "was", "were", "will", "be", "on", "at", "by"})
+TRAILING = frozenset(
+    {"is", "are", "was", "were", "will", "be", "on", "at", "by"}
+    | {"es", "son", "será", "serán", "el", "del", "de", "para", "hasta", "antes"}
+)
 # Imperative instructions such as "Submit your report online" belong to the
 # preceding assignment, even when they repeat its name.
 CONTINUATION = re.compile(
-    r"^(?:submit|upload|bring|include|write|read|complete|your|the|this)\b",
+    r"^(?:submit|upload|bring|include|write|read|complete|your|the|this"
+    r"|entregue|suba|traiga|incluya|escriba|lea|su|sus|este|esta)\b",
     re.IGNORECASE,
 )
 
@@ -337,7 +393,8 @@ def title_of(lines: list[str]) -> str:
     title = DUE.split(plain(first), maxsplit=1)[0]
     dated = DATE.search(title)
     if dated and dated.start() > 0:
-        title = title[: dated.start()]
+        # "Examen parcial el martes 1 de diciembre": the weekday goes with the date.
+        title = WEEKDAY_BEFORE_DATE.sub("", title[: dated.start()])
     title = COURSE_LINE.sub("", title).strip(JUNK)
     title = LIST_NUMBER.sub("", title)
     label = numbered_label(title)
@@ -366,7 +423,28 @@ def numbered_label(title: str) -> str:
     return label.strip() if colon and ends_in_number and long else ""
 
 
-def shared_date(line: str, workspace: ZoneInfo | None) -> tuple[str, str] | None:
+class Context(NamedTuple):
+    """How the dates of one document are read.
+
+    ``workspace`` is the student's zone (a deadline in a named zone is
+    converted to it) and ``day_first`` says the document is Spanish, so
+    ``07/12/2026`` is 7 December (see :func:`intake.when.deadline`).
+    """
+
+    workspace: ZoneInfo | None = None
+    day_first: bool = False
+
+    def deadline(self, tail: str) -> tuple[str, str]:
+        """Read the deadline in ``tail`` under this context."""
+        return deadline(tail, self.workspace, day_first=self.day_first)
+
+
+#: Month-first dates and no workspace zone: the reading every call used before
+#: the context existed.
+ENGLISH_CONTEXT = Context()
+
+
+def shared_date(line: str, context: Context) -> tuple[str, str] | None:
     """Combine a table row's date cell with a ``due 11:59 pm`` note in the row.
 
     ``| 9 | Feb 3 2025 | Circuits | Homework 1 due 11:59 pm`` states the date in
@@ -384,7 +462,7 @@ def shared_date(line: str, workspace: ZoneInfo | None) -> tuple[str, str] | None
     tail = line[cue.end() :]
     if len(dates) != 1 or DATE.search(tail):
         return None
-    return deadline(f"{dates[0][0]} {tail}", workspace)
+    return context.deadline(f"{dates[0][0]} {tail}")
 
 
 def build(
@@ -439,7 +517,7 @@ def opens_with_when(text: str) -> bool:
 
 
 def candidate(
-    lines: list[str], origin: Origin, workspace: ZoneInfo | None = None
+    lines: list[str], origin: Origin, context: Context = ENGLISH_CONTEXT
 ) -> Candidate | None:
     """Build a reviewable candidate from the lines describing one assignment.
 
@@ -452,9 +530,9 @@ def candidate(
     if is_heading(lines) or (RECURRING.search(lines[0]) and not DATE.search(excerpt)):
         return None
     due = DUE.search(excerpt)
-    result = shared_date(lines[0], workspace)
+    result = shared_date(lines[0], context)
     if result is None:
-        result = deadline(excerpt[due.end() :] if due else excerpt, workspace)
+        result = context.deadline(excerpt[due.end() :] if due else excerpt)
     return build(title_of(lines), excerpt, result, origin)
 
 
@@ -463,7 +541,7 @@ def table_candidates(
     line: str,
     table: Table,
     origin: Origin,
-    workspace: ZoneInfo | None,
+    context: Context,
 ) -> list[Candidate]:
     """Read one assignment per ``;``-separated title in a table row.
 
@@ -478,11 +556,11 @@ def table_candidates(
         return []
     names = [n.strip(JUNK) for n in plain(work).split(";")]
     names = [n for n in names if not ADMIN.search(n)]
-    result = deadline(row_cells[table.date], workspace)
+    result = context.deadline(row_cells[table.date])
     cue = DUE.search(work)
     if not result[0] and cue and not DATE.search(work[cue.end() :]):
         # "Homework 1 due 11:59 pm" under a Date column supplies the time.
-        result = deadline(f"{row_cells[table.date]} {work[cue.end() :]}", workspace)
+        result = context.deadline(f"{row_cells[table.date]} {work[cue.end() :]}")
     return [build(name, line, result, origin) for name in names if name]
 
 
@@ -507,10 +585,10 @@ class Scanner:
     page. The scanner remembers the current course across pages.
     """
 
-    def __init__(self, source: str, workspace: ZoneInfo | None) -> None:
+    def __init__(self, source: str, context: Context) -> None:
         """Start with no course, no pending lines and no table."""
         self.source = source
-        self.workspace = workspace
+        self.context = context
         self.result: list[Candidate] = []
         self.course = ""
         self.page = 1
@@ -531,7 +609,7 @@ class Scanner:
     def close(self) -> None:
         """Turn the pending lines into a candidate."""
         if self.pending:
-            found = candidate(self.pending, self.origin(), self.workspace)
+            found = candidate(self.pending, self.origin(), self.context)
             if found:
                 self.result.append(found)
         self.pending = []
@@ -585,7 +663,7 @@ class Scanner:
             self.table = None
             return False
         self.result.extend(
-            table_candidates(parsed, line, self.table, self.origin(), self.workspace)
+            table_candidates(parsed, line, self.table, self.origin(), self.context)
         )
         return True
 
@@ -739,7 +817,8 @@ def extract(
     """
     if sum(map(len, pages)) > MAX_TEXT:
         raise DocumentError(TOO_LONG)
-    scanner = Scanner(source, workspace_zone(timezone))
+    day_first = is_spanish("\n".join(pages))
+    scanner = Scanner(source, Context(workspace_zone(timezone), day_first))
     for number, page in enumerate(pages, 1):
         scanner.page = number
         for raw in page.splitlines():
