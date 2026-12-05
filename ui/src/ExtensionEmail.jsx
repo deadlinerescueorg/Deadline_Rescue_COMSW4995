@@ -113,10 +113,14 @@ export function ExtensionEmailDialog({ request, onClose }) {
       },
       (error) => {
         if (controller.signal.aborted) return;
-        // 404/409 describe the plan, not a fault: the assignment fits, or is
-        // not at risk yet. That is good news, so it is said calmly and
-        // without a retry that could only give the same answer.
-        if (error.status === 404 || error.status === 409) {
+        // The server's "nothing to ask for" 409s (the assignment fits, or is
+        // not at risk yet) are good news, so they are said calmly and without
+        // a retry that could only give the same answer. Every other failure,
+        // including retryable 409s, keeps the alert and "Try again".
+        if (
+          error.status === 409 &&
+          /nothing to ask for/i.test(String(error.detail ?? ""))
+        ) {
           setState({ phase: "nothing", message: error.message });
           return;
         }

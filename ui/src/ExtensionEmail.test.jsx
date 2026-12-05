@@ -215,6 +215,19 @@ describe("ExtensionEmailButton", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(screen.getByText(/pick that one instead/i)).toBeTruthy();
   });
+
+  it("keeps a retryable conflict as an error with Try again", async () => {
+    stub(
+      reply(409, {
+        detail: "The plan could not be worked out just now. Try again.",
+      }),
+    );
+    await open(userEvent.setup());
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "could not be worked out",
+    );
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
 });
 
 const TASKS = [
