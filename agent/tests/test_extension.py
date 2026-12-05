@@ -33,8 +33,9 @@ from agent.extension import (
     when_text,
 )
 from scheduling.api import app as scheduling_app
-from scheduling.api import planning_time
+from scheduling.api import planning_time, triage_cache_clear
 from scheduling.models import ScheduleRequest, Task
+from scheduling.solver import SolveResult, solve_schedule
 
 ZONE = "America/New_York"
 NOW = datetime(2026, 11, 25, 14, tzinfo=UTC)
@@ -327,6 +328,49 @@ class ExtensionDraftTests(ExtensionHarness):
         self.assertIn("after your two-week plan", detail)
         self.assertIn("head start", detail)
         self.assertEqual(self.requests, [])
+
+    def test_the_preview_and_the_endpoint_share_one_triage_answer(self) -> None:
+        """Both read the same shortfalls, so they can never disagree.
+
+        The preview ranks assignments at risk from a triage plan and the
+        endpoint decides whether one is short from another. When equally
+        weighted assignments compete for one stretch, either may be left
+        short, and two independent solves (the solver runs in parallel) can
+        pick differently: the picker then defaulted to an assignment the
+        endpoint said fitted. The same request must be solved once.
+        """
+        self.save(
+            assignment(ESSAY, "Essay", "normal"), assignment(QUIZ, "Quiz", "normal")
+        )
+        real = solve_schedule
+        triage_solves: list[int] = []
+
+        def counting(request: ScheduleRequest, *, triage: bool = False) -> SolveResult:
+            if triage:
+                triage_solves.append(1)
+            return real(request, triage=triage)
+
+        triage_cache_clear()
+        with patch("scheduling.api.solve_schedule", counting):
+            preview = self.client.post("/api/scheduling/preview", json=WINDOW).json()
+            self.assertTrue(preview["at_risk"])
+            response = self.draft(task_id=preview["at_risk"][0], headers={})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(triage_solves), 1)
+
+    def test_every_assignment_the_preview_ranks_at_risk_can_ask_for_time(self) -> None:
+        """The picker's default never meets "that fits, nothing to ask for"."""
+        self.save(
+            assignment(ESSAY, "Essay", "normal"), assignment(QUIZ, "Quiz", "normal")
+        )
+        for attempt in range(12):
+            preview = self.client.post("/api/scheduling/preview", json=WINDOW).json()
+            self.assertEqual(preview["result"]["status"], "infeasible")
+            self.assertTrue(preview["at_risk"])
+            for task_id in preview["at_risk"]:
+                with self.subTest(attempt=attempt, task=task_id):
+                    response = self.draft(task_id=task_id, headers={})
+                    self.assertEqual(response.status_code, 200, response.text)
 
     def test_unknown_assignments_are_404(self) -> None:
         """Only saved assignments in the window can be written about."""

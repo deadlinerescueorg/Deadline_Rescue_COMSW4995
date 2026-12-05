@@ -58,12 +58,13 @@ from scheduling.api import (
     SchedulePreview,
     current_version,
     delete_workspace_data,
+    triage_result,
     workspace_request,
 )
 from scheduling.api import app as scheduling_app
 from scheduling.models import ScheduleRequest
 from scheduling.plan_store import PlanStore
-from scheduling.solver import SolveStatus, solve_schedule
+from scheduling.solver import SolveStatus
 from scheduling.validation import TaskShortfall, task_shortfalls
 
 from . import extension, identity
@@ -505,7 +506,10 @@ def _cut_short(
             start_date=body.start_date, timezone=_timezone(body.timezone)
         )
         request = workspace_request(ws.owner, window, ws.now, ws.plans).request
-        result = solve_schedule(request, triage=True)
+        # The same answer the preview's at-risk ranking read (see
+        # ``triage_result``), so the picker's default is never a task this
+        # route calls fitting.
+        result = triage_result(request)
         if result.status not in (
             SolveStatus.FEASIBLE,
             SolveStatus.OPTIMAL,
