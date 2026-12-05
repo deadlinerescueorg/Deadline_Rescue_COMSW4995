@@ -166,7 +166,7 @@ class SpanishTurnTests(AgentHarness):
         """An invented quotation is replaced by the Spanish marker."""
         self.confirm(assignment(excerpt=POLICY))
         self.script(
-            say('El programa dice "Las entregas tardías son gratis para siempre."')
+            say('El program dice "Las entregas tardías son gratis para siempre."')
         )
         result = self.chat_es("¿Cuál es la política de entregas tardías?")
         self.assertIn(text("es", "unverified_quote"), result["reply"])

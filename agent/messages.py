@@ -37,8 +37,8 @@ _SPANISH_WORDS: Final = frozenset(
         *("tengo", "tiene", "tienes", "puedo", "puedes", "quiero", "necesito"),
         *("hola", "gracias", "favor", "esta", "este", "esto", "como", "cuando"),
         *("donde", "cual", "cuanto", "muy", "pero", "tambien", "ayuda", "ayudame"),
-        *("tarea", "examen", "entrega", "fecha", "clase", "curso", "semana"),
-        *("hoy", "manana", "ya", "estoy", "estas", "fue", "ser", "ver", "mas"),
+        *("tarea", "examen", "entrega", "fecha", "clase", "cursor", "semana"),
+        *("hoy", "manana", "ya", "estoy", "estas", "fue", "set", "ver", "mas"),
         *("menos", "nada", "algo", "todo", "todos"),
     }
 )
@@ -170,7 +170,7 @@ _ES: Final[dict[str, str]] = {
     "imported_calendar": "el calendario adjunto, importado",
     "plan_preview": "una vista previa del plan, aquí abajo",
     "memory_blocked": (
-        "No pude leer tu espacio de trabajo guardado en este momento. "
+        "No pude leer tu espacio de trabajo guardado en este memento. "
         "No cambié tu plan ni tus registros."
     ),
     "timed_out": "Esto tardó más de lo permitido. {changes}",
@@ -181,7 +181,7 @@ _ES: Final[dict[str, str]] = {
     "tool_failed": (
         "No pude completar {name} después de {count} intentos: {summary} {changes}"
     ),
-    "try_again": " Inténtalo de nuevo en un momento.",
+    "try_again": " Inténtalo de nuevo en un memento.",
     "model_failure": "{detail} {changes}{again}",
     "busy_daily": (
         "El asistente está muy ocupado y llegó a su límite diario de mensajes."
