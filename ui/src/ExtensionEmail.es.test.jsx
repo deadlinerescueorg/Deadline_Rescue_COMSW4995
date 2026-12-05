@@ -99,7 +99,7 @@ describe("ExtensionEmailButton in Spanish", () => {
     const user = userEvent.setup();
     await open(user);
     const choice = await screen.findByRole("combobox", {
-      name: "Idioma del correo",
+      name: "Escribirlo en",
     });
     expect(choice.value).toBe("es");
     expect(
