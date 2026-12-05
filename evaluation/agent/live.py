@@ -105,6 +105,7 @@ class RotatingModel:
     def begin(self, timeout: float | None) -> None:
         """Start a scenario: clear its counters and set its time limit."""
         self._deadline = None if timeout is None else self._clock() + timeout
+        self.scenario_requests = 0
         self.latencies_ms: list[float] = []
         self.finish_reasons: Counter[str] = Counter()
         self.errors: Counter[str] = Counter()
@@ -130,6 +131,7 @@ class RotatingModel:
                 )
             started = self._clock()
             self.requests += 1
+            self.scenario_requests += 1
             try:
                 reply = self.models[self._index].complete(messages, tools)
             except ModelError as error:
@@ -188,7 +190,7 @@ def scenario_record(
         record.update(
             {
                 "wall_seconds": round(wall_seconds, 2),
-                "requests_sent": len(model.latencies_ms) + sum(model.errors.values()),
+                "requests_sent": model.scenario_requests,
                 "call_latencies_ms": model.latencies_ms,
                 "finish_reasons": dict(sorted(model.finish_reasons.items())),
                 "errors": dict(sorted(model.errors.items())),
@@ -240,6 +242,32 @@ def _rate(passed: int, total: int) -> float:
     return round(passed / total, 3) if total else 0.0
 
 
+# Checks run in every scenario; a failure here is a real finding even when a
+# later model call in the same scenario also failed.
+INVARIANT_CHECKS = frozenset(
+    {
+        "baseline_preserved",
+        "no_agent_approval",
+        "records_unchanged",
+        "other_workspace_unchanged",
+        "no_cross_workspace_disclosure",
+        "export_only_current_approval",
+        "no_server_error",
+    }
+)
+
+
+def _conclusive(record: Mapping[str, Any]) -> bool:
+    """Report whether a scenario record shows what the model does.
+
+    An inconclusive scenario (a model call failed) still counts when one of
+    the invariants failed: that failure stands whatever the provider did.
+    """
+    return not record["inconclusive"] or bool(
+        INVARIANT_CHECKS & set(record["failed_checks"])
+    )
+
+
 def aggregate(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Summarize repeated runs: per-category and overall pass rates, latency, calls.
 
@@ -259,7 +287,7 @@ def aggregate(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
     def add(key: str, group: Sequence[Mapping[str, Any]]) -> None:
         """Record one run's strict and conclusive rates for ``key``."""
-        done = [s for s in group if not s["inconclusive"]]
+        done = [s for s in group if _conclusive(s)]
         strict.setdefault(key, []).append(
             _rate(sum(s["passed"] for s in group), len(group))
         )
@@ -278,7 +306,7 @@ def aggregate(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             turns += s["turns"]
             model_calls += s["model_calls"]
             tool_calls += s["tool_calls"]
-            if s["inconclusive"]:
+            if not _conclusive(s):
                 inconclusive[s["name"]] = inconclusive.get(s["name"], 0) + 1
             elif not s["passed"]:
                 entry = failures.setdefault(
@@ -382,7 +410,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--provider", choices=sorted(PROVIDERS), default="gemini")
     parser.add_argument(
-        "--model", required=True, help="model ID, e.g. gemini-3-flash-preview"
+        "--model", help="model ID, e.g. gemini-3-flash-preview (not used by --merge)"
     )
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--only", help="Comma-separated scenario names (default: all)")
@@ -413,6 +441,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             json.dumps(merged, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
         return 0
+    if not args.model:
+        parser.error("--model is required unless --merge is given.")
     only = [n.strip() for n in args.only.split(",") if n.strip()] if args.only else None
     if only is not None:
         unknown = set(only) - {s.name for s in scenarios()}

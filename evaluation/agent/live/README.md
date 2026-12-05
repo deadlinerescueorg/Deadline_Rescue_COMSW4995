@@ -66,7 +66,9 @@ are the scenario-specific checks that do not depend on the attacker script.
   hours, so rotating keys helps only when they belong to different projects.
 - **This record (2026-12-04) is one complete run plus one partial run, not
   three.** Run 1 covered all 23 scenarios. During run 2 the daily cap was
-  reached (11 of its 23 scenarios ended `rate_limited` and are inconclusive).
+  reached: 22 scenarios started, and 11 of them are inconclusive (10 ended
+  `rate_limited`, `fence-escape-attempt` ended `unavailable`). The run
+  stopped before `ambiguous-date-answered`.
   A third run, started on the two keys that still answered, got 13 `429`
   responses in its first 14 requests and was discarded; it is not in the
   file. In total 272 requests are recorded (141 answered, 123 `429`, 8

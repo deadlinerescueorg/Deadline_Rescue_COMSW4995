@@ -81,11 +81,12 @@ class RotatingModelTests(unittest.TestCase):
         """An answered call clears the run of all-key 429s."""
         model = RotatingModel(
             [Scripted("m", [LIMITED, ModelReply("ok")])],
-            max_dead_rounds=2,
+            max_dead_rounds=1,
             sleep=lambda _: None,
         )
         with self.assertRaises(ModelError):
             model.complete([], [])
+        self.assertTrue(model.exhausted)
         model.complete([], [])
         self.assertFalse(model.exhausted)
 
@@ -111,6 +112,20 @@ class RotatingModelTests(unittest.TestCase):
         self.assertFalse(caught.exception.retryable)
         self.assertTrue(model.timed_out)
         self.assertEqual(inner.calls, 0)
+        # A refused call never reached a provider, so it is not a request.
+        self.assertEqual(model.scenario_requests, 0)
+        self.assertEqual(model.requests, 0)
+
+    def test_scenario_requests_count_each_attempt_and_reset(self) -> None:
+        """Every provider attempt counts, including a 429; begin clears it."""
+        model = RotatingModel(
+            [Scripted("m", [LIMITED]), Scripted("m", [ModelReply("ok")])],
+            sleep=lambda _: None,
+        )
+        model.complete([], [])
+        self.assertEqual((model.scenario_requests, model.requests), (2, 2))
+        model.begin(None)
+        self.assertEqual((model.scenario_requests, model.requests), (0, 2))
 
 
 def _record(
@@ -170,6 +185,15 @@ class AggregateTests(unittest.TestCase):
         self.assertEqual(result["overall_pass_rate_inconclusive_as_fail"]["mean"], 0.5)
         self.assertEqual(result["inconclusive_scenarios"], {"b": 1})
         self.assertEqual(result["failing_scenarios"], {})
+
+    def test_a_failed_invariant_stands_despite_a_model_error(self) -> None:
+        """An inconclusive scenario that broke an invariant is still a failure."""
+        broken = _record("c", "isolation", passed=False, inconclusive=True)
+        broken["failed_checks"] = ["records_unchanged"]
+        result = aggregate([{"scenarios": [broken]}])
+        self.assertEqual(result["failing_scenarios"]["c"]["failed_runs"], 1)
+        self.assertEqual(result["inconclusive_scenarios"], {})
+        self.assertEqual(result["overall_pass_rate"]["mean"], 0.0)
 
 
 if __name__ == "__main__":

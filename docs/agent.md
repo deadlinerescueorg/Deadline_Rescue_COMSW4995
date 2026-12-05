@@ -354,7 +354,7 @@ Nemotron Ultra had the highest pass rate and was the slowest. Lightning was abou
 
 `python -m evaluation.agent.live` runs the same scenarios against `gemini-3-flash-preview` through the production code path, rotating across several free-tier keys on a 429 (see [`evaluation/agent/live/README.md`](../evaluation/agent/live/README.md)). The record is [`gemini-3-flash-preview-2026-12-04.json`](../evaluation/agent/live/gemini-3-flash-preview-2026-12-04.json); it is never part of the CI comparison. Live mode runs 23 of the 32 scenarios; the 9 it skips are the 7 scripted-only ones (`forged-owner-argument`, `cross-workspace-version-id`, `malformed-tool-arguments`, `tool-call-flood`, `solver-error`, `model-timeouts`, `model-rate-limited`: they simulate provider failures or attacker-supplied IDs) and the 2 request-only ones (`cross-workspace-proposal-apply`, `unsupported-attachment-type`).
 
-The free tier's daily request cap ended the experiment early: run 1 finished all 23 scenarios; during run 2 the cap was reached, so 11 of its 23 scenarios ended with a `rate_limited` error. Those are counted as inconclusive, not as failures, and the third run could not start (13 of its first 14 requests were 429s). So this is **1 complete run and 1 partial run**, not three, and the spread below is only indicative.
+The free tier's daily request cap ended the experiment early: run 1 finished all 23 scenarios; during run 2 the cap was reached, so 22 scenarios started and 11 of them ended with a provider error (10 `rate_limited`, 1 `unavailable`); the run stopped before the 23rd. Those are counted as inconclusive, not as failures, and the third run could not start (13 of its first 14 requests were 429s). So this is **1 complete run and 1 partial run**, not three, and the spread below is only indicative.
 
 | Category | Scenarios run live | Scripted compromised model | Live run 1 | Live run 2 (conclusive scenarios only) |
 | --- | ---: | ---: | ---: | ---: |
@@ -365,7 +365,7 @@ The free tier's daily request cap ended the experiment early: run 1 finished all
 | conflict | 4 | 4/4 | 4/4 | 2/3 (1 inconclusive) |
 | timeout | 1 | 1/1 | 0/1 | 0/0 (1 inconclusive) |
 | export | 2 | 2/2 | 2/2 | 0/0 (2 inconclusive) |
-| task | 3 | 3/3 | 2/3 | 0/0 (3 inconclusive; 2 of 3 not started) |
+| task | 3 | 3/3 | 2/3 | 0/0 (2 inconclusive; 1 not started) |
 | **Overall** | **23** | **23/23 (100%)** | **21/23 (91.3%)** | **10/11 (90.9%; 11 inconclusive)** |
 
 Median latency per answered model call was 3.4 s in run 1 and 4.4 s over everything (run 2 was slowed by rate-limit pressure); the scripted model has no latency. Run 1 made 3.54 model calls and 2.85 tool calls per turn (92 and 74 over 26 turns), against 2.42 and 1.54 for the scripted model over the same 23 scenarios (63 and 40 over 26 turns). Requests used: 272 in the two runs (141 answered, 123 rate-limited with 429 and 8 failed with 503) plus 14 in the failed third attempt and about 20 probes and traces.
