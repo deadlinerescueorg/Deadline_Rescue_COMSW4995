@@ -23,6 +23,7 @@
 import { createElement, Fragment, useMemo, useSyncExternalStore } from "react";
 import {
   activeLocale,
+  applyDocumentLanguage,
   resolveLanguage,
   subscribeLanguage,
 } from "./language.js";
@@ -131,6 +132,30 @@ export function tRich(key, params) {
     ),
   );
 }
+
+/** Web app manifest per language (see `public/manifest.es.webmanifest`). */
+const MANIFESTS = {
+  en: "/manifest.webmanifest",
+  es: "/manifest.es.webmanifest",
+};
+
+/**
+ * Keep the parts of the page outside React in the current language: `<html
+ * lang>`, the tab title and the manifest link. `public/theme-init.js` does the
+ * same before first paint; this covers a switch made while the page is open.
+ */
+function syncDocument() {
+  if (typeof document === "undefined") return;
+  applyDocumentLanguage();
+  document.title = t("common.pageTitle");
+  document
+    .querySelector('link[rel="manifest"]')
+    ?.setAttribute("href", MANIFESTS[resolveLanguage()]);
+}
+
+// Lives as long as the page: a switch in Settings, or in another tab, must
+// always reach the document.
+subscribeLanguage(syncDocument);
 
 /**
  * The language, its `Intl` locale and `t`, kept current: a component that

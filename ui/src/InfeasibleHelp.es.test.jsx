@@ -47,10 +47,10 @@ describe("InfeasibleHelp in Spanish", () => {
     ).toBeTruthy();
     expect(screen.getByText("Ahora tu límite es de 2 h al día.")).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: "Estudiar de 7:00 a 23:00" }),
+      screen.getByRole("button", { name: "Estudiar de 07:00 a 23:00" }),
     ).toBeTruthy();
     expect(
-      screen.getByText("Ahora tu horario de estudio es de 9:00 a 21:30."),
+      screen.getByText("Ahora tu horario de estudio es de 09:00 a 21:30."),
     ).toBeTruthy();
     await userEvent.click(
       screen.getByRole("button", {

@@ -110,7 +110,7 @@ describe("Study limits and Rest in Spanish", () => {
     expect(screen.getByLabelText("Última hora de estudio").value).toBe("22:00");
     expect(
       screen.getByText(
-        "Sábados y domingos libres, comidas de 12:00–13:00, nada antes de las 8:00 y nada después de las 22:00.",
+        "Sábados y domingos libres, comidas de 12:00–13:00, nada antes de las 08:00 y nada después de las 22:00.",
       ),
     ).toBeTruthy();
     expect(screen.queryByText(/AM|PM/)).toBeNull();

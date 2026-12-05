@@ -84,9 +84,14 @@ test("switching to Spanish translates Settings and the plan view, and sticks", a
   await expect(
     page.getByRole("heading", { name: "Weekly schedule" }),
   ).toHaveCount(0);
+  // Session times read "09:00–10:00", never "9:00–10:00 AM". (Text copied
+  // from an uploaded document, such as a due date in a task's excerpt, is
+  // the student's own and stays as written.)
   const body = page.locator("body");
-  await expect(body).not.toContainText(/\b\d{1,2}:\d{2}\s?[AP]M\b/);
-  await expect(body).toContainText(/\b\d{1,2}:\d{2}\b/);
+  await expect(body).toContainText(/\d{2}:\d{2}–\d{2}:\d{2}/);
+  await expect(body).not.toContainText(
+    /\d{1,2}:\d{2}[–-]\d{1,2}:\d{2}\s?[AP]M/,
+  );
 
   // The next requests ask the server for Spanish; the choice is remembered.
   await page.reload();
@@ -95,6 +100,21 @@ test("switching to Spanish translates Settings and the plan view, and sticks", a
     page.getByRole("heading", { name: weeklySchedule["weeklySchedule.title"] }),
   ).toBeVisible();
   expect(sent.has("es")).toBe(true);
+
+  // The server writes its own text in the requested language too.
+  const zone = await page.evaluate(
+    () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+  );
+  const recapMessage = async (language) => {
+    const response = await page.request.get(
+      `/api/scheduling/recap?tz=${encodeURIComponent(zone)}`,
+      { headers: { "X-Chat-Language": language } },
+    );
+    return (await response.json()).message;
+  };
+  const spanish = await recapMessage("es");
+  expect(spanish).toBeTruthy();
+  expect(spanish).not.toBe(await recapMessage("en"));
 
   // "Usar el de mi navegador" returns to the English browser's language.
   await page.getByRole("button", { name: app["app.settings"] }).click();

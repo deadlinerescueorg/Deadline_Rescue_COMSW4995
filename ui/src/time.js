@@ -128,8 +128,12 @@ export function timeOfDay(value) {
   const hour = Number(match[1]);
   const minute = match[2];
   if (hour > 24) return value;
-  // 24-hour languages show "9:00" / "21:30" rather than AM/PM.
-  if (uses24HourClock(resolveLanguage())) return `${hour % 24}:${minute}`;
+  // 24-hour languages show "09:00" / "21:30" rather than AM/PM, with the
+  // same two-digit hour that `Intl` gives, so a grid never mixes "9:00" and
+  // "09:00".
+  if (uses24HourClock(resolveLanguage())) {
+    return `${String(hour % 24).padStart(2, "0")}:${minute}`;
+  }
   const clock = hour % 12 || 12;
   const suffix = hour % 24 < 12 ? "AM" : "PM";
   return `${clock}${minute === "00" ? "" : `:${minute}`} ${suffix}`;

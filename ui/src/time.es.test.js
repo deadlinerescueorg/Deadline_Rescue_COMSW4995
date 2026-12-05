@@ -12,9 +12,9 @@ afterEach(() => {
 
 describe("time helpers in Spanish", () => {
   it("shows a time of day on the 24-hour clock", () => {
-    expect(timeOfDay("09:00")).toBe("9:00");
+    expect(timeOfDay("09:00")).toBe("09:00");
     expect(timeOfDay("21:30")).toBe("21:30");
-    expect(timeOfDay("00:00:00")).toBe("0:00");
+    expect(timeOfDay("00:00:00")).toBe("00:00");
     expect(timeOfDay("not a time")).toBe("not a time");
   });
 

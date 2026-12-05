@@ -197,6 +197,20 @@ describe("language preference", () => {
     expect(document.documentElement.lang).toBe("en");
   });
 
+  it("retitles the page and swaps the manifest link when it changes", () => {
+    const link = document.createElement("link");
+    link.rel = "manifest";
+    link.href = "/manifest.webmanifest";
+    document.head.append(link);
+    saveLanguagePreference("es");
+    expect(document.title).toBe(CATALOGS.es["common.pageTitle"]);
+    expect(link.getAttribute("href")).toBe("/manifest.es.webmanifest");
+    saveLanguagePreference("en");
+    expect(document.title).toBe(CATALOGS.en["common.pageTitle"]);
+    expect(link.getAttribute("href")).toBe("/manifest.webmanifest");
+    link.remove();
+  });
+
   it("sends the explicit language, or the matching browser tag", () => {
     browserLanguages("es-MX", "en");
     expect(requestLanguage()).toBe("es-MX");
