@@ -15,6 +15,7 @@ export default {
     "A ready-made draft, filled in from the facts in your plan.",
   "extensionEmail.fillIn":
     "Fill in the [bracketed] names, and change anything you like.",
+  "extensionEmail.language": "Email language",
   "extensionEmail.subject": "Subject",
   "extensionEmail.email": "Email",
   "extensionEmail.copy": "Copy",

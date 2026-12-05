@@ -15,7 +15,8 @@ export default {
   "extensionEmail.sourceTemplate":
     "Un borrador listo, completado con los datos de tu plan.",
   "extensionEmail.fillIn":
-    "El borrador está en inglés. Completa los nombres entre [corchetes] y cámbialo como quieras, también el idioma.",
+    "Completa los nombres entre [corchetes] y cámbialo como quieras.",
+  "extensionEmail.language": "Idioma del correo",
   "extensionEmail.subject": "Asunto",
   "extensionEmail.email": "Correo",
   "extensionEmail.copy": "Copiar",

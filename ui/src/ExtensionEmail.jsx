@@ -28,6 +28,7 @@ import {
   sendNote,
 } from "./emailDraft.js";
 import { useI18n } from "./i18n/index.js";
+import { LANGUAGES } from "./i18n/language.js";
 import { useModelKey } from "./modelKey.js";
 
 /**
@@ -85,8 +86,9 @@ export default function ExtensionEmailButton({
  * @param {() => void} props.onClose
  */
 export function ExtensionEmailDialog({ request, onClose }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const titleId = useId();
+  const languageId = useId();
   const noteId = useId();
   const subjectId = useId();
   const bodyId = useId();
@@ -98,12 +100,18 @@ export function ExtensionEmailDialog({ request, onClose }) {
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [copy, setCopy] = useState("");
+  // The email's language: the interface's until the student picks one, which
+  // then rides in the request (the server defaults to X-Chat-Language).
+  const [chosenLanguage, setChosenLanguage] = useState(null);
   const requestJsonBody = JSON.stringify(request);
 
   useEffect(() => {
     const controller = new AbortController();
     requestJson(EXTENSION_DRAFT, {
-      ...json(JSON.parse(requestJsonBody)),
+      ...json({
+        ...JSON.parse(requestJsonBody),
+        ...(chosenLanguage ? { language: chosenLanguage } : {}),
+      }),
       headers: {
         "Content-Type": "application/json",
         ...(modelKey ? modelHeaders(modelKey) : {}),
@@ -123,7 +131,9 @@ export function ExtensionEmailDialog({ request, onClose }) {
         // including retryable 409s, keeps the alert and "Try again".
         if (
           error.status === 409 &&
-          /nothing to ask for/i.test(String(error.detail ?? ""))
+          /nothing to ask for|no hace falta pedir nada/i.test(
+            String(error.detail ?? ""),
+          )
         ) {
           setState({ phase: "nothing", message: error.message });
           return;
@@ -135,7 +145,7 @@ export function ExtensionEmailDialog({ request, onClose }) {
       },
     );
     return () => controller.abort();
-  }, [requestJsonBody, modelKey, attempt, t]);
+  }, [requestJsonBody, chosenLanguage, modelKey, attempt, t]);
 
   useEffect(() => {
     heading.current?.focus();
@@ -181,6 +191,21 @@ export function ExtensionEmailDialog({ request, onClose }) {
         <p id={noteId} className="hint">
           {sendNote()} {t("extensionEmail.neverSends")}
         </p>
+        <label htmlFor={languageId}>{t("extensionEmail.language")}</label>
+        <select
+          id={languageId}
+          value={chosenLanguage ?? lang}
+          onChange={(e) => {
+            setState({ phase: "loading" });
+            setChosenLanguage(e.target.value);
+          }}
+        >
+          {LANGUAGES.map((choice) => (
+            <option key={choice} value={choice} lang={choice}>
+              {t(`settings.language.${choice}`)}
+            </option>
+          ))}
+        </select>
         <div role="status" aria-live="polite">
           {state.phase === "loading" && <p>{t("extensionEmail.writing")}</p>}
           {state.phase === "nothing" && (
