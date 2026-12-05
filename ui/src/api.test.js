@@ -250,6 +250,34 @@ describe("language header", () => {
 describe("error text in Spanish", () => {
   afterEach(() => saveLanguagePreference("auto"));
 
+  it("never mixes Pydantic's English wording into a Spanish message", async () => {
+    const problems = [
+      { loc: ["body", "title"], msg: "Field required", type: "missing" },
+      {
+        loc: ["body", "minutes"],
+        msg: "Input should be a valid integer",
+        type: "int_parsing",
+      },
+      {
+        loc: ["body", "label"],
+        msg: "Value error, Use 30-minute steps",
+        type: "value_error",
+      },
+    ];
+    respond(422, { detail: problems });
+    saveLanguagePreference("es");
+    await expect(api("/confirm")).rejects.toThrow(
+      "Tarea: Este dato es obligatorio; Tiempo necesario: Valor no válido; " +
+        "Etiqueta: Use 30-minute steps.",
+    );
+    // English keeps Pydantic's own wording.
+    saveLanguagePreference("en");
+    await expect(api("/confirm")).rejects.toThrow(
+      "Assignment: Field required; Time needed: Input should be a valid integer; " +
+        "Label: Use 30-minute steps.",
+    );
+  });
+
   it("builds validation, size and rate-limit messages in Spanish", async () => {
     saveLanguagePreference("es");
     respond(422, {

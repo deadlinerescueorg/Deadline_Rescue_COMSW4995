@@ -42,7 +42,11 @@ export default function LanguageSettings() {
                 checked={preference === choice}
                 onChange={() => saveLanguagePreference(choice)}
               />
-              <span>{t(`settings.language.${choice}`)}</span>
+              {/* Language names are shown in their own language, so a screen
+                  reader pronounces each one correctly. */}
+              <span lang={choice === "auto" ? undefined : choice}>
+                {t(`settings.language.${choice}`)}
+              </span>
             </label>
           ))}
         </div>

@@ -183,7 +183,7 @@ export default function ScheduleDraft({
   onTriage = () => {},
   onOpenRest,
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   // The parent remounts this component (via its key) when the assistant
   // produces a new draft, so the initial value is the only one needed.
   const [draft, setDraft] = useState(initialDraft);
@@ -760,7 +760,9 @@ export default function ScheduleDraft({
           onSaved={focusSaved}
         />
       )}
-      {plan && <WeeklyRecap />}
+      {/* The recap's sentence is written by the server in the chosen language,
+          so a language switch loads it afresh. */}
+      {plan && <WeeklyRecap key={lang} />}
       {plan && (
         <WeeklySchedule
           startDate={plan.start_date}

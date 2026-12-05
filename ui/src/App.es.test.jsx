@@ -79,4 +79,31 @@ describe("App in Spanish", () => {
     expect(screen.getByText("Apariencia")).toBeTruthy();
     expect(screen.queryByText("Plan history")).toBeNull();
   });
+
+  it("asks the server for its notes again, in the new language, on a switch", async () => {
+    const paceHeaders = [];
+    vi.stubGlobal("fetch", (path, options) => {
+      const url = String(path);
+      if (url.endsWith("/workspace")) {
+        return Promise.resolve(reply(200, { tasks: [], busy: [] }));
+      }
+      if (url.endsWith("/api/scheduling/pace")) {
+        paceHeaders.push(options.headers["X-Chat-Language"]);
+        return Promise.resolve(reply(200, { suggestions: [] }));
+      }
+      return Promise.resolve(reply(404, { detail: "Not Found" }));
+    });
+    render(<App />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Ajustes" }, LOAD_WAIT),
+    );
+    const before = paceHeaders.length;
+    await userEvent.click(
+      await screen.findByRole("radio", { name: "English" }),
+    );
+    await waitFor(() => expect(paceHeaders.at(-1)).toBe("en"), LOAD_WAIT);
+    expect(paceHeaders.length).toBeGreaterThan(before);
+    expect(new Set(paceHeaders.slice(0, before))).toEqual(new Set(["es"]));
+    expect(screen.getByRole("button", { name: "Settings" })).toBeTruthy();
+  });
 });

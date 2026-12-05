@@ -119,7 +119,7 @@ function restorableDraft(plans, approved, start, tz, now = Date.now()) {
 
 export default function App() {
   // Re-render on a language change; `t` is read at call time.
-  const { tRich } = useI18n();
+  const { tRich, lang } = useI18n();
   const [saved, setSaved] = useState(EMPTY_WORKSPACE);
   // Optional estimate suggestions learned from finished work (may be empty).
   const [paceSuggestions, setPaceSuggestions] = useState([]);
@@ -306,8 +306,9 @@ export default function App() {
     }
   }
 
-  // Learn the pace again whenever the saved work changes. It is optional
-  // help, so a failure just hides the suggestions.
+  // Learn the pace again whenever the saved work changes, or the language
+  // does (the suggestions are written by the server in the chosen language).
+  // It is optional help, so a failure just hides the suggestions.
   useEffect(() => {
     let active = true;
     requestJson("/api/scheduling/pace").then(
@@ -317,7 +318,29 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [saved]);
+  }, [saved, lang]);
+
+  // The approved plan's notes are written per request too: after a switch,
+  // read them again, keeping the plan on screen if the server cannot answer.
+  const shownLang = useRef(lang);
+  useEffect(() => {
+    if (shownLang.current === lang) return;
+    shownLang.current = lang;
+    let active = true;
+    requestJson("/api/scheduling/versions/latest-approved").then(
+      ({ plan }) =>
+        active &&
+        setRestoredPlan((current) =>
+          plan?.version_id && current?.version_id === plan.version_id
+            ? plan
+            : current,
+        ),
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [lang]);
 
   // After accepting, replan through the normal path once the page is idle, so
   // the validator checks the result. Without a plan area it only clears.

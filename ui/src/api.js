@@ -8,7 +8,7 @@
  */
 
 import { t } from "./i18n/index.js";
-import { requestLanguage } from "./i18n/language.js";
+import { requestLanguage, resolveLanguage } from "./i18n/language.js";
 import { noteResponse } from "./offline.js";
 
 export const BASE = "/api/intake";
@@ -195,8 +195,16 @@ function validationErrors(body) {
   if (!Array.isArray(body?.detail)) return [];
   return body.detail
     .filter((item) => item && Array.isArray(item.loc))
-    .map((item) => ({ loc: item.loc, msg: String(item.msg ?? "") }));
+    .map((item) => ({
+      loc: item.loc,
+      msg: String(item.msg ?? ""),
+      ...(item.type && { type: String(item.type) }),
+    }));
 }
+
+// Pydantic problem types whose English message is fixed text, so the client
+// can show them in the student's language.
+const PROBLEM_TYPES = { missing: "api.problem.missing" };
 
 /**
  * Describe where a validation problem is, e.g. "Deadline (task 2)".
@@ -236,9 +244,17 @@ function fieldName(part) {
 }
 
 /** Turn one validation problem into "Field (task 2): message". */
-function describeProblem({ loc, msg }) {
+function describeProblem({ loc, msg, type }) {
   // Pydantic prefixes custom validator messages with "Value error, ".
-  const text = msg.replace(/^Value error, /, "") || t("api.invalidValue");
+  let text = msg.replace(/^Value error, /, "") || t("api.invalidValue");
+  if (type in PROBLEM_TYPES) {
+    text = t(PROBLEM_TYPES[type]);
+  } else if (type && type !== "value_error" && resolveLanguage() !== "en") {
+    // Pydantic's own wording is English only: say it plainly instead of
+    // mixing languages. Messages from the server's validators (value_error)
+    // are shown as the server wrote them.
+    text = t("api.invalidValue");
+  }
   const where = fieldLabel(loc);
   return where ? t("api.problem", { where, text }) : text;
 }

@@ -10,6 +10,7 @@ export default {
     "Hay demasiadas solicitudes. Inténtalo de nuevo en un momento.",
   "api.checkFields": "Revisa los campos obligatorios e inténtalo de nuevo.",
   "api.invalidValue": "Valor no válido",
+  "api.problem.missing": "Este dato es obligatorio",
   "api.andMore": "y {count} más",
   "api.problem": "{where}: {text}",
   "api.fieldWithItems": "{field} ({items})",

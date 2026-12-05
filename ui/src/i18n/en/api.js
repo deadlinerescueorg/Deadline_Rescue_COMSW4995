@@ -8,6 +8,7 @@ export default {
   "api.rateLimited": "Too many requests. Try again shortly.",
   "api.checkFields": "Check the required fields and try again.",
   "api.invalidValue": "Invalid value",
+  "api.problem.missing": "Field required",
   "api.andMore": "and {count} more",
   "api.problem": "{where}: {text}",
   "api.fieldWithItems": "{field} ({items})",

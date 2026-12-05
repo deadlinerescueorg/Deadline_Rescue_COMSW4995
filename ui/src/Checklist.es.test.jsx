@@ -53,14 +53,14 @@ describe("Checklist in Spanish", () => {
     expect(
       screen.getByText("QUIM 101, entrega el 18 dic 2026, 17:00"),
     ).toBeTruthy();
-    expect(screen.getByText("1 h hechos, faltan 2 h")).toBeTruthy();
+    expect(screen.getByText("Llevas 1 h, faltan 2 h")).toBeTruthy();
     expect(
       screen
         .getByRole("progressbar", {
           name: "Progreso de Informe de laboratorio",
         })
         .getAttribute("aria-valuetext"),
-    ).toBe("1 h de 3 h completados");
+    ).toBe("Llevas 1 h de 3 h");
     expect(
       screen.getByRole("button", { name: "Registrar tiempo" }),
     ).toBeTruthy();
