@@ -502,7 +502,7 @@ requirements-dev.txt development tools plus the three runtime requirement files
 All screens come from the offline demo seed at its frozen clock (Dec 7, 2026,
 10 AM, no model key, no personal data). Regenerate them after a UI change with
 `CAPTURE_SCREENSHOTS=1 npx playwright test e2e/capture-screenshots.spec.js` in
-`ui/`, then `scripts/optimize-screenshots.sh` (the header of
+`ui/`, then `../scripts/optimize-screenshots.sh` (the header of
 `ui/e2e/capture-screenshots.spec.js` has the details).
 
 | | |
@@ -514,7 +514,7 @@ All screens come from the offline demo seed at its frozen clock (Dec 7, 2026,
 | ![The focus timer: a large calm clock, Pause and I'm done](docs/screenshots/focus-timer.png) | ![The weekly recap: one gentle sentence about the week above the weekly schedule](docs/screenshots/weekly-recap.png) |
 | **Focus timer.** A quiet clock; the real minutes help future plans. | **Weekly recap.** Real progress in one sentence, never a scolding. |
 | ![Settings, Appearance: light, dark or system mode and four colour palettes](docs/screenshots/appearance.png) | ![The interface in Spanish with 24-hour times](docs/screenshots/spanish.png) |
-| **Make it yours.** Light, dark or system, in four palettes. | **Español.** The interface and the plan's notes follow the language you pick. |
+| **Make it yours.** Light, dark or system, in four palettes. | **Español.** The interface and the plan explanations follow the language you pick (review notes on a new assignment and the extension email stay English). |
 | ![The plan view in dark mode](docs/screenshots/dark.png) | ![Phone: the approved plan at 390 px wide](docs/screenshots/phone.png) |
 | **Dark mode** for late nights. | **On a phone**, with the planner and the assistant on two tabs. |
 
