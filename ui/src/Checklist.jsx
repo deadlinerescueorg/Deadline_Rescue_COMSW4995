@@ -297,7 +297,9 @@ function Assignment({
         </label>
       )}
       {t.kind === "exam" && stepNumber == null && (
-        <p className="hint">Review is spread over several days.</p>
+        <p className="hint">
+          The plan spreads its review over several days when time allows.
+        </p>
       )}
       {onPriority && stepNumber == null && (
         <label className="priority-pick">

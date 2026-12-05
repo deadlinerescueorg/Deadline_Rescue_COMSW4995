@@ -442,6 +442,22 @@ class ExplanationTests(unittest.TestCase):
             "which helps it stick.",
         )
 
+    def test_night_only_review_names_its_days(self) -> None:
+        """Review in night-only time is not called "only one day was free"."""
+        busy = tuple(
+            BusyInterval(at(offset, 7), at(offset, 23)) for offset in range(14)
+        )
+        exam = Task("midterm", at(2, 12), 120, kind=EXAM)
+        value = request(exam, busy=busy)
+        result = solve(value)
+        self.assertIn(result.status, PLANNED)
+        (report,) = exam_spacing(value, result.sessions)
+        self.assertTrue(report.days)
+        lines = explain_spacing(value, result.sessions, {"midterm": "Midterm"})
+        self.assertEqual(len(lines), 1)
+        self.assertNotIn("free before", lines[0])
+        self.assertTrue(lines[0].startswith("Midterm review is "))
+
     def test_no_exams_no_lines(self) -> None:
         """Plans without exams say nothing about spacing."""
         work = Task("essay", at(6, 9), 360)

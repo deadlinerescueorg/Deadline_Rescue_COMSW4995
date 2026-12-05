@@ -45,6 +45,14 @@ class ExamEvaluationTests(unittest.TestCase):
         self.assertFalse(row.deadline_preserved)
         self.assertFalse(row.passed)
 
+    def test_two_unresolved_solves_preserve_nothing(self) -> None:
+        """Matching outcomes count only when they are plans."""
+        case = exam_cases()[0]
+        empty = SolveResult(SolveStatus.UNRESOLVED, "UNKNOWN")
+        row = assess_exam(case, empty, empty)
+        self.assertFalse(row.deadline_preserved)
+        self.assertFalse(row.passed)
+
 
 if __name__ == "__main__":
     unittest.main()

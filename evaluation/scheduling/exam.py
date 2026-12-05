@@ -244,8 +244,10 @@ def assess_exam(case: ExamCase, spaced: SolveResult, plain: SolveResult) -> Exam
     request = case.request
     targets = request.head_start_targets()
     complete = spaced.status in PLANNED
+    # Only a plan can preserve anything: two unresolved solves are not a match.
     preserved = (
-        spaced.status == plain.status
+        spaced.status in (*PLANNED, SolveStatus.TRIAGE)
+        and spaced.status == plain.status
         and weighted_shortfall(request, spaced.sessions)
         == weighted_shortfall(request, plain.sessions)
         and _nights(request, spaced.sessions) <= _nights(request, plain.sessions)

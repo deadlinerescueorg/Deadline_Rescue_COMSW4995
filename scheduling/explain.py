@@ -539,10 +539,12 @@ def explain_spacing(
         if report.task_id in paced:
             continue
         free = _free_days(request, tasks[report.task_id])
-        if free < MIN_REVIEW_DAYS and free <= len(report.days):
+        # Only when the plan uses exactly the free daytime days; review in
+        # night-only time, say, is named by its days instead.
+        if 0 < free < MIN_REVIEW_DAYS and free == len(report.days):
             lines.append(
                 f"Only one day was free before {name}, so its review is on that day."
-                if free <= 1
+                if free == 1
                 else f"Only {free} days were free before {name}, so review is "
                 "split across those."
             )
