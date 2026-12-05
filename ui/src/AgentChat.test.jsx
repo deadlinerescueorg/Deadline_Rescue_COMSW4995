@@ -454,6 +454,7 @@ describe("AgentChat", () => {
     });
     expect(options.headers).toEqual({
       "Content-Type": "application/json",
+      "X-Chat-Language": navigator.language,
       ...CSRF,
     });
     expect(handlers.onWorkspaceChange).toHaveBeenCalledTimes(1);
