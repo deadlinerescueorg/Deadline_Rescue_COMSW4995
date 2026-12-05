@@ -55,6 +55,7 @@ from .explain import (
     explain_infeasible,
     explain_order,
     explain_rest,
+    explain_spacing,
     explain_triage,
     explain_waiting,
     rest_conflict,
@@ -275,6 +276,10 @@ def _input_revision(
     )
     if links:
         data += (("links", links),)
+    # Likewise exams: marking or unmarking one changes the plan.
+    exams = sorted(task["id"] for task in inputs["tasks"] if task.get("kind") == "exam")
+    if exams:
+        data += (("exams", exams),)
     if constraints is not None and not constraints.is_empty:
         data += (("constraints", constraints.fingerprint()),)
     return sha256(json.dumps(data).encode()).hexdigest()
@@ -535,6 +540,7 @@ def _explanation(
     if status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL, SolveStatus.TRIAGE):
         lines = explain_rest(request, result.sessions)
         lines.extend(explain_head_starts(request, result.sessions, titles))
+        lines.extend(explain_spacing(request, result.sessions, titles))
         lines.extend(explain_order(request, result.sessions, titles))
         lines.extend(explain_waiting(waiting, titles))
         if changes:

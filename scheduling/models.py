@@ -91,12 +91,25 @@ IMPORTANCE_WEIGHTS: Mapping[Importance, int] = {
 }
 
 
+class TaskKind(StrEnum):
+    """What a task is: ordinary work, or an exam or quiz to review for.
+
+    It is the intake task's ``kind``. An exam's study time is spread over
+    several days before it as spaced review (see ``scheduling.spacing``);
+    any other task is planned as early as the rules allow.
+    """
+
+    ASSIGNMENT = "assignment"
+    EXAM = "exam"
+
+
 @dataclass(frozen=True)
 class Task:
     """An in-scope confirmed task with its remaining study time in minutes.
 
-    ``importance`` only matters for triage plans; it defaults to normal so
-    snapshots saved before it existed still decode.
+    ``importance`` only matters for triage plans and ``kind`` only for how an
+    exam's review is spread; both have defaults so snapshots saved before
+    they existed still decode.
     """
 
     id: str
@@ -104,9 +117,10 @@ class Task:
     remaining_minutes: int
     prerequisite_ids: tuple[str, ...] = ()
     importance: Importance = Importance.NORMAL
+    kind: TaskKind = TaskKind.ASSIGNMENT
 
     def __post_init__(self) -> None:
-        """Validate the task identifier, effort, deadline and importance."""
+        """Validate the task identifier, effort, deadline, importance and kind."""
         if not self.id.strip():
             raise ValueError("A task identifier is required.")
         if self.remaining_minutes < 0:
@@ -116,6 +130,15 @@ class Task:
             object.__setattr__(self, "importance", Importance(self.importance))
         except ValueError as exc:
             raise ValueError("Importance must be low, normal or high.") from exc
+        try:
+            object.__setattr__(self, "kind", TaskKind(self.kind))
+        except ValueError as exc:
+            raise ValueError("Kind must be assignment or exam.") from exc
+
+    @property
+    def is_exam(self) -> bool:
+        """Report whether this task is an exam or quiz (spaced review)."""
+        return self.kind is TaskKind.EXAM
 
     @property
     def required_blocks(self) -> int:
