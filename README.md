@@ -180,6 +180,19 @@ to check). Drafts say whether the assistant or the built-in reader read
 them. Without a key, or if the model fails, the built-in reader is used and
 the page says so. See [docs/intake.md](docs/intake.md#grounded-model-assisted-reading-optional).
 
+### Priority from grade weights
+
+When a syllabus states how the grade is made up ("Problem sets 30%", "Final
+project 40%"), review shows a suggested priority under each assignment it can
+place in one of those categories, with the quote it came from: "Suggested: High
+priority — “Final project 40%” (syllabus.pdf, page 2)". A category's weight is
+shared by the assignments listed for it, and a share of 15% of the grade or more
+is High, under 5% is Low, anything between is Normal. Nothing is applied until
+you press **Use High priority** (or choose another), saved tasks are never
+changed, and an assignment that does not clearly belong to a category gets no
+suggestion. The grading table is saved with the document, so the assistant can
+cite it. Details: [docs/intake.md](docs/intake.md#grade-weights-and-suggested-priority).
+
 ### Chat assistant
 
 The assistant turns plain-language updates into tool calls against the same
