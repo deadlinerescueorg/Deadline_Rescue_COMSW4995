@@ -184,19 +184,49 @@ describe("ExtensionEmailButton", () => {
 
   it("reports a failure and can try again", async () => {
     const fetchMock = stub(
-      reply(409, { detail: "That assignment fits in your plan." }),
+      reply(502, { detail: "The draft could not be written just now." }),
       reply(200, DRAFT),
     );
     const user = userEvent.setup();
     await open(user);
     expect((await screen.findByRole("alert")).textContent).toContain(
-      "That assignment fits in your plan.",
+      "The draft could not be written just now.",
     );
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() =>
       expect(screen.getByRole("textbox", { name: "Email" })).toBeTruthy(),
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("treats an assignment that already fits as good news, not an error", async () => {
+    stub(
+      reply(409, {
+        detail:
+          "That assignment fits in your plan, so there is nothing to ask for.",
+      }),
+    );
+    await open(userEvent.setup());
+    const note = await screen.findByText(
+      "That assignment fits in your plan, so there is nothing to ask for.",
+    );
+    expect(note.closest(".calm-note")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByText(/pick that one instead/i)).toBeTruthy();
+  });
+
+  it("keeps a retryable conflict as an error with Try again", async () => {
+    stub(
+      reply(409, {
+        detail: "The plan could not be worked out just now. Try again.",
+      }),
+    );
+    await open(userEvent.setup());
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "could not be worked out",
+    );
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 });
 

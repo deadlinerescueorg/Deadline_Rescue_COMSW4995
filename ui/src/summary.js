@@ -88,8 +88,14 @@ export function summary({ ready, tasks, drafts, planState, timeZone, now }) {
     };
   }
   if (phase === "triage") {
+    // The headline keeps to what happened and what gets less time. The
+    // server's "Here's why: …" reason (scheduling/explain.py) stays in the
+    // plan panel below, so the top of the page reads as reassurance, not a
+    // wall of numbers. Cutting at that phrase, not at full stops, keeps
+    // titles like "Ch. 3 reading" whole.
     const line = String(planState?.explanation ?? "")
       .split("\n")[0]
+      .split(/\s*Here['’]s why\b/)[0]
       .trim();
     const approved = Boolean(planState?.approved);
     return {

@@ -113,6 +113,17 @@ export function ExtensionEmailDialog({ request, onClose }) {
       },
       (error) => {
         if (controller.signal.aborted) return;
+        // The server's "nothing to ask for" 409s (the assignment fits, or is
+        // not at risk yet) are good news, so they are said calmly and without
+        // a retry that could only give the same answer. Every other failure,
+        // including retryable 409s, keeps the alert and "Try again".
+        if (
+          error.status === 409 &&
+          /nothing to ask for/i.test(String(error.detail ?? ""))
+        ) {
+          setState({ phase: "nothing", message: error.message });
+          return;
+        }
         setState({
           phase: "failed",
           message:
@@ -169,6 +180,15 @@ export function ExtensionEmailDialog({ request, onClose }) {
         </p>
         <div role="status" aria-live="polite">
           {state.phase === "loading" && <p>Writing your draft…</p>}
+          {state.phase === "nothing" && (
+            <div className="calm-note">
+              <p>{state.message}</p>
+              <p className="hint">
+                Good news for this one. If a different assignment is tight,
+                close this and pick that one instead.
+              </p>
+            </div>
+          )}
         </div>
         {state.phase === "failed" && (
           <div className="error" role="alert">

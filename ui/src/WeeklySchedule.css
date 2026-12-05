@@ -190,7 +190,7 @@
   padding: 0 0.4rem;
   border-radius: 999px;
   background: var(--daybreak);
-  color: #3a2a00;
+  color: var(--on-daybreak);
 }
 
 .grid-block.moved,

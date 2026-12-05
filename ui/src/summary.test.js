@@ -118,10 +118,23 @@ describe("summary", () => {
       },
     });
     expect(draft.title).toBe("Here’s the best plan that fits.");
+    // The hero keeps it short: what happened and what gets less time. The
+    // full reason stays in the plan panel below.
     expect(draft.detail).toBe(
-      "Everything important fits. Reading 9 gets 1 h of its 2 h. Here’s why. Look it over, then approve it.",
+      "Everything important fits. Reading 9 gets 1 h of its 2 h. Look it over, then approve it.",
     );
     expect(`${draft.title} ${draft.detail}`).not.toMatch(/Every deadline/);
+    const dotted = state({
+      planState: {
+        phase: "triage",
+        sessions: SESSIONS,
+        explanation:
+          "Not everything is in this plan. Ch. 3 reading gets 1 h of its 2 h. Here's why: time ran out. You can change a priority.",
+      },
+    });
+    expect(dotted.detail).toBe(
+      "Not everything is in this plan. Ch. 3 reading gets 1 h of its 2 h. Look it over, then approve it.",
+    );
     const approved = state({
       planState: {
         phase: "triage",
