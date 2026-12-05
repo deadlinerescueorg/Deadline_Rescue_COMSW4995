@@ -126,7 +126,8 @@ test("scenario 3: make the best plan anyway when it cannot all fit", async ({
   const workspace = await page.request.get("/api/intake/workspace");
   expect(workspace.ok()).toBeTruthy();
   for (const task of (await workspace.json()).tasks) {
-    if (task.title !== "Take-Home Exam" && task.title !== "Peer Review") continue;
+    if (task.title !== "Take-Home Exam" && task.title !== "Peer Review")
+      continue;
     const removed = await page.request.delete(`/api/intake/tasks/${task.id}`, {
       headers: { "X-Requested-With": "deadline-rescue" },
     });

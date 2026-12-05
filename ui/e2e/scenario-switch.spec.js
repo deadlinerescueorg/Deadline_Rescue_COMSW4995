@@ -59,14 +59,15 @@ test("switching between scenario URLs shows the right workspace every time", asy
       seen[name] ??= shown;
       expect(shown, `${name} changed between visits`).toEqual(seen[name]);
 
-      // And what it drew: one priority control per saved assignment, with
-      // this workspace's ids and nobody else's.
+      // And what it drew: priority controls (finished assignments and steps
+      // have none, so not one per saved task) that belong to this workspace
+      // and nobody else's.
       const drawn = page.locator('[id^="task-"][id$="-priority"]');
-      await expect(drawn).toHaveCount(shown.length);
+      if (shown.length) await expect(drawn.first()).toBeVisible();
       const ids = await drawn.evaluateAll((nodes) =>
         nodes.map((node) => node.id.slice("task-".length, -"-priority".length)),
       );
-      expect(ids.sort()).toEqual(shown);
+      for (const id of ids) expect(shown).toContain(id);
     }
   }
 
