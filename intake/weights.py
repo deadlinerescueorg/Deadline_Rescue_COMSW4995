@@ -46,7 +46,7 @@ from typing import NamedTuple
 
 from typing_extensions import TypedDict
 
-from .documents import Candidate, PrioritySuggestion
+from .documents import DATE, DUE, Candidate, PrioritySuggestion
 from .layout import is_separator, plain, row
 
 BUILT_IN = "built-in"
@@ -688,14 +688,36 @@ def suggest_priority(per_item: float) -> str:
     return "low" if per_item < LOW_BELOW else "normal"
 
 
+def _is_statement(draft: Candidate, statements: set[str]) -> bool:
+    """Report whether ``draft`` is a grading statement, not an assignment."""
+    excerpt = draft["excerpt"]
+    return (
+        any(statement in excerpt for statement in statements)
+        and DUE.search(excerpt) is None
+        and DATE.search(excerpt) is None
+    )
+
+
 def annotate(drafts: Sequence[Candidate], weights: Sequence[Weight]) -> None:
     """Attach a ``priority_suggestion`` to each draft that has a clear category.
 
     The per-item share is the category's weight divided by the number of
     drafts in ``drafts`` that belong to it. A draft's own ``priority`` is never
-    changed, and drafts with no clear category get no suggestion.
+    changed, and drafts with no clear category get no suggestion. A draft the
+    reader made from a grading statement itself ("Final project: 40% of the
+    grade", no due cue or date) is not an assignment, so it is neither counted
+    nor annotated.
     """
-    matched = [(draft, match_category(draft["title"], weights)) for draft in drafts]
+    statements = {found["quote"].strip() for found in weights}
+    matched = [
+        (
+            draft,
+            None
+            if _is_statement(draft, statements)
+            else match_category(draft["title"], weights),
+        )
+        for draft in drafts
+    ]
     counts: dict[str, int] = {}
     for _, found in matched:
         if found is not None:
