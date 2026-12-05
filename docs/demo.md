@@ -1,6 +1,7 @@
 # Live demo runbook
 
-Three scenarios, matching [the proposal](proposal.md) section 5. The seed
+Three scenarios, matching [the proposal](proposal.md) section 5, plus an
+optional fourth on rest rules. The seed
 script writes inputs dated from the day it runs, so the demo never goes stale.
 Run it on the day of the demo (deadlines land 3 to 9 days out).
 
@@ -193,6 +194,29 @@ of step 3:
 
 If you did part A's date entry, the extra Peer Review is a small assignment
 and the plan still fits at 6 hours.
+
+## Scenario 4: rest the planner protects
+
+Optional, after scenario 2 (same `?demo=missed` workspace with its approved
+plan; the end-to-end suite runs it last and clears the rules afterwards).
+
+1. Open **Settings → Rest**. Tick **Sunday** under **Days off**, **Add a meal
+   time** (12:00 to 13:00), tick **No study before** and set 14:00, then
+   **Save rest**. Expected: "Rest saved. Your next plan keeps this time free."
+2. Close Settings and select **Replan, keeping what I can**. Under **About this
+   plan**: "Your rest is protected: Sundays off, 12:00-1:00 PM kept free for
+   meals, and no study before 2:00 PM.", and moves such as "...: you don't study
+   before 2:00 PM, so this moved from ...". Say: "Rest is a hard rule, checked
+   twice, and the plan names the rule."
+3. Back in **Rest**, also tick Tuesday to Saturday (Monday can't be ticked:
+   every week keeps a study day), save, and make the plan again. Expected: "The
+   work doesn’t fit ...", with the reason naming your rest, **Use some rest time,
+   just this once** first, and **Change my rest rules**, which opens Settings at
+   Rest.
+4. Select **Use some rest time, just this once**. Expected: a plan with "This
+   plan uses some of your rest time, just this once." and, under **About this
+   plan**, how much it borrowed and where. The rules stay saved for the next
+   plan. Clear them in **Rest** afterwards.
 
 ## No network / quota fallback
 
