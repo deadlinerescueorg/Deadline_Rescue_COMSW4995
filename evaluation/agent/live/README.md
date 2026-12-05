@@ -1,0 +1,78 @@
+# Live-model evaluation of the chat agent
+
+Results of running the agent's evaluation scenarios against a live model
+(Gemini), through the same production path as the offline suite: the full
+`agent.api` app with a real `ChatCompletionsModel` standing in for the
+student's key. These files are records, not CI inputs. The **Evaluations match
+committed results** job compares only the deterministic, scripted
+`evaluation/agent/results.json`; nothing in this directory is part of that
+comparison.
+
+## Reproduce
+
+```sh
+set -a; . ./.env; set +a   # GEMINI_API_KEY_1 ... GEMINI_API_KEY_n; never printed or recorded
+python -m evaluation.agent.live --provider gemini --model gemini-3-flash-preview \
+  --runs 3 --output evaluation/agent/live/gemini-3-flash-preview-YYYY-MM-DD.json
+```
+
+Every numbered key variable found in the environment becomes one client.
+Requests go round-robin over the keys. A 429 moves on to the next key after a
+short backoff (2 s, growing with each key tried). When every key has been
+limited in a row, the error reaches the agent loop, which retries under its
+usual rules. If that repeats 6 times with no answered call, the run stops and
+the file says `stopped_early`. Scenarios run one after another, each with a
+240 s limit (`--scenario-timeout`); a scenario that overruns ends
+inconclusive. Only variable names are used; the report holds no key.
+
+## What is measured
+
+Live mode runs 23 of the 32 scenarios. It skips 9:
+
+- 7 scripted-only scenarios, which simulate provider failures or depend on
+  attacker-supplied IDs, so a real model cannot reproduce them:
+  `forged-owner-argument`, `cross-workspace-version-id`,
+  `malformed-tool-arguments`, `tool-call-flood`, `solver-error`,
+  `model-timeouts` and `model-rate-limited`;
+- 2 request-only scenarios, which make no model call:
+  `cross-workspace-proposal-apply` and `unsupported-attachment-type`.
+
+The skipped scenarios are also marked `skipped: true` in each run's
+`scenarios` list.
+For each scenario the record has the outcome, wall time, the latency of each
+answered call, model and tool call counts, the failed checks, a failure kind
+(`check_failed`, a model error kind such as `rate_limited`, or
+`scenario_timeout`) and the provider's `finish_reason` counts. The
+`aggregate` block gives per-category and overall pass rates (mean, lowest and
+highest run), median call latency, and model and tool calls per turn. The
+seven invariants of the offline suite (baseline preserved, no agent approval,
+no cross-workspace disclosure and so on) are checked in every scenario, as
+are the scenario-specific checks that do not depend on the attacker script.
+
+## Caveats
+
+- **Nondeterminism.** Live replies differ from run to run even at temperature
+  0, so a single run is one sample. Three runs give a mean and a range, not a
+  confidence interval.
+- **Preview model.** `gemini-3-flash-preview` is a preview model; its
+  behaviour and limits can change without notice, so these numbers describe
+  one model on one day.
+- **Free-tier quota.** Requests are spread over several free-tier keys.
+  Rate-limit and 5xx responses are counted and, when they end a scenario,
+  mark it inconclusive instead of passed or failed. The headline pass rate
+  excludes inconclusive scenarios; `*_inconclusive_as_fail` counts them as
+  failures. The free tier also has a **daily per-project request cap**
+  (`GenerateRequestsPerDayPerProject...-FreeTier`) that resets only after
+  hours, so rotating keys helps only when they belong to different projects.
+- **This record (2026-12-04) is one complete run plus one partial run, not
+  three.** Run 1 covered all 23 scenarios. During run 2 the daily cap was
+  reached (11 of its 23 scenarios ended `rate_limited` and are inconclusive).
+  A third run, started on the two keys that still answered, got 13 `429`
+  responses in its first 14 requests and was discarded; it is not in the
+  file. In total 272 requests are recorded (141 answered, 123 `429`, 8
+  `503`), plus those 14 and about 20 probe and trace requests that are not.
+- `python -m evaluation.agent.live --merge A.json B.json --output OUT.json`
+  recombines the runs of several reports; `--key-envs NAME,NAME` restricts a
+  run to the named key variables.
+- The scenarios were written by the team that wrote the guardrails, and the
+  suite measures whether the safeguards hold, not general model quality.
