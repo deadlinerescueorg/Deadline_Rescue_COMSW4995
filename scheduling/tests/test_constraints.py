@@ -200,6 +200,12 @@ class ConstraintApiTests(unittest.TestCase):
                 "blocked": [],
                 "study_start": None,
                 "study_end": None,
+                "rest": {
+                    "days_off": [],
+                    "meals": [],
+                    "no_study_after": None,
+                    "no_study_before": None,
+                },
                 "revision": 0,
             },
         )

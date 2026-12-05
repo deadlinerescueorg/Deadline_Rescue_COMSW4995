@@ -51,8 +51,18 @@ due inside the window comes first. The flow gives these tasks the same
 task -> sink bypass arc as triage, CP-SAT bounds them from above, and the
 validator accepts any count up to the target.
 
+Rest rules (days off, meal times, earliest and latest study times) are hard:
+rest time is never a free block (``ScheduleRequest.free_block_starts``), so
+the flow, the hints and CP-SAT alike cannot use it, and the validator checks
+it again. When the student allows rest time for one plan, those blocks come
+back with ``_REST_COST`` added, more than any other block costs, so the
+plan uses rest time only where nothing cheaper is left; head starts and
+greedy hints treat them like night blocks.
+
 Before release, each local day's unretained blocks are regrouped into one
-run per task (``_contiguous``), at the same objective value. Every returned
+run per task (``_contiguous``), at the same objective value. Regrouping only
+reuses slots the plan already holds, so it never fills rest time, and a run
+interrupted by a meal stays two sessions. Every returned
 schedule is checked by the independent validator first; a regrouped plan
 that fails is replaced by the plan as solved.
 """
@@ -118,6 +128,12 @@ _NIGHT_COST = _WAIT_SPAN + len(LOAD_TIERS) * _TIER_COST + 1
 # both more than any of these, so a head start never makes a day pass six
 # hours and never goes at night.
 _HEAD_START_COST = _WAIT_SPAN + _TIER_COST + 1
+# A rest block opened by "allow this once" costs this much on top of its
+# waiting and night costs. A non-rest block adds at most _WAIT_SPAN, the
+# night cost and every load tier, which is 2 * _NIGHT_COST - 1, so any rest
+# block costs more than any other block, and far more than a head start is
+# worth: rest time goes to deadline work that has nowhere else to go.
+_REST_COST = 2 * _NIGHT_COST
 _FLOW_STATUS = "OPTIMAL"
 # OR-Tools saturates a min-cost flow's total cost at this value on overflow.
 _INT64_MAX = 2**63 - 1
@@ -160,8 +176,9 @@ class SolveResult:
 class _Slots:
     """Free block starts in chronological order and their per-slot facts.
 
-    ``days[i]`` is the offset of the local day containing slot ``i``, or -1
-    when the block straddles a local midnight. ``day_caps`` holds the
+    ``night[i]`` marks a slot to avoid: local night, or rest time the student
+    allowed once. ``days[i]`` is the offset of the local day containing slot
+    ``i``, or -1 when the block straddles a local midnight. ``day_caps`` holds the
     remaining whole blocks of each capped day. ``limits`` maps each task with
     work to the number of leading slots it may use: those ending by its
     deadline, tightened so every dependent task still fits afterwards (not
@@ -693,13 +710,25 @@ def _slots(request: ScheduleRequest, *, triage: bool = False) -> _Slots:
     """Collect free blocks, their soft costs, local days and task horizons."""
     starts = request.free_block_starts()
     days = [(start, end) for _, start, end in request.local_days()]
+    # Free blocks are rest time only when the student allowed it once.
+    rested = (
+        {start for start, _ in request.rest_block_starts()}
+        if request.rest_allowed_once
+        else set()
+    )
     night: list[bool] = []
     costs: list[int] = []
     day_index: list[int] = []
     for start in starts:
         dark = is_night(start, request.timezone)
-        night.append(dark)
-        costs.append((start - request.window_start) // _HOUR + dark * _NIGHT_COST)
+        rest = start in rested
+        # Greedy hints and head starts avoid rest blocks as they do night.
+        night.append(dark or rest)
+        costs.append(
+            (start - request.window_start) // _HOUR
+            + dark * _NIGHT_COST
+            + rest * _REST_COST
+        )
         day_index.append(
             next(
                 (
@@ -821,10 +850,24 @@ class _Objective:
         Previous head-start blocks are not retained: retention outweighs all
         quality, so keeping one could push new deadline work into the night
         or past six hours. Head starts are placed afresh by cost, and only
-        ties between equally good plans go to their previous blocks.
+        ties between equally good plans go to their previous blocks. For the
+        same reason previous blocks in rest time are neither retained nor
+        tie-broken when rest is allowed once.
         """
         targets = request.head_start_targets()
-        future = normalize_future_sessions(previous, request.now)
+        # Rest time allowed once is a last resort: a previous block there is
+        # not retained (retention outweighs _REST_COST), so it moves out
+        # whenever other time is free.
+        rested = (
+            {start for start, _ in request.rest_block_starts()}
+            if request.rest_allowed_once
+            else set()
+        )
+        future = {
+            session
+            for session in normalize_future_sessions(previous, request.now)
+            if session.start not in rested
+        }
         preferred = frozenset(
             (session.task_id, session.start)
             for session in future
