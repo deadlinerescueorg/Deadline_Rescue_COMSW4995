@@ -117,7 +117,8 @@ NOTES: Final = Catalog(_EN, _ES)
 
 # What each ``{field}`` looks like in English text.
 _FIELD_SHAPES: Final = {
-    "source": r".+?",
+    # A zone name matched across a line break ("Eastern\nTime") keeps it.
+    "source": r"[\s\S]+?",
     "zone": r"[\w/+\-]+",
     "day": r"\d{1,2}",
     "month": r"[A-Z][a-z]{2}",

@@ -1055,7 +1055,10 @@ class _Objective:
             ranks = _deadline_ranks(owed)
             span = 1 + sum(caps[task.id] * ranks[task.id] for task in owed)
             heaviest = unit * (span * max(IMPORTANCE_WEIGHTS.values()) + len(owed))
-            if heaviest * sum(caps.values()) > _COST_LIMIT:
+            # CP-SAT gets one term per eligible slot of each task, which can
+            # outnumber its cap, so bound by whichever is larger.
+            terms = sum(max(caps[task.id], slots.limits[task.id]) for task in owed)
+            if heaviest * terms > _COST_LIMIT:
                 # A huge request would push the summed costs towards the
                 # solvers' 64-bit limit; keep plain importance weights then.
                 ranks, span = {}, 1

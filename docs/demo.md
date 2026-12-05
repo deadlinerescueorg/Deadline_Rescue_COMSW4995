@@ -297,7 +297,9 @@ choice is kept on this device and overrides the browser's language." Select
 
 The small review notes under each assignment in **Check details** ("Convertida
 de ET a America/New_York. Verifica la fecha límite.") and the extension email
-("Solicitud de prórroga: ...") are in Spanish too. The one thing that stays in
+("Solicitud de prórroga: ...") are in Spanish too. (The notes are written when
+a file is read, so select **Español** first, then add the syllabus; a syllabus
+read in English keeps its English notes until it is read again.) The one thing that stays in
 English is the assignment titles, which come from the English syllabus.
 
 ### Optional: offline and install

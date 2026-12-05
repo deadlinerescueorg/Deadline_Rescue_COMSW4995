@@ -126,6 +126,14 @@ class LocalizeTests(unittest.TestCase):
             "Verifica la fecha límite.",
         )
 
+    def test_a_zone_name_split_across_lines_is_still_translated(self) -> None:
+        """A zone name broken over two lines ("Eastern", "Time") is one name."""
+        note = "Converted from Eastern\nTime to America/New_York. Verify the deadline."
+        self.assertEqual(
+            localize_note(note, "es"),
+            "Convertida de Eastern\nTime a America/New_York. Verifica la fecha límite.",
+        )
+
     def test_the_day_first_note_names_the_month_in_spanish(self) -> None:
         """The note's "7 Dec (day/month)" reads "7 dic (día/mes)"."""
         self.assertEqual(
