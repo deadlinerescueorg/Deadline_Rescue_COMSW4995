@@ -14,7 +14,15 @@ from pathlib import Path
 from typing import Annotated, cast
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+)
 from fastapi.responses import PlainTextResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -83,6 +91,7 @@ from .plan_store import (
     StaleReminderError,
     UnreadableVersionError,
 )
+from .recap import Recap, build_recap
 from .reminders import REMINDER_CHOICES
 from .replan import PlanDiff, ReplanResult, replan_schedule
 from .solver import SolveResult, SolveStatus, solve_schedule
@@ -1243,6 +1252,25 @@ def apply_pace(
         for item in body.tasks
     }
     return {"applied": apply_suggestions(owner, store, wanted)}
+
+
+@router.get("/recap")
+def read_recap(
+    owner: Owner,
+    store: PlanStorage,
+    now: PlanningTime,
+    week: date | None = None,
+    tz: Annotated[str | None, Query(max_length=100)] = None,
+) -> Recap:
+    """Show the gentle recap of one local week (default: the current one).
+
+    ``week`` is any date in the wanted Monday-to-Sunday week; ``tz`` is the
+    student's IANA zone (default: the approved plan's). Read-only.
+    """
+    try:
+        return build_recap(owner, store, now=now, week=week, timezone=tz)
+    except (KeyError, ValueError, OSError) as error:
+        raise HTTPException(422, "That time zone is not recognised.") from error
 
 
 app.include_router(router)
