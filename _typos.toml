@@ -86,6 +86,9 @@ clases = "clases"
 sesion = "sesion"
 # Stem of the regex alternative "categor[ií]as?" in intake/weights.py.
 categor = "categor"
+# "caracteres" (characters) in the Spanish validation messages
+# (scheduling/texts_validation.py) and their tests.
+caracteres = "caracteres"
 
 [files]
 extend-exclude = [
