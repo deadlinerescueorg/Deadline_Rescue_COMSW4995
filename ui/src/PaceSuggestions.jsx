@@ -21,6 +21,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { cleanTitle, durationShort } from "./plan.js";
 import SectionStatus from "./SectionStatus.jsx";
+import WhatIfPreview from "./WhatIfPreview.jsx";
 
 export const DISMISSED_KEY = "deadline-rescue:pace-dismissed";
 const LIMIT = 200;
@@ -61,12 +62,20 @@ function saveDismissed(keys) {
  * @param {boolean} [props.disabled] Lock the buttons (page busy).
  * @param {(items: {task_id: string, from_minutes: number, to_minutes: number, revision: number}[]) => Promise<void>|void} props.onApply
  * @param {object} props.feedback Latest action feedback (see SectionStatus).
+ * @param {string} [props.startDate] First planning day; with it, the card
+ *   offers "Preview how this changes my week" for using every shown estimate.
+ * @param {string} [props.timeZone] Planning zone, for that preview.
+ * @param {() => Promise<void>|void} [props.onStale] Reloads the work (and so
+ *   the suggestions) when the preview finds a task changed since it was shown.
  */
 export default function PaceSuggestions({
   suggestions,
   disabled = false,
   onApply,
   feedback,
+  startDate,
+  timeZone,
+  onStale,
 }) {
   const headingId = useId();
   const [dismissed, setDismissed] = useState(loadDismissed);
@@ -186,6 +195,24 @@ export default function PaceSuggestions({
           Not now
         </button>
       </p>
+      {startDate && (
+        <WhatIfPreview
+          build={() => ({
+            edits: shown.map((s) => ({
+              id: s.task_id,
+              minutes: s.to_minutes,
+              revision: s.revision,
+            })),
+          })}
+          resetKey={shown.map((s) => `${keyOf(s)}@${s.revision}`).join("|")}
+          startDate={startDate}
+          timeZone={timeZone}
+          disabled={disabled}
+          context="new estimates"
+          onConflict={onStale}
+          onSave={() => apply(shown)}
+        />
+      )}
       <p className="hint">
         Nothing changes unless you say so, and your plan is rechecked after.
       </p>

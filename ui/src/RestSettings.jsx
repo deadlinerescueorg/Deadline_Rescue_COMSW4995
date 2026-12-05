@@ -28,6 +28,7 @@ import {
   toRestForm,
 } from "./rest.js";
 import SectionStatus from "./SectionStatus.jsx";
+import WhatIfPreview from "./WhatIfPreview.jsx";
 import { newId } from "./time.js";
 
 const DEFAULT_AFTER = "22:00";
@@ -51,6 +52,10 @@ const CHANGED_ELSEWHERE =
  * @param {object} props.feedback Latest action feedback (see SectionStatus).
  * @param {number} [props.focusNonce] Changes when something asks to open
  *   this section; the heading then takes focus.
+ * @param {string} [props.startDate] First planning day, for "what if" previews.
+ * @param {string} [props.timeZone] Planning zone, for "what if" previews.
+ * @param {() => boolean} [props.onReplan] After a previewed save, asks the page
+ *   to replan; returns whether it will (there is a plan to update).
  */
 export default function RestSettings({
   saved,
@@ -61,6 +66,9 @@ export default function RestSettings({
   onReloaded,
   feedback,
   focusNonce = 0,
+  startDate,
+  timeZone,
+  onReplan,
 }) {
   const ids = useId();
   const titleId = `${ids}-title`;
@@ -104,7 +112,8 @@ export default function RestSettings({
     }));
   }
 
-  function save() {
+  /** Save the rules; after a previewed save, replan through the usual path. */
+  function save({ replan = false } = {}) {
     const body = toRestBody(form, revision);
     return run(
       "rest",
@@ -122,6 +131,7 @@ export default function RestSettings({
         }
         setForm(toRestForm(record?.rest ?? body));
         await onSaved(record);
+        if (replan && onReplan?.()) return "Rest saved. Rechecking your plan.";
         return "Rest saved. Your next plan keeps this time free.";
       },
       (error) => {
@@ -294,6 +304,20 @@ export default function RestSettings({
           <div className="row">
             <button>Save rest</button>
           </div>
+          <WhatIfPreview
+            build={() => ({ rest: toRestBody(form, revision) })}
+            resetKey={JSON.stringify(toRestBody(form, revision))}
+            startDate={startDate}
+            timeZone={timeZone}
+            disabled={disabled}
+            context="rest"
+            onConflict={async () => {
+              const latest = await requestJson("/api/scheduling/constraints");
+              setForm(toRestForm(latest?.rest));
+              onReloaded(latest);
+            }}
+            onSave={() => save({ replan: true })}
+          />
         </fieldset>
       </form>
       <SectionStatus section="rest" feedback={feedback} />
