@@ -143,7 +143,7 @@ describe("CheckIns", () => {
     expect(within(list()).getAllByRole("listitem")).toHaveLength(1);
     // More sessions are still ahead, so Done offers no replan.
     expect(
-      screen.queryByRole("button", { name: "Replan the rest of my week" }),
+      screen.queryByRole("button", { name: "Fit the rest into my week" }),
     ).toBeNull();
     expect(onReplan).not.toHaveBeenCalled();
   });
@@ -171,7 +171,7 @@ describe("CheckIns", () => {
       minutes: 45,
     });
     expect(
-      await screen.findByRole("button", { name: "Replan the rest of my week" }),
+      await screen.findByRole("button", { name: "Fit the rest into my week" }),
     ).toBeTruthy();
   });
 
@@ -219,8 +219,15 @@ describe("CheckIns", () => {
     await waitFor(() =>
       expect(screen.getByRole("status").textContent).toMatch(/no problem/i),
     );
+    // One calm message and one action, with no jargon repeated.
+    expect(screen.getByRole("status").textContent).not.toMatch(/replan|\?/i);
+    const region = screen.getByRole("region", { name: "How did it go?" });
+    expect(region.textContent).not.toMatch(/replan/i);
+    expect(
+      within(region).getAllByRole("button", { name: /week/ }),
+    ).toHaveLength(1);
     await userEvent.click(
-      await screen.findByRole("button", { name: "Replan the rest of my week" }),
+      await screen.findByRole("button", { name: "Fit the rest into my week" }),
     );
     expect(onReplan).toHaveBeenCalledTimes(1);
   });
@@ -230,7 +237,7 @@ describe("CheckIns", () => {
     setup({ sessions: sessions.slice(0, 3) });
     await userEvent.click(screen.getAllByRole("button", { name: /^Done/ })[1]);
     expect(
-      await screen.findByRole("button", { name: "Replan the rest of my week" }),
+      await screen.findByRole("button", { name: "Fit the rest into my week" }),
     ).toBeTruthy();
   });
 
@@ -244,7 +251,7 @@ describe("CheckIns", () => {
       expect(screen.getByRole("status").textContent).toMatch(/no problem/i),
     );
     expect(
-      screen.queryByRole("button", { name: "Replan the rest of my week" }),
+      screen.queryByRole("button", { name: "Fit the rest into my week" }),
     ).toBeNull();
   });
 

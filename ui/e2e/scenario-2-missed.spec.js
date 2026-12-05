@@ -44,9 +44,7 @@ test("scenario 2: replan after a missed session", async ({ page }) => {
   expect((await latest.json()).plan.checkins).toHaveLength(1);
 
   // 3. Replan the rest of the week from the offer.
-  await page
-    .getByRole("button", { name: "Replan the rest of my week" })
-    .click();
+  await page.getByRole("button", { name: "Fit the rest into my week" }).click();
 
   // 4. A draft appears; the changes are explained.
   await expect(
@@ -57,7 +55,7 @@ test("scenario 2: replan after a missed session", async ({ page }) => {
   // session also "moved from ... because other changes needed that time"
   // depends on the time of day (docs/demo.md, "If something looks off").
   await expect(
-    page.getByText(/: added \w{3} \w{3} \d+ /).first(),
+    page.getByText(/: added \w{3}, \w{3} \d+, /).first(),
   ).toBeVisible();
 
   // 5. Approve.

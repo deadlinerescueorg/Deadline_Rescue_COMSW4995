@@ -980,7 +980,7 @@ describe("planning messages", () => {
       within(region).getByRole("button", { name: /^Missed/ }),
     );
     await userEvent.click(
-      await screen.findByRole("button", { name: "Replan the rest of my week" }),
+      await screen.findByRole("button", { name: "Fit the rest into my week" }),
     );
     expect(
       calls(fetchMock, "POST /api/scheduling/versions/draft-a/replan"),
