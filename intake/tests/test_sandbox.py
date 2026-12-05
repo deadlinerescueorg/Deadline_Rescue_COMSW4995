@@ -113,6 +113,72 @@ class ConcurrencyLimitTests(unittest.TestCase):
             self.assertEqual(bounded(abs, 3, BUDGET), 1)  # Slot was freed.
 
 
+def slow_context(delay: float, work: float, final: tuple[str, object]) -> MagicMock:
+    """Fake process context for a child that is slow to start.
+
+    The child reports ready after ``delay`` seconds (a busy host forking and
+    importing), then answers ``final`` after ``work`` more seconds.
+    """
+    receiver, own = multiprocessing.Pipe(duplex=False)
+
+    def run() -> None:
+        try:
+            time.sleep(delay)
+            own.send(sandbox.READY)
+            time.sleep(work)
+            own.send(final)
+        except OSError:  # The parent gave up and closed its end.
+            pass
+
+    context = MagicMock()
+    context.Pipe.return_value = (receiver, MagicMock())
+    process = context.Process.return_value
+    process.start.side_effect = lambda: threading.Thread(
+        target=run, daemon=True
+    ).start()
+    process.is_alive.return_value = False
+    return context
+
+
+class SlowStartTests(unittest.TestCase):
+    """The time budget runs from the child being ready, not from its launch."""
+
+    def run_slow(
+        self, delay: float, work: float, seconds: float, final: tuple[str, object]
+    ) -> object:
+        """Call :func:`bounded` against a fake child that starts after ``delay``."""
+        budget = Budget(seconds, BoomError, "timed out", "failed")
+        with patch.object(sandbox, "_CONTEXT", slow_context(delay, work, final)):
+            return bounded(abs, 1, budget)
+
+    def test_a_slow_start_does_not_spend_the_work_budget(self) -> None:
+        """Start-up taking twice the budget still leaves the child its budget."""
+        self.assertEqual(self.run_slow(1.0, 0.1, 0.5, ("ok", 3.0)), 3.0)
+
+    def test_work_that_overruns_after_the_child_is_ready_times_out(self) -> None:
+        """The budget still bounds the parsing itself."""
+        with self.assertRaisesRegex(BoomError, "^timed out$"):
+            self.run_slow(0.1, 3.0, 0.3, ("ok", 3.0))
+
+    def test_a_child_that_never_gets_ready_reports_a_busy_server(self) -> None:
+        """Start-up is bounded too, and the student is asked to retry."""
+        with (
+            patch.object(sandbox, "STARTUP_SECONDS", 0.3),
+            self.assertRaisesRegex(BoomError, f"^{sandbox.UNAVAILABLE}$"),
+        ):
+            self.run_slow(3.0, 0.0, 5.0, ("ok", 3.0))
+
+    def test_errors_after_a_slow_start_keep_their_message(self) -> None:
+        """A safe error from a late child is still the student's message."""
+        with self.assertRaisesRegex(BoomError, "^shown$"):
+            self.run_slow(0.5, 0.0, 0.2, ("error", "shown"))
+
+    def test_the_startup_allowance_is_generous_but_bounded(self) -> None:
+        """Start-up may take far longer than parsing, but never forever."""
+        self.assertGreaterEqual(sandbox.STARTUP_SECONDS, 30)
+        self.assertLessEqual(sandbox.STARTUP_SECONDS, 120)
+
+
 class BoundedTests(unittest.TestCase):
     """End-to-end behaviour through a real child process."""
 
@@ -198,6 +264,9 @@ class ChildTests(unittest.TestCase):
         """Run :func:`child` in this process and return what it sent."""
         receiver, sender = multiprocessing.Pipe(duplex=False)
         child(sender, func, arg, BoomError)
+        # The child says it is ready before it starts the work, so the parent
+        # can start its clock then (see ``bounded``).
+        self.assertEqual(receiver.recv(), sandbox.READY)
         message: object = receiver.recv()
         return message
 
@@ -227,6 +296,7 @@ class ChildTests(unittest.TestCase):
         with patch.object(sandbox, "limit_memory") as limit:
             receiver, sender = multiprocessing.Pipe(duplex=False)
             child(sender, math.sqrt, 4.0, BoomError, 1 << 20)
+            self.assertEqual(receiver.recv(), sandbox.READY)
             self.assertEqual(receiver.recv(), ("ok", 2.0))
         limit.assert_called_once_with(1 << 20)
 

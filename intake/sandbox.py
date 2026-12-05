@@ -14,7 +14,10 @@ preloaded into the fork server, so each call costs a fork rather than a fresh
 interpreter. Each child may grow its address space by a fixed amount past its
 starting size (where the platform supports ``RLIMIT_AS``), so a file that
 inflates to tens of megabytes fails on its own instead of adding up across
-many concurrent uploads. The cap is measured from the starting size because
+many concurrent uploads. The wall-clock budget is measured from the child
+reporting that it is ready, so a heavily loaded host that is slow to start a
+child does not time out an honest file; start-up has its own, longer bound.
+The cap is measured from the starting size because
 that varies: a fork-server child re-imports the parent's ``__main__``, which
 under a heavy entry point (OR-Tools, NumPy) is already hundreds of MiB.
 """
@@ -80,6 +83,15 @@ def slot_limit() -> int:
 
 _SLOTS = threading.BoundedSemaphore(slot_limit())
 
+# First message of every child that got as far as starting the work. The
+# budget's clock starts when the parent reads it, so a host too busy to start
+# a child quickly does not eat the time the parser needs.
+READY: tuple[str, str] = ("ready", "")
+# Longest the parent waits for READY. Start-up never touches the uploaded
+# file, so a hostile file cannot stretch it; only a starved host can. Past it
+# the student is told the server is busy and may retry.
+STARTUP_SECONDS = 30.0
+
 
 def address_space() -> int:
     """Return this process's current virtual memory size in bytes.
@@ -127,6 +139,9 @@ def child(
     try:
         if memory_bytes is not None:
             limit_memory(memory_bytes)
+        # Start-up (fork, imports, the memory cap) is over: the parent's
+        # wall-clock budget for the work itself begins now.
+        conn.send(READY)
         conn.send(("ok", func(arg)))
     except safe as exc:
         conn.send(("error", str(exc)))
@@ -148,7 +163,9 @@ class Budget:
     """Limits and student-facing messages for one :func:`bounded` call.
 
     Attributes:
-        seconds: Wall-clock budget, including process start-up.
+        seconds: Wall-clock budget for the work, counted from the moment the
+            child reports it is ready. Start-up before that is bounded
+            separately by :data:`STARTUP_SECONDS`.
         error: Exception type whose message may be shown to the student; the
             child's errors of this type are re-raised with the same message.
         timeout: Message used when the budget is exceeded.
@@ -188,6 +205,24 @@ def bounded(func: Callable[[Arg], Result], arg: Arg, budget: Budget) -> Result:
         _SLOTS.release()
 
 
+def _receive(
+    receiver: Connection, seconds: float, budget: Budget, expired: str
+) -> tuple[str, object]:
+    """Read the child's next message, waiting at most ``seconds`` for it.
+
+    Raises:
+        Exception: ``budget.error(expired)`` when nothing arrives in time, or
+            ``budget.error(budget.failure)`` when the child died silently.
+    """
+    if not receiver.poll(seconds):
+        raise budget.error(expired)
+    try:
+        message: tuple[str, object] = receiver.recv()
+    except EOFError as exc:  # The child died without reporting.
+        raise budget.error(budget.failure) from exc
+    return message
+
+
 def _run_child(func: Callable[[Arg], Result], arg: Arg, budget: Budget) -> Result:
     """Start the child, wait up to the budget and return its result.
 
@@ -216,12 +251,9 @@ def _run_child(func: Callable[[Arg], Result], arg: Arg, budget: Budget) -> Resul
     finally:
         sender.close()
     try:
-        if not receiver.poll(budget.seconds):
-            raise budget.error(budget.timeout)
-        try:
-            status, value = receiver.recv()
-        except EOFError as exc:  # The child died without reporting.
-            raise budget.error(budget.failure) from exc
+        status, value = _receive(receiver, STARTUP_SECONDS, budget, UNAVAILABLE)
+        if (status, value) == READY:
+            status, value = _receive(receiver, budget.seconds, budget, budget.timeout)
     finally:
         receiver.close()
         if process.is_alive():
