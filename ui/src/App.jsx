@@ -33,6 +33,7 @@ import {
 } from "./api.js";
 import AddAssignments from "./AddAssignments.jsx";
 import AgentChat from "./AgentChat.jsx";
+import AppearanceSettings from "./AppearanceSettings.jsx";
 import AssistantSettings from "./AssistantSettings.jsx";
 import BusyTimes from "./BusyTimes.jsx";
 import CalendarFeed from "./CalendarFeed.jsx";
@@ -1188,6 +1189,7 @@ export default function App() {
               disabled={busy}
             />
           </section>
+          <AppearanceSettings />
           <AssistantSettings focusNonce={assistantFocus} />
           {ready && (
             <StudyLimits

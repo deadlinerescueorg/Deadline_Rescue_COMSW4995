@@ -253,6 +253,7 @@ describe("assistant chat key", () => {
       "X-Model-Provider": "openrouter",
       "X-Model-Name": "qwen/qwen3-coder:free",
       "X-Model-Key": SENTINEL,
+      "X-Chat-Language": navigator.language,
     });
     await userEvent.click(
       screen.getByRole("button", { name: "Open Settings" }),

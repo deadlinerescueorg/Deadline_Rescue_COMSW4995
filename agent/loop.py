@@ -52,7 +52,8 @@ from .llm import (
     ToolCall,
 )
 from .memory import ActionEntry, ActionKind, ActionStatus, ChatMessage, Proposal
-from .sources import NOT_FOUND_CORE, NOT_FOUND_REPLY, Citation, neutralise_quotes
+from .messages import Lang, choose_language, model_error, text
+from .sources import Citation, neutralise_quotes
 from .tools import (
     NoArgs,
     ToolContext,
@@ -441,30 +442,41 @@ def _finish(
 def _changes_so_far(turn: _Turn) -> str:
     """Say what this turn already did, so a blocker never overstates safety."""
     done = _changes_made(turn)
+    lang = _lang(turn)
     if not done:
-        return "Your plan and records were not changed."
-    return "Already done this turn: " + "; ".join(done) + ". Nothing else changed."
+        return text(lang, "no_changes")
+    return text(lang, "already_done", done="; ".join(done))
+
+
+def _lang(turn: _Turn) -> Lang:
+    """The language of this turn's server-written text (English if unset)."""
+    return turn.ctx.language or "en"
 
 
 def _changes_made(turn: _Turn) -> list[str]:
     """List what this turn changed or prepared for the student."""
     ctx = turn.ctx
+    lang = _lang(turn)
     done: list[str] = []
     if ctx.drafted:
         count = len(ctx.drafted)
         done.append(
-            "drafted a new schedule (not approved)"
+            text(lang, "drafted_one")
             if count == 1
-            else f"drafted {count} new schedules (not approved)"
+            else text(lang, "drafted_many", count=count)
         )
     if ctx.proposals:
         count = len(ctx.proposals)
-        done.append(f"{count} proposal{'s' if count > 1 else ''} waiting for you")
+        done.append(
+            text(lang, "proposal_one")
+            if count == 1
+            else text(lang, "proposal_many", count=count)
+        )
     if any(
         a.name == "import_calendar_attachment" and a.status == "ok"
         for a in turn.actions
     ):
-        done.append("imported the attached calendar")
+        done.append(text(lang, "imported_calendar"))
     return done
 
 
@@ -489,6 +501,8 @@ def run_turn(
     :func:`time.sleep`, looked up at call time.
     """
     message = message.strip()[:MAX_MESSAGE_CHARS]
+    if ctx.language is None:
+        ctx.language = choose_language(message)
     turn = _Turn(ctx, sleep or time.sleep)
     try:
         messages = _context_messages(ctx, message)
@@ -499,8 +513,7 @@ def run_turn(
         return _finish(
             turn,
             "blocker",
-            "I could not read your saved workspace just now. "
-            "Your plan and records were not changed.",
+            text(_lang(turn), "memory_blocked"),
             "memory",
         )
     # Flags raised while reading memory (titles, file names) are logged now.
@@ -518,7 +531,7 @@ def run_turn(
     return _route(model, turn, messages)
 
 
-def _final(turn: _Turn, text: str) -> TurnResult:
+def _final(turn: _Turn, reply: str) -> TurnResult:
     """Finish a turn whose model reply called no tools.
 
     A tool whose latest call failed means the model gave up on that step, so
@@ -529,11 +542,12 @@ def _final(turn: _Turn, text: str) -> TurnResult:
     """
     ctx, outstanding = turn.ctx, turn.outstanding
     # Quotation marks in any reply must be backed by a verified citation.
-    text = neutralise_quotes(text, ctx.citations)
+    lang = _lang(turn)
+    reply = neutralise_quotes(reply, ctx.citations, lang)
     if outstanding:
-        return _finish(turn, "blocker", text, f"tool:{next(reversed(outstanding))}")
+        return _finish(turn, "blocker", reply, f"tool:{next(reversed(outstanding))}")
     if ctx.planned and all(s is SolveStatus.UNRESOLVED for s in ctx.planned):
-        return _finish(turn, "blocker", text, "solver:unresolved")
+        return _finish(turn, "blocker", reply, "solver:unresolved")
     outcome: Literal["plan", "answer"] = "plan" if ctx.plan is not None else "answer"
     if ctx.searched_documents and not ctx.citations:
         # A document question with nothing verified: the model's own words
@@ -542,15 +556,14 @@ def _final(turn: _Turn, text: str) -> TurnResult:
         # sentence, in our words, so the confirmation is not lost.
         done = _changes_made(turn)
         if ctx.plan is not None and not ctx.drafted:
-            done.append("prepared a plan preview below")
+            done.append(text(lang, "plan_preview"))
+        core = text(lang, "not_found_core")
         if not done:
-            return _finish(turn, outcome, NOT_FOUND_REPLY)
+            return _finish(turn, outcome, core + text(lang, "not_found_tail"))
         return _finish(
-            turn,
-            outcome,
-            f"{NOT_FOUND_CORE} Meanwhile, this turn: " + "; ".join(done) + ".",
+            turn, outcome, text(lang, "meanwhile", core=core, done="; ".join(done))
         )
-    return _finish(turn, outcome, text)
+    return _finish(turn, outcome, reply)
 
 
 def _report_side_effects(turn: _Turn) -> None:
@@ -574,7 +587,7 @@ def _timed_out(turn: _Turn) -> TurnResult:
     return _finish(
         turn,
         "blocker",
-        "This turn ran out of time. " + _changes_so_far(turn),
+        text(_lang(turn), "timed_out", changes=_changes_so_far(turn)),
         "turn_timeout",
     )
 
@@ -616,15 +629,18 @@ def _route(model: ChatModel, turn: _Turn, messages: list[Message]) -> TurnResult
             reply = turn.call_model(model, messages, tools)
         except ModelError as error:
             # A rejected key or the key's own rate limit already says what to do.
-            again = (
-                ""
-                if error.kind in SELF_EXPLAINING
-                else " Please try again in a moment."
-            )
+            lang = _lang(turn)
+            again = "" if error.kind in SELF_EXPLAINING else text(lang, "try_again")
             return _finish(
                 turn,
                 "blocker",
-                f"{error.detail} {_changes_so_far(turn)}{again}",
+                text(
+                    lang,
+                    "model_failure",
+                    detail=model_error(lang, error.kind.value, error.detail),
+                    changes=_changes_so_far(turn),
+                    again=again,
+                ),
                 f"model:{error.kind.value}",
             )
         if not reply.tool_calls:
@@ -638,9 +654,7 @@ def _route(model: ChatModel, turn: _Turn, messages: list[Message]) -> TurnResult
     return _finish(
         turn,
         "blocker",
-        "This request needed more steps than one turn allows. "
-        + _changes_so_far(turn)
-        + " Try asking for one thing at a time.",
+        text(_lang(turn), "step_limit", changes=_changes_so_far(turn)),
         "step_limit",
     )
 
@@ -685,9 +699,14 @@ def _run_calls(
                 return _finish(
                     turn,
                     "blocker",
-                    f"I could not complete {name} after "
-                    f"{MAX_TOOL_RETRIES + 1} attempts: {result.summary} "
-                    + _changes_so_far(turn),
+                    text(
+                        _lang(turn),
+                        "tool_failed",
+                        name=name,
+                        count=MAX_TOOL_RETRIES + 1,
+                        summary=result.summary,
+                        changes=_changes_so_far(turn),
+                    ),
                     f"tool:{name}",
                 )
         if ctx.clarification is not None:

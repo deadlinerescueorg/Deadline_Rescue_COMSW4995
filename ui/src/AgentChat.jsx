@@ -31,6 +31,22 @@ import { groupActions } from "./chatLog.js";
 import { useModelKey } from "./modelKey.js";
 import MessageBody from "./MessageBody.jsx";
 
+/**
+ * Add the browser language to a request's headers, so the server writes its
+ * own fixed text (not-found replies, blockers, stale-proposal errors) in the
+ * student's language.
+ *
+ * @param {RequestInit} [options]
+ * @returns {RequestInit}
+ */
+function withLanguage(options = {}) {
+  if (!navigator.language) return options;
+  return {
+    ...options,
+    headers: { ...options.headers, "X-Chat-Language": navigator.language },
+  };
+}
+
 export const AGENT = "/api/agent";
 const OUTCOME_LABELS = {
   clarification: "Needs your answer",
@@ -291,7 +307,14 @@ export default function AgentChat({
         turn = await requestJson(`${AGENT}/chat`, {
           method: "POST",
           body,
-          headers: modelHeaders(modelKey),
+          // The browser language lets the server write its own fixed text
+          // (not-found replies, blockers) in the student's language.
+          headers: {
+            ...modelHeaders(modelKey),
+            ...(navigator.language && {
+              "X-Chat-Language": navigator.language,
+            }),
+          },
         });
       } catch (e) {
         setMessages((current) => current.filter((m) => m !== sent));
@@ -341,10 +364,15 @@ export default function AgentChat({
           decision === "apply"
             ? await requestJson(
                 `${path}/apply`,
-                json({ start_date: startDate, timezone: timeZone }),
+                withLanguage(
+                  json({ start_date: startDate, timezone: timeZone }),
+                ),
               )
             : {
-                proposal: await requestJson(`${path}/dismiss`, json({})),
+                proposal: await requestJson(
+                  `${path}/dismiss`,
+                  withLanguage(json({})),
+                ),
               };
       } catch (e) {
         // Settled elsewhere or no longer applicable: show the server's state.
