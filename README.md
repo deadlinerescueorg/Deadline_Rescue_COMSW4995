@@ -93,6 +93,12 @@ their own servers, so they can only follow it when the app is served at a
 public HTTPS address; a link to `127.0.0.1` will not update them. No new
 environment variables are involved.
 
+**Reminders.** Every session in the download and the subscription carries a
+calendar alarm, so your own calendar app reminds you before it starts: no app
+or push notifications. Under **Settings → Reminders** choose Off, 5, 10
+(default), 15 or 30 minutes. The feed picks the change up on the next calendar
+refresh. Details: [calendar reminders](docs/scheduling.md#calendar-reminders).
+
 The server needs no model key to run. The chat assistant is bring-your-own-key:
 each student pastes their own Gemini or OpenRouter key under **Settings →
 Assistant**, and the browser sends it with each chat request. Without a key
@@ -345,6 +351,7 @@ python -m evaluation.agent --model --provider gemini --api-key-env GEMINI_API_KE
 | Document | Contents |
 | --- | --- |
 | [docs/design.md](docs/design.md) | System design document (start here) |
+| [docs/architecture.md](docs/architecture.md) | One-page architecture overview with diagrams |
 | [docs/demo.md](docs/demo.md) | Live demo runbook: seed script, three scenarios, fallback and reset |
 | [docs/proposal.md](docs/proposal.md) | Final project proposal ([PDF](docs/proposal.pdf)) |
 | [ui/README.md](ui/README.md) | Web interface: development server, layout, checks |

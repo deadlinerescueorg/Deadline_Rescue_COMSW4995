@@ -109,6 +109,7 @@ function serve(routes) {
     "GET /api/intake/documents": notFound(),
     [`GET ${CONSTRAINTS}`]: notFound(),
     "GET /api/scheduling/feed": notFound(),
+    "GET /api/scheduling/reminders": notFound(),
     "GET /api/scheduling/pace": notFound(),
     ...routes,
   };
