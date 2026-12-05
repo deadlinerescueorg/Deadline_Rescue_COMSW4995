@@ -11,6 +11,8 @@
  */
 import { expect, test } from "@playwright/test";
 import { freezeBrowserClock } from "./clock.js";
+import { seedFile } from "./inputs.js";
+import addAssignments from "../src/i18n/es/addAssignments.js";
 import appearance from "../src/i18n/es/appearance.js";
 import app from "../src/i18n/es/app.js";
 import common from "../src/i18n/es/common.js";
@@ -123,4 +125,32 @@ test("switching to Spanish translates Settings and the plan view, and sticks", a
     .check();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+});
+
+test("the review notes under 'Check details' are Spanish in Spanish mode", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("deadline-rescue:language", "es"),
+  );
+  // Reading a file saves nothing, so the shared workspace is left as it was.
+  await page.goto("/?demo=missed");
+  await expect(page.locator("html")).toHaveAttribute("lang", "es");
+  await page.getByRole("button", { name: app["app.addMore"] }).click();
+  await page
+    .getByLabel(addAssignments["addAssignments.fileLabel"])
+    .setInputFiles(seedFile("syllabus.pdf"));
+  await page
+    .getByRole("button", { name: addAssignments["addAssignments.submit"] })
+    .click();
+  // The syllabus gives its deadlines in ET; the note says they were converted.
+  await expect(
+    page
+      .getByText(
+        "Convertida de ET a America/New_York. Verifica la fecha límite.",
+      )
+      .first(),
+  ).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("Converted from");
+  await expect(page.locator("body")).not.toContainText("Verify the deadline");
 });

@@ -11,17 +11,22 @@ import io
 import os
 import tempfile
 import unittest
+from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import cast
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+import httpx2
 import uvicorn
 from fastapi.testclient import TestClient
 from starlette.types import Message, Receive, Scope, Send
 
-from intake.api import TOKEN, database
+from agent.api import app as agent_app
+from intake import calendars, pdf, sandbox
+from intake.api import COOKIE_NAME, TOKEN, database
 from intake.documents import extract, pdf_pages
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time
@@ -37,6 +42,11 @@ CLOCKS = (
 )
 
 
+def frozen_at(moment: datetime) -> Callable[[], datetime]:
+    """Return a planning-clock override that always answers ``moment``."""
+    return lambda: moment
+
+
 class Folder(unittest.TestCase):
     """Give each test a scratch folder and restore the environment after it."""
 
@@ -48,6 +58,83 @@ class Folder(unittest.TestCase):
         patcher = patch.dict(os.environ)
         patcher.start()
         self.addCleanup(patcher.stop)
+
+
+class Scripted:
+    """A client that answers each upload with the next scripted response."""
+
+    def __init__(self, *answers: tuple[int, object]) -> None:
+        """Queue ``(status, json)`` answers, oldest first."""
+        self.answers = list(answers)
+        self.calls = 0
+
+    def post(self, url: str, **_kwargs: object) -> httpx2.Response:
+        """Answer one upload."""
+        self.calls += 1
+        status, body = self.answers.pop(0)
+        return httpx2.Response(
+            status, json=body, request=httpx2.Request("POST", f"http://demo{url}")
+        )
+
+
+class UploadRetryTests(Folder):
+    """The seed retries one busy or timed-out upload and says so."""
+
+    BUSY = (422, {"detail": sandbox.UNAVAILABLE})
+    SLOW = (422, {"detail": calendars.TIMED_OUT})
+    DONE = (200, {"count": 4})
+
+    def seed(self, *answers: tuple[int, object]) -> tuple[Scripted, int, str]:
+        """Import a calendar through a scripted client; return calls, count, stderr."""
+        path = self.folder / "busy.ics"
+        path.write_bytes(b"BEGIN:VCALENDAR\nEND:VCALENDAR\n")
+        client = Scripted(*answers)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            count = demo.import_calendar(cast(TestClient, client), path, TODAY)
+        return client, count, err.getvalue()
+
+    def test_a_busy_server_is_retried_once_with_a_clear_message(self) -> None:
+        """The first refusal is announced and the second try succeeds."""
+        client, count, message = self.seed(self.BUSY, self.DONE)
+        self.assertEqual((client.calls, count), (2, 4))
+        self.assertIn("busy", message)
+        self.assertIn("trying once more", message.lower())
+
+    def test_a_timed_out_import_is_retried_once(self) -> None:
+        """A parse that timed out under load gets a second chance."""
+        client, count, _ = self.seed(self.SLOW, self.DONE)
+        self.assertEqual((client.calls, count), (2, 4))
+
+    def test_the_retry_happens_only_once(self) -> None:
+        """A second refusal fails the seed and names the route."""
+        client = Scripted(self.BUSY, self.BUSY, self.DONE)
+        path = self.folder / "busy.ics"
+        path.write_bytes(b"BEGIN:VCALENDAR\nEND:VCALENDAR\n")
+        with (
+            redirect_stderr(io.StringIO()),
+            self.assertRaisesRegex(demo.DemoError, "calendar answered 422"),
+        ):
+            demo.import_calendar(cast(TestClient, client), path, TODAY)
+        self.assertEqual(client.calls, 2)
+
+    def test_a_real_rejection_is_not_retried(self) -> None:
+        """An invalid calendar fails at once: retrying cannot help."""
+        client = Scripted((422, {"detail": calendars.INVALID}), self.DONE)
+        path = self.folder / "busy.ics"
+        path.write_bytes(b"not a calendar")
+        with self.assertRaisesRegex(demo.DemoError, "422"):
+            demo.import_calendar(cast(TestClient, client), path, TODAY)
+        self.assertEqual(client.calls, 1)
+
+    def test_a_pdf_upload_is_retried_the_same_way(self) -> None:
+        """The syllabus PDF gets the same single retry."""
+        path = self.folder / "syllabus.pdf"
+        path.write_bytes(b"%PDF-1.4\n")
+        client = Scripted((422, {"detail": pdf.PDF_TIMED_OUT}), (200, []))
+        with redirect_stderr(io.StringIO()):
+            found = demo.parse_pdf(cast(TestClient, client), path)
+        self.assertEqual((client.calls, found), (2, []))
 
 
 class InputTests(Folder):
@@ -163,9 +250,55 @@ class RehearsalTests(Folder):
         for now in CLOCKS:
             with self.subTest(now=now.isoformat()):
                 checks = self.run_at(now)
-                self.assertEqual(len(checks), 10)
+                self.assertEqual(len(checks), 11)
                 failed = [f"{c.label}: {c.detail}" for c in checks if not c.passed]
                 self.assertEqual(failed, [])
+
+    def test_the_overload_asks_about_the_take_home_exam_first(self) -> None:
+        """The email picker's default is the exam, and the endpoint agrees."""
+        for now in CLOCKS:
+            with self.subTest(now=now.isoformat()):
+                moment = now.astimezone(UTC)
+                prepared = demo.prepare(
+                    self.folder / "out",
+                    self.folder / f"db-{now.hour}-{now.day}",
+                    moment,
+                )
+                demo.seed_workspaces(prepared, moment)
+                client = demo.client_for("loaded")
+                demo.confirm(
+                    client, demo.parse_text(client, prepared.files.overload.read_text())
+                )
+                with demo.planning_clock(moment):
+                    plan = demo.make_plan(client, prepared.today)
+                titles = {
+                    task["id"]: task["title"]
+                    for task in client.get(f"{demo.INTAKE}/workspace").json()["tasks"]
+                }
+                self.assertEqual(plan["result"]["status"], "infeasible")
+                self.assertEqual(
+                    [titles[task_id] for task_id in plan["at_risk"]][:1],
+                    ["Take-Home Exam"],
+                )
+                with patch.dict(
+                    agent_app.dependency_overrides, {planning_time: frozen_at(moment)}
+                ):
+                    asked = TestClient(agent_app)
+                    asked.cookies.set(COOKIE_NAME, demo.workspace_token("loaded"))
+                    draft = asked.post(
+                        "/api/agent/extension-draft",
+                        json={
+                            "task_id": plan["at_risk"][0],
+                            **demo.window(prepared.today),
+                        },
+                        headers=demo.CSRF,
+                    )
+                self.assertEqual(draft.status_code, 200, draft.text)
+                self.assertTrue(
+                    draft.json()["subject"].startswith(
+                        "Request for an extension: Take-Home Exam"
+                    )
+                )
 
     def test_clock_override_is_removed_after_seeding(self) -> None:
         """Seeding must not leave the planning clock frozen in the app."""
@@ -357,7 +490,7 @@ class CommandTests(Folder):
         """A rehearsal prints one PASS line per expectation and exits 0."""
         code, out, _ = self.run_main("--rehearse")
         self.assertEqual(code, 0)
-        self.assertEqual(out.count("PASS"), 10)
+        self.assertEqual(out.count("PASS"), 11)
         self.assertNotIn("FAIL", out)
 
     def test_rehearse_fails_when_an_expectation_fails(self) -> None:

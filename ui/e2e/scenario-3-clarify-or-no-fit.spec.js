@@ -120,6 +120,19 @@ test("scenario 3: make the best plan anyway when it cannot all fit", async ({
     },
   });
   expect(reset.ok()).toBeTruthy();
+  // Other specs share this workspace and the first test above saved its own
+  // Take-Home Exam, so remove the assignments they added: the picker must be
+  // checked from exactly the workspace the presenter starts with.
+  const workspace = await page.request.get("/api/intake/workspace");
+  expect(workspace.ok()).toBeTruthy();
+  for (const task of (await workspace.json()).tasks) {
+    if (task.title !== "Take-Home Exam" && task.title !== "Peer Review")
+      continue;
+    const removed = await page.request.delete(`/api/intake/tasks/${task.id}`, {
+      headers: { "X-Requested-With": "deadline-rescue" },
+    });
+    expect(removed.ok()).toBeTruthy();
+  }
   await page.reload();
   await expect(page.getByText("Your assignments")).toBeVisible();
   await overloadThatDoesNotFit(page);
@@ -134,6 +147,29 @@ test("scenario 3: make the best plan anyway when it cannot all fit", async ({
     page.getByRole("button", { name: ASK }),
     "Take-Home Exam",
   );
+
+  // In Spanish mode the same email is written in Spanish.
+  const saved = await page.request.get("/api/intake/workspace");
+  const exam = (await saved.json()).tasks.find(
+    (task) => task.title === "Take-Home Exam",
+  );
+  const asked = await page.request.post("/api/agent/extension-draft", {
+    headers: {
+      "X-Requested-With": "deadline-rescue",
+      "X-Chat-Language": "es",
+    },
+    data: {
+      task_id: exam.id,
+      start_date: "2026-12-07",
+      timezone: "America/New_York",
+    },
+  });
+  expect(asked.ok()).toBeTruthy();
+  const spanish = await asked.json();
+  expect(spanish.language).toBe("es");
+  expect(spanish.subject).toMatch(/^Solicitud de prórroga: Take-Home Exam/);
+  expect(spanish.body).toContain("Estimado/a [Nombre del profesor]:");
+  expect(spanish.body).not.toContain("Dear");
 
   // Plan what fits, most important first, and say what gets less time.
   await page.getByRole("button", { name: "Make the best plan anyway" }).click();

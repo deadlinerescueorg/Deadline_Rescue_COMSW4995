@@ -277,7 +277,8 @@ límite", "entrega" and "vence", exams ("examen", "parcial", "prueba") and
 weights like "30 %", "30 por ciento" or "vale 20 %". Numeric dates follow the
 document's language: in a Spanish document "07/12/2026" is 7 December and the
 review note says "Read as 7 Dec (day/month) because the document is in
-Spanish."; in an English one it stays ambiguous, as before. Years are suggested
+Spanish." (in Spanish mode, "Se leyó como 7 dic (día/mes) porque el documento
+está en español."); in an English one it stays ambiguous, as before. Years are suggested
 from terms like "Otoño 2026". Anything unclear is left blank for you to fill in.
 Details: [docs/intake.md](docs/intake.md#spanish-syllabi).
 
@@ -514,7 +515,7 @@ All screens come from the offline demo seed at its frozen clock (Dec 7, 2026,
 | ![The focus timer: a large calm clock, Pause and I'm done](docs/screenshots/focus-timer.png) | ![The weekly recap: one gentle sentence about the week above the weekly schedule](docs/screenshots/weekly-recap.png) |
 | **Focus timer.** A quiet clock; the real minutes help future plans. | **Weekly recap.** Real progress in one sentence, never a scolding. |
 | ![Settings, Appearance: light, dark or system mode and four colour palettes](docs/screenshots/appearance.png) | ![The interface in Spanish with 24-hour times](docs/screenshots/spanish.png) |
-| **Make it yours.** Light, dark or system, in four palettes. | **Español.** The interface and the plan explanations follow the language you pick (review notes on a new assignment and the extension email stay English). |
+| **Make it yours.** Light, dark or system, in four palettes. | **Español.** The interface and the plan explanations follow the language you pick (review notes on a new assignment and the extension email follow it too). |
 | ![The plan view in dark mode](docs/screenshots/dark.png) | ![Phone: the approved plan at 390 px wide](docs/screenshots/phone.png) |
 | **Dark mode** for late nights. | **On a phone**, with the planner and the assistant on two tabs. |
 

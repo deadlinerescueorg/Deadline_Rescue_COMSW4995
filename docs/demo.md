@@ -207,9 +207,9 @@ saved; **Your assignments** lists four).
    "Your limit is 4 h a day now."). **Study from 7 AM to 11 PM** is also offered.
    The plan is remade automatically: **Here’s your plan**. Say: "One click and
    the limit is saved in Settings under **Study limits**."
-4. Instead, before step 3, note that **Which assignment?** starts on the one
-   the plan leaves shortest (here usually **Problem Set 3**, which shares the
-   Take-Home Exam's deadline); choose **Take-Home Exam**, then select **Draft
+4. Instead, before step 3, note that **Which assignment?** already starts on
+   **Take-Home Exam**, the one the plan leaves short (when equally important
+   work doesn't fit, the later deadline gives way); select **Draft
    an email asking for more time**. A
    dialog opens with an editable **Subject** and **Email** (a short, polite note
    with `[Instructor name]` and `[Your name]` to fill in, the real due date and
@@ -295,10 +295,12 @@ summaries, the weekly recap) arrive in Spanish after the next refresh. Say: "The
 choice is kept on this device and overrides the browser's language." Select
 **Usar el de mi navegador** (Match my browser) to return to the default.
 
-Known limits, so they do not surprise you: the small review notes under each
-assignment in **Check details** ("Converted from ET ...") and the extension
-email stay in English, and so do the assignment titles, which come from the
-English syllabus.
+The small review notes under each assignment in **Check details** ("Convertida
+de ET a America/New_York. Verifica la fecha límite.") and the extension email
+("Solicitud de prórroga: ...") are in Spanish too. (The notes are written when
+a file is read, so select **Español** first, then add the syllabus; a syllabus
+read in English keeps its English notes until it is read again.) The one thing that stays in
+English is the assignment titles, which come from the English syllabus.
 
 ### Optional: offline and install
 

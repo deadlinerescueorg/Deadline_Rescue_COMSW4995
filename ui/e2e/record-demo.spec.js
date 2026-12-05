@@ -176,11 +176,11 @@ test("record the demo", async ({ page }) => {
     }),
   ).toBeVisible();
   await pause(4);
-  // The picker starts on whichever assignment the plan leaves shortest; the
-  // exam makes the clearer story.
-  await page
-    .getByLabel("Which assignment?")
-    .selectOption({ label: "Take-Home Exam" });
+  // The picker already starts on the Take-Home Exam, the assignment the
+  // plan cannot fit.
+  await expect(
+    page.getByLabel("Which assignment?").locator("option:checked"),
+  ).toHaveText("Take-Home Exam");
   await pause(1.5);
   await tap(button("Draft an email asking for more time"), { after: 7 });
   await page.keyboard.press("Escape");

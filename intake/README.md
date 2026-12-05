@@ -67,7 +67,7 @@ Calendar imports keep replace-by-filename semantics: importing `classes.ics` twi
 | PDF reading time | 15 s wall clock in a child process | 422 |
 | Calendar upload | 1 MiB, 1,500 events | 413 / 422 |
 | Calendar recurrence work | 200,000 rule periods walked from each DTSTART (or up to `COUNT`), summed over the file | 422 |
-| Calendar expansion time | 10 s wall clock in a child process | 422 |
+| Calendar expansion time | 10 s wall clock in a child process, counted from the child being ready (start-up has its own 30 s bound) | 422 |
 | Parser child memory | 256 MiB of address space past the child's starting size, per PDF or calendar child (where the OS enforces `RLIMIT_AS`, such as Linux) | 422 |
 | Parser child start | A child that the OS refuses to start (out of processes or memory) | 422, "The server is busy. Retry in a moment." |
 | Calendars per workspace | 20 filenames (replacing an existing filename is always allowed) | 422 |

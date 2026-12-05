@@ -76,7 +76,9 @@ from typing_extensions import TypedDict
 
 from scheduling.language import (
     Catalog,
+    Lang,
     LocalizedHTTPException,
+    RequestLanguage,
     install_localized_errors,
     language_of,
 )
@@ -86,6 +88,7 @@ from .assisted import Reading, StudentReader, read_document, reader_for
 from .calendars import BusyInterval, CalendarError, busy_intervals, zone
 from .documents import Candidate, DocumentError, pdf_pages
 from .texts_errors import INTAKE_ERRORS
+from .texts_notes import localize_note
 from .weights import Weight
 
 LOG = logging.getLogger(__name__)
@@ -707,10 +710,29 @@ def student_reader(
 ChosenReader = Annotated[StudentReader, Depends(student_reader)]
 
 
-def respond(reading: Reading, response: Response) -> list[Candidate]:
-    """Describe the reading in response headers and return its drafts."""
-    response.headers.update(reading.headers())
-    return reading.candidates
+class Replier:
+    """Answers a parse request: the reading's headers, and drafts in its language."""
+
+    def __init__(self, response: Response, lang: RequestLanguage) -> None:
+        """Hold the response to add headers to and the language to write in."""
+        self.response = response
+        self.lang: Lang = lang
+
+    def respond(self, reading: Reading) -> list[Candidate]:
+        """Describe the reading in response headers and return its drafts.
+
+        The review notes are written in English by the readers; they are put
+        in the request's language here (see :mod:`intake.texts_notes`), on
+        copies, so the staged drafts and the offline evaluation are unaffected.
+        """
+        self.response.headers.update(reading.headers())
+        return [
+            {**draft, "note": localize_note(draft["note"], self.lang)}
+            for draft in reading.candidates
+        ]
+
+
+Answers = Annotated[Replier, Depends(Replier)]
 
 
 def require_csrf_header(request: Request) -> None:
@@ -764,7 +786,7 @@ def attach_document(
 # it carries the same CSRF header guard as other state-changing routes.
 @router.post("/parse/text", dependencies=[Depends(require_csrf_header)])
 def parse_text(
-    body: Instructions, chosen: ChosenReader, response: Response, owner: Owner
+    body: Instructions, chosen: ChosenReader, answers: Answers, owner: Owner
 ) -> list[Candidate]:
     """Extract editable candidates from pasted instructions.
 
@@ -784,7 +806,7 @@ def parse_text(
     attach_document(
         owner, "Pasted instructions", [body.text], reading.candidates, reading.weights
     )
-    return respond(reading, response)
+    return answers.respond(reading)
 
 
 def upload_bytes(file: UploadFile, suffix: str, limit: int) -> bytes:
@@ -814,7 +836,7 @@ def filename(file: UploadFile) -> str:
 def parse_pdf(
     file: Annotated[UploadFile, File()],
     chosen: ChosenReader,
-    response: Response,
+    answers: Answers,
     owner: Owner,
     tz_name: Annotated[str | None, Form(alias="timezone", max_length=100)] = None,
 ) -> list[Candidate]:
@@ -841,7 +863,7 @@ def parse_pdf(
     except DocumentError as exc:
         raise HTTPException(422, str(exc)) from exc
     attach_document(owner, filename(file), pages, reading.candidates, reading.weights)
-    return respond(reading, response)
+    return answers.respond(reading)
 
 
 def planning_inputs(owner: str) -> PlanningInputs:

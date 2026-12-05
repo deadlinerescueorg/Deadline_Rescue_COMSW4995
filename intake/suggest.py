@@ -37,6 +37,7 @@ from dateutil.parser import ParserError, parse
 
 from .documents import Candidate
 from .language import reads_day_first
+from .texts_notes import NOTES
 from .when import (
     DATE,
     MES,
@@ -98,15 +99,12 @@ YEARLESS = re.compile(
 )
 #: A date that states its own year in a form with a known order.
 FULL_DATE = re.compile(r"\d{4}-\d{2}-\d{2}|[A-Za-z]+\.?\s+\d{1,2}\D{0,4}\d{4}")
-NOTE_SUGGESTED = (
-    "The source gives no year. We suggest {when}, based on {basis}. "
-    "Use it only if it looks right."
-)
-NOTE_NUMERIC = " Numeric dates were read as {order}."
+NOTE_SUGGESTED = NOTES.en["suggested"]
+NOTE_NUMERIC = NOTES.en["numeric"]
 ORDER_MONTH_FIRST = "month/day"
 ORDER_DAY_FIRST = "day/month"
-BASIS_NEARBY = "other dates in this document"
-BASIS_UPLOAD = "the date you uploaded this"
+BASIS_NEARBY = NOTES.en["basis_nearby"]
+BASIS_UPLOAD = NOTES.en["basis_upload"]
 
 
 def upload_date() -> date:
@@ -209,7 +207,7 @@ def guess_year(month: int, day: int, text: str, today: date | None) -> Guess | N
     term = term_of(text)
     if term is not None:
         name, year = term
-        label = f"the {name.title()} {year} term"
+        label = NOTES.text("en", "basis_term", term=name.title(), year=year)
         if month in TERM_MONTHS[name]:
             return Guess(year, label)
         if name in {"fall", "autumn"} and month == JANUARY:

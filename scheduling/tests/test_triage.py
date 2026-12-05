@@ -10,6 +10,7 @@ from typing import cast
 from unittest.mock import patch
 from uuid import uuid4
 
+from scheduling import solver
 from scheduling.explain import explain_triage
 from scheduling.export import StoredPlanVersion
 from scheduling.models import (
@@ -224,6 +225,90 @@ class TriageSolverTests(unittest.TestCase):
         self.assertEqual(validate_schedule(request, result.sessions, partial=True), ())
         self.assertEqual(len(result.sessions), 3)
         self.assertEqual(solve_schedule(request, triage=True), result)
+
+    def test_equal_importance_shortfall_falls_on_the_latest_deadline(self) -> None:
+        """When the work is one block too much, the last-due task is the short one.
+
+        The earlier deadline stays whole, whatever the task ids sort like (the
+        demo's overload: Problem Set 3 then a 13 hour Take-Home Exam).
+        """
+        # The seeded demo's week: study 9 AM to 9 PM New York time, at most 4
+        # hours a day, and the calendar's busy times. That leaves 16 hours
+        # before the later deadline for 17 hours of work.
+        first = datetime(2026, 12, 7, 14, tzinfo=UTC)
+        study = tuple(
+            TimeInterval(
+                first + timedelta(days=day), first + timedelta(days=day, hours=12)
+            )
+            for day in range(14)
+        )
+        busy = (
+            BusyInterval(
+                first + timedelta(hours=1), first + timedelta(hours=2, minutes=15)
+            ),
+            BusyInterval(
+                first + timedelta(days=1, hours=5), first + timedelta(days=1, hours=9)
+            ),
+            BusyInterval(
+                first + timedelta(days=2, hours=1),
+                first + timedelta(days=2, hours=2, minutes=15),
+            ),
+            BusyInterval(
+                first + timedelta(days=3, hours=5), first + timedelta(days=3, hours=9)
+            ),
+        )
+        for early_id, late_id in (("a-early", "z-late"), ("z-early", "a-late")):
+            with self.subTest(early=early_id, late=late_id):
+                request = ScheduleRequest(
+                    start_date=date(2026, 12, 7),
+                    timezone="America/New_York",
+                    now=first + timedelta(hours=1),
+                    tasks=(
+                        Task(early_id, first + timedelta(days=3, hours=8), 240),
+                        Task(late_id, first + timedelta(days=4), 780),
+                    ),
+                    busy=busy,
+                    study_windows=study,
+                    daily_max_minutes=240,
+                )
+                result = solve_schedule(request, triage=True)
+                self.assertEqual(result.status, SolveStatus.TRIAGE)
+                self.assertEqual(
+                    [(item.task_id, item.missing_blocks) for item in result.shortfalls],
+                    [(late_id, 2)],
+                )
+
+    def test_a_huge_request_drops_the_tie_break_to_stay_in_64_bits(self) -> None:
+        """Past the cost limit plain importance weights apply and the plan is valid."""
+        first = datetime(2026, 12, 7, 14, tzinfo=UTC)
+        request = ScheduleRequest(
+            start_date=date(2026, 12, 7),
+            timezone="America/New_York",
+            now=first,
+            tasks=(
+                Task("early", first + timedelta(hours=6), 240),
+                Task("late", first + timedelta(hours=8), 240),
+            ),
+            study_windows=(TimeInterval(first, first + timedelta(hours=6)),),
+        )
+        with patch.object(solver, "_COST_LIMIT", 1):
+            result = solve_schedule(request, triage=True)
+        self.assertEqual(result.status, SolveStatus.TRIAGE)
+        self.assertEqual(validate_schedule(request, result.sessions, partial=True), ())
+        self.assertEqual(weighted_shortfall(request, result.sessions), 3 * 4)
+
+    def test_importance_still_outranks_the_deadline_tie_break(self) -> None:
+        """A high-importance late task keeps its time; the early low one is cut."""
+        request = window(
+            32,
+            Task("early", instant(14) + 20 * BLOCK, 240, importance=LOW),
+            Task("late", instant(14) + 33 * BLOCK, 780, importance=HIGH),
+        )
+        result = solve_schedule(request, triage=True)
+        self.assertEqual(
+            [(item.task_id, item.missing_blocks) for item in result.shortfalls],
+            [("early", 2)],
+        )
 
     def test_work_that_fits_is_an_ordinary_complete_plan(self) -> None:
         """Asking for triage never labels a complete plan as triage."""

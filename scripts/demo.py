@@ -37,7 +37,7 @@ import os
 import sys
 import tempfile
 import uuid
-from collections.abc import Iterator, Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -55,6 +55,9 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from agent.api import app as agent_app
 from evaluation.intake.make_pdfs import render
 from intake.api import COOKIE_NAME, database
+from intake.calendars import TIMED_OUT
+from intake.pdf import PDF_TIMED_OUT
+from intake.sandbox import UNAVAILABLE
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time
 from scheduling.checkins import session_blocks
@@ -97,6 +100,7 @@ ASSIGNMENTS: Final[tuple[tuple[str, int, tuple[int, int], int], ...]] = (
 # then: more than 4 hours a day can ever hold, less than 6 hours a day can.
 OVERLOAD_DAYS: Final = 4
 OVERLOAD_HOURS: Final = 13
+OVERLOAD_TITLE: Final = "Take-Home Exam"
 # Weekday numbers (Monday is 0) of the busy calendar's two recurring events.
 CLASS_DAYS: Final = frozenset({0, 2})
 JOB_DAYS: Final = frozenset({1, 3})
@@ -112,6 +116,10 @@ DEFAULT_WORKSPACE: Final = "fresh"
 # Minutes logged against Problem Set 3 in the "missed" workspace.
 MISSED_LOGGED_MINUTES: Final = 30
 TOKEN_LENGTH: Final = 43
+# The status intake answers when it refuses a PDF or calendar.
+UNPROCESSABLE: Final = 422
+# Refusals that say the server, not the file, was the problem (see ``upload``).
+BUSY_MESSAGES: Final = (UNAVAILABLE, TIMED_OUT, PDF_TIMED_OUT)
 
 
 @dataclass(frozen=True)
@@ -170,7 +178,10 @@ def ambiguous_text() -> str:
 def overload_text(today: date) -> str:
     """Build one extra assignment that overfills the days before it is due."""
     due = today + timedelta(days=OVERLOAD_DAYS)
-    lines = [COURSE, *assignment_line("Take-Home Exam", due, (9, 0), OVERLOAD_HOURS)]
+    lines = [
+        COURSE,
+        *assignment_line(OVERLOAD_TITLE, due, (9, 0), OVERLOAD_HOURS),
+    ]
     return "\n".join(lines) + "\n"
 
 
@@ -339,15 +350,39 @@ def parse_text(client: TestClient, text: str) -> list[JSON]:
     return candidates
 
 
+def upload(send: Callable[[], httpx2.Response], what: str) -> httpx2.Response:
+    """Send a parsed upload, trying once more if the server was too busy.
+
+    PDF and calendar parsing run in a sandboxed child process. On a heavily
+    loaded machine the server can answer that it is busy or that the parse
+    timed out although the file is fine, so one such answer is announced and
+    the upload repeated. Any other refusal, and a second busy answer, is
+    reported by :func:`reply` as usual.
+    """
+    response = send()
+    if response.status_code == UNPROCESSABLE and any(
+        message in response.text for message in BUSY_MESSAGES
+    ):
+        print(
+            f"demo: the server was busy parsing {what} ({response.text[:120]}); "
+            "trying once more.",
+            file=sys.stderr,
+        )
+        response = send()
+    return reply(response)
+
+
 def parse_pdf(client: TestClient, path: Path) -> list[JSON]:
     """Extract candidates from an uploaded PDF, as dropping a file does."""
-    response = client.post(
-        f"{INTAKE}/parse/pdf",
-        files={"file": (path.name, path.read_bytes(), "application/pdf")},
-        data={"timezone": TIMEZONE},
-        headers=CSRF,
-    )
-    candidates: list[JSON] = reply(response).json()
+    candidates: list[JSON] = upload(
+        lambda: client.post(
+            f"{INTAKE}/parse/pdf",
+            files={"file": (path.name, path.read_bytes(), "application/pdf")},
+            data={"timezone": TIMEZONE},
+            headers=CSRF,
+        ),
+        path.name,
+    ).json()
     return candidates
 
 
@@ -375,12 +410,15 @@ def confirm(client: TestClient, candidates: Sequence[JSON]) -> None:
 
 def import_calendar(client: TestClient, path: Path, first_day: date) -> int:
     """Import a busy calendar for the 14 days from ``first_day``; return events."""
-    response = client.post(
-        f"{INTAKE}/calendar",
-        data={"start": first_day.isoformat(), "timezone": TIMEZONE},
-        files={"file": (path.name, path.read_bytes(), "text/calendar")},
+    response = upload(
+        lambda: client.post(
+            f"{INTAKE}/calendar",
+            data={"start": first_day.isoformat(), "timezone": TIMEZONE},
+            files={"file": (path.name, path.read_bytes(), "text/calendar")},
+        ),
+        path.name,
     )
-    return int(reply(response).json()["count"])
+    return int(response.json()["count"])
 
 
 def window(first_day: date) -> JSON:
@@ -625,6 +663,18 @@ def scenario_clarify(prepared: Prepared, now: datetime) -> list[Check]:
                 and plan["version_id"] is None
                 and bool(explanation),
                 f"status={plan['result']['status']} explanation={explanation[:80]!r}",
+            )
+        )
+        titles = {
+            task["id"]: task["title"]
+            for task in reply(client.get(f"{INTAKE}/workspace")).json()["tasks"]
+        }
+        asked = [titles.get(task_id, task_id) for task_id in plan["at_risk"]]
+        checks.append(
+            Check(
+                "The email picker starts on the Take-Home Exam",
+                asked[:1] == [OVERLOAD_TITLE],
+                f"at_risk={asked}",
             )
         )
         raised = DAILY_LIMIT_MINUTES + 120
