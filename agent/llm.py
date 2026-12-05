@@ -270,6 +270,9 @@ class ModelReply:
     tool_calls: tuple[ToolCall, ...] = ()
     usage: Usage | None = None
     reasoning: Mapping[str, Any] = field(default_factory=dict)
+    # The provider's ``finish_reason`` (for example ``stop`` or ``tool_calls``),
+    # kept for evaluation reports; the agent loop never branches on it.
+    finish_reason: str | None = None
 
 
 class ChatModel(Protocol):
@@ -469,6 +472,7 @@ class ChatCompletionsModel:
             if usage is None
             else Usage(usage.prompt_tokens, usage.completion_tokens),
             reasoning=message.reasoning_fields(),
+            finish_reason=completion.choices[0].finish_reason,
         )
 
 
