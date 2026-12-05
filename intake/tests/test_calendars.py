@@ -181,12 +181,36 @@ class AvailabilityTests(unittest.TestCase):
         """An invite the student declined (the only guest) is not busy."""
         self.assertFalse(self.busy("ATTENDEE;PARTSTAT=DECLINED:mailto:me@school.edu"))
 
-    def test_declined_with_an_accepting_organizer_is_free(self) -> None:
-        """The organizer's own acceptance does not keep a declined guest busy."""
+    def test_organised_event_stays_busy_when_the_student_is_unknown(self) -> None:
+        """Without an address for the student, guests declining proves nothing.
+
+        Outlook and Apple name the calendar with a display name, so a declining
+        guest could be the student (invited) or a friend (the student
+        organised it). The event stays busy either way.
+        """
+        organised = (
+            "ORGANIZER:mailto:me@school.edu\n"
+            "ATTENDEE;PARTSTAT=DECLINED:mailto:a@school.edu"
+        )
+        invited = (
+            "ORGANIZER:mailto:prof@school.edu\n"
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:prof@school.edu\n"
+            "ATTENDEE;PARTSTAT=DECLINED:mailto:me@school.edu"
+        )
+        for lines in (organised, invited):
+            for name in (b"", b"X-WR-CALNAME:My Calendar\n"):
+                with self.subTest(lines=lines, name=name):
+                    data = ics(self.BASE.format(u="a", d=3) + lines).replace(
+                        b"VERSION:2.0\n", b"VERSION:2.0\n" + name
+                    )
+                    self.assertTrue(spans(data))
+
+    def test_organizer_declining_its_own_event_frees_it(self) -> None:
+        """The organizer's own DECLINED reply still counts."""
         self.assertFalse(
             self.busy(
                 "ORGANIZER:mailto:prof@school.edu\n"
-                "ATTENDEE;PARTSTAT=ACCEPTED:mailto:prof@school.edu\n"
+                "ATTENDEE;PARTSTAT=DECLINED:mailto:prof@school.edu\n"
                 "ATTENDEE;PARTSTAT=DECLINED:mailto:me@school.edu"
             )
         )

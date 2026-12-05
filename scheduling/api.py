@@ -4,29 +4,37 @@ import json
 import logging
 import os
 import sqlite3
-from dataclasses import dataclass, replace
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, cast
-from uuid import NAMESPACE_URL, uuid4, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import PlainTextResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from intake.api import (
+    BodyLimitRoute,
+    Confirmation,
+    Confirmed,
+    Finished,
+    FinishRequest,
     Owner,
     PlanningInputs,
     PlanVersion,
     Short,
     check_recorded,
     expire_workspace_cookie,
+    finish_task,
     log_work_capped,
     planning_inputs,
 )
 from intake.api import Session as HistorySession
 from intake.api import app as intake_app
+from intake.api import confirm as intake_confirm
 from intake.api import database as intake_database
 from intake.api import delete_owner_data as delete_intake_data
 
@@ -43,7 +51,9 @@ from .explain import (
     explain_changes,
     explain_head_starts,
     explain_infeasible,
+    explain_order,
     explain_triage,
+    explain_waiting,
 )
 from .export import StoredPlanVersion, export_feed_ics, export_plan_ics
 from .feed import (
@@ -118,6 +128,11 @@ class SchedulePreview:
     * ``unresolved``, ``solver_error``, ``invalid_plan``: the status text,
       which says the search is not proof that the work cannot fit and that
       nothing was changed.
+
+    ``at_risk`` is empty unless the status is ``infeasible``. Then it lists
+    the task ids the best triage plan would cut short (the same shortfalls
+    a triage draft reports), largest missing time first, then earliest
+    deadline, so the UI can start the extension email on the worst one.
     """
 
     start_date: date
@@ -128,6 +143,7 @@ class SchedulePreview:
     changes: PlanDiff | None = None
     history_entry: PlanVersion | None = None
     explanation: str | None = None
+    at_risk: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -184,7 +200,9 @@ PlanStorage = Annotated[PlanStore, Depends(plan_store)]
 def _history_entry(plan: StoredPlanVersion) -> PlanVersion:
     """Present the same immutable draft used for validation and export in intake."""
     titles = dict(plan.titles)
-    return PlanVersion(
+    entry = PlanVersion(
+        start_date=plan.request.start_date.isoformat(),
+        timezone=plan.request.timezone,
         version=plan.version_id,
         recorded=plan.request.now.isoformat(),
         sessions=[
@@ -199,15 +217,20 @@ def _history_entry(plan: StoredPlanVersion) -> PlanVersion:
             for slot in plan.sessions
         ],
     )
+    if plan.triage:
+        gaps = task_shortfalls(plan.request, plan.sessions)
+        entry["shortfalls"] = [asdict(gap) for gap in gaps]
+        entry["explanation"] = explain_triage(plan.request, gaps, titles)
+    return entry
 
 
 def _input_revision(
     inputs: PlanningInputs, constraints: StudentConstraints | None = None
 ) -> str:
-    """Fingerprint the current tasks, labels, occupied intervals and limits.
+    """Fingerprint the current tasks, labels, links, occupied intervals and limits.
 
-    Empty or absent student constraints leave the fingerprint unchanged, so
-    versions saved before constraints existed stay current.
+    Empty or absent student constraints and links leave the fingerprint
+    unchanged, so versions saved before either existed stay current.
     """
     tasks = sorted(
         (
@@ -224,6 +247,15 @@ def _input_revision(
     data: tuple[object, ...] = (tasks, busy)
     if busy or inputs["calendars"]:
         data += (inputs["calendars"],)
+    # Links (stage order) only join the fingerprint when there are some, so
+    # versions saved before they existed stay current.
+    links = sorted(
+        (task["id"], prerequisite)
+        for task in inputs["tasks"]
+        for prerequisite in task.get("prerequisites", [])
+    )
+    if links:
+        data += (("links", links),)
     if constraints is not None and not constraints.is_empty:
         data += (("constraints", constraints.fingerprint()),)
     return sha256(json.dumps(data).encode()).hexdigest()
@@ -381,11 +413,35 @@ class SolvedInputs:
         return _input_revision(self.inputs, self.constraints)
 
 
+def _at_risk(request: ScheduleRequest, result: SolveResult) -> tuple[str, ...]:
+    """Name the tasks an infeasible request would leave short, worst first.
+
+    Uses the triage plan's shortfalls, so the answer matches what "Make the
+    best plan anyway" would report. Empty when the request is not infeasible
+    or triage cannot give an answer.
+    """
+    if result.status != SolveStatus.INFEASIBLE:
+        return ()
+    try:
+        triage = solve_schedule(request, triage=True)
+    except Exception:
+        # Advisory only: never lose the infeasible answer the student asked for.
+        logger.exception("Could not rank the at-risk assignments")
+        return ()
+    due = {task.id: task.due for task in request.tasks}
+    ranked = sorted(
+        (item for item in triage.shortfalls if item.missing_minutes > 0),
+        key=lambda item: (-item.missing_minutes, due[item.task_id], item.task_id),
+    )
+    return tuple(item.task_id for item in ranked)
+
+
 def _explanation(
     request: ScheduleRequest,
     result: SolveResult,
     changes: PlanDiff | None,
     titles: dict[str, str],
+    waiting: Sequence[str] = (),
 ) -> str | None:
     """Explain an outcome from the solved request (see ``SchedulePreview``)."""
     status = result.status
@@ -393,6 +449,8 @@ def _explanation(
         return explain_infeasible(request, titles)
     if status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL, SolveStatus.TRIAGE):
         lines = explain_head_starts(request, result.sessions, titles)
+        lines.extend(explain_order(request, result.sessions, titles))
+        lines.extend(explain_waiting(waiting, titles))
         if changes:
             lines.extend(explain_changes(changes, request, titles))
         if status == SolveStatus.TRIAGE:
@@ -421,10 +479,13 @@ def _draft_response(
         result = result.schedule
     version_id = None
     entry = None
+    names = {task["id"]: task["title"] for task in inputs["tasks"]}
+    waiting = [task_id for task_id, _ in adapted.waiting]
+    # Stored with the version: only tasks the request planned.
     titles = {
-        task["id"]: task["title"]
-        for task in inputs["tasks"]
-        if task["id"] not in adapted.excluded_task_ids
+        task_id: title
+        for task_id, title in names.items()
+        if task_id not in adapted.excluded_task_ids and task_id not in waiting
     }
     if (result.sessions or changes is not None) and result.status in (
         SolveStatus.FEASIBLE,
@@ -452,7 +513,8 @@ def _draft_response(
         version_id,
         changes,
         entry,
-        _explanation(adapted.request, result, changes, titles),
+        _explanation(adapted.request, result, changes, names, waiting),
+        _at_risk(adapted.request, result),
     )
 
 
@@ -488,27 +550,23 @@ def replan_request(
 ) -> ReplanInputs:
     """Build the request a replan of ``version_id`` solves, for any caller.
 
-    The request uses current confirmed work, busy times and logged work, and
-    keeps the baseline's prerequisites and completed sessions. Declared
-    constraints replace the baseline's daily limit and study windows once a
-    workspace has saved them; otherwise the baseline's apply. Raises
-    HTTPException 404 for an unknown version, 409 for calendars that need a
-    reimport or prerequisites that no longer resolve, and 422 for bad input.
+    The request uses current confirmed work, busy times, logged work and
+    prerequisite links (stage order), and keeps the baseline's completed
+    sessions. Declared constraints replace the baseline's daily limit and
+    study windows once a workspace has saved them; otherwise the baseline's
+    apply. Raises HTTPException 404 for an unknown version, 409 for calendars
+    that need a reimport or a baseline that no longer fits the request, and
+    422 for bad input.
     """
     previous = _owned_version(owner, version_id, store)
     inputs = planning_inputs(owner)
     constraints = store.constraints(owner)
     adapted = _adapt_workspace(inputs, body, now, constraints, logged_work(owner))
     old_request = previous.request
-    prerequisites = {task.id: task.prerequisite_ids for task in old_request.tasks}
     request = adapted.request
     try:
         request = replace(
             request,
-            tasks=tuple(
-                replace(task, prerequisite_ids=prerequisites.get(task.id, ()))
-                for task in request.tasks
-            ),
             study_windows=(
                 old_request.study_windows
                 if constraints is None
@@ -657,30 +715,40 @@ def check_in_session(
         session_id, block.task_id, block.start, block.end, body.outcome, 0
     )
 
-    def log_pieces() -> int:
-        """Log each day's share once and return the minutes logged in all.
+    # Every local day the session touches, whatever this answer's minutes.
+    days = split_by_local_day(block.start, length, plan.request.timezone)
 
-        A session within one day keeps the session's own entry id. A session
-        over midnight gives each piece an id derived from it, and first looks
-        for an entry under the session's own id: one left by a release that
-        stamped the whole session on its start day, when the process stopped
-        before the check-in was saved. That total is kept, with nothing added.
+    def log_pieces() -> int:
+        """Log each local day's share once and return the minutes logged in all.
+
+        A session within one day logs under the session's own entry id. A
+        session over midnight logs each day's share under an id derived from
+        that id and the day's place in the session, chosen by the session and
+        never by this answer's minutes, so a retry after a stop (even with
+        other "partly" minutes) finds every day it already logged and keeps
+        that first share; only days not yet logged take this answer's share.
+        An entry under the session's own id there was left by a release that
+        stamped the whole session on its start day (or logged a share that
+        fell on that day alone): that total is kept, with nothing added.
         """
-        if len(pieces) > 1:
-            legacy = log_work_capped(owner, block.task_id, entry_id, 0)
-            if legacy:
-                return legacy
-        total = 0
-        for index, (at, minutes) in enumerate(pieces):
-            piece_id = (
-                entry_id
-                if len(pieces) == 1
-                else str(uuid5(NAMESPACE_URL, f"{entry_id}:{index}"))
+        if len(days) == 1:
+            return log_work_capped(
+                owner, block.task_id, entry_id, planned or 0, recorded=days[0][0]
             )
-            total += log_work_capped(
-                owner, block.task_id, piece_id, minutes, recorded=at
+        earlier = log_work_capped(owner, block.task_id, entry_id, 0)
+        if earlier:
+            return earlier
+        shares = dict(enumerate(minutes for _, minutes in pieces))
+        return sum(
+            log_work_capped(
+                owner,
+                block.task_id,
+                str(uuid5(NAMESPACE_URL, f"{entry_id}:{index}")),
+                shares.get(index, 0),
+                recorded=at,
             )
-        return total
+            for index, (at, _) in enumerate(days)
+        )
 
     try:
         stored, existed = store.record_checkin(
@@ -1028,6 +1096,61 @@ def apply_pace(
 
 
 app.include_router(router)
+
+# Intake writes that pace learning must see as they happen. They are served
+# under /api/intake ahead of the mounted intake app, through intake's own
+# body-limited route class, and call the same intake functions.
+intake_hooks = APIRouter(prefix="/api/intake", route_class=BodyLimitRoute)
+
+
+def _remember_pace(owner: str, store: PlanStore) -> None:
+    """Record what intake holds now: new tasks' first estimates, others' totals.
+
+    Best effort: pace learning is optional, so a plan-store failure is logged
+    and never fails or blocks the intake write around it; the next read of
+    the workspace or pace records the tasks instead.
+    """
+    try:
+        store.sync_pace(owner, _pace_tasks(planning_inputs(owner)))
+    except sqlite3.Error:
+        logger.warning("Could not record estimates for pace learning.", exc_info=True)
+
+
+@intake_hooks.post("/confirm")
+def confirm_remembering_estimates(
+    body: Confirmation, owner: Owner, store: PlanStorage
+) -> Confirmed:
+    """Save reviewed tasks through intake, remembering their first estimates.
+
+    Pace learning compares each task's first estimate with the time it took.
+    Saved tasks are recorded before the write (so an edit cannot become a
+    task's first estimate) and new ones right after it, instead of waiting
+    for the next read of the workspace or pace. If the process stops between
+    the write and the record, the next read records them as before.
+    """
+    _remember_pace(owner, store)
+    confirmed = intake_confirm(body, owner)
+    _remember_pace(owner, store)
+    return confirmed
+
+
+@intake_hooks.post("/tasks/{task_id}/finish")
+def finish_early(
+    task_id: UUID, body: FinishRequest, owner: Owner, store: PlanStorage
+) -> Finished:
+    """Mark a task done early and record it for pace learning at once.
+
+    The estimate drops to the minutes logged (see ``intake.api.finish_task``),
+    so the task is a finished sample that took less than its first estimate,
+    and it stays one if the student clears it before the next read.
+    """
+    _remember_pace(owner, store)
+    finished = finish_task(owner, str(task_id), body.revision)
+    _remember_pace(owner, store)
+    return finished
+
+
+app.include_router(intake_hooks)
 
 
 @app.get("/api/intake/workspace")

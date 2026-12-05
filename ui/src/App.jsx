@@ -46,11 +46,13 @@ import {
   mergeDrafts,
   mergeSummary,
   parseNotices,
+  taskHeadingId,
   withoutReader,
 } from "./drafts.js";
 import ErrorBoundary from "./ErrorBoundary.jsx";
 import Hero from "./Hero.jsx";
 import { loadModelKey } from "./modelKey.js";
+import { cleanTitle, durationShort } from "./plan.js";
 import { loadReview, saveReview } from "./persist.js";
 import PaceSuggestions from "./PaceSuggestions.jsx";
 import PlanningWindow from "./PlanningWindow.jsx";
@@ -98,9 +100,14 @@ function restorableDraft(plans, approved, start, tz, now = Date.now()) {
     return null;
   return {
     version_id: latest.version,
-    start_date: start,
-    timezone: tz,
-    result: { status: "feasible", sessions },
+    start_date: latest.start_date ?? start,
+    timezone: latest.timezone ?? tz,
+    result: {
+      status: latest.shortfalls?.length ? "triage" : "feasible",
+      sessions,
+      shortfalls: latest.shortfalls ?? [],
+    },
+    explanation: latest.explanation,
     restored: true,
   };
 }
@@ -233,6 +240,8 @@ export default function App() {
         );
         if (draft) {
           setAgentDraft(draft);
+          setStart(draft.start_date);
+          setTz(draft.timezone);
           setPreviousVersion(draft.version_id);
         }
         setReady(true);
@@ -464,6 +473,31 @@ export default function App() {
   }
 
   /**
+   * "Done early": finish a task at the time already logged, so pace learning
+   * remembers it went quicker. A stale read (409) refreshes and says why.
+   */
+  function finishEarly(task) {
+    return run(
+      `task:${task.id}`,
+      async () => {
+        try {
+          await api(
+            `/tasks/${encodeURIComponent(task.id)}/finish`,
+            json({ revision: task.revision }),
+          );
+        } catch (e) {
+          if (e?.status !== 409) throw e;
+          await refresh();
+          return e.message;
+        }
+        await refresh();
+        return "Done early — nice. We’ll remember you’re quicker at these.";
+      },
+      () => document.getElementById(taskHeadingId(task)),
+    );
+  }
+
+  /**
    * Keep a stored check-in and reload the saved work, without the full
    * `refresh`: that would set the approved plan aside, and doing the work
    * as planned should not.
@@ -509,9 +543,78 @@ export default function App() {
     );
   }
 
+  /**
+   * Split `parent` into a new step. Resolves to true once it was saved, so
+   * the form knows to clear itself.
+   */
+  async function addStage(parent, { title, minutes, due }) {
+    let saved = false;
+    await run(
+      `task:${parent.id}`,
+      async () => {
+        let result;
+        try {
+          result = await api(
+            `/tasks/${encodeURIComponent(parent.id)}/stages`,
+            json({
+              title,
+              minutes,
+              ...(due ? { due } : {}),
+              revision: parent.revision,
+            }),
+          );
+        } catch (e) {
+          if (e?.status !== 409) throw e;
+          await refresh();
+          return e.message;
+        }
+        // Saved: clear the form now, so a failed reload can't lead to a
+        // second, duplicate step.
+        saved = true;
+        await refresh();
+        const moved = Number(result?.moved_minutes) || 0;
+        const name = cleanTitle(parent.title);
+        if (moved <= 0) return "Step added.";
+        if (moved >= minutes)
+          return `Moved ${durationShort(moved)} from ${name}’s estimate, so your total stays the same.`;
+        const kept = Number(result?.parent_minutes) || 0;
+        return `Moved ${durationShort(moved)} from ${name}’s estimate; it keeps ${durationShort(kept)} for its final step.`;
+      },
+      (e) =>
+        document.getElementById(
+          e ? `task-${parent.id}-step-name` : taskHeadingId(parent),
+        ),
+    );
+    return saved;
+  }
+
+  /** Save a new order for `parent`'s steps (ids, first to last). */
+  function moveStages(parent, order, movedId) {
+    return run(
+      `task:${parent.id}`,
+      async () => {
+        try {
+          await api(
+            `/tasks/${encodeURIComponent(parent.id)}/stages`,
+            json({ order, revision: parent.revision }, "PUT"),
+          );
+        } catch (e) {
+          if (e?.status !== 409) throw e;
+          await refresh();
+          return e.message;
+        }
+        await refresh();
+        return "Steps reordered. Make the plan again to use it.";
+      },
+      () => document.getElementById(taskHeadingId({ id: movedId })),
+    );
+  }
+
   function removeTask(task) {
+    const hasSteps = saved.tasks.some((t) => t.parent === task.id);
     const ok = window.confirm(
-      `Remove “${task.title}”? Minutes already logged still count toward your daily limit. ` +
+      `Remove “${task.title}”?${hasSteps ? " Its steps go with it." : ""} ` +
+        "Minutes already logged still count toward your daily limit. " +
         "This cannot be undone.",
     );
     if (!ok) return;
@@ -650,6 +753,27 @@ export default function App() {
     },
     [showDraftVersion],
   );
+  /** Use an earlier schedule as the baseline while respecting today's inputs. */
+  function replanFromHistory(plan) {
+    return run("history", async () => {
+      const preview = await requestJson(
+        `/api/scheduling/versions/${encodeURIComponent(plan.version)}/replan`,
+        json({
+          start_date: start,
+          timezone: tz,
+          triage: Boolean(plan.shortfalls?.length),
+        }),
+      );
+      if (!preview.version_id)
+        throw new Error(
+          preview.explanation || "This schedule could not be restored.",
+        );
+      showAgentPlan(preview);
+      setTab("plan");
+      closeSettings();
+    });
+  }
+
   /** A draft made in the plan panel replaces any assistant draft. */
   const showManualDraft = useCallback(
     (version, entry) => {
@@ -992,9 +1116,12 @@ export default function App() {
                     timeZone={tz}
                     disabled={busy || !ready}
                     onLog={logWork}
+                    onFinishEarly={finishEarly}
                     onRemove={removable.task ? removeTask : null}
                     onClearFinished={clearable ? clearFinished : null}
                     onPriority={setPriority}
+                    onAddStage={addStage}
+                    onMoveStages={moveStages}
                     shortfalls={planState.shortfalls ?? []}
                     startDate={start}
                     versionId={planState.version ?? null}
@@ -1078,6 +1205,7 @@ export default function App() {
           <CalendarFeed key={generation} />
           <section aria-labelledby="history-title" className="panel">
             <h2 id="history-title">Plan history</h2>
+            <SectionStatus section="history" feedback={feedback} />
             {saved.plans.length ? (
               saved.plans.map((plan, i) => (
                 <details key={plan.version}>
@@ -1092,6 +1220,16 @@ export default function App() {
                       </li>
                     ))}
                   </ol>
+                  {plan.start_date && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy || !ready}
+                      onClick={() => replanFromHistory(plan)}
+                    >
+                      Make a new draft from this plan
+                    </button>
+                  )}
                 </details>
               ))
             ) : (

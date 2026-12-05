@@ -159,6 +159,16 @@ class BoundedTests(unittest.TestCase):
         budget = Budget(5, BoomError, "timed out", "failed", memory_bytes=16 << 20)
         self.assertEqual(bounded(allocate, 4 << 20, budget), 4 << 20)
 
+    @unittest.skipUnless(
+        "forkserver" in multiprocessing.get_all_start_methods(), "POSIX"
+    )
+    def test_denied_forkserver_can_use_an_isolated_spawn_child(self) -> None:
+        """A host denying forkserver sockets still parses in a bounded child."""
+        with patch.object(
+            sandbox._CONTEXT.Process, "start", side_effect=PermissionError
+        ):
+            self.assertEqual(bounded(math.sqrt, 9.0, BUDGET), 3.0)
+
     def test_child_start_failure_is_a_safe_error(self) -> None:
         """Running out of processes shows a retry message, not a server error."""
         # A dead fork server surfaces as EOFError rather than OSError.
@@ -196,6 +206,21 @@ class ChildTests(unittest.TestCase):
         self.assertEqual(self.receive(math.sqrt, 4.0), ("ok", 2.0))
         self.assertEqual(self.receive(explode, "shown"), ("error", "shown"))
         self.assertEqual(self.receive(math.sqrt, -1.0), ("failed", ""))
+
+    def test_failure_log_never_carries_the_message_or_traceback(self) -> None:
+        """A parser error that echoes file text is logged by type only."""
+
+        def leak(secret: str) -> object:
+            raise KeyError(f"page text: {secret}")
+
+        with self.assertLogs("intake.sandbox", "WARNING") as logs:
+            self.assertEqual(self.receive(leak, "SECRET-PHRASE"), ("failed", ""))
+        (record,) = logs.records
+        assert record.exc_info is not None
+        self.assertIsNone(record.exc_info[2])
+        self.assertNotIn("SECRET-PHRASE", record.getMessage())
+        self.assertNotIn("SECRET-PHRASE", logs.output[0])
+        self.assertIn("KeyError", logs.output[0])
 
     def test_child_applies_the_memory_cap_first(self) -> None:
         """With a cap, the child limits itself before running the work."""

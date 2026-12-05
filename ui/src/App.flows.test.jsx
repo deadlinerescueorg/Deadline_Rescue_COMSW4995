@@ -360,6 +360,43 @@ describe("grounded reading", () => {
     );
   });
 
+  it("offers a suggested date, applies it only on click, and does not send it", async () => {
+    const fetchMock = serve({
+      [WORKSPACE]: [
+        ok({ tasks: [], busy: [] }),
+        ok({ tasks: [TASK], busy: [] }),
+      ],
+      "POST /api/intake/parse/text": ok([
+        { ...CANDIDATES[0], minutes: 90 },
+        {
+          ...CANDIDATES[1],
+          minutes: 90,
+          suggested_due: "2026-11-29T17:00",
+        },
+      ]),
+      "POST /api/intake/confirm": ok({ saved: 2 }),
+    });
+    await open();
+    await selectPlanningWindow();
+    await findAssignments();
+    const due = screen.getAllByLabelText("Due")[1];
+    expect(due.value).toBe("");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Use this date (Nov 29, 2026)" }),
+    );
+    expect(due.value).toBe("2026-11-29T17:00");
+    expect(screen.queryByRole("button", { name: /Use this date/ })).toBeNull();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save 2 assignments" }),
+    );
+    await screen.findByText("2 assignments saved. Next, make your plan.");
+    const [[, options]] = calls(fetchMock, "POST /api/intake/confirm");
+    const tasks = JSON.parse(options.body).tasks;
+    expect(tasks[1].due).toBe("2026-11-29T17:00");
+    for (const task of tasks) expect(task).not.toHaveProperty("suggested_due");
+  });
+
   it("labels each draft by reader and keeps it out of the confirm body", async () => {
     const fetchMock = serve({
       [WORKSPACE]: [
@@ -1137,6 +1174,50 @@ describe("removing data", () => {
     expect(screen.queryByRole("button", { name: /Clear finished/ })).toBeNull();
   });
 
+  it("marks a task done early at the time it took, calmly", async () => {
+    const started = {
+      ...TASK,
+      minutes: 20,
+      completed_minutes: 40,
+      revision: 3,
+    };
+    const finished = { ...started, minutes: 0, estimated_minutes: 40 };
+    const fetchMock = serve({
+      [WORKSPACE]: [
+        ok({ tasks: [started], busy: [] }),
+        ok({ tasks: [finished], busy: [] }),
+      ],
+      "POST /api/intake/tasks/lab/finish": ok({
+        estimated_minutes: 40,
+        completed_minutes: 40,
+      }),
+    });
+    await open();
+    const item = screen.getByRole("listitem", { name: "Lab report" });
+    await userEvent.click(
+      within(item).getByRole("button", { name: "Mark Lab report done early" }),
+    );
+    expect(
+      await screen.findByText(
+        "Done early — nice. We’ll remember you’re quicker at these.",
+      ),
+    ).toBeTruthy();
+    const posts = calls(fetchMock, "POST /api/intake/tasks/lab/finish");
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0][1].body)).toEqual({ revision: 3 });
+    expect(posts[0][1].headers).toMatchObject(CSRF);
+    expect(screen.queryByRole("button", { name: /done early/ })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Clear finished (1)" }),
+    ).toBeTruthy();
+  });
+
+  it("offers Done early only once some time is logged", async () => {
+    serve({ [WORKSPACE]: ok({ tasks: [TASK], busy: [] }) });
+    await open();
+    expect(screen.queryByRole("button", { name: /done early/ })).toBeNull();
+  });
+
   it("says so when clearing finished assignments empties the checklist", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const done = { ...TASK, minutes: 0 };
@@ -1585,6 +1666,54 @@ describe("calm defaults", () => {
     expect(
       calls(fetchMock, "POST /api/scheduling/versions/draft-z/approve"),
     ).toHaveLength(1);
+  });
+
+  it("keeps triage shortfalls on reload and can replan from history", async () => {
+    const history = {
+      version: "partial-a",
+      recorded: "2099-01-04T14:00:00Z",
+      start_date: "2099-01-05",
+      timezone: ZONE,
+      sessions: [
+        {
+          task_id: "lab",
+          title: "Lab report",
+          start: "2099-01-05T15:00:00Z",
+          end: "2099-01-05T15:30:00Z",
+        },
+      ],
+      shortfalls: [
+        { task_id: "lab", remaining_minutes: 60, planned_minutes: 30 },
+      ],
+      explanation: "The lab still needs 30 minutes.",
+    };
+    const route = "POST /api/scheduling/versions/partial-a/replan";
+    const fetchMock = serve({
+      [WORKSPACE]: ok({ tasks: [LATER], busy: [], plans: [history] }),
+      [route]: ok({
+        ...DRAFT,
+        version_id: "recovered",
+        start_date: history.start_date,
+      }),
+    });
+    await open();
+    expect(
+      await screen.findByText(/Gets 30 min of 1 h in this plan/i),
+    ).toBeTruthy();
+    const settings = await openSettings();
+    await userEvent.click(settings.getByText(/Latest plan, made/));
+    await userEvent.click(
+      settings.getByRole("button", { name: "Make a new draft from this plan" }),
+    );
+    await waitFor(() => expect(calls(fetchMock, route)).toHaveLength(1));
+    expect(JSON.parse(calls(fetchMock, route)[0][1].body)).toEqual({
+      start_date: history.start_date,
+      timezone: ZONE,
+      triage: true,
+    });
+    expect(
+      await plan().findByRole("button", { name: "Approve this plan" }),
+    ).toBeTruthy();
   });
 
   it("does not restore a draft whose sessions already started", async () => {

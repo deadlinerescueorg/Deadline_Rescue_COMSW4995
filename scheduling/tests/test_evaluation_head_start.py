@@ -1,8 +1,12 @@
 """Tests for the head-start evaluation split and its rolling replay."""
 
 import unittest
+from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime
+from unittest.mock import patch
 
+from evaluation.scheduling import head_start
 from evaluation.scheduling.head_start import (
     HeadStartCase,
     assess_head_start,
@@ -60,6 +64,11 @@ class HeadStartEvaluationTests(unittest.TestCase):
                 self.assertEqual(paced.mornings_over_capacity, 0)
                 self.assertEqual((paced.failed_mornings, old.failed_mornings), (0, 0))
                 self.assertLessEqual(paced.peak_day_minutes, old.peak_day_minutes)
+                # Replanning a morning's own plan with nothing changed moves
+                # nothing, even when two head starts tie on cost.
+                self.assertEqual(
+                    (paced.unchanged_replan_moves, old.unchanged_replan_moves), (0, 0)
+                )
         crunch = results[("crunch", "exclude")]
         self.assertGreater(crunch.unfinished_minutes, 0)
         exams = results[("exam-week", "exclude")]
@@ -67,6 +76,36 @@ class HeadStartEvaluationTests(unittest.TestCase):
             exams.peak_day_minutes,
             results[("exam-week", "head_start")].peak_day_minutes,
         )
+
+    def test_a_failed_unchanged_replan_fails_the_replay(self) -> None:
+        """An unusable stability probe is never scored as zero moves."""
+        case = replace(rolling_cases()[0], days=1)
+        real = head_start._solve
+        calls = [0]
+
+        def second_fails(
+            request: ScheduleRequest,
+            *,
+            time_limit_seconds: float,
+            deterministic_limit: float,
+            previous: Sequence[Session] = (),
+        ) -> SolveResult:
+            """Plan the morning, then find nothing when replanning it."""
+            calls[0] += 1
+            if calls[0] == 2:
+                return SolveResult(SolveStatus.UNRESOLVED, "UNKNOWN")
+            return real(
+                request,
+                time_limit_seconds=time_limit_seconds,
+                deterministic_limit=deterministic_limit,
+                previous=previous,
+            )
+
+        with (
+            patch.object(head_start, "_solve", second_fails),
+            self.assertRaisesRegex(RuntimeError, "nothing changed"),
+        ):
+            head_start.simulate(case, "head_start", **LIMITS)
 
     def test_a_head_start_past_its_share_is_invalid(self) -> None:
         """Planning more than the fair share fails the split's checks."""

@@ -43,9 +43,13 @@ Person 2 can read `planning_inputs(owner)` with the trusted identifier supplied 
 | DELETE /documents/{document_id} | 64-hex document id | 204 after deleting that document's text (assignments stay); 404 if it is not saved in this workspace |
 | POST /calendar | Multipart file, start (YYYY-MM-DD), timezone | `{count, source, replaced}`. Replaces the same filename's busy intervals after successful parsing; `replaced` is true when a calendar with that filename already existed |
 | POST /tasks/{task_id}/work | JSON with entry_id (retry UUID) and minutes | Log partial or completed work |
-| GET /workspace | Workspace cookie | Tasks with remaining effort, busy intervals, calendar windows and plan versions |
+| POST /tasks/{task_id}/finish | JSON with optional `revision` | `{estimated_minutes, completed_minutes}`. "Done early": lowers the estimate to the minutes logged, so the task is finished. 422 with no logged work, 409 for an old `revision`; a task already finished answers unchanged |
+| GET /workspace | Workspace cookie | Tasks with remaining effort (and `prerequisites`, `parent`, `stage`), busy intervals, calendar windows and plan versions |
+| PATCH /tasks/{task_id} | JSON with `priority` and/or `prerequisites` (task ids; `[]` clears), optional `revision` | `{priority, prerequisites}`; 404 unknown task, 409 stale revision, 422 for a prerequisite outside the workspace or a cycle |
+| POST /tasks/{task_id}/stages | JSON with `title`, `minutes`, optional local `due` and the assignment's `revision` | 201 `{id, moved_minutes, parent_minutes}`: a stage after the last one (see [staged subtasks](../docs/intake.md#staged-subtasks)) |
+| PUT /tasks/{task_id}/stages | JSON with `order` (every stage id) and optional `revision` | `{order}`; 409 when the list or revision is stale |
 | GET /search | q and optional course | Ranked task IDs matching title or source evidence |
-| DELETE /tasks/{task_id} | Task UUID | 204 after deleting the task (its logged minutes stay, detached, and still count against the day's limit); 404 if it is not in this workspace |
+| DELETE /tasks/{task_id} | Task UUID | 204 after deleting the task and any stages of it (logged minutes stay, detached, and still count against the day's limit; links re-stitch around it); 404 if it is not in this workspace |
 | DELETE /calendars/{source} | Stored base filename, percent-encoded | 204 after deleting that calendar's window and busy intervals; 404 if unknown |
 | DELETE /workspace | Workspace cookie | 204 after deleting every intake record for the workspace (tasks, work, busy intervals, calendars, saved and pending document text, legacy plan snapshots); the response expires the cookie so the next request starts a fresh workspace |
 

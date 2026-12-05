@@ -7,6 +7,7 @@ import {
   mergeDrafts,
   mergeSummary,
   parseNotices,
+  readSuggestion,
   withoutReader,
 } from "./drafts.js";
 
@@ -124,5 +125,23 @@ describe("withoutReader", () => {
     expect(withoutReader({ id: "a", reader: "assistant", title: "T" })).toEqual(
       { id: "a", title: "T" },
     );
+  });
+});
+
+describe("readSuggestion", () => {
+  it("reads a datetime and a date, and rejects anything else", () => {
+    expect(readSuggestion("2026-11-29T17:00")).toEqual({
+      value: "2026-11-29T17:00",
+      label: "Nov 29, 2026",
+      hasTime: true,
+    });
+    expect(readSuggestion("2027-01-08")).toEqual({
+      value: "2027-01-08T23:59",
+      label: "Jan 8, 2027",
+      hasTime: false,
+    });
+    expect(readSuggestion("")).toBeNull();
+    expect(readSuggestion("2026-02-30")).toBeNull();
+    expect(readSuggestion(undefined)).toBeNull();
   });
 });

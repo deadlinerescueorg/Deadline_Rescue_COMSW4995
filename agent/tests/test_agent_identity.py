@@ -296,12 +296,12 @@ class ParseIdentityTests(IdentityHarness):
         text = client.post(
             "/api/intake/parse/text",
             json={"text": "Lab 1 due Nov 29, 2026 at 5 PM"},
-            headers=MODEL_HEADERS,
+            headers={"X-Requested-With": "deadline-rescue"} | dict(MODEL_HEADERS),
         ).status_code
         pdf = client.post(
             "/api/intake/parse/pdf",
             files={"file": ("lab.pdf", render("Lab 1 due Nov 29, 2026 at 5 PM"))},
-            headers=MODEL_HEADERS,
+            headers={"X-Requested-With": "deadline-rescue"} | dict(MODEL_HEADERS),
         ).status_code
         self.assertEqual(text, pdf)
         return text

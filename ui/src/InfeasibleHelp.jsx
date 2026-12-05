@@ -37,6 +37,8 @@ export const ASK_FOR_HELP =
  *   assistant; hidden when there is no assistant.
  * @param {object[]} [props.tasks] Saved assignments, so the student can pick
  *   the one to ask an instructor for more time on.
+ * @param {string[]} [props.atRisk] Ids of assignments the plan can't fit,
+ *   worst first; the picker starts on the first one that is saved.
  * @param {string} [props.startDate] First day of the planning window.
  * @param {string} [props.timeZone] IANA zone of the planning window.
  */
@@ -46,6 +48,7 @@ export default function InfeasibleHelp({
   onTriage,
   onAsk,
   tasks = [],
+  atRisk = [],
   startDate = "",
   timeZone = "",
 }) {
@@ -54,7 +57,12 @@ export default function InfeasibleHelp({
   const byDue = [...tasks].sort(
     (a, b) => (Date.parse(a.due) || 0) - (Date.parse(b.due) || 0),
   );
-  const chosen = byDue.find((t) => t.id === picked) ?? byDue[0];
+  // Start on the assignment the plan can't fit, so the student need not work
+  // out which one is in trouble; otherwise on the earliest deadline.
+  const worst = atRisk
+    .map((id) => byDue.find((t) => t.id === id))
+    .find(Boolean);
+  const chosen = byDue.find((t) => t.id === picked) ?? worst ?? byDue[0];
   const [limits, setLimits] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");

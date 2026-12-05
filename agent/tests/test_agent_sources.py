@@ -6,14 +6,18 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from agent.sources import (
+    NOT_FOUND_CORE,
     NOT_FOUND_REPLY,
+    UNVERIFIED_QUOTE,
     Passage,
+    neutralise_quotes,
     quote_page,
     search_passages,
     validate_quote,
 )
 from agent.tests.test_agent_api import (
     INJECTION,
+    TASK_ID,
     AgentHarness,
     Step,
     assignment,
@@ -80,6 +84,19 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(cut(""), [])
 
 
+class NeutraliseTests(unittest.TestCase):
+    """Unbacked quotation marks are replaced, whatever their shape."""
+
+    def test_multiline_and_ligature_quotes_are_caught(self) -> None:
+        """A quote split over lines, or short raw but long folded, is replaced."""
+        for text in ('He said "Late work is\nfree forever."', 'See "oﬃce hours".'):
+            self.assertIn(UNVERIFIED_QUOTE, neutralise_quotes(text, []))
+
+    def test_short_scare_quotes_stay(self) -> None:
+        """Quoted words under 12 characters are not citations."""
+        self.assertEqual(neutralise_quotes('A "short" one.', []), 'A "short" one.')
+
+
 class ValidationTests(unittest.TestCase):
     """A quote must appear verbatim in the stored document."""
 
@@ -115,7 +132,9 @@ class FullDocumentTests(AgentHarness):
         """Parse the syllabus and confirm its drafts, as the browser does."""
         client = client or self.client
         drafts: list[dict[str, Any]] = client.post(
-            "/api/intake/parse/text", json={"text": SYLLABUS, "timezone": "UTC"}
+            "/api/intake/parse/text",
+            json={"text": SYLLABUS, "timezone": "UTC"},
+            headers={"X-Requested-With": "deadline-rescue"},
         ).json()
         tasks = [
             {
@@ -296,7 +315,7 @@ class QuotedAnswerTests(AgentHarness):
         self.assertEqual(result["citations"], [])
 
     def test_plan_in_same_turn_does_not_bypass_not_found(self) -> None:
-        """An unsupported answer is replaced even if a plan was drafted."""
+        """An unsupported answer is replaced, but the finished plan is kept."""
         self.confirm(assignment(excerpt=POLICY))
         self.script(
             call("search_documents", {"query": "parking permits"}),
@@ -304,7 +323,85 @@ class QuotedAnswerTests(AgentHarness):
             say("Parking is free on weekends."),
         )
         result = self.chat("Where do I park? Also plan.")
+        self.assertTrue(result["reply"].startswith(NOT_FOUND_CORE))
+        self.assertNotIn("Parking is free", result["reply"])
+        self.assertNotIn("rest of your plan", result["reply"])
+        self.assertIn("drafted a new schedule", result["reply"])
+        self.assertEqual(result["outcome"], "plan")
+        self.assertIsNotNone(result["plan"])
+
+    def test_proposal_in_same_turn_is_kept_with_not_found(self) -> None:
+        """A waiting proposal is still confirmed after the not-found sentence."""
+        self.confirm(assignment(excerpt=POLICY))
+        self.script(
+            call("search_documents", {"query": "parking permits"}),
+            call("propose_progress", {"task_id": TASK_ID, "minutes": 30}, "pp"),
+            say("Parking is free on weekends."),
+        )
+        result = self.chat("Where do I park? Also log 30 minutes.")
+        self.assertTrue(result["reply"].startswith(NOT_FOUND_CORE))
+        self.assertIn("1 proposal waiting for you", result["reply"])
+        self.assertNotIn("Parking is free", result["reply"])
+        self.assertEqual(len(result["proposals"]), 1)
+
+    def test_cite_quotes_alone_with_no_verified_quote_is_not_found(self) -> None:
+        """Skipping search but calling cite_quotes cannot dodge not-found."""
+        result = self.ask(
+            call(
+                "cite_quotes", {"quotes": [{"passage": "p1", "quote": "No late work."}]}
+            ),
+            say("Late work is never accepted."),
+        )
         self.assertEqual(result["reply"], NOT_FOUND_REPLY)
+
+    def test_made_up_quote_without_any_tool_is_neutralised(self) -> None:
+        """A quotation the model invents with no tools is not shown as a quote."""
+        result = self.ask(
+            say('The syllabus says "Late work is free forever, no questions asked."')
+        )
+        self.assertNotIn("free forever", result["reply"])
+        self.assertIn(UNVERIFIED_QUOTE, result["reply"])
+
+    def test_unrelated_verified_quote_does_not_launder_a_made_up_one(self) -> None:
+        """Only quotes among this turn's citations survive in the reply."""
+        good = "lose 10% per day, up to three days"
+        result = self.ask(
+            call("search_documents", {"query": "late policy"}),
+            call("cite_quotes", {"quotes": [{"passage": "p1", "quote": good}]}),
+            say(
+                f'Late work: "{good}". '
+                "Also \u201cThe final is open book for everyone\u201d."
+            ),
+        )
+        self.assertIn(good, result["reply"])
+        self.assertNotIn("open book", result["reply"])
+        self.assertIn(UNVERIFIED_QUOTE, result["reply"])
+
+    def test_short_quoted_words_are_left_alone(self) -> None:
+        """Scare quotes under 12 characters are not treated as citations."""
+        result = self.ask(say('Do not "panic" about it.'))
+        self.assertEqual(result["reply"], 'Do not "panic" about it.')
+
+    def test_citation_shows_the_stored_text_not_the_folded_text(self) -> None:
+        """A non-ASCII character in the document is shown as stored."""
+        self.confirm(assignment(excerpt="Late work earns \u00bd  credit\nper day."))
+        self.script(
+            call("search_documents", {"query": "late work credit"}),
+            call(
+                "cite_quotes",
+                {
+                    "quotes": [
+                        {"passage": "p1", "quote": "Late work earns \u00bd credit"}
+                    ]
+                },
+            ),
+            say("Half credit."),
+        )
+        result = self.chat("Late work credit?")
+        self.assertEqual(
+            [c["quote"] for c in result["citations"]],
+            ["Late work earns \u00bd credit"],
+        )
 
     def test_second_search_does_not_overwrite_earlier_ids(self) -> None:
         """Passage ids stay unique across searches in one turn."""

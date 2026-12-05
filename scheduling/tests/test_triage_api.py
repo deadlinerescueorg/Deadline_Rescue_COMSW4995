@@ -92,6 +92,10 @@ class TriageApiTests(unittest.TestCase):
             ],
         )
         self.assertTrue(triage["version_id"])
+        history = self.client.get("/api/intake/workspace").json()["plans"][0]
+        self.assertEqual(history["shortfalls"], result["shortfalls"])
+        self.assertEqual(history["start_date"], PREVIEW["start_date"])
+        self.assertIn("Quiz is skipped", history["explanation"])
         self.assertTrue(
             triage["explanation"].startswith(
                 "Everything important fits. Quiz is skipped. Here's why: "
@@ -124,7 +128,7 @@ class TriageApiTests(unittest.TestCase):
                 f"/api/intake/tasks/{task_id}", json={"priority": priority}
             )
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json(), {"priority": priority})
+            self.assertEqual(response.json()["priority"], priority)
         stale = self.client.post(f"/api/scheduling/versions/{version}/approve")
         self.assertEqual(stale.status_code, 409)
         rerun = self.preview(TRIAGE)["result"]

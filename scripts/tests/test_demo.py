@@ -212,7 +212,13 @@ class RehearsalTests(Folder):
         demo.prepare(self.folder / "out", self.folder / "db")
         client = TestClient(scheduling_app)
         with self.assertRaisesRegex(demo.DemoError, "POST .* answered 422"):
-            demo.reply(client.post(f"{demo.INTAKE}/parse/text", json={}))
+            demo.reply(
+                client.post(
+                    f"{demo.INTAKE}/parse/text",
+                    json={},
+                    headers={"X-Requested-With": "deadline-rescue"},
+                )
+            )
 
     def test_empty_seed_plan_is_reported(self) -> None:
         """If the seeded plan has no draft, seeding stops with a clear error."""

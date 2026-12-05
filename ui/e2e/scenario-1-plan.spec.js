@@ -78,4 +78,34 @@ test("scenario 1: from an empty workspace to an approved plan", async ({
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download calendar (.ics)" }).click();
   expect((await download).suggestedFilename()).toBe("deadline-rescue.ics");
+
+  // Optional: split one assignment into ordered steps. Total time stays the
+  // same; the approved plan is set aside until the student replans.
+  const finalItem = page
+    .locator("li")
+    .filter({
+      has: page.getByRole("heading", {
+        name: "Final Presentation",
+        exact: true,
+      }),
+    })
+    .first();
+  await finalItem.getByText("Break into steps").click();
+  await finalItem.getByLabel("Step name").fill("Outline the slides");
+  await finalItem.getByLabel("Time needed (hours)").fill("2");
+  await finalItem.getByRole("button", { name: "Add step" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Step 1: Outline the slides" }),
+  ).toBeVisible();
+  await expect(page.getByText(/Replan to update it/)).toBeVisible();
+
+  // Optional: the saved syllabus text lives in Settings and can be deleted.
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Saved documents" }),
+  ).toBeVisible();
+  await expect(page.getByText(/syllabus\.pdf · COMS W4995/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Delete document syllabus.pdf" }),
+  ).toBeVisible();
 });

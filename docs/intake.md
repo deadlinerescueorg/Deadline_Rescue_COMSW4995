@@ -10,6 +10,17 @@ A student can paste instructions or upload a selectable-text PDF. The parser rea
 
 Deterministic parsing makes the evidence and failure behavior reproducible and avoids sending documents to a model. It assumes readable English text in a logical order. Markdown markup is ignored. A pipe-, tab- or comma-delimited schedule row is read as one assignment: the title is the cell that carries the due cue or an assignment noun, a row's date cell can combine with a “due 11:59 pm” note in the same row, and a table whose header names a work column and a date column (“Assessment | Due date”) gives one assignment per non-empty work cell. A line that is only “Due” names the work on the next line. Cancelled rows, exam review sessions and policy sentences (“must”, “there will be”, “no final exam”) are not drafted. On eighteen real, openly licensed syllabus excerpts that were never used to develop it (`real_heldout`, see the evaluation) the parser pre-filled 1 of 39 explicit deadlines, found 19.8% of the assignments and only 23.0% of its drafts matched a gold assignment; the common failures are titles that keep a page-title suffix, a leading date or a URL, and tables whose columns are not recognized. On the fifteen development excerpts it was tuned on (`real_dev`) it reaches 98.6% assignment recall and 90.7% draft precision, so treat the development numbers as optimistic. It can pre-fill only the few deadlines that state a year and a time, and every draft is shown with its source excerpt for the student to check. Scans, nested or multi-line table cells, rows split across lines and assignments spanning page boundaries can still need manual input. The parser enforces PDF, page, text and decoded content-stream limits, and reads PDFs in a child process that is killed after 15 seconds, because a few kilobytes of compressed operators can otherwise take pypdf minutes to interpret. React renders excerpts as text. The timezone conversion at confirmation rejects skipped or repeated local times during daylight-saving transitions.
 
+### Suggested years for undated deadlines
+
+Many syllabi write "Due Nov 29" or "Week of 12/3" with no year, so `due` stays empty. For those drafts (from the rules reader and from the grounded reader alike) `intake/suggest.py` adds a separate `suggested_due`; `due` and `needs_date_review` are unchanged, and the review screen offers a one-click "Use this date (Nov 29, 2026)" button that the student must press. The year comes from the first signal that applies:
+
+1. **The document's term.** Fall or Autumn covers August to December in the term year, and January after it is the next year; Spring is January to May and Summer is May to August, both in the term year. Two different terms, or a month outside the term's range, skip this step.
+2. **The nearest full date in the same document** (ISO or month-name dates with a year), within 200 days. This also handles the December to January rollover.
+3. **The upload date**: the year that puts the date nearest to it.
+4. Otherwise no suggestion.
+
+The suggestion is a datetime (`YYYY-MM-DDTHH:MM`) when the time next to the date is clear under the usual rules, otherwise a date. Numeric dates are read as month/day and the note says so. A draft whose excerpt holds more than one date gets no suggestion. The reviewer note names the basis. The suggestion is not part of any evaluation metric: `extract()` does not add it, only `read_document` does.
+
 ### Grounded model-assisted reading (optional)
 
 The rules above generalize poorly to unfamiliar syllabi (see the `real_heldout` result). When the student has saved their own model key in Settings → Assistant, the browser sends the same bring-your-own-key headers on `/parse/text` and `/parse/pdf` as on chat, and `intake/assisted.py` asks that model to point at the deadlines instead. Every decision that matters stays in code:
@@ -67,6 +78,39 @@ This trace was recorded against the shipped API using the bundled example files 
 See the [evaluation protocol and results](../evaluation/intake/README.md) for extraction and saved-data accuracy.
 
 PDF and calendar parsing runs in child processes (a 15 s wall-clock budget for PDFs and 10 s for calendars, each with 256 MiB of added memory). At most `slot_limit()` children run at once: the CPU count, clamped to 2-8. A request that finds every slot taken is refused immediately with "The server is busy. Retry in a moment." rather than queued, and the slot is always released afterwards.
+
+## Staged subtasks
+
+A confirmed task can list the tasks it comes after (`prerequisites`, stored in
+`intake_links`), and a large assignment can be split into ordered *stages*:
+ordinary tasks whose `parent` names the assignment. Stage order is the chain
+of links itself (each stage after the one before, the assignment's own final
+step after the last stage), so there is one source of truth;
+`GET /workspace` reports each stage's 1-based `stage` position.
+
+- `PATCH /tasks/{id}` takes `prerequisites` (a full list; `[]` clears it)
+  and/or `priority`, with an optional `revision` (409 when stale). Every
+  prerequisite must be another task in the same workspace and the links must
+  stay acyclic, otherwise 422. One PATCH bumps the revision once.
+- `POST /tasks/{id}/stages` adds a stage after the last one. It copies the
+  assignment's course, priority, zone and source, and its deadline unless an
+  earlier local `due` is given (a later one is a 422). Its minutes move out of
+  the assignment's estimate as far as it can spare them, keeping at least 30
+  minutes and its logged work, so splitting never doubles the work. A stage
+  cannot have stages; an assignment has at most 12. The rule holds for later
+  edits too: `/confirm` refuses (422, nothing saved) a batch that would leave
+  a stage due after its assignment, whether the assignment moved earlier or
+  the stage later; stage deadlines are never moved silently.
+- `PUT /tasks/{id}/stages` rewrites the order in one transaction; the list
+  must be exactly the current stages (409 otherwise).
+- Deleting an assignment deletes its stages. Deleting any task re-stitches
+  the links around it (A → B → C without B is A → C). "Clear finished" keeps
+  an assignment while any of its stages is open.
+
+Stages count toward the workspace limits below like any task. Links are
+planning inputs: the scheduler orders work by them (see
+[scheduling](scheduling.md#how-the-planner-works)) and they join the plan
+fingerprint, so a change asks for a new plan.
 
 ## Limits
 

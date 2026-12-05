@@ -469,6 +469,23 @@ class AgentApiTests(AgentHarness):
         proposal_dict: dict[str, Any] = proposal
         return proposal_dict
 
+    def test_task_update_keeps_the_document_link(self) -> None:
+        """Re-saving the task for an update does not clear its source document."""
+        document = "cd" * 32
+        self.confirm(assignment() | {"document": document})
+        self.script(
+            call("propose_task_update", {"task_id": TASK_ID, "total_minutes": 120}),
+            say("Apply to update it."),
+        )
+        (proposal,) = self.chat("It needs 2 hours")["proposals"]
+        applied = self.client.post(
+            f"/api/agent/proposals/{proposal['id']}/apply", json=WINDOW
+        )
+        self.assertEqual(applied.status_code, 200, applied.text)
+        (task,) = planning_inputs(self.owner())["tasks"]
+        self.assertEqual(task["estimated_minutes"], 120)
+        self.assertEqual(task["document"], document)
+
     def test_proposal_rejects_an_edit_made_after_it_was_shown(self) -> None:
         """An edit between proposing and applying is kept, not overwritten."""
         proposal = self._propose_update()

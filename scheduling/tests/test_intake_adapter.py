@@ -43,6 +43,10 @@ def saved_task(task_id: str, due: str, minutes: int = 30) -> SavedTask:
         "source": "instructions.pdf",
         "page": 1,
         "excerpt": "source passage",
+        "document": None,
+        "prerequisites": [],
+        "parent": None,
+        "stage": None,
     }
 
 

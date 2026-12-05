@@ -12,7 +12,8 @@ coverage.xml
 htmlcov/
 
 # Node / UI build
-node_modules/
+# No trailing slash: a node_modules symlink (e.g. in a worktree) is ignored too.
+node_modules
 dist/
 .eslintcache
 

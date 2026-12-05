@@ -47,10 +47,11 @@ const OUTCOMES = new Map([
 
 /** A failed draft carries the server's explanation of why it cannot fit. */
 class DraftFailure extends Error {
-  constructor(message, explanation, status) {
+  constructor(message, explanation, status, atRisk = []) {
     super(message);
     this.explanation = explanation;
     this.status = status;
+    this.atRisk = atRisk;
   }
 }
 
@@ -250,6 +251,7 @@ export default function ScheduleDraft({
           message: error.message || "The request failed. Try again.",
           explanation: error.explanation ?? null,
           status: error.status ?? null,
+          atRisk: error.atRisk ?? [],
         });
       }
     } finally {
@@ -289,6 +291,7 @@ export default function ScheduleDraft({
               ? preview.explanation
               : null,
             status ?? null,
+            Array.isArray(preview?.at_risk) ? preview.at_risk : [],
           );
         }
         setDraft(preview);
@@ -439,6 +442,7 @@ export default function ScheduleDraft({
           }
           onAsk={onAsk}
           tasks={tasks}
+          atRisk={error.atRisk}
           startDate={startDate}
           timeZone={timeZone}
         />

@@ -87,7 +87,9 @@ class ApiValidationTests(unittest.TestCase):
     def test_wrong_extension_is_rejected(self) -> None:
         """Uploads must carry the expected file extension."""
         res = self.client.post(
-            BASE + "/parse/pdf", files={"file": ("notes.txt", b"%PDF-1.4")}
+            BASE + "/parse/pdf",
+            files={"file": ("notes.txt", b"%PDF-1.4")},
+            headers={"X-Requested-With": "deadline-rescue"},
         )
         self.assertEqual(res.status_code, 422)
         self.assertEqual(res.json()["detail"], "Choose a .pdf file.")
@@ -95,13 +97,21 @@ class ApiValidationTests(unittest.TestCase):
     def test_oversized_pdf_is_rejected(self) -> None:
         """PDF uploads are capped at 5 MiB."""
         data = b"%PDF-" + b"0" * (5 * 1024 * 1024)
-        res = self.client.post(BASE + "/parse/pdf", files={"file": ("big.pdf", data)})
+        res = self.client.post(
+            BASE + "/parse/pdf",
+            files={"file": ("big.pdf", data)},
+            headers={"X-Requested-With": "deadline-rescue"},
+        )
         self.assertEqual(res.status_code, 413)
 
     def test_too_many_pasted_candidates_are_truncated_with_a_note(self) -> None:
         """Past 100 candidates the API returns 100 and says so in the notes."""
         text = "\n".join(f"Lab {i} due Friday" for i in range(101))
-        res = self.client.post(BASE + "/parse/text", json={"text": text})
+        res = self.client.post(
+            BASE + "/parse/text",
+            json={"text": text},
+            headers={"X-Requested-With": "deadline-rescue"},
+        )
         self.assertEqual(res.status_code, 200)
         drafts = res.json()
         self.assertEqual(len(drafts), 100)

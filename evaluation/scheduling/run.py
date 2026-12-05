@@ -14,7 +14,9 @@ scores triage plans for overloaded requests against an exhaustive optimum
 (see :mod:`evaluation.scheduling.triage`); the baseline does not take part.
 Likewise the ``head_start`` block (``--split head_start``) scores plans with
 work due after the window and replays weeks of daily replanning with and
-without head starts (see :mod:`evaluation.scheduling.head_start`).
+without head starts (see :mod:`evaluation.scheduling.head_start`), and the
+``staged`` block (``--split staged``) plans assignments split into ordered
+stages through the intake adapter (see :mod:`evaluation.scheduling.staged`).
 """
 
 import argparse
@@ -57,6 +59,7 @@ from .head_start import (
     run_head_start,
     run_rolling,
 )
+from .staged import run_staged, staged_cases, staged_summary
 from .triage import run_triage, triage_cases, triage_summary
 
 # Completion budget for every model and provider. Reasoning models count their
@@ -80,9 +83,13 @@ BASELINE_PHASE_TIMEOUT_SECONDS = 30
 # reasoning models need minutes, so this is generous; it is recorded in the
 # report as ``total_timeout_seconds``.
 BASELINE_TOTAL_TIMEOUT_SECONDS = 180
-# Deterministic CP-SAT work units per case, and a generous wall-clock guard.
+# Deterministic CP-SAT work units per case, which with one worker fix every
+# result, and a wall-clock guard that is only a safety net. The longest search
+# (a chained-prerequisite stress replan) takes seconds, but a guard of two
+# minutes is within reach of a heavily loaded machine, where it would cut that
+# search short and change its plan, so the guard is an hour.
 EVALUATION_DETERMINISTIC_LIMIT = 10.0
-EVALUATION_WALL_LIMIT_SECONDS = 120.0
+EVALUATION_WALL_LIMIT_SECONDS = 3600.0
 BASELINE_PROMPT = """Create a complete schedule for the revised confirmed inputs.
 Return one JSON object with status (feasible, infeasible, or unresolved) and
 sessions. Each session has task_id, start, and end as timezone-aware ISO
@@ -741,7 +748,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--split",
-        choices=("all", "development", "held_out", "stress", "triage", "head_start"),
+        choices=(
+            "all",
+            "development",
+            "held_out",
+            "stress",
+            "triage",
+            "head_start",
+            "staged",
+        ),
         default="all",
     )
     parser.add_argument(
@@ -817,6 +832,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             "summary": head_start_summary(snapshots, rolling),
             "cases": [asdict(row) for row in snapshots],
             "rolling": [asdict(row) for row in rolling],
+        }
+    if args.split in ("all", "staged"):
+        staged = run_staged(
+            staged_cases(),
+            time_limit_seconds=EVALUATION_WALL_LIMIT_SECONDS,
+            deterministic_limit=EVALUATION_DETERMINISTIC_LIMIT,
+        )
+        report["staged"] = {
+            "summary": staged_summary(staged),
+            "cases": [asdict(row) for row in staged],
         }
     data = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:

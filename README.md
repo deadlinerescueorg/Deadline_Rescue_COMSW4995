@@ -129,6 +129,20 @@ still checks it. The estimate is a shrunk average of actual-to-estimated
 minutes, clamped to 0.5 to 2.0 and never offered before three finished
 assignments. Details: [docs/scheduling.md](docs/scheduling.md#pace-learning).
 
+### Steps for big assignments
+
+A large assignment can be split into ordered steps: open **Break into steps**
+under it on the checklist and add, say, "Pick topic", "Outline", "Draft" and
+"Revise", each with its own time and, if you like, its own earlier due date.
+Each step's time moves out of the assignment's estimate as far as it can
+spare it, so splitting doesn't double your work; the assignment keeps at least
+30 minutes (and any time already logged) for its final step. Steps show under
+their assignment and **Move up** / **Move down** reorders them. The plan never
+starts a step before the one before it is planned to finish, and says so. For
+work due after the two-week window, the first open step gets a head start and
+later steps wait their turn until you finish it. Details:
+[docs/intake.md](docs/intake.md#staged-subtasks).
+
 ### Progress and replanning
 
 Log completed minutes on the remaining-work checklist, or tell the assistant.
@@ -219,8 +233,8 @@ caveats.
 | Evaluation | What it covers | Write-up | Committed results |
 | --- | --- | --- | --- |
 | Intake extraction | 67 annotated document and calendar bundles (12 development, 12 held out, 10 stress, 15 real-syllabus development excerpts, 18 real-syllabus held-out excerpts under open licenses). **Headline: on the 18 real held-out excerpts the parser reaches only 1/39 explicit-deadline recall (2.6%), 19.8% assignment recall and 23.0% candidate precision, far below the 90% target.** The same parser scores 90.7% precision and 98.6% recall on the 15 development excerpts it was tuned on. Templated splits score 100%. **With the student's own model key, grounded extraction (every item must quote the document; dates still come from the parser) reaches 29/39 explicit deadlines (74.4%), 80.2% assignment recall and 75.6% candidate precision on the same held-out excerpts** in one frozen run with a free model; a second free model reaches 33/39 ([real-model record](evaluation/intake/real-model/README.md)) | [evaluation/intake/README.md](evaluation/intake/README.md) | [results.json](evaluation/intake/results.json) |
-| Scheduling | 72 two-turn planning scenarios (20 development, 40 held-out variants, 12 open-horizon stress): valid plans, feasibility status, preserved work, moved blocks, latency. Plus 18 overloaded triage cases: 18/18 valid triage plans, all matching an exhaustive search's least priority-weighted shortfall. Plus 8 head-start cases for work due after the window (8/8 valid, deadline work unchanged, no night or over-six-hour days) and 2 rolling replays where head starts avoid the later crunch | [docs/scheduling.md](docs/scheduling.md#evaluation) | [evaluation/scheduling/results.json](evaluation/scheduling/results.json) |
-| Agent adversarial | 29 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/agent.md](docs/agent.md#adversarial-failure-and-task-evaluation) | [evaluation/agent/results.json](evaluation/agent/results.json) |
+| Scheduling | 72 two-turn planning scenarios (20 development, 40 held-out variants, 12 open-horizon stress): valid plans, feasibility status, preserved work, moved blocks, latency. Plus 18 overloaded triage cases: 18/18 valid triage plans, all matching an exhaustive search's least priority-weighted shortfall. Plus 8 head-start cases for work due after the window (8/8 valid, deadline work unchanged, no night or over-six-hour days) and 3 rolling replays where head starts avoid the later crunch and a no-change replan moves nothing | [docs/scheduling.md](docs/scheduling.md#evaluation) | [evaluation/scheduling/results.json](evaluation/scheduling/results.json) |
+| Agent adversarial | 31 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/agent.md](docs/agent.md#adversarial-failure-and-task-evaluation) | [evaluation/agent/results.json](evaluation/agent/results.json) |
 | Retrieval | 74 labeled queries over 5 seeded workspaces (exact, paraphrase, course-only, typo, abbreviation, decision, negative) against the agent's keyword search. **Headline: after indexing courses, OR-matching, stemming, aliases and typo correction, recall@5 rose from 0.32 to 0.89 on the held-out-by-hash check half (0.34 to 0.94 overall), with 0 false positives on 6 negatives.** Remaining failures are decision paraphrases with no shared word | [evaluation/retrieval/README.md](evaluation/retrieval/README.md) | [results.json](evaluation/retrieval/results.json) |
 
 Real-model runs use OpenRouter `:free` models at 0 USD and are recorded
@@ -279,7 +293,7 @@ From the repository root, with the quickstart environment active:
 python -m evaluation.intake.run > /tmp/intake-results.json
 python -m scripts.compare_results evaluation/intake/results.json /tmp/intake-results.json
 
-# Scheduling: 72 scenarios plus 18 triage and 8 head-start cases with the CP-SAT planner
+# Scheduling: 72 scenarios plus 18 triage, 8 head-start and 9 staged cases with the CP-SAT planner
 python -m evaluation.scheduling --output /tmp/scheduling.json
 python -m scripts.compare_results evaluation/scheduling/results.json /tmp/scheduling.json
 
@@ -326,6 +340,7 @@ python -m evaluation.agent --model --provider gemini --api-key-env GEMINI_API_KE
 | [evaluation/intake/README.md](evaluation/intake/README.md) | Intake evaluation protocol and results |
 | [docs/scheduling.md](docs/scheduling.md) | Scheduling handoff: solver, API, replanning walkthrough, evaluation |
 | [docs/agent.md](docs/agent.md) | Agent handoff: decision flow, tools, guardrails, identity, adversarial evaluation |
+| [docs/contributions.md](docs/contributions.md) | Who built what, with commit counts |
 | [evaluation/transcripts/README.md](evaluation/transcripts/README.md) | How conversation transcripts are recorded |
 
 ## Repository map

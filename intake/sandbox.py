@@ -46,6 +46,16 @@ if "forkserver" in multiprocessing.get_all_start_methods():
 else:  # Windows has no fork server.
     _CONTEXT = multiprocessing.get_context("spawn")
 LOG = logging.getLogger(__name__)
+
+
+class ParserError(Exception):
+    """Log-safe stand-in for a parser error: carries only its type name.
+
+    The real exception may echo file contents in its message or frames, so it
+    is never logged; this never-raised copy has no traceback.
+    """
+
+
 # Seconds to wait for a killed child to exit before giving up on it.
 _REAP_SECONDS = 5
 # Address space each child may add past its starting size. Parsing a typical
@@ -120,10 +130,14 @@ def child(
         conn.send(("ok", func(arg)))
     except safe as exc:
         conn.send(("error", str(exc)))
-    except Exception:
-        # Parser internals: never echo their messages to the student, but
-        # keep the traceback in the server log so parser bugs stay visible.
-        LOG.warning("Parsing failed in the sandbox child", exc_info=True)
+    except Exception as exc:
+        # Parser internals can echo file contents in their message or in the
+        # frames' locals, so neither the message nor a traceback is logged:
+        # only the exception type, which is enough to spot a parser bug.
+        LOG.warning(
+            "Parsing failed in the sandbox child",
+            exc_info=ParserError(type(exc).__name__),
+        )
         conn.send(("failed", ""))
     finally:
         conn.close()
@@ -180,13 +194,21 @@ def _run_child(func: Callable[[Arg], Result], arg: Arg, budget: Budget) -> Resul
     The caller holds a concurrency slot; see :func:`bounded` for the errors.
     """
     receiver, sender = _CONTEXT.Pipe(duplex=False)
-    process = _CONTEXT.Process(
-        target=child,
-        args=(sender, func, arg, budget.error, budget.memory_bytes),
-        daemon=True,
-    )
+    args = (sender, func, arg, budget.error, budget.memory_bytes)
+    process = _CONTEXT.Process(target=child, args=args, daemon=True)
     try:
-        process.start()
+        try:
+            process.start()
+        except PermissionError:
+            # A restricted host can allow subprocesses while denying the
+            # local socket used by forkserver. Spawn keeps the same isolated
+            # parser, memory budget, timeout and concurrency slot.
+            if _CONTEXT.get_start_method() != "forkserver":
+                raise
+            process = multiprocessing.get_context("spawn").Process(
+                target=child, args=args, daemon=True
+            )
+            process.start()
     # Out of processes raises OSError; a dead fork server raises EOFError.
     except (OSError, EOFError) as exc:
         receiver.close()

@@ -263,7 +263,11 @@ class LimitTests(ApiTestCase):
         res = self.client.post(
             BASE + "/parse/pdf",
             content=b"x",
-            headers={"content-length": str(size), "content-type": "application/pdf"},
+            headers={
+                "X-Requested-With": "deadline-rescue",
+                "content-length": str(size),
+                "content-type": "application/pdf",
+            },
         )
         self.assertEqual(res.status_code, 413)
         self.assertIn("too large", res.json()["detail"])
@@ -282,7 +286,10 @@ class LimitTests(ApiTestCase):
         res = self.client.post(
             BASE + "/parse/pdf",
             content=chunks(),
-            headers={"content-type": "multipart/form-data; boundary=b"},
+            headers={
+                "X-Requested-With": "deadline-rescue",
+                "content-type": "multipart/form-data; boundary=b",
+            },
         )
         self.assertEqual(res.status_code, 413)
         self.assertIn("too large", res.json()["detail"])

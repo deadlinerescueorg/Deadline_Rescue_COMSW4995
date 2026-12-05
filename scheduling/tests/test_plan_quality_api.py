@@ -15,7 +15,6 @@ from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -50,6 +49,7 @@ NOW = datetime(2026, 11, 25, 14, tzinfo=UTC)
 PREVIEW = {"start_date": "2026-11-25", "timezone": ZONE}
 CONSTRAINTS = "/api/scheduling/constraints"
 TASK_ID = "fd24e7ba-1d9c-4c55-bfa9-c8042ee23a01"
+OTHER_ID = "0b6c1f52-3c0e-4d57-9a3e-5d1f7a2c8e11"
 OTHER_ID = "43c1c4f4-5bd4-44a0-abfa-795e77d78002"
 
 
@@ -132,6 +132,42 @@ class PlanQualityApiTests(unittest.TestCase):
         self.assertIn("Lab report", explanation)
         self.assertIn("needs 120 minutes", explanation)
         self.assertIn("only 60 minutes", explanation)
+        self.assertEqual(body["at_risk"], [TASK_ID])
+
+    def test_infeasible_preview_ranks_at_risk_by_missing_time_then_deadline(
+        self,
+    ) -> None:
+        """The task missing the most time leads; ties go to the earlier deadline."""
+        self.confirm(
+            task(due="2026-11-25T10:00:00", minutes=120),
+            task(OTHER_ID, due="2026-11-25T10:00:00", minutes=240),
+        )
+        body = self.preview()
+        self.assertEqual(body["result"]["status"], "infeasible")
+        self.assertEqual(body["at_risk"], [OTHER_ID, TASK_ID])
+
+    def test_infeasible_preview_survives_a_failed_at_risk_ranking(self) -> None:
+        """The advisory ranking never hides the infeasible answer."""
+        self.confirm(task(due="2026-11-25T10:00:00", minutes=120))
+        real = solve_schedule
+
+        def flaky(request: ScheduleRequest, *, triage: bool = False) -> SolveResult:
+            if triage:
+                raise RuntimeError("solver crashed")
+            return real(request)
+
+        with (
+            patch("scheduling.api.solve_schedule", side_effect=flaky),
+            self.assertLogs("scheduling.api", level="ERROR"),
+        ):
+            body = self.preview()
+        self.assertEqual(body["result"]["status"], "infeasible")
+        self.assertEqual(body["at_risk"], [])
+
+    def test_feasible_preview_has_nothing_at_risk(self) -> None:
+        """No task is singled out when the work fits."""
+        self.confirm(task())
+        self.assertEqual(self.preview()["at_risk"], [])
 
     def test_unresolved_preview_says_it_is_not_proof(self) -> None:
         """A timeout is explained as unproven, not as impossible."""
@@ -287,8 +323,12 @@ class PlanQualityApiTests(unittest.TestCase):
         self.assertEqual(plan.previous.version_id, version)
         self.assertEqual(plan.solved.revision, stored.input_revision)
 
-    def test_replan_request_rejects_unknown_prerequisites(self) -> None:
-        """A baseline prerequisite that left the workspace is a 409 conflict."""
+    def test_replan_request_uses_current_links_not_the_baselines(self) -> None:
+        """Saved links (stage order) are the source of truth for a replan.
+
+        A baseline solved with a link the workspace no longer has replans
+        without it, instead of failing.
+        """
         self.confirm(task(), task(OTHER_ID, due="2026-11-25T11:00:00", minutes=30))
         version = str(self.preview()["version_id"])
         store = PlanStore(self.plan_path)
@@ -311,21 +351,20 @@ class PlanQualityApiTests(unittest.TestCase):
             titles=dict(previous.titles),
             input_revision=previous.input_revision,
         )
-        # Moving the prerequisite before the window drops it from the request.
-        self.confirm(task(OTHER_ID, due="2026-11-24T11:00:00", minutes=30))
-        with self.assertRaises(HTTPException) as caught:
-            replan_request(
-                self.owner,
-                baseline.version_id,
-                PreviewRequest.model_validate(PREVIEW),
-                NOW,
-                store,
-            )
-        self.assertEqual(caught.exception.status_code, 409)
+        plan = replan_request(
+            self.owner,
+            baseline.version_id,
+            PreviewRequest.model_validate(PREVIEW),
+            NOW,
+            store,
+        )
+        self.assertEqual(
+            [item.prerequisite_ids for item in plan.adapted.request.tasks], [(), ()]
+        )
         response = self.client.post(
             f"/api/scheduling/versions/{baseline.version_id}/replan", json=PREVIEW
         )
-        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.status_code, 200)
 
     def test_agent_replan_explains_the_same_request_as_the_api(self) -> None:
         """The agent's certificate comes from the request the replan solved."""
