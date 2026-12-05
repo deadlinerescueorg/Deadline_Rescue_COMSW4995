@@ -96,7 +96,8 @@ def _words(text: str) -> frozenset[str]:
 # "30%", "20 %", "12.5 percent", "10 per cent". The lookbehind refuses digits
 # inside a longer number and the tail of a decimal; every quantifier is bounded.
 PERCENT = re.compile(
-    r"(?<![\w.,])(\d{1,3}(?:\.\d{1,2})?)\s{0,2}(?:%|percent\b|per\s{0,2}cent\b)",
+    r"(?<![\w.,])(\d{1,3}(?:\.\d{1,2})?)\s{0,2}"
+    r"(?:%|percent\b|per\s{0,2}cent\b|por\s{1,2}ciento\b)",
     re.IGNORECASE,
 )
 # "200 points out of 1000", counted only beside a course total (COURSE_TOTAL).
@@ -112,7 +113,7 @@ COURSE_TOTAL = re.compile(
 )
 # The number is the upper end of a range ("93-100%", "90 to 92%"). A spaced
 # hyphen ("Response Paper 1 - 10%") is a separator, not a range.
-RANGE_BEFORE = re.compile(r"\d(?:-|\s{1,2}to\s{1,2})$", re.IGNORECASE)
+RANGE_BEFORE = re.compile(r"\d(?:-|\s{1,2}(?:to|a)\s{1,2})$", re.IGNORECASE)
 # What may follow a weight. Anything else ("per day", "or higher", "of
 # students", "attendance required", "each") means it is not a weight.
 AFTER_OK = re.compile(
@@ -120,15 +121,23 @@ AFTER_OK = re.compile(
     r"|of\s{1,3}(?:the|your|their|a)\s{1,3}(?:[a-z]{1,10}\s{1,3}){0,2}"
     r"(?:grade|mark|score)"
     r"|of\s{1,3}(?:the\s{1,3})?(?:total|course|final|overall)\b"
-    r"|(?:and|plus|total|course)\b|&|toward)",
+    r"|(?:and|plus|total|course)\b|&|toward"
+    # Spanish: "de la nota final", "de la calificación", "del total", "y".
+    r"|del?\s{1,3}(?:(?:la|su|tu)\s{1,3})?(?:[a-záéíóú]{1,12}\s{1,3}){0,2}"
+    r"(?:nota|calificaci[oó]n|puntuaci[oó]n|total|curso)\b|y\b)",
     re.IGNORECASE,
 )
 # "of the final grade" after a number, with an optional verb after it.
 GRADE_CLAUSE = re.compile(
-    r"of\s{1,3}(?:the|your|their)\s{1,3}"
+    r"(?:of\s{1,3}(?:the|your|their)\s{1,3}"
     r"(?:(?:final|course|total|overall|class)\s{1,3}){0,2}(?:grade|mark)s?"
     r"(?:\s{1,3}(?:is\s{1,3}based\s{1,3}on|is\s{1,3}determined\s{1,3}by"
     r"|will\s{1,3}be\s{1,3}(?:from|based\s{1,3}on)|comes?\s{1,3}from|is|are))?"
+    # "de la nota final", optionally followed by a verb ("se basa en").
+    r"|de\s{1,3}(?:la|su|tu)\s{1,3}(?:nota|calificaci[oó]n)"
+    r"(?:\s{1,3}(?:final|total|global))?"
+    r"(?:\s{1,3}(?:se\s{1,3}basa\s{1,3}en|se\s{1,3}calcula\s{1,3}(?:con|de)"
+    r"|corresponde\s{1,3}a|es|son))?)"
     r"\s{0,3}[:,]?\s{0,3}",
     re.IGNORECASE,
 )
@@ -138,14 +147,22 @@ PREFIX = re.compile(
     r"^.*\b(?:based\s{1,3}on|consist(?:s|ing)?\s{1,3}of|made\s{1,3}up\s{1,3}of"
     r"|composed\s{1,3}of|comprised\s{1,3}of|includes?|including|as\s{1,3}follows"
     r"|determined\s{1,3}by|calculated\s{1,3}from|computed\s{1,3}from"
-    r"|derived\s{1,3}from)\b\s{0,3}",
+    r"|derived\s{1,3}from"
+    # Spanish: "La nota se basa en ...", "consta de ...", "se compone de ...".
+    r"|se\s{1,3}(?:basa|compone|calcula|determina)\s{1,3}(?:en|de|por|con)"
+    r"|consta\s{1,3}de|est[aá]\s{1,3}compuesta\s{1,3}por)\b\s{0,3}",
     re.IGNORECASE,
 )
 # A heading that opens a grading section.
 SECTION_HEAD = re.compile(
     r"^\W{0,4}(?:course\s{1,3})?(?:grading|grades?|evaluation|assessments?|marking"
     r"|weights?|grade\s{1,3}(?:breakdown|distribution|weights?|components?|policy)"
-    r"|how\s{1,3}(?:you|students)\s{1,3}(?:will\s{1,3}be|are)\s{1,3}graded)\b"
+    r"|how\s{1,3}(?:you|students)\s{1,3}(?:will\s{1,3}be|are)\s{1,3}graded"
+    # Spanish headings: "Evaluación", "Sistema de evaluación", "Calificación",
+    # "Criterios de evaluación", "Ponderación", "Distribución de la nota".
+    r"|(?:sistema|criterios)\s{1,3}de\s{1,3}(?:evaluaci[oó]n|calificaci[oó]n)"
+    r"|evaluaci[oó]n|calificaci[oó]n(?:es)?|ponderaci[oó]n|porcentajes?"
+    r"|distribuci[oó]n\s{1,3}de\s{1,3}(?:la\s{1,3})?(?:nota|calificaci[oó]n))\b"
     r"[^.]{0,40}$",
     re.IGNORECASE,
 )
@@ -153,14 +170,17 @@ SECTION_HEAD = re.compile(
 WEIGHT_HEADER = re.compile(
     r"(?:weights?|%|percent(?:age)?|(?:%|percent(?:age)?)\s{1,3}of\s{1,3}"
     r"(?:the\s{1,3})?(?:(?:final|course|total)\s{1,3})?grade"
-    r"|grade\s{0,3}(?:%|weights?|percent(?:age)?))",
+    r"|grade\s{0,3}(?:%|weights?|percent(?:age)?)"
+    r"|pesos?|porcentajes?|ponderaci[oó]n|valor|%\s{0,3}(?:de\s{1,3}la\s{1,3})?nota)",
     re.IGNORECASE,
 )
 # A table header cell that names the kind of work in each row.
 ASSESSMENT_HEADER = re.compile(
     r"(?:assessments?|components?|category|categories|items?|assignments?|work"
     r"|deliverables?|graded\s{1,3}(?:work|items?)|activity|activities"
-    r"|(?:course\s{1,3})?work\s{1,3}type|evaluations?)",
+    r"|(?:course\s{1,3})?work\s{1,3}type|evaluations?"
+    r"|evaluaci[oó]n(?:es)?|componentes?|actividad(?:es)?|categor[ií]as?"
+    r"|rubros?|elementos?|tipo\s{1,3}de\s{1,3}(?:actividad|evaluaci[oó]n))",
     re.IGNORECASE,
 )
 # A table cell that is only a number, with the unit optional under a header.
@@ -183,8 +203,13 @@ BAD_WORDS = _words(
     " student not will should may can if when than about approximately only best"
     " lowest highest dropped drop every any all at less more over under below"
     " above"
+    # Spanish policy words ("obligatorio", "penalización", "cada", "no", "se").
+    " obligatorio obligatoria obligatorios obligatorias requerido requerida"
+    " penalización penalizacion penalizaciones descuento descuentos pierde"
+    " pierden cada mínimo minimo máximo maximo estudiante estudiantes no se"
+    " podrá podrán deberá deberán debe deben si cuando menos sobre"
 )
-STOP_WORDS = _words("so and or the a an it this that is are was were of")
+STOP_WORDS = _words("so and or the a an it this that is are was were of y o el la los")
 NOT_CATEGORIES = frozenset(
     {
         "total",
@@ -213,19 +238,36 @@ TRAILING_WORDS = _words(
     " accounts account weighted weighs weight weights the remaining rest now"
     " becomes become comprise comprises at equal equals to has have carries carry"
     " as"
+    # Spanish: "vale 20 %", "equivale a", "corresponde a", "representa", "cuenta".
+    " vale valen equivale equivalen corresponde corresponden representa"
+    " representan pesa pesan cuenta cuentan es son será serán el la los las"
+    " del de un una al"
 )
-LEADING_WORDS = _words("and plus also the a an then with & our your")
-JOINERS = frozenset({"and", "plus", "&"})
+LEADING_WORDS = _words(
+    "and plus also the a an then with & our your y e el la los las un una"
+)
+JOINERS = frozenset({"and", "plus", "&", "y", "e"})
 
 # Words that name a kind of coursework: a category with one of them matches any
 # title that contains the category's words.
 HEADS = _words(
     "exam midterm quiz test homework hw pset assignment lab project paper essay"
     " report presentation reflection worksheet exercise assessment"
+    # Spanish (accents folded and plurals stemmed, as tokens() does).
+    " examen parcial tarea laboratorio proyecto ensayo informe presentacion"
+    " reflexion taller practica cuestionario prueba"
 )
 # Dropped from the end of a category ("homework assignments" -> "homework").
 GENERIC = frozenset({"assignment", "exercise", "task", "work", "component", "item"})
-MATCH_STOP_WORDS = frozenset({"the", "a", "an", "of", "and", "for", "on", "in"})
+MATCH_STOP_WORDS = frozenset(
+    {"the", "a", "an", "of", "and", "for", "on", "in"}
+    | {"el", "la", "los", "las", "de", "del", "y", "en", "un", "una", "al", "para"}
+)
+# Spanish plurals that no suffix rule gets right.
+IRREGULAR_PLURALS = {"talleres": "taller"}
+# Shortest word whose Spanish "-ales" / "-enes" plural is stemmed ("parciales",
+# "examenes"), so "sales" and "genes" keep their English forms.
+MIN_SPANISH_PLURAL = 7
 
 
 class Weight(TypedDict):
@@ -678,8 +720,29 @@ def _owned_by_earlier(gap: str) -> bool:
     return any(c in gap for c in ",;|") or " and " in gap.lower()
 
 
+def spanish_singular(word: str) -> str | None:
+    """Return the singular of a Spanish plural course noun, else ``None``.
+
+    ``examenes`` -> ``examen``, ``presentaciones`` -> ``presentacion``,
+    ``parciales`` -> ``parcial``, ``talleres`` -> ``taller``.
+    """
+    if word in IRREGULAR_PLURALS:
+        return IRREGULAR_PLURALS[word]
+    if word.endswith(("ciones", "siones")):
+        return word[:-2]
+    if word.endswith(("ales", "enes")) and len(word) >= MIN_SPANISH_PLURAL:
+        return word[:-2]
+    return None
+
+
 def stem(word: str) -> str:
-    """Return a crude singular of ``word`` (``quizzes`` -> ``quiz``)."""
+    """Return a crude singular of ``word`` (``quizzes`` -> ``quiz``).
+
+    Spanish plurals of course nouns work too (see :func:`spanish_singular`).
+    """
+    singular = spanish_singular(word)
+    if singular is not None:
+        return singular
     if word.endswith("zzes"):
         return word[:-3]
     if word.endswith("ies") and len(word) > MIN_PLURAL_LENGTH:
@@ -697,7 +760,13 @@ def stem(word: str) -> str:
 
 def tokens(text: str) -> list[str]:
     """Return the stemmed content words of ``text`` ("Problem Sets" -> ["pset"])."""
-    words = [stem(w) for w in re.findall(r"[a-z0-9]+", fold(text).casefold())]
+    # Accents are dropped so "Exámenes" and "examenes" are one word.
+    plain_text = "".join(
+        ch
+        for ch in unicodedata.normalize("NFKD", fold(text).casefold())
+        if not unicodedata.combining(ch)
+    )
+    words = [stem(w) for w in re.findall(r"[a-z0-9]+", plain_text)]
     words = [w for w in words if w not in MATCH_STOP_WORDS]
     merged: list[str] = []
     for word in words:
