@@ -38,6 +38,7 @@ from typing_extensions import TypedDict
 
 from . import lexical
 from .documents import MAX_TEXT
+from .weights import Weight
 
 # Documents above this many characters are not stored (parsing refuses more).
 MAX_DOCUMENT_CHARS = MAX_TEXT
@@ -81,6 +82,9 @@ class SavedDocument(TypedDict):
     pages: int
     # Characters of extracted text (not bytes; the storage limit counts bytes).
     characters: int
+    # The grading weights the document states (see intake.weights); empty
+    # when it states none. Each row keeps its source quote and page.
+    weights: list[Weight]
 
 
 def cut(document: str) -> list[str]:
@@ -121,6 +125,10 @@ def _forget(db: sqlite3.Connection, owner: str, ids: Iterable[str]) -> None:
             (owner, document),
         )
         db.execute(
+            "DELETE FROM intake_document_weights WHERE owner=? AND document=?",
+            (owner, document),
+        )
+        db.execute(
             "DELETE FROM intake_documents WHERE owner=? AND id=?", (owner, document)
         )
 
@@ -137,6 +145,11 @@ def purge_expired(db: sqlite3.Connection, now: datetime) -> None:
     cutoff = (now - timedelta(hours=PENDING_HOURS)).isoformat()
     db.execute(
         "DELETE FROM intake_document_chunks WHERE (owner,document) IN"
+        " (SELECT owner,id FROM intake_documents WHERE saved=0 AND created<?)",
+        (cutoff,),
+    )
+    db.execute(
+        "DELETE FROM intake_document_weights WHERE (owner,document) IN"
         " (SELECT owner,id FROM intake_documents WHERE saved=0 AND created<?)",
         (cutoff,),
     )
@@ -218,6 +231,58 @@ def stage(
     return document
 
 
+def store_weights(
+    db: sqlite3.Connection, owner: str, document: str, weights: Sequence[Weight]
+) -> None:
+    """Keep the grading weights read from a staged or saved document.
+
+    The rows follow the document: kept when it is saved, listed with it and
+    deleted with it. A non-empty table replaces the earlier one (the same text
+    parsed again, perhaps by the other reader); an empty one changes nothing.
+    A document that is not held for ``owner`` gets no rows.
+    """
+    held = db.execute(
+        "SELECT 1 FROM intake_documents WHERE owner=? AND id=?", (owner, document)
+    ).fetchone()
+    if held is None or not weights:
+        return
+    db.execute(
+        "DELETE FROM intake_document_weights WHERE owner=? AND document=?",
+        (owner, document),
+    )
+    db.executemany(
+        "INSERT INTO intake_document_weights"
+        "(owner,document,seq,category,percent,quote,page,reader)"
+        " VALUES (?,?,?,?,?,?,?,?)",
+        [
+            (
+                owner,
+                document,
+                seq,
+                found["category"],
+                found["percent"],
+                found["quote"],
+                found["page"],
+                found["reader"],
+            )
+            for seq, found in enumerate(weights)
+        ],
+    )
+
+
+def stored_weights(db: sqlite3.Connection, owner: str, document: str) -> list[Weight]:
+    """Return the weights stored for one of ``owner``'s documents, in order."""
+    rows = db.execute(
+        "SELECT category,percent,quote,page,reader FROM intake_document_weights"
+        " WHERE owner=? AND document=? ORDER BY seq",
+        (owner, document),
+    )
+    return [
+        Weight(category=r[0], percent=r[1], quote=r[2], page=r[3], reader=r[4])
+        for r in rows
+    ]
+
+
 def keep(
     db: sqlite3.Connection, owner: str, document: str, course: str, now: datetime
 ) -> bool:
@@ -263,8 +328,15 @@ def listing(db: sqlite3.Connection, owner: str) -> list[SavedDocument]:
         (owner,),
     )
     return [
-        SavedDocument(id=r[0], name=r[1], course=r[2], pages=r[3], characters=r[4])
-        for r in rows
+        SavedDocument(
+            id=r[0],
+            name=r[1],
+            course=r[2],
+            pages=r[3],
+            characters=r[4],
+            weights=stored_weights(db, owner, r[0]),
+        )
+        for r in rows.fetchall()
     ]
 
 

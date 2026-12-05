@@ -93,6 +93,16 @@ their own servers, so they can only follow it when the app is served at a
 public HTTPS address; a link to `127.0.0.1` will not update them. No new
 environment variables are involved.
 
+**Install it, and open today offline.** The app is installable (a web app
+manifest and icons), and on a phone it offers a one-time, dismissible "Add to
+home screen" hint. A small service worker, registered in production builds
+only, keeps the app and your latest plan, so with no connection you still see
+today's plan under a calm "You're offline" banner. Changes need a connection:
+every write is disabled while offline, and nothing is queued or synced in the
+background. Chat, document text, the calendar feed and anything carrying a
+model key are never cached, and **Delete all my data** clears the stored plan
+too. Details: [offline design](docs/design.md#installable-app-and-offline-today).
+
 **Reminders.** Every session in the download and the subscription carries a
 calendar alarm, so your own calendar app reminds you before it starts: no app
 or push notifications. Under **Settings → Reminders** choose Off, 5, 10
@@ -203,6 +213,19 @@ to check). Drafts say whether the assistant or the built-in reader read
 them. Without a key, or if the model fails, the built-in reader is used and
 the page says so. See [docs/intake.md](docs/intake.md#grounded-model-assisted-reading-optional).
 
+### Priority from grade weights
+
+When a syllabus states how the grade is made up ("Problem sets 30%", "Final
+project 40%"), review shows a suggested priority under each assignment it can
+place in one of those categories, with the quote it came from: "Suggested: High
+priority — “Final project 40%” (syllabus.pdf, page 2)". A category's weight is
+shared by the assignments listed for it, and a share of 15% of the grade or more
+is High, under 5% is Low, anything between is Normal. Nothing is applied until
+you press **Use High priority** (or choose another), saved tasks are never
+changed, and an assignment that does not clearly belong to a category gets no
+suggestion. The grading table is saved with the document, so the assistant can
+cite it. Details: [docs/intake.md](docs/intake.md#grade-weights-and-suggested-priority).
+
 ### Chat assistant
 
 The assistant turns plain-language updates into tool calls against the same
@@ -257,7 +280,7 @@ caveats.
 | --- | --- | --- | --- |
 | Intake extraction | 67 annotated document and calendar bundles (12 development, 12 held out, 10 stress, 15 real-syllabus development excerpts, 18 real-syllabus held-out excerpts under open licenses). **Headline: on the 18 real held-out excerpts the parser reaches only 1/39 explicit-deadline recall (2.6%), 19.8% assignment recall and 23.0% candidate precision, far below the 90% target.** The same parser scores 90.7% precision and 98.6% recall on the 15 development excerpts it was tuned on. Templated splits score 100%. **With the student's own model key, grounded extraction (every item must quote the document; dates still come from the parser) reaches 29/39 explicit deadlines (74.4%), 80.2% assignment recall and 75.6% candidate precision on the same held-out excerpts** in one frozen run with a free model; a second free model reaches 33/39 ([real-model record](evaluation/intake/real-model/README.md)) | [evaluation/intake/README.md](evaluation/intake/README.md) | [results.json](evaluation/intake/results.json) |
 | Scheduling | 72 two-turn planning scenarios (20 development, 40 held-out variants, 12 open-horizon stress): valid plans, feasibility status, preserved work, moved blocks, latency. Plus 18 overloaded triage cases: 18/18 valid triage plans, all matching an exhaustive search's least priority-weighted shortfall. Plus 8 head-start cases for work due after the window (8/8 valid, deadline work unchanged, no night or over-six-hour days) and 3 rolling replays where head starts avoid the later crunch and a no-change replan moves nothing | [docs/scheduling.md](docs/scheduling.md#evaluation) | [evaluation/scheduling/results.json](evaluation/scheduling/results.json) |
-| Agent adversarial | 31 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/agent.md](docs/agent.md#adversarial-failure-and-task-evaluation) | [evaluation/agent/results.json](evaluation/agent/results.json) |
+| Agent adversarial | 32 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/agent.md](docs/agent.md#adversarial-failure-and-task-evaluation) | [evaluation/agent/results.json](evaluation/agent/results.json) |
 | Retrieval | 74 labeled queries over 5 seeded workspaces (exact, paraphrase, course-only, typo, abbreviation, decision, negative) against the agent's keyword search. **Headline: after indexing courses, OR-matching, stemming, aliases and typo correction, recall@5 rose from 0.32 to 0.89 on the held-out-by-hash check half (0.34 to 0.94 overall), with 0 false positives on 6 negatives.** Remaining failures are decision paraphrases with no shared word | [evaluation/retrieval/README.md](evaluation/retrieval/README.md) | [results.json](evaluation/retrieval/results.json) |
 
 Real-model runs use OpenRouter `:free` models at 0 USD and are recorded

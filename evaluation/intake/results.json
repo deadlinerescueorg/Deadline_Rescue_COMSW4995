@@ -1433,5 +1433,175 @@
       "round_trip_tasks": true,
       "round_trip_calendar": true
     }
-  ]
+  ],
+  "weights": {
+    "documents": 14,
+    "gold_weights": 41,
+    "extracted_weights": 41,
+    "extraction_precision": {
+      "correct": 41,
+      "n": 41,
+      "percent": 100.0
+    },
+    "extraction_recall": {
+      "correct": 41,
+      "n": 41,
+      "percent": 100.0
+    },
+    "gold_titles": 32,
+    "predicted_titles": 32,
+    "matching_precision": {
+      "correct": 32,
+      "n": 32,
+      "percent": 100.0
+    },
+    "matching_recall": {
+      "correct": 32,
+      "n": 32,
+      "percent": 100.0
+    },
+    "wrong_matches": 0,
+    "by_document": [
+      {
+        "id": 1,
+        "layout": "markdown table",
+        "gold": 4,
+        "extracted": 4,
+        "correct": 4,
+        "titles": 3,
+        "predicted": 3,
+        "matched": 3
+      },
+      {
+        "id": 2,
+        "layout": "bullet list with a total line",
+        "gold": 3,
+        "extracted": 3,
+        "correct": 3,
+        "titles": 3,
+        "predicted": 3,
+        "matched": 3
+      },
+      {
+        "id": 3,
+        "layout": "inline sentence list",
+        "gold": 4,
+        "extracted": 4,
+        "correct": 4,
+        "titles": 3,
+        "predicted": 3,
+        "matched": 3
+      },
+      {
+        "id": 4,
+        "layout": "percent first list",
+        "gold": 4,
+        "extracted": 4,
+        "correct": 4,
+        "titles": 3,
+        "predicted": 3,
+        "matched": 3
+      },
+      {
+        "id": 5,
+        "layout": "sentences with worth and counts for",
+        "gold": 4,
+        "extracted": 4,
+        "correct": 4,
+        "titles": 3,
+        "predicted": 3,
+        "matched": 3
+      },
+      {
+        "id": 6,
+        "layout": "percents that are not weights",
+        "gold": 3,
+        "extracted": 3,
+        "correct": 3,
+        "titles": 2,
+        "predicted": 2,
+        "matched": 2
+      },
+      {
+        "id": 7,
+        "layout": "tab table with a bare number column",
+        "gold": 3,
+        "extracted": 3,
+        "correct": 3,
+        "titles": 3,
+        "predicted": 3,
+        "matched": 3
+      },
+      {
+        "id": 8,
+        "layout": "csv table with a weight column",
+        "gold": 3,
+        "extracted": 3,
+        "correct": 3,
+        "titles": 3,
+        "predicted": 3,
+        "matched": 3
+      },
+      {
+        "id": 9,
+        "layout": "points out of a stated course total",
+        "gold": 1,
+        "extracted": 1,
+        "correct": 1,
+        "titles": 1,
+        "predicted": 1,
+        "matched": 1
+      },
+      {
+        "id": 10,
+        "layout": "parenthesised percents on their own lines",
+        "gold": 3,
+        "extracted": 3,
+        "correct": 3,
+        "titles": 3,
+        "predicted": 3,
+        "matched": 3
+      },
+      {
+        "id": 11,
+        "layout": "per-assignment weights",
+        "gold": 4,
+        "extracted": 4,
+        "correct": 4,
+        "titles": 3,
+        "predicted": 3,
+        "matched": 3
+      },
+      {
+        "id": 12,
+        "layout": "the word percent",
+        "gold": 3,
+        "extracted": 3,
+        "correct": 3,
+        "titles": 1,
+        "predicted": 1,
+        "matched": 1
+      },
+      {
+        "id": 13,
+        "layout": "no weights at all",
+        "gold": 0,
+        "extracted": 0,
+        "correct": 0,
+        "titles": 0,
+        "predicted": 0,
+        "matched": 0
+      },
+      {
+        "id": 14,
+        "layout": "the same category stated twice with different numbers",
+        "gold": 2,
+        "extracted": 2,
+        "correct": 2,
+        "titles": 1,
+        "predicted": 1,
+        "matched": 1
+      }
+    ]
+  }
 }
