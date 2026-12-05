@@ -39,6 +39,7 @@ from scheduling.pace import (
     PaceSample,
     estimate_pace,
     ratio_for,
+    real_minutes,
     scaled_total,
 )
 from scheduling.pace_report import PaceReport
@@ -126,6 +127,20 @@ class EstimatorTests(unittest.TestCase):
     def test_scaled_total_never_exceeds_the_api_limit(self) -> None:
         """The estimate field tops out at two weeks of minutes."""
         self.assertEqual(scaled_total(completed=0, remaining=20_000, ratio=2.0), 20_160)
+
+    def test_real_minutes_replace_capped_timed_work_both_ways(self) -> None:
+        """Timed sessions count at the timer's minutes, untimed ones as logged."""
+        # 60 logged; one timed 30-minute session really took 55: an overrun.
+        self.assertEqual(real_minutes(60, timed_logged=30, timed_actual=55), 85)
+        # A timed 60-minute session done in 40: quicker than planned.
+        self.assertEqual(real_minutes(60, timed_logged=60, timed_actual=40), 40)
+        # Capped to nothing (the estimate was already met) yet 20 real minutes.
+        self.assertEqual(real_minutes(60, timed_logged=0, timed_actual=20), 80)
+        self.assertEqual(real_minutes(60, timed_logged=0, timed_actual=0), 60)
+
+    def test_inconsistent_timer_data_falls_back_to_logged(self) -> None:
+        """Timed shares above the logged total cannot be trusted."""
+        self.assertEqual(real_minutes(30, timed_logged=60, timed_actual=90), 30)
 
     def test_degenerate_samples_are_ignored(self) -> None:
         """Zero estimates cannot make a ratio."""

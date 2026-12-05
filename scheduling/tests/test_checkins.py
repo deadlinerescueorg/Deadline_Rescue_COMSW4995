@@ -119,17 +119,7 @@ class CheckInHarness(unittest.TestCase):
 
     def block(self, index: int = 0) -> Session:
         """Return one merged session block of the approved plan."""
-        sessions = [
-            Session(
-                s["task_id"],
-                datetime.fromisoformat(s["start"]),
-                datetime.fromisoformat(s["end"]),
-            )
-            for s in self.sessions
-        ]
-        return [Session(b.task_id, b.start, b.end) for b in session_blocks(sessions)][
-            index
-        ]
+        return session_blocks(self.block_list())[index]
 
     def check_in(
         self,
@@ -138,8 +128,12 @@ class CheckInHarness(unittest.TestCase):
         *,
         index: int = 0,
         version: str | None = None,
+        actual: int | None = None,
     ) -> Response:
-        """Post a check-in for one block after every session has ended."""
+        """Post a check-in for one block after every session has ended.
+
+        ``actual`` is the focus timer's real minutes, sent as ``actual_minutes``.
+        """
         self.clock[0] = LATER
         block = self.block(index)
         body: dict[str, Any] = {
@@ -149,7 +143,30 @@ class CheckInHarness(unittest.TestCase):
         }
         if minutes is not None:
             body["minutes"] = minutes
+        if actual is not None:
+            body["actual_minutes"] = actual
         return self.client.post(ROUTE.format(version or self.version), json=body)
+
+    def length(self, index: int = 0) -> int:
+        """Minutes in one merged session block."""
+        block = self.block(index)
+        return int((block.end - block.start).total_seconds() // 60)
+
+    def blocks_of(self, task_id: str) -> list[int]:
+        """Indexes of the merged blocks that belong to ``task_id``."""
+        blocks = session_blocks(self.block_list())
+        return [i for i, block in enumerate(blocks) if block.task_id == task_id]
+
+    def block_list(self) -> list[Session]:
+        """The approved plan's sessions as ``Session`` objects."""
+        return [
+            Session(
+                s["task_id"],
+                datetime.fromisoformat(s["start"]),
+                datetime.fromisoformat(s["end"]),
+            )
+            for s in self.sessions
+        ]
 
 
 class CheckInTests(CheckInHarness):
@@ -246,12 +263,97 @@ class CheckInTests(CheckInHarness):
         self.assertTrue(latest["plan"]["inputs_changed"])
 
 
+class TimedCheckInTests(CheckInHarness):
+    """Check-ins from the focus timer carry the real minutes beside the capped ones."""
+
+    def test_timed_done_keeps_real_minutes_beside_capped_progress(self) -> None:
+        """An overrun is remembered, while progress stays the session's length."""
+        length = self.length()
+        response = self.check_in("done", actual=length + 25)
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["logged_minutes"], length)
+        self.assertEqual(body["actual_minutes"], length + 25)
+        self.assertEqual(logged_minutes(self.owner), length)
+        latest = self.client.get("/api/scheduling/versions/latest-approved").json()
+        (stored,) = latest["plan"]["checkins"]
+        self.assertEqual(stored["actual_minutes"], length + 25)
+        # Doing the planned work, however long it took, keeps the plan current.
+        self.assertFalse(latest["plan"]["inputs_changed"])
+
+    def test_timed_partly_logs_the_chosen_minutes_only(self) -> None:
+        """Partly logs the chosen progress; the timer's minutes are kept apart."""
+        response = self.check_in("partly", 15, actual=40)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["logged_minutes"], 15)
+        self.assertEqual(response.json()["actual_minutes"], 40)
+        self.assertEqual(logged_minutes(self.owner), 15)
+
+    def test_untimed_check_ins_have_no_real_minutes(self) -> None:
+        """Without a timer nothing new is stored."""
+        response = self.check_in("done")
+        self.assertIsNone(response.json()["actual_minutes"])
+
+    def test_real_minutes_are_validated(self) -> None:
+        """Real minutes are positive, at most a day, and never for a missed session."""
+        self.assertEqual(self.check_in("missed", actual=20).status_code, 422)
+        self.assertEqual(self.check_in("done", actual=0).status_code, 422)
+        self.assertEqual(self.check_in("done", actual=24 * 60 + 1).status_code, 422)
+        self.assertEqual(logged_minutes(self.owner), 0)
+        self.assertEqual(self.check_in("done", actual=24 * 60).status_code, 200)
+
+    def test_retry_keeps_the_first_real_minutes(self) -> None:
+        """Idempotent: a repeat tap with other real minutes changes nothing."""
+        length = self.length()
+        first = self.check_in("done", actual=length + 10).json()
+        again = self.check_in("done", actual=5).json()
+        self.assertTrue(again["already_recorded"])
+        self.assertEqual(again["actual_minutes"], first["actual_minutes"])
+        self.assertEqual(logged_minutes(self.owner), length)
+
+    def test_a_started_session_can_be_checked_in_early(self) -> None:
+        """Saying "I'm done" mid-session is accepted and logged once."""
+        block = self.block()
+        self.clock[0] = block.start + timedelta(minutes=20)
+        response = self.client.post(
+            ROUTE.format(self.version),
+            json={
+                "task_id": block.task_id,
+                "start": block.start.isoformat(),
+                "outcome": "done",
+                "actual_minutes": 20,
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["logged_minutes"], self.length())
+        self.assertTrue(self.check_in("done").json()["already_recorded"])
+
+    def test_real_minutes_teach_the_pace_in_both_directions(self) -> None:
+        """Finished tasks sample the timer's minutes, not the capped ones."""
+        store = PlanStore(Path(os.environ["DEADLINE_PLAN_DB"]))
+        slow = self.blocks_of(OTHER_ID)
+        quick = self.blocks_of(TASK_ID)
+        for index in slow:
+            self.check_in("done", index=index, actual=self.length(index) + 15)
+        for index in quick:
+            self.check_in("done", index=index, actual=self.length(index) // 2)
+        self.client.get("/api/scheduling/pace").raise_for_status()
+        samples = {(s.estimated, s.actual) for s in store.pace_samples(self.owner)}
+        halves = sum(self.length(i) // 2 for i in quick)
+        self.assertEqual(samples, {(60, 60 + 15 * len(slow)), (120, halves)})
+
+
 class CheckInRulesTests(CheckInHarness):
     """When a check-in is refused or treated specially."""
 
-    def test_a_session_that_has_not_ended_is_refused(self) -> None:
-        """The prompt only appears after the end time, and so does the API."""
+    def test_a_session_that_has_not_started_is_refused(self) -> None:
+        """A check-in is accepted once the session starts, never before.
+
+        The focus timer's "I'm done" can come before the planned end; the
+        "How did it go?" list still waits for the end.
+        """
         block = self.block()
+        self.clock[0] = block.start - timedelta(minutes=1)
         response = self.client.post(
             ROUTE.format(self.version),
             json={

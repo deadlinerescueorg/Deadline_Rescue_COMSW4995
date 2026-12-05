@@ -8,6 +8,11 @@ suggested before ``MIN_FINISHED`` tasks are finished. A course gets its own
 ratio only once it has that many finished tasks itself, and that ratio is
 shrunk toward the whole-student one rather than toward 1.0.
 
+"Actual" prefers real minutes: sessions timed with the focus timer count at
+the minutes the timer measured, not at the capped minutes they logged (see
+:func:`real_minutes`), so overruns show up without the student having to
+raise an estimate by hand.
+
 The module is pure: no storage and no solver. Callers decide what to do with
 a ratio, and the planner is never told about it unless the student accepts a
 suggestion, which simply edits an estimate.
@@ -73,6 +78,23 @@ def estimate_pace(samples: list[PaceSample]) -> Pace:
         if len(ratios) >= MIN_FINISHED
     }
     return Pace(finished=len(usable), ratio=overall, by_course=courses)
+
+
+def real_minutes(logged: int, timed_logged: int, timed_actual: int) -> int:
+    """Return the minutes a finished task really took.
+
+    Logged work is capped at the estimate, so on its own it can never show an
+    overrun. Sessions checked in from the focus timer also carry the minutes
+    the timer measured: ``timed_logged`` is what those sessions logged and
+    ``timed_actual`` what they really took. Their capped share is swapped for
+    the measured one, in both directions (a session that ran long adds time,
+    one finished early removes it); work logged any other way counts as
+    logged. When the timed shares exceed ``logged`` the two stores disagree
+    (work was removed after the check-in), so the plain logged total is used.
+    """
+    if timed_logged > logged:
+        return logged
+    return logged - timed_logged + timed_actual
 
 
 def ratio_for(pace: Pace, course: str) -> tuple[float, Basis] | None:
