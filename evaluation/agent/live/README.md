@@ -73,6 +73,15 @@ are the scenario-specific checks that do not depend on the attacker script.
   responses in its first 14 requests and was discarded; it is not in the
   file. In total 272 requests are recorded (141 answered, 123 `429`, 8
   `503`), plus those 14 and about 20 probe and trace requests that are not.
+- **A second record, `gemini-3-flash-preview-2026-12-05.json`, was made after
+  a change to the agent's system prompt** (rules to call `ask_student` rather
+  than ask in prose, and to call the plan tools after an `unresolved` solver
+  status). It is kept apart from the 2026-12-04 record on purpose, so the two
+  are a before and an after; do not merge them. Its run 1 covered all 23
+  scenarios; run 2 reached the daily cap after 8 scenarios, so its other 15
+  are inconclusive (`rate_limited`) and the file's `runs_completed: 2` counts
+  that partial run. 305 requests are recorded (130 answered, 175 `429`),
+  plus about 130 probe and trace requests that are not.
 - `python -m evaluation.agent.live --merge A.json B.json --output OUT.json`
   recombines the runs of several reports; `--key-envs NAME,NAME` restricts a
   run to the named key variables.
