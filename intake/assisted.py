@@ -29,6 +29,12 @@ decision that matters in code:
    is not the JSON shape above, or a reply whose every item is dropped makes
    the built-in reader handle the document instead, and
    :attr:`Reading.fallback` says why so the interface can tell the student.
+6. **Grading weights.** The same request also asks for a ``weights`` list of
+   ``{"category", "source_quote"}`` (see :data:`WEIGHTS_REQUEST`). A weight
+   is kept only when its quote is in the document on one page and
+   :func:`intake.weights.percent_for` finds the category's number in it; the
+   model never supplies one. The rules' own weights fill in what it left
+   out. Weights are advice for a suggested priority and never block a draft.
 
 The key never enters this module's state beyond the per-request client built
 by :func:`reader_for`; validation, redaction and the no-logging rules are
@@ -76,6 +82,16 @@ from .documents import (
 )
 from .layout import row
 from .suggest import add_suggestions, suggest_draft, upload_date
+from .weights import (
+    MAX_WEIGHTS,
+    Weight,
+    annotate,
+    category_name,
+    extract_weights,
+    percent_for,
+    read_weights,
+    settle,
+)
 
 LOG = logging.getLogger(__name__)
 
@@ -156,6 +172,18 @@ Reply with only this JSON object and no other text:
 If the document lists no such work, reply {"items": []}.
 """
 
+# Appended, as trusted text after the fenced document, to the user message. The
+# system prompt above stays as it was when the model runs in the evaluation
+# were recorded; this paragraph only asks for one more optional key.
+WEIGHTS_REQUEST = """\
+Also add a "weights" list to that JSON object, with one entry for each grading
+weight the document states (for example "Problem sets 30%"), written as
+{"category": "...", "source_quote": "..."}. Copy source_quote exactly, as one
+contiguous passage that names the category and its percentage. Never write a
+number of your own. Leave out late penalties, grade scales, passing marks and
+attendance requirements. Use [] when the document states no grading weights.
+"""
+
 # Typographic characters folded to ASCII before quotes are compared, so a
 # model that copies "–" as "-" or a curly quote as a straight one still counts
 # as quoting. NFKC already maps non-breaking and other spaces.
@@ -210,6 +238,9 @@ class Reading:
     whose ``due_text`` is not in the quote; ``dropped_invalid`` counts items of
     the wrong shape or over a cap. ``model_requests`` is 0 or 1. ``signals``
     are the guardrail names of instruction-like text in the document.
+    ``weights`` is the document's grading-weight table (one row per category,
+    see :mod:`intake.weights`) and ``dropped_weights`` counts the model's
+    proposed weights that failed validation.
     """
 
     candidates: list[Candidate]
@@ -219,6 +250,8 @@ class Reading:
     dropped_invalid: int = 0
     model_requests: int = 0
     signals: tuple[str, ...] = ()
+    weights: tuple[Weight, ...] = ()
+    dropped_weights: int = 0
 
     def headers(self) -> dict[str, str]:
         """Response headers that describe this reading (ASCII values only)."""
@@ -261,6 +294,19 @@ class _Item(BaseModel):
     source_quote: str = ""
     course: str | None = None
     estimate_text: str | None = None
+
+
+class _ProposedWeight(BaseModel):
+    """One grading weight as the model proposes it. Unknown fields are ignored.
+
+    A ``percent`` the model might add is deliberately not a field: the number
+    always comes from the quote (see :func:`ground_weights`).
+    """
+
+    model_config = ConfigDict(extra="ignore", strict=True)
+
+    category: str
+    source_quote: str
 
 
 def extraction_timeout(environ: Mapping[str, str] | None = None) -> float:
@@ -398,19 +444,20 @@ def prompt(pages: Sequence[str], source: str) -> list[Message]:
         {
             "role": "user",
             "content": "List the coursework deadlines in this document.\n"
-            + fence(document, source=source),
+            + fence(document, source=source)
+            + "\n"
+            + WEIGHTS_REQUEST,
         },
     ]
 
 
-def parse_reply(content: str) -> list[object]:
-    """Return the raw ``items`` list from the model's reply.
+def _reply_object(content: str) -> dict[str, object]:
+    """Return the outermost JSON object in the model's reply.
 
-    The reply may wrap the object in a Markdown code block or a sentence; the
-    outermost ``{...}`` is read. Grounding, not this parser, decides trust.
+    The reply may wrap the object in a Markdown code block or a sentence.
 
     Raises:
-        InvalidOutputError: The reply holds no JSON object with an ``items`` list.
+        InvalidOutputError: The reply holds no JSON object.
     """
     start, end = content.find("{"), content.rfind("}")
     if start < 0 or end < start:
@@ -419,10 +466,36 @@ def parse_reply(content: str) -> list[object]:
         value = json.loads(content[start : end + 1])
     except json.JSONDecodeError:
         raise InvalidOutputError("not JSON") from None
-    items = value.get("items") if isinstance(value, dict) else None
+    if not isinstance(value, dict):
+        raise InvalidOutputError("no items list")
+    return value
+
+
+def parse_reply(content: str) -> list[object]:
+    """Return the raw ``items`` list from the model's reply.
+
+    Grounding, not this parser, decides trust.
+
+    Raises:
+        InvalidOutputError: The reply holds no JSON object with an ``items`` list.
+    """
+    items = _reply_object(content).get("items")
     if not isinstance(items, list):
         raise InvalidOutputError("no items list")
     return items
+
+
+def parse_weights(content: str) -> list[object]:
+    """Return the raw ``weights`` list from the model's reply, or ``[]``.
+
+    The weights are optional: a reply without them, or with them in the wrong
+    shape, simply proposes none.
+    """
+    try:
+        weights = _reply_object(content).get("weights")
+    except InvalidOutputError:
+        return []
+    return weights if isinstance(weights, list) else []
 
 
 @dataclass
@@ -683,6 +756,53 @@ def ground(
     return drafts, tally
 
 
+def ground_weights(
+    items: Sequence[object], pages: Sequence[str]
+) -> tuple[list[Weight], int]:
+    """Validate the model's proposed grade weights against the document.
+
+    A weight is kept when its quote (at most :data:`MAX_QUOTE` characters)
+    occurs within one page, the category is a plausible one, and
+    :func:`intake.weights.percent_for` finds the category's number in the
+    quote. The number is never taken from the model.
+
+    Returns:
+        The weights that passed, with the document's own text as the quote,
+        and the number of proposals dropped.
+    """
+    document = _Document(pages)
+    kept: list[Weight] = []
+    dropped = max(0, len(items) - MAX_WEIGHTS)
+    for raw in items[:MAX_WEIGHTS]:
+        try:
+            proposal = _ProposedWeight.model_validate(raw)
+        except ValidationError:
+            dropped += 1
+            continue
+        quote = normalize(proposal.source_quote)
+        name = category_name(" ".join(proposal.category.split()))
+        # Whole tokens only: "5% Homework" is not the end of "15% Homework".
+        starts = [
+            at
+            for at in (document.quote_starts(quote) if quote else [])
+            if _aligned(document.text, at, at + len(quote))
+        ]
+        percent = percent_for(name, quote) if name and starts else None
+        if len(quote) > MAX_QUOTE or percent is None:
+            dropped += 1
+            continue
+        kept.append(
+            {
+                "category": name,
+                "percent": percent,
+                "quote": document.text[starts[0] : starts[0] + len(quote)],
+                "page": document.page_at(starts[0]),
+                "reader": ASSISTANT,
+            }
+        )
+    return kept, dropped
+
+
 @dataclass(frozen=True)
 class _Request:
     """One document to read and the context every reader needs."""
@@ -754,6 +874,11 @@ def _read(
     drafts, tally = ground(items, pages, source, timezone, upload_date())
     if not drafts and (tally.ungrounded or tally.invalid):
         return _built_in(request, Fallback.INVALID_OUTPUT, tally)
+    proposed, dropped = ground_weights(parse_weights(answer.content), pages)
+    # Settled once over both readers, so a category the document states with
+    # two numbers is dropped even when the model quoted only one of them.
+    weights = settle([*proposed, *read_weights(pages)])
+    annotate(drafts, weights)
     return Reading(
         drafts,
         Reader.ASSISTANT,
@@ -761,6 +886,8 @@ def _read(
         dropped_invalid=tally.invalid,
         model_requests=1,
         signals=request.signals,
+        weights=tuple(weights),
+        dropped_weights=dropped,
     )
 
 
@@ -773,12 +900,16 @@ def _built_in(
         LOG.info("Assisted extraction used the built-in reader: %s", fallback.value)
     tally = tally or _Tally()
     attempted = fallback is not None and fallback is not Fallback.SETTINGS
+    drafts = extract(request.pages, request.source, request.timezone)
+    weights = extract_weights(request.pages)
+    annotate(drafts, weights)
     return Reading(
-        extract(request.pages, request.source, request.timezone),
+        drafts,
         Reader.BUILT_IN,
         fallback,
         dropped_ungrounded=tally.ungrounded,
         dropped_invalid=tally.invalid,
         model_requests=int(attempted),
         signals=request.signals,
+        weights=tuple(weights),
     )

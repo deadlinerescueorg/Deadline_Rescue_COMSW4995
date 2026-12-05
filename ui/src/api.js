@@ -7,6 +7,8 @@
  * problem so a form can focus the field that needs attention.
  */
 
+import { noteResponse } from "./offline.js";
+
 export const BASE = "/api/intake";
 
 /**
@@ -174,6 +176,9 @@ function withCsrf(options) {
 
 async function checkedResponse(path, options) {
   const res = await fetch(path, withCsrf(options));
+  // A copy the service worker served from its cache puts the page in its
+  // offline state (see offline.js).
+  noteResponse(res);
   if (!res.ok) {
     const body = await responseJson(res);
     const message = failure(res.status, body, res.headers);

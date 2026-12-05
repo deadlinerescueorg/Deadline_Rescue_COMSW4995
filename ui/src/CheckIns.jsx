@@ -12,9 +12,14 @@
  * when it was the last session of the plan. The result is announced through a
  * polite live region, and focus moves to it because the row that held the
  * pressed button disappears.
+ *
+ * Each row can also "Start session" in the focus view, for a session done
+ * late. When the focus timer times a row's session, Done and Partly send its
+ * real minutes as `actual_minutes` and Partly starts from them.
  */
 import { useEffect, useId, useRef, useState } from "react";
 import { json, requestJson } from "./api.js";
+import { isLongRun, matchesSession, prefill } from "./focusTimer.js";
 import {
   awaitingCheckIn,
   checkInKey,
@@ -40,6 +45,28 @@ function whenText(block, timeZone, now) {
   const day = relativeDay(block.start, timeZone, now);
   const label = day.charAt(0).toUpperCase() + day.slice(1);
   return `${label}, ${clockRange(block.start, block.end, timeZone)}`;
+}
+
+/**
+ * The focus timer's real minutes for this answer, read at the moment of the
+ * tap, or null when the session is not the timed one (or was missed).
+ */
+function timedMinutes(timer, version, block, outcome) {
+  if (outcome === "missed" || !matchesSession(timer, version, block))
+    return null;
+  return prefill(timer, Date.now()).actual;
+}
+
+/** Whether this row's session is timed and the timer ran far past the plan. */
+function longRunFor(timer, version, block) {
+  return matchesSession(timer, version, block) && isLongRun(timer, Date.now());
+}
+
+/** Progress offered for "Partly" on the timed session, as input text. */
+function timedPartly(timer, version, block) {
+  return matchesSession(timer, version, block)
+    ? String(prefill(timer, Date.now()).partly)
+    : "";
 }
 
 /** The sentence announced after an answer was saved. */
@@ -68,6 +95,12 @@ function resultText(receipt) {
  * @param {(receipt: object) => Promise<void>|void} [props.onChecked] Called
  *   after the server stored an answer, so the page can update its progress.
  * @param {() => void} props.onReplan Start "Fit the rest into my week".
+ * @param {object|null} [props.timer] The focus timer, if one exists.
+ * @param {(block: object) => void} [props.onStart] Start timing a session;
+ *   without it no "Start session" button is shown.
+ * @param {() => void} [props.onReturn] Reopen the timed session.
+ * @param {() => void} [props.onReview] Open the focus view's check-in for a
+ *   timed session that ran far past the plan, instead of saving from here.
  */
 export default function CheckIns({
   version,
@@ -79,6 +112,10 @@ export default function CheckIns({
   disabled = false,
   onChecked = () => {},
   onReplan,
+  timer = null,
+  onStart,
+  onReturn = () => {},
+  onReview,
 }) {
   const headingId = useId();
   const status = useRef(null);
@@ -100,10 +137,18 @@ export default function CheckIns({
 
   async function submit(block, outcome, minutes) {
     if (saving) return;
+    // A timer that ran far past the plan may have been left running: let
+    // the focus view ask for the real minutes before anything is saved.
+    if (outcome !== "missed" && onReview && longRunFor(timer, version, block)) {
+      onReview();
+      return;
+    }
     setSaving(true);
     setError("");
     const body = { task_id: block.task_id, start: block.start, outcome };
     if (minutes !== undefined) body.minutes = minutes;
+    const actual = timedMinutes(timer, version, block, outcome);
+    if (actual !== null) body.actual_minutes = actual;
     let receipt;
     try {
       receipt = await requestJson(
@@ -188,6 +233,7 @@ export default function CheckIns({
             );
             const length = lengthOf(block);
             const choices = PRESET_MINUTES.filter((m) => m <= length);
+            const timed = matchesSession(timer, version, block);
             return (
               <li key={key} className="checkins__item">
                 <div className="checkins__what">
@@ -210,7 +256,8 @@ export default function CheckIns({
                     disabled={locked}
                     onClick={() => {
                       setOpen(open === key ? null : key);
-                      setCustom("");
+                      // A timed session starts from the real minutes.
+                      setCustom(timedPartly(timer, version, block));
                       setCustomError("");
                     }}
                   >
@@ -224,6 +271,26 @@ export default function CheckIns({
                   >
                     Missed<span className="visually-hidden">, {title}</span>
                   </button>
+                  {onStart &&
+                    (timed ? (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={onReturn}
+                      >
+                        Return to your session
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={locked || Boolean(timer)}
+                        onClick={() => onStart(block)}
+                      >
+                        Start session
+                        <span className="visually-hidden">, {title}</span>
+                      </button>
+                    ))}
                 </div>
                 {open === key && (
                   <div

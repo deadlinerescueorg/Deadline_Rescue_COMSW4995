@@ -17,19 +17,37 @@
  * one tap makes this plan with "allow this once" (`allow_rest_once`): rest
  * time only where nothing else is left, for this plan alone. A pointer opens
  * the Rest settings instead. The rules never bend silently.
+ *
+ * An approved plan also lists today's sessions with "Start session", which
+ * opens the focus view (FocusSession). The timer lives in localStorage, so
+ * the view reopens after a reload, and its check-in is reported through
+ * `onCheckedIn` like any other.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import CheckIns from "./CheckIns.jsx";
 import { json, requestCalendar, requestJson, saveCalendar } from "./api.js";
+import FocusSession from "./FocusSession.jsx";
+import {
+  finishTimer,
+  loadChime,
+  loadTimer,
+  matchesSession,
+  retarget,
+  saveChime,
+  startTimer,
+} from "./focusTimer.js";
 import InfeasibleHelp from "./InfeasibleHelp.jsx";
 import { ALLOW_REST_ONCE } from "./rest.js";
 import {
   awaitingCheckIn,
   checkInKey,
+  cleanTitle,
   durationWords,
   plannedMinutes,
   studyDays,
 } from "./plan.js";
+import TodaySessions from "./TodaySessions.jsx";
+import { primeChime, useChime, useStoredTimer } from "./useFocusTimer.js";
 import useNow from "./useNow.js";
 import WeeklySchedule from "./WeeklySchedule.jsx";
 
@@ -79,6 +97,33 @@ function approvalSummary(sessions, timeZone, excluded, triage = false) {
   if (triage) covered = " The most important work comes first.";
   else if (excluded > 0) covered = "";
   return `Plan approved: ${durationWords(minutes)} over ${days} day${days === 1 ? "" : "s"}.${covered}`;
+}
+
+const STALE_PROGRESS =
+  "Saved, but the progress bars may be out of date. Reload to refresh them.";
+
+/**
+ * The calm line after a timed check-in: what was logged and, for work done,
+ * how long it really took. Running over is framed as information, never as
+ * a shortfall.
+ *
+ * @param {object} receipt The stored check-in.
+ * @param {number} length The session's planned minutes.
+ */
+function focusResultText(receipt, length) {
+  const logged = receipt.logged_minutes;
+  const actual = receipt.actual_minutes;
+  if (receipt.outcome === "missed") return "No problem, it happens.";
+  const opener = receipt.outcome === "done" ? "Nice." : "Thanks.";
+  const parts = [opener];
+  if (logged) parts.push(`${durationWords(logged)} logged.`);
+  if (actual) parts.push(`You focused for ${durationWords(actual)}.`);
+  if (receipt.outcome === "done" && actual > length) {
+    parts.push(
+      "Taking longer than planned is normal; your pace learns from it.",
+    );
+  }
+  return parts.join(" ");
 }
 
 /**
@@ -199,6 +244,108 @@ export default function ScheduleDraft({
       ),
     [checkInOpen, sessions, checkIns, now],
   );
+
+  // The focus timer: one at a time, stored so a reload reopens it (unless
+  // the student had stepped back to the plan, which is stored too).
+  const [storedTimer, setTimer] = useStoredTimer();
+  // Started on an earlier approval that this one keeps? Check in here.
+  const timer = checkInOpen
+    ? retarget(storedTimer, version, sessions)
+    : storedTimer;
+  const focusOpen = Boolean(timer && !timer.hidden);
+  const [chime, setChime] = useState(loadChime);
+  const [focusResult, setFocusResult] = useState({ text: "", offer: false });
+  const focusStatus = useRef(null);
+  const returnFocus = useRef(false);
+  useChime(timer, chime, setTimer);
+  const titles = new Map((calendarTasks ?? []).map((t) => [t.id, t.title]));
+
+  // Leaving the focus view: keep keyboard users on the plan.
+  useEffect(() => {
+    if (focusOpen || !returnFocus.current) return;
+    returnFocus.current = false;
+    focusStatus.current?.focus();
+  }, [focusOpen]);
+
+  function startFocus(block) {
+    // One timer at a time, even if another tab started one a moment ago.
+    if (timer || loadTimer()) return;
+    if (chime) primeChime();
+    setFocusResult({ text: "", offer: false });
+    setTimer(
+      startTimer(
+        {
+          version,
+          block,
+          title: cleanTitle(titles.get(block.task_id)) || "Study session",
+        },
+        Date.now(),
+      ),
+    );
+  }
+
+  /** Step back to the plan; the timer keeps running. */
+  function hideFocus() {
+    returnFocus.current = true;
+    if (timer) setTimer({ ...timer, hidden: true });
+  }
+
+  function showFocus() {
+    if (timer) setTimer({ ...timer, hidden: false });
+  }
+
+  /** Stop a timer that ran far past the plan and ask about it in the view. */
+  function reviewFocus() {
+    if (timer) setTimer({ ...finishTimer(timer, Date.now()), hidden: false });
+  }
+
+  /** Forget the timer (recorded or discarded) and leave the focus view. */
+  function endFocus() {
+    returnFocus.current = true;
+    setTimer(null);
+  }
+
+  function chooseChime(on) {
+    if (on) primeChime();
+    saveChime(on);
+    setChime(on);
+  }
+
+  /** A check-in from the focus view was stored: close it and report it. */
+  async function focusSaved(receipt) {
+    const timed = timer;
+    // Clear only the timer this check-in belongs to: while the answer was
+    // in flight, another tab may have started a newer one.
+    const stored = loadTimer();
+    if (!stored || stored.startedAt === timed.startedAt) endFocus();
+    const length = Math.round(
+      (Date.parse(timed.end) - Date.parse(timed.start)) / 60_000,
+    );
+    const last = !(sessions ?? []).some(
+      (s) => Date.parse(s.start) >= Date.parse(timed.end),
+    );
+    setFocusResult({
+      text: focusResultText(receipt, length),
+      offer:
+        timed.version === version &&
+        !receipt.superseded &&
+        (receipt.outcome !== "done" || last),
+    });
+    try {
+      await onCheckedIn(timed.version, receipt);
+    } catch {
+      setFocusResult((current) => ({
+        ...current,
+        text: `${current.text} ${STALE_PROGRESS}`,
+      }));
+    }
+  }
+
+  /** The "How did it go?" list answered for the timed session: clear it. */
+  function listChecked(receipt) {
+    if (matchesSession(timer, version, receipt)) setTimer(null);
+    return onCheckedIn(version, receipt);
+  }
 
   // Let the page lock other edits while a request here is in flight.
   useEffect(() => {
@@ -535,6 +682,53 @@ export default function ScheduleDraft({
             : `${excluded} assignments fall outside these two weeks, so they aren’t in this plan.`}
         </p>
       )}
+      {/* Always mounted while a plan shows, so results are announced. */}
+      {(plan || timer) && (
+        <div className="focus-status">
+          <p
+            role="status"
+            ref={focusStatus}
+            tabIndex={-1}
+            className="status-line"
+          >
+            {timer && !focusOpen
+              ? timer.finishedAt === null
+                ? `Your session on ${timer.title} is still running.`
+                : `Your session on ${timer.title} is waiting for a check-in.`
+              : focusResult.text}
+          </p>
+          {timer && !focusOpen && (
+            <button type="button" onClick={showFocus}>
+              Return to your session
+            </button>
+          )}
+          {!timer && focusResult.offer && (
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => {
+                setFocusResult({ text: "", offer: false });
+                schedule("replan");
+              }}
+            >
+              Fit the rest into my week
+            </button>
+          )}
+        </div>
+      )}
+      {checkInOpen && approved && !stale && (
+        <TodaySessions
+          version={version}
+          sessions={sessions}
+          checkIns={checkIns}
+          titles={titles}
+          timeZone={plan.timezone}
+          now={now}
+          timer={timer}
+          onStart={startFocus}
+          onReturn={showFocus}
+        />
+      )}
       {checkInOpen && (
         <CheckIns
           version={version}
@@ -544,8 +738,24 @@ export default function ScheduleDraft({
           timeZone={plan.timezone}
           now={now}
           disabled={locked}
-          onChecked={(receipt) => onCheckedIn(version, receipt)}
+          onChecked={listChecked}
           onReplan={() => schedule("replan")}
+          timer={timer}
+          onStart={startFocus}
+          onReturn={showFocus}
+          onReview={reviewFocus}
+        />
+      )}
+      {focusOpen && (
+        <FocusSession
+          timer={timer}
+          timeZone={plan?.timezone ?? timeZone}
+          chime={chime}
+          onChime={chooseChime}
+          onChange={setTimer}
+          onHide={hideFocus}
+          onDiscard={endFocus}
+          onSaved={focusSaved}
         />
       )}
       {plan && (

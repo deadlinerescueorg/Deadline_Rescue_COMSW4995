@@ -93,6 +93,16 @@ their own servers, so they can only follow it when the app is served at a
 public HTTPS address; a link to `127.0.0.1` will not update them. No new
 environment variables are involved.
 
+**Install it, and open today offline.** The app is installable (a web app
+manifest and icons), and on a phone it offers a one-time, dismissible "Add to
+home screen" hint. A small service worker, registered in production builds
+only, keeps the app and your latest plan, so with no connection you still see
+today's plan under a calm "You're offline" banner. Changes need a connection:
+every write is disabled while offline, and nothing is queued or synced in the
+background. Chat, document text, the calendar feed and anything carrying a
+model key are never cached, and **Delete all my data** clears the stored plan
+too. Details: [offline design](docs/design.md#installable-app-and-offline-today).
+
 **Reminders.** Every session in the download and the subscription carries a
 calendar alarm, so your own calendar app reminds you before it starts: no app
 or push notifications. Under **Settings → Reminders** choose Off, 5, 10
@@ -122,10 +132,27 @@ offer **Fit the rest into my week** (so does **Done** after the last session),
 which runs the usual replan and shows why sessions moved. **Delete all my
 data** removes check-ins too. Details: [docs/design.md](docs/design.md#session-check-ins).
 
+### Focus timer
+
+Today's sessions (from 15 minutes before they begin) and sessions waiting
+for a check-in have **Start session**.
+It opens a calm full-screen view with the assignment, a large clock counting
+toward the planned length, **Pause**/**Resume** and **I'm done**, plus an
+optional soft chime at the planned end (off unless you turn it on). It works
+on phones and in every theme, and stays still when your device asks for
+reduced motion. The timer keeps its start time and pauses in this browser, so
+a reload picks it up where it was; one session runs at a time. **I'm done**
+asks "How did it go?" with Done, Partly or Missed already filled in from the
+real time, through the same check-in as above. The real minutes are kept
+beside your logged progress (which still stops at the estimate), so pace
+suggestions learn when sessions run long or finish early. Details:
+[docs/scheduling.md](docs/scheduling.md#pace-learning).
+
 ### Pace suggestions
 
 After you finish a few assignments, the app can notice when your estimates
-were short (you raised an estimate while working on a task) and offer, calmly
+were short (a timed session ran long, or you raised an estimate while
+working on a task) and offer, calmly
 and only as an option, to give tasks still in progress a little more room:
 "You've tended to need about 20% more time than estimated on your
 assignments. Plan with that?" Each suggestion can be used, or set aside with
@@ -199,6 +226,19 @@ built-in parser from that text (a title the model reworded is marked for you
 to check). Drafts say whether the assistant or the built-in reader read
 them. Without a key, or if the model fails, the built-in reader is used and
 the page says so. See [docs/intake.md](docs/intake.md#grounded-model-assisted-reading-optional).
+
+### Priority from grade weights
+
+When a syllabus states how the grade is made up ("Problem sets 30%", "Final
+project 40%"), review shows a suggested priority under each assignment it can
+place in one of those categories, with the quote it came from: "Suggested: High
+priority — “Final project 40%” (syllabus.pdf, page 2)". A category's weight is
+shared by the assignments listed for it, and a share of 15% of the grade or more
+is High, under 5% is Low, anything between is Normal. Nothing is applied until
+you press **Use High priority** (or choose another), saved tasks are never
+changed, and an assignment that does not clearly belong to a category gets no
+suggestion. The grading table is saved with the document, so the assistant can
+cite it. Details: [docs/intake.md](docs/intake.md#grade-weights-and-suggested-priority).
 
 ### Chat assistant
 

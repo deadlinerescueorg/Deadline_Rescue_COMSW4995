@@ -28,8 +28,15 @@ test("scenario 2: replan after a missed session", async ({ page }) => {
     page.getByRole("link", { name: "How did it go?" }).first(),
   ).toBeVisible();
 
-  // 2. Missed is recorded, announced, and offers a replan.
+  // 2. Missed is recorded, announced, and offers a replan. The workspace
+  //    is shared with other specs (the focus timer checks in there too), so
+  //    count from what is already recorded.
   const waiting = await prompt.getByRole("listitem").count();
+  const recorded = (
+    await (
+      await page.request.get("/api/scheduling/versions/latest-approved")
+    ).json()
+  ).plan.checkins.length;
   await prompt
     .getByRole("button", { name: /^Missed/ })
     .first()
@@ -41,7 +48,7 @@ test("scenario 2: replan after a missed session", async ({ page }) => {
   const latest = await page.request.get(
     "/api/scheduling/versions/latest-approved",
   );
-  expect((await latest.json()).plan.checkins).toHaveLength(1);
+  expect((await latest.json()).plan.checkins).toHaveLength(recorded + 1);
 
   // 3. Replan the rest of the week from the offer.
   await page.getByRole("button", { name: "Fit the rest into my week" }).click();

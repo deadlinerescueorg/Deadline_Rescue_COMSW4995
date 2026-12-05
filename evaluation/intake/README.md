@@ -124,4 +124,20 @@ With a bring-your-own key, the parse routes can read a document with the student
 
 Development and held-out score 100% with both readers. On the held-out real syllabi the grounded model raises explicit-deadline recall from 2.6% to 74.4%, assignment recall from 19.8% to 80.2% and candidate precision from 23.0% to 75.6%, still below the 90% target. A second model with the same frozen prompt, `nvidia/nemotron-3-ultra-550b-a55b:free`, run once on `real_heldout` only, reached 33/39 (84.6%) explicit deadlines, 78.4% assignment recall and 70.6% candidate precision. Its remaining misses are mostly titles and course names written differently from the labels (`warmup` for `HW: warmup`), and its 4 false review flags are one table whose time sits in its own cell, left blank for the student. It is worse than the rules on the team-written stress split's precision and review-flag recall for the same title reason. Grounding dropped 1 item in the development runs (a quote that gave Homework 8 another row's date) and none in the frozen run, and no deadline came from the model. Caveats: one model on most splits (two on `real_heldout`), one frozen run each, a free endpoint whose replies varied between runs at temperature 0, and the same single labeler.
 
+## Grade weights
+
+The `weights` block of [results.json](results.json) scores the grading-weights feature (`intake/weights.py`, described in [docs/intake.md](../../docs/intake.md#grade-weights-and-suggested-priority)) on [weights.json](weights.json): fourteen synthetic syllabi, each with a gold weight table and a few assignment titles labelled with the category they belong to, or `null` when the right answer is "leave it unmatched". The layouts are a Markdown table, a bullet list with a total line, an inline sentence list, a percent-first list, sentences with "worth" and "counts for", a tab table with a bare number column, a comma table, points out of a stated course total, parenthesised percents (`Midterm (20 %)`), per-assignment weights, "percent" and "per cent", and four negative cases: percents that are not weights (late penalties, grade scales, a passing mark, `100% attendance required`), a syllabus with no weights, and a category stated twice with different numbers (which must be dropped).
+
+Extraction is scored by (category, percent) against the gold table (categories compare by case, plural and stop words). Matching asks the extracted table which category each gold title belongs to; a prediction counts as wrong when it differs from the label, including any category given to a `null` title. The block is computed offline by the rules reader and is added to the report of a rules run only (`weights_eval.py`).
+
+| Metric | First run | Final |
+| --- | ---: | ---: |
+| Extraction precision | 39/39 (100%) | 41/41 (100%) |
+| Extraction recall | 39/41 (95.1%) | 41/41 (100%) |
+| Matching precision | 30/30 (100%) | 32/32 (100%) |
+| Matching recall | 30/32 (93.8%) | 32/32 (100%) |
+| Wrong matches | 0 | 0 |
+
+The labels were written before the reader ran. The first run missed two weights, `Response Paper 1 - 10%` and `Response Paper 2 - 10%`, because the rule that rejects the end of a range (`93-100%`) also fired on a spaced hyphen. A range now needs the hyphen directly after the digit (or ` to `); `intake/tests/test_weights.py` pins both. That is the only change made after seeing a result, and it came from a plain defect, not from tuning. **These are optimistic numbers.** The fixtures are synthetic, were written by the author of the rules, and cover the layouts the rules were designed for, so the score is a regression check and not a measure of accuracy on real syllabi; the real `real_dev` and `real_heldout` excerpts were not used and have no weight labels. No existing metric changed: the `summary` and `bundles` sections of `results.json` are byte-identical to the committed ones, and the only difference is the new `weights` key. The real-model results above predate the `weights` request (a paragraph appended after the fenced document; the frozen system prompt and its hash are unchanged) and were not rerun.
+
 [Per-bundle and per-split results](results.json)

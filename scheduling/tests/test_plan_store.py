@@ -189,7 +189,7 @@ class ApprovalOrderTests(StoreCase):
         self.store.approve(self.owner, third.version_id, instant(14, 1))
         self.assertEqual(self.latest_id(), third.version_id)
         with closing(sqlite3.connect(self.path)) as database:
-            self.assertEqual(database.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(database.execute("PRAGMA user_version").fetchone()[0], 5)
 
     def test_upgrades_a_version_one_database_with_checkins(self) -> None:
         """A database from before check-ins gains the table and keeps its plans."""
@@ -201,7 +201,41 @@ class ApprovalOrderTests(StoreCase):
         self.assertEqual(self.latest_id(), plan.version_id)
         self.assertEqual(self.store.checkins(self.owner, plan.version_id), [])
         with closing(sqlite3.connect(self.path)) as database:
-            self.assertEqual(database.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(database.execute("PRAGMA user_version").fetchone()[0], 5)
+
+    def test_upgrades_check_ins_recorded_before_the_focus_timer(self) -> None:
+        """Version 4 check-ins gain an empty ``actual_minutes`` and still read."""
+        plan = self.draft()
+        self.store.approve(self.owner, plan.version_id, instant(14, 40))
+        block = plan.sessions[0]
+        with closing(sqlite3.connect(self.path)) as database, database:
+            database.execute("DROP TABLE session_checkins")
+            database.execute(
+                "CREATE TABLE session_checkins (owner TEXT NOT NULL, version_id TEXT"
+                " NOT NULL, session_id TEXT NOT NULL, task_id TEXT NOT NULL,"
+                " start TEXT NOT NULL, end TEXT NOT NULL, outcome TEXT NOT NULL,"
+                " logged_minutes INTEGER NOT NULL, recorded TEXT NOT NULL,"
+                " PRIMARY KEY (owner, version_id, session_id))"
+            )
+            database.execute(
+                "INSERT INTO session_checkins VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    self.owner,
+                    plan.version_id,
+                    "s",
+                    block.task_id,
+                    block.start.isoformat(),
+                    block.end.isoformat(),
+                    "done",
+                    30,
+                    block.end.isoformat(),
+                ),
+            )
+            database.execute("PRAGMA user_version = 4")
+        (stored,) = self.store.checkins(self.owner, plan.version_id)
+        self.assertEqual((stored.logged_minutes, stored.actual_minutes), (30, None))
+        with closing(sqlite3.connect(self.path)) as database:
+            self.assertEqual(database.execute("PRAGMA user_version").fetchone()[0], 5)
 
     def store_legacy(self, plan: StoredPlanVersion, stamp: datetime) -> None:
         """Write a row in the pre-migration layout (no approval sequence)."""

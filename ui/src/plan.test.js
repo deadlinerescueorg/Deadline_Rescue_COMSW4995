@@ -16,6 +16,7 @@ import {
   remainingWork,
   shortTitle,
   studyDays,
+  todayBlocks,
   zoneCity,
   zoneName,
 } from "./plan.js";
@@ -181,5 +182,27 @@ describe("check-ins", () => {
     expect(awaitingCheckIn(done, [], new Date("2026-12-01T14:10:00Z"))).toEqual(
       [],
     );
+  });
+
+  it("offers today's sessions that have not ended or been checked in", () => {
+    const day = [
+      s("lab", "2026-12-01T14:00:00Z", "2026-12-01T15:00:00Z"), // ended
+      s("essay", "2026-12-01T16:30:00Z", "2026-12-01T17:30:00Z"), // running
+      s("lab", "2026-12-01T20:00:00Z", "2026-12-01T21:00:00Z"), // tonight
+      s("essay", "2026-12-02T15:00:00Z", "2026-12-02T15:30:00Z"), // tomorrow
+    ];
+    expect(todayBlocks(day, [], ZONE, NOW).map((b) => b.start)).toEqual([
+      "2026-12-01T16:30:00Z",
+      "2026-12-01T20:00:00Z",
+    ]);
+    const answered = [{ task_id: "essay", start: "2026-12-01T16:30:00Z" }];
+    expect(todayBlocks(day, answered, ZONE, NOW)).toHaveLength(1);
+  });
+
+  it("keeps a session running past midnight on today's list", () => {
+    const late = [s("lab", "2026-12-02T04:30:00Z", "2026-12-02T05:30:00Z")];
+    // 12:10 AM in New York: the session began yesterday, 11:30 PM.
+    const now = new Date("2026-12-02T05:10:00Z");
+    expect(todayBlocks(late, [], ZONE, now)).toHaveLength(1);
   });
 });
