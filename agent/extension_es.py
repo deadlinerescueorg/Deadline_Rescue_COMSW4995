@@ -16,6 +16,10 @@ import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+_HOUR = 60
+_WEEK = 7
+_EPSILON = 1e-6
+
 MONTHS = (
     "enero",
     "febrero",
@@ -130,10 +134,10 @@ _NUMBER = rf"\d+(?:[.,]\d+)?|{_COMPOUND}|" + "|".join(
 # A count of hours or minutes ("10 horas", "diez horas", "90 min"), and of
 # days, weeks or months ("dos semanas", "3 días"), in digits or words.
 QUANTITY = re.compile(
-    rf"\b({_NUMBER})\s*(?:horas?|hrs?|h|minutos?|mins?|m)\b", re.IGNORECASE
+    rf"\b({_NUMBER})\s*(horas?|hrs?|h|minutos?|mins?|m)\b", re.IGNORECASE
 )
 SPAN = re.compile(
-    rf"\b({_NUMBER})[\s-]*(?:d[ií]as?|semanas?|mes(?:es)?)\b", re.IGNORECASE
+    rf"\b({_NUMBER})[\s-]*(d[ií]as?|semanas?|mes(?:es)?)\b", re.IGNORECASE
 )
 # "unos días", "un par de semanas": a length of time with no number to check.
 VAGUE_SPAN = re.compile(
@@ -188,6 +192,8 @@ def moment_patterns(moment: datetime, timezone: str) -> tuple[re.Pattern[str], .
     else:
         clock24 = rf"0?{local.hour}(?::00\s?{hours}|:00|\s?{hours})"
         clock12 = rf"0?{local.hour % 12 or 12}(?::00)?"
+    # "10:30 p. m." must not match through its "10:30": the whole clock agrees.
+    clock24 += r"(?!\s?[ap]\.?\s?m\b)"
     letter = local.strftime("%p")[0].lower()
     clock12 += rf"\s?[{letter}{letter.upper()}]\.?\s?[mM]\.?"
     clock12 += r"(?:\s+de\s+la\s+(?:mañana|tarde|noche|madrugada))?"
@@ -206,6 +212,49 @@ def weekday_pattern(days: set[int]) -> re.Pattern[str]:
         f"{_flexible(WEEKDAYS[d])}|{_flexible(WEEKDAYS[d][:3])}" for d in sorted(days)
     )
     return re.compile(rf"\b(?:{names})\b\.?", re.IGNORECASE)
+
+
+def durations_ok(text: str, figures: list[int]) -> bool:
+    """Whether every hours or minutes count in ``text`` matches a fact.
+
+    ``figures`` are the facts' durations in minutes. A count of minutes must
+    equal a figure or the minutes part of one (``30 min`` of 1 h 30 min); a
+    count of hours must equal a figure's whole hours or the whole figure
+    (``1,5 horas`` for 90 minutes). The unit decides: ``noventa horas`` is not
+    ``noventa minutos``.
+    """
+    for number, unit in QUANTITY.findall(text):
+        try:
+            value = float(digits(number))
+        except ValueError:
+            return False
+        if unit.lower().startswith("h"):
+            allowed = [*(f // _HOUR for f in figures), *(f / _HOUR for f in figures)]
+        else:
+            allowed = [*figures, *(f % _HOUR for f in figures)]
+        if not any(abs(value - known) < _EPSILON for known in allowed):
+            return False
+    return True
+
+
+def spans_ok(text: str, gap_days: int | None) -> bool:
+    """Whether every day, week or month count in ``text`` is the real gap.
+
+    ``gap_days`` is the length of the extension (None when no new deadline
+    was found, so no span may be named). Days must equal it, weeks must be
+    exactly it, and a month is never the length of the extension.
+    """
+    for number, unit in SPAN.findall(text):
+        try:
+            value = float(digits(number))
+        except ValueError:
+            return False
+        kind = unit.lower()[0]
+        if gap_days is None or kind == "m":
+            return False
+        if abs(value * (_WEEK if kind == "s" else 1) - gap_days) >= _EPSILON:
+            return False
+    return True
 
 
 def digits(figure: str) -> str:

@@ -536,13 +536,20 @@ def _weekday_pattern(facts: Facts) -> re.Pattern[str]:
     return re.compile(rf"\b(?:{names})(?:'s)?\b\.?")
 
 
+def extension_days(facts: Facts) -> int:
+    """How many calendar days later the proposed deadline is."""
+    if facts.new_due is None:
+        return 0
+    zone = ZoneInfo(facts.timezone)
+    start, end = (m.astimezone(zone).date() for m in (facts.due, facts.new_due))
+    return (end - start).days
+
+
 def allowed_days(facts: Facts) -> set[str]:
     """Day and week counts a reply may state: the length of the extension."""
     if facts.new_due is None:
         return set()
-    zone = ZoneInfo(facts.timezone)
-    start, end = (m.astimezone(zone).date() for m in (facts.due, facts.new_due))
-    gap = (end - start).days
+    gap = extension_days(facts)
     return {str(gap)} | ({str(gap // 7)} if gap % 7 == 0 else set())
 
 
@@ -582,6 +589,18 @@ def _agrees_with(paragraph: str, facts: Facts) -> bool:
     leftovers = _weekday_pattern(facts).sub(" ", leftovers)
     if date_like.search(leftovers) or vague_span.search(leftovers):
         return False
+    if is_spanish:
+        # Spanish counts carry their unit, so "noventa horas" or "una semana"
+        # is not mistaken for the right number of minutes or days.
+        figures = [
+            facts.remaining_minutes,
+            facts.planned_minutes,
+            *(facts.capacity or ()),
+        ]
+        gap = None if facts.new_due is None else extension_days(facts)
+        return spanish.spans_ok(leftovers, gap) and spanish.durations_ok(
+            leftovers, figures
+        )
     days = allowed_days(facts)
     if any(digits(n) not in days for n in span.findall(leftovers)):
         return False

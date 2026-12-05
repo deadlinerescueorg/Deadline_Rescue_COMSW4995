@@ -163,6 +163,52 @@ class SpanishCheckTests(unittest.TestCase):
             with self.subTest(text=text[-60:]):
                 self.assertIsNone(check_paragraph(text, BASE))
 
+    def test_units_must_agree_with_the_facts(self) -> None:
+        """The right number with the wrong unit is still a wrong duration."""
+        for wrong in ("noventa horas", "90 h", "1,5 minutos", "dos horas"):
+            with self.subTest(wrong=wrong):
+                text = GOOD_ES.replace("1 h 30 min", wrong)
+                self.assertIsNone(check_paragraph(text, BASE))
+        for fine in ("noventa minutos", "una hora y media", "1 h", "30 min"):
+            with self.subTest(fine=fine):
+                text = GOOD_ES.replace("1 h 30 min", fine)
+                self.assertIsNotNone(check_paragraph(text, BASE))
+
+    def test_a_span_must_match_the_real_gap(self) -> None:
+        """A week is not a day, and months are never the extension."""
+        for wrong in (
+            "pido una semana más",
+            "pido dos semanas",
+            "pido un mes",
+            "pido 7 días",
+        ):
+            with self.subTest(wrong=wrong):
+                text = GOOD_ES.replace("ya terminé", f"ya terminé y {wrong}")
+                self.assertIsNone(check_paragraph(text, BASE))
+        text = GOOD_ES.replace("ya terminé", "ya terminé y pido 1 día más")
+        self.assertIsNotNone(check_paragraph(text, BASE))
+        week = replace(BASE, new_due=datetime(2026, 12, 2, 15, 30, tzinfo=UTC))
+        week_text = GOOD_ES.replace(
+            NEW_DUE, "miércoles 2 de diciembre de 2026, 10:30 EST"
+        )
+        week_text = week_text.replace("ya terminé", "ya terminé y pido una semana más")
+        self.assertIsNotNone(check_paragraph(week_text, week))
+
+    def test_a_contradicting_meridiem_is_rejected(self) -> None:
+        """10:30 p. m. is not 10:30, but 10:30 and 10:30 a. m. are."""
+        late = GOOD_ES.replace(NEW_DUE, "jueves 26 de noviembre de 2026, 10:30 p. m.")
+        self.assertIsNone(check_paragraph(late, BASE))
+        due_late = GOOD_ES.replace(
+            DUE, "miércoles 25 de noviembre de 2026, 10:30 p. m."
+        )
+        self.assertIsNone(check_paragraph(due_late, BASE))
+        for fine in ("10:30", "10:30 a. m.", "10:30 h"):
+            text = GOOD_ES.replace(
+                "26 de noviembre de 2026, 10:30 EST", f"26 de noviembre de 2026, {fine}"
+            )
+            with self.subTest(fine=fine):
+                self.assertIsNotNone(check_paragraph(text, BASE))
+
     def test_the_extension_length_may_be_named(self) -> None:
         """One day is the length of this extension."""
         text = GOOD_ES.replace("ya terminé", "ya terminé y pido solo un día más")

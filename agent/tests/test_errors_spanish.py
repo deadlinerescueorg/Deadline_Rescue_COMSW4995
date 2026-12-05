@@ -18,8 +18,11 @@ from agent.tests.test_agent_api import (
 )
 from agent.tests.test_extension import CSRF, ESSAY, HEADERS, QUIZ, ExtensionHarness
 from agent.texts_errors import AGENT_ERRORS
+from agent.tools import _http_failure
 from scheduling.explain import STATUS_TEXT, status_text
+from scheduling.language import LocalizedHTTPException
 from scheduling.solver import SolveResult, SolveStatus
+from scheduling.texts_errors import SCHEDULING_ERRORS
 
 ES = {"X-Chat-Language": "es"}
 NOT_IN_WINDOW = "That assignment is not in this planning window."
@@ -170,6 +173,23 @@ class AttachmentAndProposalErrorTests(AgentHarness):
                         headers=headers,
                     )
                 self.assertEqual(response.json()["plan_error"], expected)
+
+    def test_a_catalog_rejection_is_worded_for_the_student_in_their_language(
+        self,
+    ) -> None:
+        """The model reads English; the apply response reads the turn's language."""
+        rejection = LocalizedHTTPException(
+            409, SCHEDULING_ERRORS, "reimport", sources="clases.ics"
+        )
+        spanish = _http_failure(rejection, "es")
+        self.assertEqual(
+            spanish.student,
+            SCHEDULING_ERRORS.text("es", "reimport", sources="clases.ics"),
+        )
+        self.assertIn("clases.ics", str(spanish.student))
+        self.assertIn("Reimport these calendars", spanish.detail)
+        english = _http_failure(rejection)
+        self.assertEqual(english.student, rejection.detail)
 
     def test_unexpected_replan_failure_is_spanish_on_request(self) -> None:
         """The catch-all replanning message follows the request language."""

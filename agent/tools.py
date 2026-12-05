@@ -58,6 +58,7 @@ from scheduling.api import (
 from scheduling.constraints import BlockedTime, StudentConstraints
 from scheduling.explain import status_text
 from scheduling.export import StoredPlanVersion
+from scheduling.language import LocalizedHTTPException
 from scheduling.pace_report import build_report
 from scheduling.plan_store import PlanStore
 from scheduling.solver import SolveStatus
@@ -386,18 +387,21 @@ def _inline_refs(schema: dict[str, Any]) -> dict[str, Any]:
     return cast("dict[str, Any]", resolve(schema))
 
 
-def _http_failure(error: HTTPException) -> ToolError:
+def _http_failure(error: HTTPException, lang: Lang = "en") -> ToolError:
     """Turn a route-level rejection into a tool failure that should not repeat.
 
-    Route messages can quote file names, so the model sees them fenced.
+    Route messages can quote file names, so the model sees them fenced. The
+    model reads the English detail; the student's wording (``student``) is
+    the catalog message rendered in ``lang`` when the route has one.
     """
     detail = str(error.detail)
     return ToolError(
         "The request was rejected:\n" + fence(detail, source="server message"),
         retryable=error.status_code >= SERVER_ERROR,
         summary=detail,
-        # The route already wrote its message in the turn's language.
-        student=detail,
+        student=(
+            error.render(lang) if isinstance(error, LocalizedHTTPException) else detail
+        ),
     )
 
 
@@ -747,7 +751,7 @@ def import_calendar_attachment(ctx: ToolContext, _: NoArgs) -> str:
     try:
         result = import_calendar(ctx.owner, ctx.start_date, ctx.timezone, upload)
     except HTTPException as error:
-        raise _http_failure(error) from error
+        raise _http_failure(error, ctx.language or "en") from error
     return (
         f"Imported {result['count']} busy interval(s) for the 14 days starting "
         f"{ctx.start_date.isoformat()} in {ctx.timezone} from this file:\n"
@@ -866,7 +870,7 @@ def generate_plan(ctx: ToolContext, _: NoArgs) -> str:
     try:
         draft = draft_schedule(ctx.window, _planning(ctx))
     except HTTPException as error:
-        raise _http_failure(error) from error
+        raise _http_failure(error, ctx.language or "en") from error
     return _plan_report(ctx, draft)
 
 
@@ -887,7 +891,7 @@ def generate_triage_plan(ctx: ToolContext, _: NoArgs) -> str:
     try:
         draft = draft_schedule(window, _planning(ctx))
     except HTTPException as error:
-        raise _http_failure(error) from error
+        raise _http_failure(error, ctx.language or "en") from error
     return _plan_report(ctx, draft)
 
 
@@ -915,7 +919,7 @@ def replan(ctx: ToolContext, args: VersionArgs) -> str:
     try:
         draft = draft_replan(baseline, ctx.window, _planning(ctx))
     except HTTPException as error:
-        raise _http_failure(error) from error
+        raise _http_failure(error, ctx.language or "en") from error
     earlier = ctx.plans.get(ctx.owner, baseline)
     source = (
         "the earlier plan" if earlier is None else version_label(earlier, ctx.timezone)
