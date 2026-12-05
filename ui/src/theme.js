@@ -74,6 +74,39 @@ export function saveTheme(theme) {
 }
 
 /**
+ * Each palette's page colour (its `--fog` token in style.css) in light and
+ * dark, for the browser's `theme-color` meta tags. `public/theme-init.js`
+ * keeps a copy for first paint; theme.test.js checks the two agree.
+ */
+export const THEME_COLORS = {
+  green: { light: "#e9f0ec", dark: "#111c18" },
+  blue: { light: "#e9eff5", dark: "#0f1720" },
+  purple: { light: "#efecf4", dark: "#16121d" },
+  pink: { light: "#f6eef2", dark: "#1c1318" },
+};
+
+/**
+ * Point the `theme-color` meta tags at the theme's page colour. In "system"
+ * each tag keeps its own side (its `media` query decides which applies); a
+ * pinned mode sets both tags to that mode's colour, so the browser chrome
+ * ignores the operating system's setting just as the page does.
+ * @param {Theme} theme
+ * @param {Document} [doc]
+ */
+export function applyThemeColor(theme, doc = document) {
+  const colors = THEME_COLORS[theme.palette] ?? THEME_COLORS.green;
+  for (const meta of doc.querySelectorAll('meta[name="theme-color"]')) {
+    const side = (meta.getAttribute("media") ?? "").includes("dark")
+      ? "dark"
+      : "light";
+    meta.setAttribute(
+      "content",
+      colors[theme.mode === "system" ? side : theme.mode],
+    );
+  }
+}
+
+/**
  * Apply the theme to the page.
  * @param {Theme} theme
  * @param {HTMLElement} [root] Element carrying the attributes (`<html>`).
@@ -81,4 +114,5 @@ export function saveTheme(theme) {
 export function applyTheme(theme, root = document.documentElement) {
   root.dataset.theme = theme.mode;
   root.dataset.palette = theme.palette;
+  applyThemeColor(theme, root.ownerDocument);
 }
