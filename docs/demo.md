@@ -125,6 +125,18 @@ The rehearsal asserts this: nearly all upcoming sessions kept, missed work moved
 or added back, every change explained. Counts vary with the hour (for example
 24 kept, 0 moved, 9 added at 10 AM).
 
+### Optional: the focus timer
+
+Before step 2, select **Start session** on the first row of **How did it
+go?** (or on a session under **Today**, once one has started). A calm
+full-screen view shows the assignment and a large clock; **Pause** and
+**Resume** leave paused time out, and a reload brings the same timer back.
+Select **I'm done**: the view says how long you focused and asks "How did it
+go?" with the real minutes already filled in. **Done** logs the session as
+usual and keeps the real minutes beside it for pace learning ("You focused
+for ..."). The real minutes are never logged as progress, so the plan stays
+the same. If you do this, Missed in step 2 goes on the next row.
+
 ### Optional: the chat path
 
 Needs your own key (see the checklist). Open **Settings → Assistant** (or

@@ -100,7 +100,7 @@ The combined app at `scheduling.api:app` mounts the existing intake application 
 | `POST /versions/{version_id}/replan` | Loads the owned baseline and current confirmed inputs. A successful replan returns a new draft version and `changes.moved`, `changes.added`, and `changes.removed`, including when zero study sessions remain. |
 | `POST /versions/{version_id}/approve` | Records approval of the exact stored draft. Returns `version_id` and the server's `approved_at` timestamp. Approving an earlier approved version whose inputs are still current makes it the latest approval again (rollback) and keeps its original timestamp. Approving the latest approval again changes nothing. |
 | `GET /versions/latest-approved` | Returns `{ "plan": null }` or the workspace's latest (in approval order, not timestamp order) independently validated approval with `version_id`, `approved_at`, `start_date`, `timezone`, `sessions`, `titles`, and `inputs_changed`, plus `shortfalls` and `explanation` for a triage plan. If an old approval fails revalidation the route still answers 200 with `valid: false`, `inputs_changed: true` and an `invalid_reason`, so restoring never fails; the UI shows "This approved plan no longer fits; replan". The browser uses it to restore the calendar and planning settings on refresh. |
-| `POST /versions/{version_id}/checkins` | Needs the CSRF header. Records how a finished session went (`done`, `partly` with `minutes`, or `missed`), once per session of an approved version, and logs the work, stamped from the session's start and split at local midnight (in the plan's time zone) so each local day is charged its own share of the minutes. A `done` check-in adds its minutes back when the input fingerprint is computed, so doing the plan as approved keeps `inputs_changed` false; `partly` and `missed` make it true. Returns a receipt with `already_recorded` and `superseded`. |
+| `POST /versions/{version_id}/checkins` | Needs the CSRF header. Records how a session went (`done`, `partly` with `minutes`, or `missed`) once it has started (409 before; the focus timer's "I'm done" can come before the planned end), once per session of an approved version, and logs the work. Optional `actual_minutes` (1 to 1440, not with `missed`) is the focus timer's real minutes: stored with the first answer and used by [pace learning](#pace-learning), never logged as work. The work is stamped from the session's start and split at local midnight (in the plan's time zone) so each local day is charged its own share of the minutes. A `done` check-in adds its minutes back when the input fingerprint is computed, so doing the plan as approved keeps `inputs_changed` false; `partly` and `missed` make it true. Returns a receipt with `actual_minutes`, `already_recorded` and `superseded`. |
 | `GET /pace` | Read-only. Returns `{ready, finished_tasks, needed, ratio, message, suggestions}`. Each suggestion has `task_id`, `from_minutes`, `to_minutes`, `percent`, `basis` (`course` or `all`) and a calm `message`. Reading also records the first estimate of any task not seen yet (saving through this app already does). |
 | `POST /pace/apply` | Needs the CSRF header. Body `{tasks: [{task_id, from_minutes, to_minutes, revision}]}`; each suggestion from `GET /pace` carries the task `revision`. Re-confirms each task through intake's `/confirm` (so its checks apply) with that revision, then returns `{applied: [ids]}`. If any task was edited, deleted or given a different suggestion since the student looked, nothing is written and the answer is 409 ("This task changed since you looked. Here's the updated suggestion."); the UI refreshes and re-offers. The UI replans afterwards, so the solver and validator check the result. |
 | `GET /versions/{version_id}/calendar.ics` | Returns `text/calendar` for the latest approved, independently validated version with study sessions in the current workspace while its input fingerprint matches. |
@@ -244,13 +244,30 @@ The same model, single shot, also ran on the other splits on 2026-12-03. On deve
 ## Pace learning
 
 `scheduling/pace.py` compares what finished tasks needed with their first
-estimates. Logged work is capped at the estimate, so an overrun shows up only
-when the student raises an estimate while working, and quicker work only when
-they mark a task "Done early" (`POST /api/intake/tasks/{id}/finish`, which
-lowers the estimate to the minutes logged; in "Your assignments" the button
-appears once some time is logged, and not on an assignment whose steps are
-still open). The plan store (`pace_tasks`,
-added in plan-store schema version 3; the store is at version 4) therefore
+estimates. Logged work is capped at the estimate, so without the focus timer
+an overrun shows up only when the student raises an estimate while working,
+and quicker work only when they mark a task "Done early"
+(`POST /api/intake/tasks/{id}/finish`, which lowers the estimate to the
+minutes logged; in "Your assignments" the button appears once some time is
+logged, and not on an assignment whose steps are still open).
+
+**Real minutes from the focus timer.** A check-in made after a timed session
+also carries `actual_minutes`, the minutes the timer measured with pauses left
+out. They are stored beside the check-in (`session_checkins.actual_minutes`,
+plan-store schema version 5) and never logged as work: progress stays capped
+at the estimate, so the solver, the validator, the input fingerprint and
+intake's revision checks see exactly what they saw before. For a finished
+task, `pace.real_minutes` swaps each timed session's logged (capped) minutes
+for its measured ones, in both directions: a session that ran 25 minutes
+over adds 25, one done in 40 of 60 planned minutes removes 20, and work
+logged any other way counts as logged. If the timed shares ever exceed the
+task's logged total (work removed after the check-in), the plain logged total
+is used. Shrinkage and clamping are unchanged. The timer itself lives in the
+browser (`ui/src/focusTimer.js`): a start time and paused intervals in
+localStorage, one timer at a time, so a reload never loses or drifts it.
+
+The plan store (`pace_tasks`,
+added in plan-store schema version 3; the store is at version 5) therefore
 remembers each task's first estimate, its final estimate and logged minutes,
 and keeps that row when the task is later cleared or deleted. The first
 estimate is recorded when the task is saved: this app serves
