@@ -295,7 +295,9 @@ export default function AgentChat({
           // (not-found replies, blockers) in the student's language.
           headers: {
             ...modelHeaders(modelKey),
-            ...(navigator.language && { "X-Chat-Language": navigator.language }),
+            ...(navigator.language && {
+              "X-Chat-Language": navigator.language,
+            }),
           },
         });
       } catch (e) {
