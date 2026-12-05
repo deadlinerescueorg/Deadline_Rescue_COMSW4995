@@ -10,6 +10,7 @@ from typing import cast
 from unittest.mock import patch
 from uuid import uuid4
 
+from scheduling import solver
 from scheduling.explain import explain_triage
 from scheduling.export import StoredPlanVersion
 from scheduling.models import (
@@ -276,6 +277,25 @@ class TriageSolverTests(unittest.TestCase):
                     [(item.task_id, item.missing_blocks) for item in result.shortfalls],
                     [(late_id, 2)],
                 )
+
+    def test_a_huge_request_drops_the_tie_break_to_stay_in_64_bits(self) -> None:
+        """Past the cost limit plain importance weights apply and the plan is valid."""
+        first = datetime(2026, 12, 7, 14, tzinfo=UTC)
+        request = ScheduleRequest(
+            start_date=date(2026, 12, 7),
+            timezone="America/New_York",
+            now=first,
+            tasks=(
+                Task("early", first + timedelta(hours=6), 240),
+                Task("late", first + timedelta(hours=8), 240),
+            ),
+            study_windows=(TimeInterval(first, first + timedelta(hours=6)),),
+        )
+        with patch.object(solver, "_COST_LIMIT", 1):
+            result = solve_schedule(request, triage=True)
+        self.assertEqual(result.status, SolveStatus.TRIAGE)
+        self.assertEqual(validate_schedule(request, result.sessions, partial=True), ())
+        self.assertEqual(weighted_shortfall(request, result.sessions), 3 * 4)
 
     def test_importance_still_outranks_the_deadline_tie_break(self) -> None:
         """A high-importance late task keeps its time; the early low one is cut."""

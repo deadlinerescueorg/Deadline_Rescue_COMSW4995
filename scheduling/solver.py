@@ -134,6 +134,9 @@ LOAD_TIERS = (8, 12, 16)
 IMPROVE_SECONDS = 1.0
 IMPROVE_DETERMINISTIC = 1.0
 _BLOCK_SECONDS = int(BLOCK.total_seconds())
+# The most any sum of triage costs may reach before the deadline tie-break is
+# dropped: well inside the 64-bit integers CP-SAT and the flow solver use.
+_COST_LIMIT = 1 << 60
 # Waiting costs one unit per hour after the window start.
 _HOUR = 2 * BLOCK
 _WAIT_SPAN = WINDOW_DAYS * 24
@@ -1051,6 +1054,11 @@ class _Objective:
             # the importance weight so no rank sum can outweigh one weight.
             ranks = _deadline_ranks(owed)
             span = 1 + sum(caps[task.id] * ranks[task.id] for task in owed)
+            heaviest = unit * (span * max(IMPORTANCE_WEIGHTS.values()) + len(owed))
+            if heaviest * sum(caps.values()) > _COST_LIMIT:
+                # A huge request would push the summed costs towards the
+                # solvers' 64-bit limit; keep plain importance weights then.
+                ranks, span = {}, 1
             skip = {
                 task.id: unit * (span * task.weight + ranks.get(task.id, 0))
                 for task in request.tasks
