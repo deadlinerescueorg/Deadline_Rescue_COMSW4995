@@ -149,8 +149,8 @@ class SchedulePreview:
     ``rest_conflict`` is true when the work does not all fit (``infeasible``
     or ``triage``) and allowing rest time once would help, by the capacity
     count (see ``explain.rest_conflict``), so the UI can offer "allow this
-    once" and a way to the Rest settings. Plans with rest rules also say what rest they kept, or what
-    rest time an allowed-once plan used.
+    once" and a way to the Rest settings. Plans with rest rules also say
+    what rest they kept, or what rest time an allowed-once plan used.
     """
 
     start_date: date
