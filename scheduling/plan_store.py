@@ -25,6 +25,7 @@ from .constraints import StudentConstraints
 from .export import StoredPlanVersion
 from .models import ScheduleRequest, Session, as_utc
 from .pace import PaceSample, real_minutes, timed_minutes
+from .reminders import DEFAULT_REMINDER_MINUTES, check_reminder_minutes
 from .validation import validate_schedule
 
 MAX_UNAPPROVED_DRAFTS = 50
@@ -65,6 +66,11 @@ CREATE TABLE IF NOT EXISTS workspace_constraints (
     owner TEXT PRIMARY KEY,
     data TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS workspace_reminders (
+    owner TEXT PRIMARY KEY,
+    minutes INTEGER NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1
+);
 CREATE TABLE IF NOT EXISTS calendar_feeds (
     owner TEXT PRIMARY KEY,
     token_hash TEXT NOT NULL UNIQUE,
@@ -86,6 +92,10 @@ class PaceTask:
 
 class StaleConstraintsError(Exception):
     """The limits changed after the revision the caller saw (another tab saved)."""
+
+
+class StaleReminderError(Exception):
+    """The reminder setting changed after the revision the caller saw."""
 
 
 class UnreadableVersionError(ValueError):
@@ -272,6 +282,9 @@ class PlanStore:
             )
             database.execute("DELETE FROM session_checkins WHERE owner = ?", (owner,))
             database.execute("DELETE FROM calendar_feeds WHERE owner = ?", (owner,))
+            database.execute(
+                "DELETE FROM workspace_reminders WHERE owner = ?", (owner,)
+            )
             database.execute("DELETE FROM pace_tasks WHERE owner = ?", (owner,))
 
     def sync_pace(self, owner: str, tasks: Iterable[PaceTask]) -> None:
@@ -458,6 +471,55 @@ class PlanStore:
                 ),
             )
             return stored, False
+
+    def reminder_state(self, owner: str) -> tuple[int, int]:
+        """Read the owner's reminder lead time and its revision.
+
+        Minutes are 0 for Off. A workspace that never chose gets the default
+        with revision 0. The feed calls this on every request, so a change
+        reaches calendars on their next refresh.
+        """
+        with self._database() as database:
+            row = database.execute(
+                "SELECT minutes, revision FROM workspace_reminders WHERE owner = ?",
+                (owner,),
+            ).fetchone()
+        if row is None:
+            return DEFAULT_REMINDER_MINUTES, 0
+        return int(row[0]), int(row[1])
+
+    def reminder_minutes(self, owner: str) -> int:
+        """Read just the owner's reminder lead time (0 is Off)."""
+        return self.reminder_state(owner)[0]
+
+    def save_reminder(
+        self, owner: str, minutes: int, *, expected_revision: int | None = None
+    ) -> tuple[int, int]:
+        """Save the reminder lead time and return it with the new revision.
+
+        Raises:
+            ValueError: ``minutes`` is not an offered choice, or no workspace.
+            StaleReminderError: ``expected_revision`` is given and the setting
+                changed since the caller read it.
+        """
+        check_reminder_minutes(minutes)
+        if not owner.strip():
+            raise ValueError("A workspace is required before saving a reminder.")
+        with self._database() as database:
+            database.execute("BEGIN IMMEDIATE")
+            row = database.execute(
+                "SELECT revision FROM workspace_reminders WHERE owner = ?", (owner,)
+            ).fetchone()
+            revision = 0 if row is None else int(row[0])
+            if expected_revision is not None and expected_revision != revision:
+                raise StaleReminderError
+            database.execute(
+                "INSERT INTO workspace_reminders (owner, minutes) VALUES (?, ?)"
+                " ON CONFLICT(owner) DO UPDATE SET minutes = excluded.minutes,"
+                " revision = workspace_reminders.revision + 1",
+                (owner, minutes),
+            )
+        return minutes, revision + 1
 
     def constraints(self, owner: str) -> StudentConstraints | None:
         """Read the owner's declared constraints, or None if never saved."""

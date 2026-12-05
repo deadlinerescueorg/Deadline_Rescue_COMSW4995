@@ -3,9 +3,10 @@
 import unittest
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from typing import cast
 from zoneinfo import ZoneInfo
 
-from icalendar import Calendar
+from icalendar import Alarm, Calendar
 
 from scheduling.export import StoredPlanVersion, export_feed_ics, export_plan_ics
 from scheduling.models import ScheduleRequest, Session, Task
@@ -209,3 +210,138 @@ class MergedSessionTests(unittest.TestCase):
         )
         feed = self.events(export_feed_ics(plan, owner="workspace-a"))
         self.assertEqual(download, feed)
+
+
+class ReminderAlarmTests(unittest.TestCase):
+    """Each event carries one calendar-native VALARM, set by the student."""
+
+    LONG = "Análisis de la lección número uno: señalización " * 4
+
+    def plan(self, title: str = "Lab, résumé; draft") -> StoredPlanVersion:
+        """An approved one-session plan whose task has ``title``."""
+        return StoredPlanVersion(
+            owner="workspace-a",
+            version_id="v1",
+            request=ScheduleRequest(
+                start_date=date(2026, 11, 25),
+                timezone="UTC",
+                now=instant(14),
+                tasks=(Task("lab", instant(20), 30),),
+            ),
+            sessions=(Session("lab", instant(15), instant(15, 30)),),
+            titles=(("lab", title),),
+            approved_at=instant(14, 1),
+        )
+
+    def alarms(self, data: bytes) -> list[Alarm]:
+        """Every VALARM nested in the parsed events."""
+        return [
+            cast("Alarm", sub)
+            for event in Calendar.from_ical(data).walk("VEVENT")
+            for sub in event.subcomponents
+            if sub.name == "VALARM"
+        ]
+
+    def export(self, plan: StoredPlanVersion, **kwargs: int) -> bytes:
+        """Export ``plan`` as a one-off download."""
+        return export_plan_ics(plan, owner="workspace-a", version_id="v1", **kwargs)
+
+    def test_default_is_ten_minutes_before_with_a_calm_message(self) -> None:
+        """A display alarm triggers ten minutes ahead and names the task."""
+        data = self.export(self.plan())
+        (alarm,) = self.alarms(data)
+        self.assertEqual(str(alarm["ACTION"]), "DISPLAY")
+        self.assertEqual(alarm.decoded("TRIGGER"), timedelta(minutes=-10))
+        self.assertEqual(
+            str(alarm["DESCRIPTION"]),
+            "Study session for Lab, résumé; draft starts in 10 minutes",
+        )
+        self.assertIn(b"TRIGGER:-PT10M\r\n", data)
+
+    def test_trigger_matches_the_setting_in_export_and_feed(self) -> None:
+        """Every allowed lead time is written exactly."""
+        for minutes in (5, 10, 15, 30):
+            with self.subTest(minutes=minutes):
+                for data in (
+                    self.export(self.plan(), reminder_minutes=minutes),
+                    export_feed_ics(
+                        self.plan(), owner="workspace-a", reminder_minutes=minutes
+                    ),
+                ):
+                    (alarm,) = self.alarms(data)
+                    self.assertEqual(
+                        alarm.decoded("TRIGGER"), timedelta(minutes=-minutes)
+                    )
+                    self.assertTrue(
+                        str(alarm["DESCRIPTION"]).endswith(f"in {minutes} minutes")
+                    )
+
+    def test_off_writes_no_alarm(self) -> None:
+        """Zero minutes means Off: events stay, alarms go."""
+        for data in (
+            self.export(self.plan(), reminder_minutes=0),
+            export_feed_ics(self.plan(), owner="workspace-a", reminder_minutes=0),
+        ):
+            self.assertEqual(self.alarms(data), [])
+            self.assertNotIn(b"VALARM", data)
+            self.assertEqual(len(Calendar.from_ical(data).walk("VEVENT")), 1)
+
+    def test_rejects_an_unsupported_lead_time(self) -> None:
+        """Only Off, 5, 10, 15 and 30 are valid."""
+        with self.assertRaises(ValueError):
+            self.export(self.plan(), reminder_minutes=7)
+
+    def test_uids_do_not_change_with_the_setting(self) -> None:
+        """Subscribed calendars update events in place instead of duplicating."""
+        uids = {
+            minutes: [
+                str(e["UID"])
+                for e in Calendar.from_ical(
+                    self.export(self.plan(), reminder_minutes=minutes)
+                ).walk("VEVENT")
+            ]
+            for minutes in (0, 5, 30)
+        }
+        self.assertEqual(uids[0], uids[5])
+        self.assertEqual(uids[5], uids[30])
+
+    def test_untitled_sessions_get_a_generic_message(self) -> None:
+        """No title means no name in the alarm, exactly like the summary."""
+        (alarm,) = self.alarms(self.export(self.plan(title="  \r\n ")))
+        self.assertEqual(
+            str(alarm["DESCRIPTION"]), "Your study session starts in 10 minutes"
+        )
+
+    def test_alarm_text_never_exceeds_what_the_event_shows(self) -> None:
+        """Control characters cannot smuggle properties through the alarm."""
+        data = self.export(self.plan("Quiz\r\nATTACH:example.invalid\x00"))
+        (alarm,) = self.alarms(data)
+        self.assertNotIn("ATTACH", alarm)
+        self.assertNotIn(b"\r\nATTACH", data)
+        self.assertEqual(
+            str(alarm["DESCRIPTION"]),
+            "Study session for Quiz ATTACH:example.invalid starts in 10 minutes",
+        )
+
+    def test_long_unicode_titles_fold_on_character_boundaries(self) -> None:
+        """Lines stay within 75 octets and the folded text parses back whole."""
+        data = self.export(self.plan(self.LONG))
+        for line in data.split(b"\r\n"):
+            self.assertLessEqual(len(line), 75)
+        # Unfolding by RFC 5545 (CRLF plus one space) must yield valid UTF-8.
+        unfolded = data.replace(b"\r\n ", b"").decode("utf-8")
+        self.assertIn("Análisis", unfolded)
+        (alarm,) = self.alarms(data)
+        title = " ".join(self.LONG.split())
+        self.assertEqual(
+            str(alarm["DESCRIPTION"]),
+            f"Study session for {title} starts in 10 minutes",
+        )
+        (event,) = Calendar.from_ical(data).walk("VEVENT")
+        self.assertEqual(str(event["SUMMARY"]), title)
+
+    def test_calendar_text_is_escaped(self) -> None:
+        """Commas and semicolons are backslash-escaped in the raw alarm text."""
+        data = self.export(self.plan("A, B; C"))
+        unfolded = data.replace(b"\r\n ", b"")
+        self.assertIn(b"for A\\, B\\; C starts", unfolded)

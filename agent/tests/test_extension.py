@@ -33,8 +33,9 @@ from agent.extension import (
     when_text,
 )
 from scheduling.api import app as scheduling_app
-from scheduling.api import planning_time
+from scheduling.api import planning_time, triage_cache_clear
 from scheduling.models import ScheduleRequest, Task
+from scheduling.solver import SolveResult, SolveStatus, solve_schedule
 
 ZONE = "America/New_York"
 NOW = datetime(2026, 11, 25, 14, tzinfo=UTC)
@@ -250,7 +251,28 @@ class ExtensionDraftTests(ExtensionHarness):
         self.handler = lambda _r: httpx2.Response(500, json={"error": {}})
         data = self.draft().json()
         self.assertEqual(data["source"], "template")
-        self.assertEqual(data["reason"], Reason.MODEL_ERROR)
+        self.assertEqual(data["reason"], Reason.UNAVAILABLE)
+
+    def test_each_kind_of_model_failure_names_its_own_reason(self) -> None:
+        """Timeouts, rate limits, refused keys and outages are told apart."""
+
+        def timing_out(_request: httpx2.Request) -> httpx2.Response:
+            raise httpx2.ReadTimeout("slow")
+
+        cases = {
+            "timeout": timing_out,
+            "rate_limited": lambda _r: httpx2.Response(429, json={"error": {}}),
+            "key_rejected": lambda _r: httpx2.Response(401, json={"error": {}}),
+            "unavailable": lambda _r: httpx2.Response(503, json={"error": {}}),
+            "provider_rejected": lambda _r: httpx2.Response(400, json={"error": {}}),
+            "model_error": lambda _r: httpx2.Response(200, json={"choices": []}),
+        }
+        for reason, handler in cases.items():
+            with self.subTest(reason=reason):
+                self.handler = handler
+                data = self.draft().json()
+                self.assertEqual(data["source"], "template")
+                self.assertEqual(data["reason"], reason)
 
     def test_a_cut_off_reply_falls_back_with_token_limit(self) -> None:
         """Gemini's reasoning can use the cap; the cut text is never used."""
@@ -306,6 +328,64 @@ class ExtensionDraftTests(ExtensionHarness):
         self.assertIn("after your two-week plan", detail)
         self.assertIn("head start", detail)
         self.assertEqual(self.requests, [])
+
+    def test_the_preview_and_the_endpoint_share_one_triage_answer(self) -> None:
+        """Both read the same shortfalls, so they can never disagree.
+
+        The preview ranks assignments at risk from a triage plan and the
+        endpoint decides whether one is short from another. When equally
+        weighted assignments compete for one stretch, either may be left
+        short, and two independent solves (the solver runs in parallel) can
+        pick differently: the picker then defaulted to an assignment the
+        endpoint said fitted. The same request must be solved once.
+        """
+        self.save(
+            assignment(ESSAY, "Essay", "normal"), assignment(QUIZ, "Quiz", "normal")
+        )
+        real = solve_schedule
+        triage_solves: list[int] = []
+
+        def counting(request: ScheduleRequest, *, triage: bool = False) -> SolveResult:
+            if triage:
+                triage_solves.append(1)
+            return real(request, triage=triage)
+
+        triage_cache_clear()
+        with patch("scheduling.api.solve_schedule", counting):
+            preview = self.client.post("/api/scheduling/preview", json=WINDOW).json()
+            self.assertTrue(preview["at_risk"])
+            response = self.draft(task_id=preview["at_risk"][0], headers={})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(triage_solves), 1)
+
+    def test_an_unresolved_triage_solve_is_not_shared(self) -> None:
+        """A timeout is retried by the next reader instead of being remembered."""
+        self.save(
+            assignment(ESSAY, "Essay", "normal"), assignment(QUIZ, "Quiz", "normal")
+        )
+        triage_cache_clear()
+        with patch(
+            "scheduling.api.solve_schedule",
+            return_value=SolveResult(SolveStatus.UNRESOLVED, "UNKNOWN"),
+        ):
+            self.client.post("/api/scheduling/preview", json=WINDOW)
+        response = self.draft(task_id=QUIZ, headers={})
+        self.assertIn(response.status_code, (200, 409), response.text)
+        self.assertNotIn("could not be worked out", response.text)
+
+    def test_every_assignment_the_preview_ranks_at_risk_can_ask_for_time(self) -> None:
+        """The picker's default never meets "that fits, nothing to ask for"."""
+        self.save(
+            assignment(ESSAY, "Essay", "normal"), assignment(QUIZ, "Quiz", "normal")
+        )
+        for attempt in range(12):
+            preview = self.client.post("/api/scheduling/preview", json=WINDOW).json()
+            self.assertEqual(preview["result"]["status"], "infeasible")
+            self.assertTrue(preview["at_risk"])
+            for task_id in preview["at_risk"]:
+                with self.subTest(attempt=attempt, task=task_id):
+                    response = self.draft(task_id=task_id, headers={})
+                    self.assertEqual(response.status_code, 200, response.text)
 
     def test_unknown_assignments_are_404(self) -> None:
         """Only saved assignments in the window can be written about."""
