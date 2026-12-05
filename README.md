@@ -242,6 +242,19 @@ wording disagrees with those facts, a fixed template is used. **Copy** it or
 **Open in email app**; Deadline Rescue never sends email, so you review and send
 it yourself.
 
+### Spanish syllabi
+
+The built-in reader understands Spanish syllabi as well as English ones: dates
+like "29 de noviembre de 2026" or "lunes 7 de diciembre", times like "a las
+23:59", "11:59 p. m." or "antes de las 9 de la mañana", cues like "fecha
+límite", "entrega" and "vence", exams ("examen", "parcial", "prueba") and
+weights like "30 %", "30 por ciento" or "vale 20 %". Numeric dates follow the
+document's language: in a Spanish document "07/12/2026" is 7 December and the
+review note says "Read as 7 Dec (day/month) because the document is in
+Spanish."; in an English one it stays ambiguous, as before. Years are suggested
+from terms like "Otoño 2026". Anything unclear is left blank for you to fill in.
+Details: [docs/intake.md](docs/intake.md#spanish-syllabi).
+
 ### Reading syllabi with your own key
 
 When a model key is saved in Settings → Assistant, Find assignments sends the
@@ -317,7 +330,7 @@ caveats.
 
 | Evaluation | What it covers | Write-up | Committed results |
 | --- | --- | --- | --- |
-| Intake extraction | 67 annotated document and calendar bundles (12 development, 12 held out, 10 stress, 15 real-syllabus development excerpts, 18 real-syllabus held-out excerpts under open licenses). **Headline: on the 18 real held-out excerpts the parser reaches only 1/39 explicit-deadline recall (2.6%), 19.8% assignment recall and 23.0% candidate precision, far below the 90% target.** The same parser scores 90.7% precision and 98.6% recall on the 15 development excerpts it was tuned on. Templated splits score 100%. **With the student's own model key, grounded extraction (every item must quote the document; dates still come from the parser) reaches 29/39 explicit deadlines (74.4%), 80.2% assignment recall and 75.6% candidate precision on the same held-out excerpts** in one frozen run with a free model; a second free model reaches 33/39 ([real-model record](evaluation/intake/real-model/README.md)) | [evaluation/intake/README.md](evaluation/intake/README.md) | [results.json](evaluation/intake/results.json) |
+| Intake extraction | 79 annotated document and calendar bundles (12 development, 12 held out, 10 stress, 15 real-syllabus development excerpts, 18 real-syllabus held-out excerpts under open licenses, 12 synthetic Spanish syllabi). **Spanish split (synthetic, labels and rules written by the same author, so optimistic): 24/24 explicit deadlines, 35/35 assignments and 35/35 drafts correct; before the Spanish rules the same split scored 1/24, 2/35 and 2/4.** **Headline for English: on the 18 real held-out excerpts the parser reaches only 1/39 explicit-deadline recall (2.6%), 19.8% assignment recall and 23.0% candidate precision, far below the 90% target.** The same parser scores 90.7% precision and 98.6% recall on the 15 development excerpts it was tuned on. Templated splits score 100%. **With the student's own model key, grounded extraction (every item must quote the document; dates still come from the parser) reaches 29/39 explicit deadlines (74.4%), 80.2% assignment recall and 75.6% candidate precision on the same held-out excerpts** in one frozen run with a free model; a second free model reaches 33/39 ([real-model record](evaluation/intake/real-model/README.md)) | [evaluation/intake/README.md](evaluation/intake/README.md) | [results.json](evaluation/intake/results.json) |
 | Scheduling | 72 two-turn planning scenarios (20 development, 40 held-out variants, 12 open-horizon stress): valid plans, feasibility status, preserved work, moved blocks, latency. Plus 18 overloaded triage cases: 18/18 valid triage plans, all matching an exhaustive search's least priority-weighted shortfall. Plus 8 head-start cases for work due after the window (8/8 valid, deadline work unchanged, no night or over-six-hour days) and 3 rolling replays where head starts avoid the later crunch and a no-change replan moves nothing. Plus 13 rest-rule cases (days off, meals, earliest and latest times, both DST changes, a 45-minute offset): 13/13 pass, no plan uses rest time except the allowed-once case, which borrows exactly the 2 hours it needs. Plus 8 exam cases: 8/8 pass with deadline work unharmed, and spaced review lowers the mean largest daily share of exam study from 60% to 44% (2.7 to 3.6 review days) | [docs/scheduling.md](docs/scheduling.md#evaluation) | [evaluation/scheduling/results.json](evaluation/scheduling/results.json) |
 | Agent adversarial | 32 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/agent.md](docs/agent.md#adversarial-failure-and-task-evaluation) | [evaluation/agent/results.json](evaluation/agent/results.json) |
 | Retrieval | 74 labeled queries over 5 seeded workspaces (exact, paraphrase, course-only, typo, abbreviation, decision, negative) against the agent's keyword search. **Headline: after indexing courses, OR-matching, stemming, aliases and typo correction, recall@5 rose from 0.32 to 0.89 on the held-out-by-hash check half (0.34 to 0.94 overall), with 0 false positives on 6 negatives.** Remaining failures are decision paraphrases with no shared word | [evaluation/retrieval/README.md](evaluation/retrieval/README.md) | [results.json](evaluation/retrieval/results.json) |
@@ -374,7 +387,7 @@ scheduling baseline as `not_run` for the offline CI check.
 From the repository root, with the quickstart environment active:
 
 ```sh
-# Intake: 67 bundles through the real HTTP routes (prints JSON)
+# Intake: 79 bundles through the real HTTP routes (prints JSON)
 python -m evaluation.intake.run > /tmp/intake-results.json
 python -m scripts.compare_results evaluation/intake/results.json /tmp/intake-results.json
 
@@ -440,7 +453,7 @@ intake/              PDF/text and .ics parsing, confirmation, SQLite memory, sea
   api.py             intake.api:app (serves the built UI)
 ui/                  React 19 + Vite front end (chat, review form, weekly calendar)
 examples/            sample assignment PDF/text and class calendar
-evaluation/intake/   67 annotated bundles, runner and committed results
+evaluation/intake/   79 annotated bundles, runner and committed results
 evaluation/scheduling/  72-scenario planning evaluation: runner, cases, oracle, results
 evaluation/agent/    adversarial evaluation: runner, guardrail ablation, results, real-model runs
 evaluation/smoke/    live-model smoke check
