@@ -385,6 +385,35 @@ class RestShortfallTests(unittest.TestCase):
             "just this once", explain_triage(request, triage.shortfalls, TITLES)
         )
 
+    def test_no_offer_when_prerequisites_block_even_with_rest(self) -> None:
+        """Enough capacity with rest is not a plan when the order cannot work.
+
+        Study hours 9 to 11 with a 10-to-11 meal; A needs 90 minutes by 11
+        and B, which follows A, needs 30 minutes by 10. Opening the meal
+        removes every capacity shortfall, but B can never start after A.
+        """
+        request = ScheduleRequest(
+            start_date=date(2026, 12, 7),
+            timezone=ZONE,
+            now=local(7, 8),
+            tasks=(
+                Task("lab", local(7, 11), 90),
+                Task("essay", local(7, 10), 30, prerequisite_ids=("lab",)),
+            ),
+            study_windows=(TimeInterval(local(7, 9), local(7, 11)),),
+            rest=RestRules(meals=(MealWindow(time(10), time(11)),)),
+        )
+        result = solve_schedule(request)
+        self.assertIs(result.status, SolveStatus.INFEASIBLE)
+        self.assertIs(
+            solve_schedule(replace(request, rest_allowed_once=True)).status,
+            SolveStatus.INFEASIBLE,
+        )
+        self.assertFalse(rest_conflict(request, result))
+        text = explain_infeasible(request, TITLES)
+        self.assertNotIn("just this once", text)
+        self.assertIn("also keep 1 hour free before then", text)
+
     def test_allowed_once_replan_does_not_keep_old_rest_blocks(self) -> None:
         """Old blocks now in a meal move out when other time is free."""
         lunch = RestRules(meals=(MealWindow(time(12), time(13)),))

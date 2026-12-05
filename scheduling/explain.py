@@ -10,6 +10,7 @@ reuses them through ``agent.explain``.
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, time
+from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 from .checkins import session_blocks
@@ -25,8 +26,12 @@ from .models import (
     Session,
 )
 from .replan import MovedSession, PlanDiff
-from .solver import SolveResult, SolveStatus
+from .solver import SolveResult, SolveStatus, solve_schedule
 from .validation import TaskShortfall, head_start_progress
+
+# Wall-clock cap on the solve that confirms rest allowed once would fit work
+# with prerequisite links before the plan offers it (see _fits_with_rest).
+REST_CHECK_SECONDS = 2.0
 
 STATUS_TEXT: dict[SolveStatus, str] = {
     SolveStatus.FEASIBLE: "A complete schedule passed independent validation.",
@@ -208,15 +213,41 @@ def _rest_gain(item: Shortfall, opened: Sequence[Shortfall] | None) -> int:
     return max(0, available - item.available_minutes)
 
 
+@lru_cache(maxsize=8)
+def _fits_with_rest(request: ScheduleRequest) -> bool:
+    """Report whether the request would have a complete plan with rest allowed.
+
+    Without prerequisite links among required work the capacity count is
+    exact: each task may use any free block before its deadline, so the
+    work fits exactly when no deadline is over capacity, daily limits
+    included. With links it is only necessary (a dependent may have to wait
+    past its own deadline), so a short solve must find a plan; a solve that
+    runs out of time counts as no. Cached, since the offer and the message
+    ask about the same request.
+    """
+    opened = replace(request, rest_allowed_once=True)
+    if capacity_shortfalls(opened):
+        return False
+    paced = request.head_start_targets()
+    if not any(
+        task.prerequisite_ids
+        for task in request.tasks
+        if task.required_blocks and task.id not in paced
+    ):
+        return True
+    check = solve_schedule(opened, time_limit_seconds=REST_CHECK_SECONDS)
+    return check.status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL)
+
+
 def rest_conflict(request: ScheduleRequest, result: SolveResult) -> bool:
     """Report whether allowing rest time once would help an unfit plan.
 
-    Only capacity certificates count, so the offer is never empty: an
-    infeasible request qualifies when its rest rules make some deadline
-    over capacity and no deadline is over capacity with rest allowed once;
-    a triage plan qualifies when rest allowed once adds free time before a
-    deadline that is over capacity. Without a certificate (prerequisites,
-    say) it is False, because rest time might not help.
+    Only certificates count, so the offer is never empty: an infeasible
+    request qualifies when its rest rules make some deadline over capacity
+    and it would have a complete plan with rest allowed once
+    (``_fits_with_rest``); a triage plan qualifies when rest allowed once
+    adds free time before a deadline that is over capacity. Without a
+    capacity certificate it is False, because rest time might not help.
     """
     if result.status not in (SolveStatus.INFEASIBLE, SolveStatus.TRIAGE):
         return False
@@ -225,7 +256,7 @@ def rest_conflict(request: ScheduleRequest, result: SolveResult) -> bool:
     if not shortfalls or opened is None:
         return False
     if result.status is SolveStatus.INFEASIBLE:
-        return not opened
+        return _fits_with_rest(request)
     return any(_rest_gain(item, opened) for item in shortfalls)
 
 
@@ -239,8 +270,8 @@ def _combined_rules(request: ScheduleRequest) -> str:
 def explain_infeasible(request: ScheduleRequest, titles: Mapping[str, str]) -> str:
     """Explain a proven infeasible request in terms of capacity, when possible.
 
-    When rest rules are what keeps the time short (no deadline would be
-    over capacity with rest allowed once), the message says so, names the
+    When rest rules are what keeps the time short (the work would have a
+    complete plan with rest allowed once), the message says so, names the
     rules, says how much rest time the first short deadline needs, and
     offers "just this once" or the Rest settings. When rest is only part of
     the shortage it says how much time the rules keep free, and promises
@@ -264,7 +295,7 @@ def explain_infeasible(request: ScheduleRequest, titles: Mapping[str, str]) -> s
         f"{duration_words(first.available_minutes)} of study time"
     )
     opened = _opened(request)
-    if opened is not None and not opened:
+    if opened is not None and _fits_with_rest(request):
         return (
             f"{lead} is free before then once your rest is kept "
             f"({rest_summary(request.rest)}). Using about "
