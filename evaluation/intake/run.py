@@ -74,6 +74,7 @@ from agent.providers import (
     provider_named,
     selected_provider,
 )
+from intake import calendars, pdf
 from intake.api import app, model_transport
 from intake.assisted import (
     EXTRACTION_MAX_TOKENS,
@@ -89,6 +90,12 @@ CSRF = {"X-Requested-With": "deadline-rescue"}
 ZONE = "America/New_York"
 NO_COURSE = "Unspecified"
 WINDOW_START = "2026-11-22"
+# The calendar and PDF readers run in child processes with a 10-15 s wall-clock
+# budget that includes process start-up. On a loaded host a child can miss it
+# and the route answers 422, which made this evaluation flaky. The replay
+# scores parsing, not host speed, so it lifts that budget (the sandbox's own
+# limits are tested in ``intake/tests/test_sandbox.py``).
+SANDBOX_BUDGET_SECONDS = 600.0
 # Hand-annotated UTC start/end pairs for the Nov 22-Dec 6 local window.
 FIRST = ("2026-11-24T15:00", "2026-11-24T16:00")
 BUSY: dict[str, list[tuple[str, str]]] = {
@@ -644,6 +651,8 @@ def evaluate(
         tempfile.TemporaryDirectory() as directory,
         patch.dict("os.environ", DEADLINE_DB=str(Path(directory) / "eval.db")),
         patch.dict(app.dependency_overrides, overrides),
+        patch.object(calendars, "TIME_LIMIT_SECONDS", SANDBOX_BUDGET_SECONDS),
+        patch.object(pdf, "TIME_LIMIT_SECONDS", SANDBOX_BUDGET_SECONDS),
     ):
         for case in cases:
             if log is not None:

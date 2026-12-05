@@ -209,7 +209,7 @@ routes.
 | `DEADLINE_AGENT_DAILY_TURNS` | agent | unset | Server-wide cap on chat turns per day across all workspaces, on top of the per-workspace limits (6 a minute, 100 a day). It protects the server, not a shared quota, because every student uses their own key. Unset, malformed or non-positive values mean no shared cap. |
 | `DEADLINE_AGENT_TIMEOUT` | agent | `30` | Seconds per model call. Values outside 0 to 120, or not numbers, fall back to 30. |
 | `DEADLINE_DRAFT_TIMEOUT` | agent | `90` | Seconds for the extension-email draft's model call before the template is used. Values outside 0 to 240, or not numbers, fall back to 90. |
-| `DEADLINE_EXTRACT_TIMEOUT` | intake | `60` | Seconds for one grounded model extraction on the student's key (`/parse/text`, `/parse/pdf`) before the built-in reader is used. Values outside 0 to 240, or not numbers, fall back to 60. |
+| `DEADLINE_EXTRACT_TIMEOUT` | intake | `150` | Seconds for one grounded model extraction on the student's key (`/parse/text`, `/parse/pdf`) before the built-in reader is used. Values outside 0 to 240, or not numbers, fall back to 150. |
 | `DEADLINE_IDENTITY_HEADER` | agent | unset | Trusted header set by an authenticating reverse proxy, for example `X-Forwarded-User`. When set, cookies are ignored, and standalone `intake.api:app` and `scheduling.api:app` answer 503. |
 | `DEADLINE_IDENTITY_SECRET` | agent | unset | HMAC key of at least 32 characters, used with the identity header. It is a permanent pseudonymization key: back it up and do not rotate it without migrating data. |
 

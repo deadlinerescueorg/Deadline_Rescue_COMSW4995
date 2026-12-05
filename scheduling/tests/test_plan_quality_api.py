@@ -28,6 +28,7 @@ from scheduling.api import (
     logged_work,
     planning_time,
     replan_request,
+    triage_cache_clear,
 )
 from scheduling.constraints import StudentConstraints, apply_constraints
 from scheduling.explain import STATUS_TEXT
@@ -75,6 +76,8 @@ class PlanQualityApiTests(unittest.TestCase):
 
     def setUp(self) -> None:
         """Use a fixed server clock and fresh databases."""
+        # Triage answers are shared by request; tests reuse the same requests.
+        triage_cache_clear()
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.plan_path = Path(self.folder.name) / "plans.sqlite3"
