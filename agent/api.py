@@ -61,7 +61,11 @@ from scheduling.api import (
     workspace_request,
 )
 from scheduling.api import app as scheduling_app
-from scheduling.language import LocalizedHTTPException, install_localized_errors
+from scheduling.language import (
+    LocalizedHTTPException,
+    RequestLanguage,
+    install_localized_errors,
+)
 from scheduling.models import ScheduleRequest
 from scheduling.plan_store import PlanStore
 from scheduling.solver import SolveStatus
@@ -454,6 +458,8 @@ class ExtensionRequest(BaseModel):
     version_id: Short | None = None
     start_date: date
     timezone: Short
+    # The language the email is written in; omitted means the UI's language.
+    language: Lang | None = None
 
 
 class ExtensionDraft(BaseModel):
@@ -461,7 +467,8 @@ class ExtensionDraft(BaseModel):
 
     ``source`` is ``assistant`` when the student's model phrased it and every
     check passed, otherwise ``template``, with ``reason`` saying why.
-    ``new_deadline`` is the date the email asks for, if the solver found one.
+    ``new_deadline`` is the date the email asks for, if the solver found one;
+    ``language`` is the language the email is written in.
     """
 
     subject: str
@@ -469,6 +476,7 @@ class ExtensionDraft(BaseModel):
     source: extension.Source
     reason: extension.Reason | None = None
     new_deadline: str | None = None
+    language: Lang = "en"
 
 
 def optional_user_model(request: Request) -> UserModel | None:
@@ -525,8 +533,13 @@ def _cut_short(
     return request, short
 
 
-def extension_facts(ws: Services, body: ExtensionRequest) -> extension.Facts:
-    """Assemble the facts for one email from server state only."""
+def extension_facts(
+    ws: Services, body: ExtensionRequest, lang: Lang = "en"
+) -> extension.Facts:
+    """Assemble the facts for one email from server state only.
+
+    ``lang`` is the language the email is written in.
+    """
     request, short = _cut_short(ws, body)
     task = next(t for t in request.tasks if t.id == body.task_id)
     saved = next(
@@ -535,7 +548,7 @@ def extension_facts(ws: Services, body: ExtensionRequest) -> extension.Facts:
     if saved is None:
         raise LocalizedHTTPException(404, AGENT_ERRORS, "no_longer_saved")
     return extension.Facts(
-        title=extension.clean_field(saved["title"]) or "this assignment",
+        title=extension.clean_field(saved["title"]) or extension.default_title(lang),
         course=extension.clean_field(saved["course"]),
         timezone=request.timezone,
         due=task.due,
@@ -543,6 +556,7 @@ def extension_facts(ws: Services, body: ExtensionRequest) -> extension.Facts:
         planned_minutes=short.planned_minutes,
         new_due=extension.suggest_deadline(request, task.id),
         capacity=extension.capacity_note(request, task),
+        lang=lang,
     )
 
 
@@ -552,8 +566,12 @@ def extension_draft(
     ws: Workspace,
     settings: Annotated[UserModel | None, Depends(optional_user_model)],
     transport: Transport,
+    ui_language: RequestLanguage,
 ) -> ExtensionDraft:
     """Draft an email asking the instructor for more time on one assignment.
+
+    The email is written in ``body.language``, or in the UI's language
+    (``X-Chat-Language``) when the student did not choose one.
 
     The server assembles the facts (:func:`extension_facts`). With the
     student's key it asks their model, with no tools, for one paragraph and
@@ -562,7 +580,7 @@ def extension_draft(
     allowance, a model error, a contradiction) it fills the fixed template.
     The app never sends the email.
     """
-    facts = extension_facts(ws, body)
+    facts = extension_facts(ws, body, body.language or ui_language)
     paragraph: str | None = None
     reason: extension.Reason | None = None
     if settings is None:
@@ -597,6 +615,7 @@ def extension_draft(
         else extension.Source.ASSISTANT,
         reason=reason,
         new_deadline=facts.new_due_text,
+        language=facts.lang,
     )
 
 

@@ -21,6 +21,11 @@ Design, in order of trust:
    :func:`check_paragraph` rejects markup, bad length, a missing title or
    deadline, and any date, time or duration that is not one of the server's
    facts. A rejected paragraph is replaced by :func:`template_paragraph`.
+
+The student chooses the email's language (English or Spanish; the dialog
+defaults to the UI language). It is ``Facts.lang``: the dates, subject, frame,
+template and the model's instructions all follow it, and the check reads names,
+dates, hours and spans as that language writes them.
 """
 
 import os
@@ -32,13 +37,16 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from zoneinfo import ZoneInfo
 
+from scheduling.catalog import Lang
 from scheduling.explain import capacity_shortfalls, duration
 from scheduling.models import ScheduleRequest, Task
 from scheduling.solver import SolveStatus, solve_schedule
 from scheduling.validation import task_shortfalls
 
+from . import extension_es as spanish
 from .guardrails import fence, injection_signals
 from .llm import ModelErrorKind
+from .texts_extension import EXTENSION
 
 MAX_PARAGRAPH_CHARS = 900
 MAX_SUBJECT_CHARS = 140
@@ -70,10 +78,6 @@ def draft_timeout(environ: Mapping[str, str] | None = None) -> float:
     if not 0 < seconds <= MAX_DRAFT_TIMEOUT_SECONDS:
         return DRAFT_TIMEOUT_SECONDS
     return seconds
-
-
-INSTRUCTOR = "[Instructor name]"
-STUDENT = "[Your name]"
 
 
 class Source(StrEnum):
@@ -126,9 +130,24 @@ def clean_field(text: str) -> str:
     return " ".join(flat.split())[:MAX_FIELD_CHARS].rstrip(" .")
 
 
-def when_text(moment: datetime, timezone: str) -> str:
-    """Format an instant for people: ``Fri, Dec 4, 2026 at 5:00 PM EST``."""
+def default_title(lang: Lang = "en") -> str:
+    """What to call an assignment whose title cleans down to nothing."""
+    return EXTENSION.text(lang, "default_title")
+
+
+def when_text(moment: datetime, timezone: str, lang: Lang = "en") -> str:
+    """Format an instant for people.
+
+    English: ``Fri, Dec 4, 2026 at 5:00 PM EST``. Spanish, with a 24-hour
+    clock: ``viernes 4 de diciembre de 2026, 17:00 EST``.
+    """
     local = moment.astimezone(ZoneInfo(timezone))
+    if lang == "es":
+        return (
+            f"{spanish.WEEKDAYS[local.weekday()]} {local.day} de "
+            f"{spanish.MONTHS[local.month - 1]} de {local.year}, "
+            f"{local:%H:%M} {local:%Z}"
+        )
     return (
         f"{local:%a}, {local:%b} {local.day}, {local.year} at "
         f"{local.hour % 12 or 12}:{local:%M %p %Z}"
@@ -142,7 +161,8 @@ class Facts:
     ``new_due`` is None when no later deadline inside the planning window lets
     the assignment fit; the email then asks for time without naming a date.
     ``capacity`` is (minutes of work due by the deadline, minutes of free study
-    time before it) when raw capacity is the cause.
+    time before it) when raw capacity is the cause. ``lang`` is the language
+    the email is written in.
     """
 
     title: str
@@ -153,42 +173,51 @@ class Facts:
     planned_minutes: int
     new_due: datetime | None
     capacity: tuple[int, int] | None = None
+    lang: Lang = "en"
+
+    def text(self, key: str, **fields: object) -> str:
+        """A catalog sentence in this email's language."""
+        return EXTENSION.text(self.lang, key, **fields)
 
     @property
     def due_text(self) -> str:
         """The current deadline for display."""
-        return when_text(self.due, self.timezone)
+        return when_text(self.due, self.timezone, self.lang)
 
     @property
     def new_due_text(self) -> str | None:
         """The proposed deadline for display, if one was found."""
-        return None if self.new_due is None else when_text(self.new_due, self.timezone)
+        if self.new_due is None:
+            return None
+        return when_text(self.new_due, self.timezone, self.lang)
 
     @property
     def of_course(self) -> str:
-        """`` for COURSE`` or an empty string."""
-        return f" for {self.course}" if self.course else ""
+        """`` for COURSE`` (``de COURSE`` in Spanish) or an empty string."""
+        return self.text("of_course", course=self.course) if self.course else ""
 
     @property
     def subject(self) -> str:
         """The email subject, built by the server and never by the model."""
         label = f"{self.title} ({self.course})" if self.course else self.title
-        return f"Request for an extension: {label}"[:MAX_SUBJECT_CHARS].rstrip()
+        return self.text("subject", label=label)[:MAX_SUBJECT_CHARS].rstrip()
 
     def conflict(self) -> str:
         """One honest clause describing the real conflict."""
         need = duration(self.remaining_minutes)
         if self.planned_minutes:
             have = duration(self.planned_minutes)
-            gap = f"my schedule only has room for {have} of the {need} I still need"
+            gap = self.text("conflict_partial", have=have, need=need)
         else:
-            gap = f"my schedule has no room left for the {need} I still need"
+            gap = self.text("conflict_none", need=need)
         if self.capacity is None:
             return gap
         required, available = self.capacity
-        return (
-            f"{gap}: my work due by then adds up to {duration(required)} and only "
-            f"{duration(available)} of study time is free"
+        return self.text(
+            "conflict_capacity",
+            gap=gap,
+            required=duration(required),
+            available=duration(available),
         )
 
 
@@ -248,26 +277,27 @@ def capacity_note(request: ScheduleRequest, task: Task) -> tuple[int, int] | Non
 
 def subject_and_body(facts: Facts, paragraph: str) -> tuple[str, str]:
     """Wrap a paragraph with the greeting, closing and placeholders."""
-    body = f"Dear {INSTRUCTOR},\n\n{paragraph}\n\nThank you,\n{STUDENT}"
+    greeting = facts.text("greeting", instructor=facts.text("instructor"))
+    closing, student = facts.text("closing"), facts.text("student")
+    body = f"{greeting}\n\n{paragraph}\n\n{closing}\n{student}"
     return facts.subject, body
 
 
 def template_paragraph(facts: Facts) -> str:
     """The fixed, fully deterministic email paragraph (5 sentences)."""
     ask = (
-        f"Would it be possible to extend the deadline to {facts.new_due_text}?"
+        facts.text("ask_date", date=facts.new_due_text)
         if facts.new_due_text
-        else "Would it be possible to extend the deadline a little?"
+        else facts.text("ask_little")
     )
     return (
-        f"I am writing about {facts.title}{facts.of_course}, which is due "
-        f"{facts.due_text}. "
-        f"I am running into a scheduling conflict: {facts.conflict()}. "
-        "That is the only reason I am asking, and I would rather hand in work I "
-        "am proud of than something rushed. "
-        f"{ask} "
-        f"If that is not possible, I am glad to submit the part I have finished "
-        f"by {facts.due_text} so you can see my progress."
+        facts.text(
+            "intro", title=facts.title, of_course=facts.of_course, due=facts.due_text
+        )
+        + facts.text("conflict_sentence", conflict=facts.conflict())
+        + facts.text("reason")
+        + f"{ask} "
+        + facts.text("partial", due=facts.due_text)
     )
 
 
@@ -290,6 +320,7 @@ def build_prompt(facts: Facts) -> list[dict[str, str]]:
         "- Polite and honest. Use only the facts below. Give no other reason "
         "and invent nothing.\n"
         "- Name the assignment by its exact title.\n"
+        f"{facts.text('prompt_language')}"
         f"- Copy DUE exactly as written: {facts.due_text}\n"
         + (
             f"- Ask for the new deadline, copied exactly as written: "
@@ -403,23 +434,26 @@ _SIGN_OFF = re.compile(
 )
 
 
-def _without_frame(text: str) -> str:
+def _without_frame(text: str, lang: Lang = "en") -> str:
     """Drop a greeting, subject line or sign-off the model added anyway.
 
     The server supplies those, with the placeholders, so a model that writes
     its own is not wrong; only what is left has to pass the checks.
     """
+    greeting, sign_off = (
+        (spanish.GREETING, spanish.SIGN_OFF) if lang == "es" else (_GREETING, _SIGN_OFF)
+    )
     lines = [line for line in text.strip().splitlines() if line.strip()]
-    while lines and _GREETING.match(lines[0]):
+    while lines and greeting.match(lines[0]):
         lines.pop(0)
-    while lines and _SIGN_OFF.match(lines[-1]):
+    while lines and sign_off.match(lines[-1]):
         lines.pop()
     return "\n".join(lines)
 
 
-def _well_formed(text: str) -> str | None:
+def _well_formed(text: str, lang: Lang = "en") -> str | None:
     """Return the paragraph on one line if it is plain text of a fitting size."""
-    text = _without_frame(text)
+    text = _without_frame(text, lang)
     if _MARKUP.search(text) or _LIST_LINE.search(text):
         return None
     paragraph = " ".join(text.split())
@@ -496,6 +530,8 @@ def _weekday_pattern(facts: Facts) -> re.Pattern[str]:
     days = {facts.due.astimezone(zone).weekday()}
     if facts.new_due:
         days.add(facts.new_due.astimezone(zone).weekday())
+    if facts.lang == "es":
+        return spanish.weekday_pattern(days)
     names = "|".join(f"{_WEEKDAY_NAMES[d]}|{_WEEKDAY_NAMES[d][:3]}" for d in days)
     return re.compile(rf"\b(?:{names})(?:'s)?\b\.?")
 
@@ -528,22 +564,29 @@ def _agrees_with(paragraph: str, facts: Facts) -> bool:
     """
     if facts.title.casefold() not in paragraph.casefold():
         return False
+    is_spanish = facts.lang == "es"
+    moments = spanish.moment_patterns if is_spanish else _moment_patterns
+    date_like = spanish.DATE_LIKE if is_spanish else _DATE_LIKE
+    vague_span = spanish.VAGUE_SPAN if is_spanish else _VAGUE_SPAN
+    span = spanish.SPAN if is_spanish else _SPAN
+    quantity = spanish.QUANTITY if is_spanish else _QUANTITY
+    digits = spanish.digits if is_spanish else _digits
     leftovers = re.sub(re.escape(facts.title), " ", paragraph, flags=re.IGNORECASE)
     if facts.new_due:
-        with_time, date_only = _moment_patterns(facts.new_due, facts.timezone)
+        with_time, date_only = moments(facts.new_due, facts.timezone)
         if not with_time.search(leftovers):
             return False
         leftovers = date_only.sub(" ", with_time.sub(" ", leftovers))
-    with_time, date_only = _moment_patterns(facts.due, facts.timezone)
+    with_time, date_only = moments(facts.due, facts.timezone)
     leftovers = date_only.sub(" ", with_time.sub(" ", leftovers))
     leftovers = _weekday_pattern(facts).sub(" ", leftovers)
-    if _DATE_LIKE.search(leftovers) or _VAGUE_SPAN.search(leftovers):
+    if date_like.search(leftovers) or vague_span.search(leftovers):
         return False
     days = allowed_days(facts)
-    if any(_digits(n) not in days for n in _SPAN.findall(leftovers)):
+    if any(digits(n) not in days for n in span.findall(leftovers)):
         return False
     hours = allowed_numbers(facts)
-    return all(_digits(n) in hours for n in _QUANTITY.findall(leftovers))
+    return all(digits(n) in hours for n in quantity.findall(leftovers))
 
 
 def check_paragraph(text: str, facts: Facts) -> str | None:
@@ -554,7 +597,7 @@ def check_paragraph(text: str, facts: Facts) -> str | None:
     and any date, time or duration that is not one of the server's facts.
     The facts decide; the model's wording only has to agree with them.
     """
-    paragraph = _well_formed(text)
+    paragraph = _well_formed(text, facts.lang)
     return paragraph if paragraph and _agrees_with(paragraph, facts) else None
 
 
