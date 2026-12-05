@@ -8,7 +8,12 @@ from zoneinfo import ZoneInfo
 
 from icalendar import Alarm, Calendar
 
-from scheduling.export import StoredPlanVersion, export_feed_ics, export_plan_ics
+from scheduling.export import (
+    StoredPlanVersion,
+    _alarm,
+    export_feed_ics,
+    export_plan_ics,
+)
 from scheduling.models import ScheduleRequest, Session, Task
 
 
@@ -242,9 +247,14 @@ class ReminderAlarmTests(unittest.TestCase):
             if sub.name == "VALARM"
         ]
 
-    def export(self, plan: StoredPlanVersion, **kwargs: int) -> bytes:
+    def export(self, plan: StoredPlanVersion, reminder_minutes: int = 10) -> bytes:
         """Export ``plan`` as a one-off download."""
-        return export_plan_ics(plan, owner="workspace-a", version_id="v1", **kwargs)
+        return export_plan_ics(
+            plan,
+            owner="workspace-a",
+            version_id="v1",
+            reminder_minutes=reminder_minutes,
+        )
 
     def test_default_is_ten_minutes_before_with_a_calm_message(self) -> None:
         """A display alarm triggers ten minutes ahead and names the task."""
@@ -345,3 +355,77 @@ class ReminderAlarmTests(unittest.TestCase):
         data = self.export(self.plan("A, B; C"))
         unfolded = data.replace(b"\r\n ", b"")
         self.assertIn(b"for A\\, B\\; C starts", unfolded)
+
+
+class CalendarLanguageTests(unittest.TestCase):
+    """The text the server writes into the calendar follows the language."""
+
+    def plan(self, title: str) -> StoredPlanVersion:
+        """An approved one-session plan whose task has ``title`` (maybe empty)."""
+        return ReminderAlarmTests().plan(title)
+
+    def alarm_text(self, data: bytes) -> str:
+        """The description of the one VALARM in ``data``."""
+        (alarm,) = [
+            sub
+            for event in Calendar.from_ical(data).walk("VEVENT")
+            for sub in event.subcomponents
+            if sub.name == "VALARM"
+        ]
+        return str(alarm["DESCRIPTION"])
+
+    def test_spanish_text_and_stable_uids(self) -> None:
+        """Alarm and fallback title read in Spanish; UIDs never change."""
+        plan = self.plan("")
+        pairs = (
+            (
+                export_plan_ics(plan, owner="workspace-a", version_id="v1", lang="en"),
+                export_plan_ics(plan, owner="workspace-a", version_id="v1", lang="es"),
+            ),
+            (
+                export_feed_ics(plan, owner="workspace-a", lang="en"),
+                export_feed_ics(plan, owner="workspace-a", lang="es"),
+            ),
+        )
+        for english, spanish in pairs:
+            (en_event,) = Calendar.from_ical(english).walk("VEVENT")
+            (es_event,) = Calendar.from_ical(spanish).walk("VEVENT")
+            self.assertEqual(str(en_event["UID"]), str(es_event["UID"]))
+            self.assertEqual(str(en_event["SUMMARY"]), "Study session")
+            self.assertEqual(str(es_event["SUMMARY"]), "Sesión de estudio")
+            self.assertEqual(
+                self.alarm_text(spanish), "Tu sesión de estudio empieza en 10 minutos"
+            )
+            self.assertEqual(
+                self.alarm_text(english), "Your study session starts in 10 minutes"
+            )
+
+    def test_titled_alarm_and_singular_minute(self) -> None:
+        """The task title is kept, and a lead time of 1 is singular."""
+        data = export_feed_ics(
+            self.plan("Informe"), owner="workspace-a", reminder_minutes=5, lang="es"
+        )
+        self.assertEqual(
+            self.alarm_text(data),
+            "Tu sesión de estudio de Informe empieza en 5 minutos",
+        )
+        self.assertEqual(
+            str(_alarm("Informe", 1, "es")["DESCRIPTION"]),
+            "Tu sesión de estudio de Informe empieza en 1 minuto",
+        )
+        self.assertEqual(
+            str(_alarm("Lab", 1, "en")["DESCRIPTION"]),
+            "Study session for Lab starts in 1 minute",
+        )
+
+    def test_feed_name_follows_the_language(self) -> None:
+        """The subscribed calendar's name is localized; English is unchanged."""
+        plan = self.plan("Lab")
+        english = Calendar.from_ical(export_feed_ics(plan, owner="workspace-a"))
+        spanish = Calendar.from_ical(
+            export_feed_ics(plan, owner="workspace-a", lang="es")
+        )
+        self.assertEqual(str(english["X-WR-CALNAME"]), "Deadline Rescue study plan")
+        self.assertEqual(
+            str(spanish["X-WR-CALNAME"]), "Plan de estudio de Deadline Rescue"
+        )

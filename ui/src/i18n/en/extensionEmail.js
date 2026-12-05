@@ -15,6 +15,9 @@ export default {
     "A ready-made draft, filled in from the facts in your plan.",
   "extensionEmail.fillIn":
     "Fill in the [bracketed] names, and change anything you like.",
+  // Not "Email language": a label containing "Email" would also match the
+  // email box's own label for assistive tech and tests that look it up.
+  "extensionEmail.language": "Write it in",
   "extensionEmail.subject": "Subject",
   "extensionEmail.email": "Email",
   "extensionEmail.copy": "Copy",

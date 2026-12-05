@@ -250,13 +250,13 @@ describe("language header", () => {
 describe("error text in Spanish", () => {
   afterEach(() => saveLanguagePreference("auto"));
 
-  it("never mixes Pydantic's English wording into a Spanish message", async () => {
+  it("shows the server's Spanish sentence for a validation problem", async () => {
     const problems = [
       { loc: ["body", "title"], msg: "Field required", type: "missing" },
       {
         loc: ["body", "minutes"],
-        msg: "Input should be a valid integer",
-        type: "int_parsing",
+        msg: "Debe ser 15 o más",
+        type: "greater_than_equal",
       },
       {
         loc: ["body", "label"],
@@ -267,14 +267,21 @@ describe("error text in Spanish", () => {
     respond(422, { detail: problems });
     saveLanguagePreference("es");
     await expect(api("/confirm")).rejects.toThrow(
-      "Tarea: Este dato es obligatorio; Tiempo necesario: Valor no válido; " +
+      "Tarea: Este dato es obligatorio; Tiempo necesario: Debe ser 15 o más; " +
         "Etiqueta: Use 30-minute steps.",
     );
     // English keeps Pydantic's own wording.
     saveLanguagePreference("en");
+    respond(422, {
+      detail: [
+        problems[0],
+        { ...problems[1], msg: "Input should be greater than or equal to 15" },
+        problems[2],
+      ],
+    });
     await expect(api("/confirm")).rejects.toThrow(
-      "Assignment: Field required; Time needed: Input should be a valid integer; " +
-        "Label: Use 30-minute steps.",
+      "Assignment: Field required; Time needed: Input should be greater than " +
+        "or equal to 15; Label: Use 30-minute steps.",
     );
   });
 

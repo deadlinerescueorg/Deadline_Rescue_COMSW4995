@@ -23,6 +23,7 @@ from pydantic import TypeAdapter, ValidationError
 from .checkins import CheckIn, Outcome
 from .constraints import StudentConstraints
 from .export import StoredPlanVersion
+from .language import DEFAULT, Lang
 from .models import ScheduleRequest, Session, as_utc
 from .pace import PaceSample, real_minutes, timed_minutes
 from .reminders import DEFAULT_REMINDER_MINUTES, check_reminder_minutes
@@ -70,6 +71,10 @@ CREATE TABLE IF NOT EXISTS workspace_reminders (
     owner TEXT PRIMARY KEY,
     minutes INTEGER NOT NULL,
     revision INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS workspace_language (
+    owner TEXT PRIMARY KEY,
+    language TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS calendar_feeds (
     owner TEXT PRIMARY KEY,
@@ -285,6 +290,7 @@ class PlanStore:
             database.execute(
                 "DELETE FROM workspace_reminders WHERE owner = ?", (owner,)
             )
+            database.execute("DELETE FROM workspace_language WHERE owner = ?", (owner,))
             database.execute("DELETE FROM pace_tasks WHERE owner = ?", (owner,))
 
     def sync_pace(self, owner: str, tasks: Iterable[PaceTask]) -> None:
@@ -509,6 +515,39 @@ class PlanStore:
         if row is None:
             return DEFAULT_REMINDER_MINUTES, 0
         return int(row[0]), int(row[1])
+
+    def language(self, owner: str) -> Lang:
+        """Read the language the owner chose in the UI (English if never set).
+
+        Calendar apps fetch the feed with no language header, so the UI
+        stores its choice here (see :meth:`save_language`).
+        """
+        with self._database() as database:
+            row = database.execute(
+                "SELECT language FROM workspace_language WHERE owner = ?", (owner,)
+            ).fetchone()
+        return "es" if row is not None and row[0] == "es" else DEFAULT
+
+    def save_language(self, owner: str, language: Lang) -> Lang:
+        """Remember the owner's UI language for text written without a header.
+
+        Like the reminder lead time this is a workspace preference, not a
+        planning input, so it never makes an approved plan stale.
+
+        Raises:
+            ValueError: No workspace, or a language other than ``en``/``es``.
+        """
+        if not owner.strip():
+            raise ValueError("A workspace is required before saving a language.")
+        if language not in ("en", "es"):
+            raise ValueError("The language must be en or es.")
+        with self._database() as database:
+            database.execute(
+                "INSERT INTO workspace_language (owner, language) VALUES (?, ?)"
+                " ON CONFLICT(owner) DO UPDATE SET language = excluded.language",
+                (owner, language),
+            )
+        return language
 
     def reminder_minutes(self, owner: str) -> int:
         """Read just the owner's reminder lead time (0 is Off)."""
