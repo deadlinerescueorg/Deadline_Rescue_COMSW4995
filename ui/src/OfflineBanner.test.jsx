@@ -26,9 +26,10 @@ describe("OfflineBanner", () => {
     });
     const banner = screen.getByRole("status");
     expect(banner.textContent).toMatch(
-      /^You're offline — here's your plan as of \d{1,2}:40\s?[AP]M\. Changes will need a connection\.$/,
+      /^You're offline — here's your plan as of \d{1,2}:40\s?[AP]M\. Changes will need a connection\./,
     );
-    expect(screen.queryByRole("button")).toBeNull();
+    // A stored copy can always be refreshed once the server answers again.
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
   });
 
   it("appears when the browser goes offline, then offers a refresh on return", () => {

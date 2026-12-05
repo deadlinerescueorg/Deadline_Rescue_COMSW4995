@@ -56,7 +56,11 @@ export function subscribeOffline(listener) {
  */
 export function noteResponse(response) {
   const stored = Number(response?.headers?.get?.(CACHED_AT_HEADER));
-  if (stored > 0) update({ offline: true, stale: true, asOf: stored });
+  if (!(stored > 0)) return;
+  // Several stored answers may arrive; the plan is only as fresh as the
+  // oldest of them.
+  const asOf = state.asOf === null ? stored : Math.min(state.asOf, stored);
+  update({ offline: true, stale: true, asOf });
 }
 
 /** Test hook: put the store back to a fresh page load. */

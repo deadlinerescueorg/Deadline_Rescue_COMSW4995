@@ -16,7 +16,7 @@ export default function OfflineBanner() {
   return (
     <div className="offline-banner" role="status">
       <span>{message}</span>
-      {!current.offline && (
+      {current.stale && (
         <button
           type="button"
           className="secondary"

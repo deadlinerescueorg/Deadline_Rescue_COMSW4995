@@ -34,12 +34,14 @@ export function shouldRegister(
  * @param {Storage} [storage]
  * @returns {string}
  */
-export function workspaceScope(storage = globalThis.localStorage) {
+export function workspaceScope(storage) {
   try {
-    let id = storage.getItem(SCOPE_KEY);
+    // Read the `localStorage` getter inside the try: it throws when blocked.
+    const store = storage ?? globalThis.localStorage;
+    let id = store.getItem(SCOPE_KEY);
     if (!id) {
       id = globalThis.crypto.randomUUID();
-      storage.setItem(SCOPE_KEY, id);
+      store.setItem(SCOPE_KEY, id);
     }
     return id;
   } catch {
@@ -74,9 +76,9 @@ export function registerServiceWorker(production = import.meta.env.PROD) {
  * workspace is deleted; the worker also purges on its own when it sees the
  * delete succeed, so this is the page's belt to that braces.
  */
-export async function clearOfflineData(storage = globalThis.localStorage) {
+export async function clearOfflineData(storage) {
   try {
-    storage.removeItem(SCOPE_KEY);
+    (storage ?? globalThis.localStorage).removeItem(SCOPE_KEY);
   } catch {
     // Nothing to rotate when storage is blocked.
   }

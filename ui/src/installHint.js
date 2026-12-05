@@ -10,18 +10,19 @@
 export const HINT_KEY = "dr.installHintDismissed";
 
 /** Whether the student already dismissed the hint. */
-export function isDismissed(storage = globalThis.localStorage) {
+export function isDismissed(storage) {
   try {
-    return storage.getItem(HINT_KEY) === "1";
+    // Read the `localStorage` getter inside the try: it throws when blocked.
+    return (storage ?? globalThis.localStorage).getItem(HINT_KEY) === "1";
   } catch {
     return false;
   }
 }
 
 /** Remember the dismissal (best effort when storage is blocked). */
-export function markDismissed(storage = globalThis.localStorage) {
+export function markDismissed(storage) {
   try {
-    storage.setItem(HINT_KEY, "1");
+    (storage ?? globalThis.localStorage).setItem(HINT_KEY, "1");
   } catch {
     // The hint then shows again next visit; harmless.
   }

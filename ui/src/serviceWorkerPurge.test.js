@@ -14,6 +14,8 @@ const root = join(import.meta.dirname, "..", "public");
 const policySource = readFileSync(join(root, "sw-policy.js"), "utf8");
 const workerSource = readFileSync(join(root, "sw.js"), "utf8");
 
+const ORIGIN = "https://app.example";
+
 /** A minimal in-memory `caches` (string keys only). */
 function fakeCaches() {
   const stores = new Map();
@@ -47,7 +49,7 @@ function loadWorker(fetchImpl) {
     Response,
     Headers,
     URL,
-    location: { origin: "https://app.example" },
+    location: { origin: ORIGIN },
     clients: { claim: async () => {} },
     skipWaiting: async () => {},
     addEventListener: (type, fn) => {
@@ -66,7 +68,11 @@ function loadWorker(fetchImpl) {
 /** Deliver a message and wait for the work it registered. */
 async function post(listeners, data) {
   const pending = [];
-  listeners.message({ data, waitUntil: (p) => pending.push(p) });
+  listeners.message({
+    data,
+    origin: ORIGIN,
+    waitUntil: (p) => pending.push(p),
+  });
   await Promise.all(pending);
 }
 
@@ -91,7 +97,7 @@ async function request(listeners, url, method) {
   return result;
 }
 
-const WORKSPACE = "https://app.example/api/intake/workspace";
+const WORKSPACE = `${ORIGIN}/api/intake/workspace`;
 
 async function seed(caches) {
   const data = await caches.open("dr-data-v1");
@@ -128,6 +134,19 @@ describe("stored workspace data is purged", () => {
     );
     await seed(caches);
     await request(listeners, WORKSPACE, "DELETE");
+    expect(hasData(caches)).toBe(true);
+  });
+
+  it("not for a message from another origin", async () => {
+    const { listeners, caches } = loadWorker(async () => new Response());
+    await seed(caches);
+    const pending = [];
+    listeners.message({
+      data: { type: "clear-data" },
+      origin: "https://evil.example",
+      waitUntil: (p) => pending.push(p),
+    });
+    await Promise.all(pending);
     expect(hasData(caches)).toBe(true);
   });
 

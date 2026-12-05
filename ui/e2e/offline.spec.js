@@ -36,7 +36,7 @@ test("a cached plan opens offline and writes wait for a connection", async ({
 
   await expect(heading).toBeVisible();
   await expect(page.getByRole("status").first()).toContainText(
-    /^You're offline — here's your plan as of \d{1,2}:\d{2}\s?[AP]M\. Changes will need a connection\.$/,
+    /^You're offline — here's your plan as of \d{1,2}:\d{2}\s?[AP]M\. Changes will need a connection\./,
   );
 
   // No write can be sent: every check-in button is locked.

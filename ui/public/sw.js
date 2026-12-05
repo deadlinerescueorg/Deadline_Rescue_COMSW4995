@@ -96,6 +96,8 @@ self.addEventListener("fetch", (event) => {
 });
 
 self.addEventListener("message", (event) => {
+  // Only this app's own pages may command the worker.
+  if (event.origin !== self.location.origin) return;
   const message = event.data;
   if (message?.type === "clear-data") {
     event.waitUntil(purgeWorkspaceData());
@@ -138,7 +140,8 @@ async function networkFirstData(request) {
     if (
       isCacheableData(response.status, response.headers.get("Content-Type"))
     ) {
-      await cache.put(request.url, stamped(response.clone()));
+      // A full or blocked cache must not turn a good answer into an error.
+      await cache.put(request.url, stamped(response.clone())).catch(() => {});
     } else if (isServerUnreachable(response.status)) {
       const kept = await cache.match(request.url);
       if (kept) return kept;

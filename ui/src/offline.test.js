@@ -39,6 +39,13 @@ describe("offline state", () => {
     });
   });
 
+  it("dates the plan by the oldest stored answer", () => {
+    noteResponse(stored(5_000));
+    noteResponse(stored(2_000));
+    noteResponse(stored(9_000));
+    expect(getOfflineState().asOf).toBe(2_000);
+  });
+
   it("keeps writes blocked after reconnecting until the page reloads", () => {
     noteResponse(stored(1_000));
     window.dispatchEvent(new Event("online"));
