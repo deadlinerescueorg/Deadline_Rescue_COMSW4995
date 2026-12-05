@@ -40,6 +40,25 @@ from fastapi.responses import JSONResponse
 from .catalog import Catalog, Lang
 from .texts_validation import localize_problem
 
+# ``Catalog`` and ``Lang`` live in ``scheduling.catalog`` (to avoid an import
+# cycle) and are re-exported here, where every other module imports them from.
+__all__ = [
+    "ACCEPT_LANGUAGE",
+    "DEFAULT",
+    "LANGUAGE_HEADER",
+    "Catalog",
+    "Lang",
+    "LocalizedHTTPException",
+    "RequestLanguage",
+    "explicit_language",
+    "header_language",
+    "install_localized_errors",
+    "language_of",
+    "localized_error_handler",
+    "request_language",
+    "validation_error_handler",
+]
+
 DEFAULT: Final[Lang] = "en"
 # Request header the UI sends with the student's chosen (or browser) language.
 LANGUAGE_HEADER: Final = "X-Chat-Language"

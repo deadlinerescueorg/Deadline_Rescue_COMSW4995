@@ -247,9 +247,14 @@ class ReminderAlarmTests(unittest.TestCase):
             if sub.name == "VALARM"
         ]
 
-    def export(self, plan: StoredPlanVersion, **kwargs: int) -> bytes:
+    def export(self, plan: StoredPlanVersion, reminder_minutes: int = 10) -> bytes:
         """Export ``plan`` as a one-off download."""
-        return export_plan_ics(plan, owner="workspace-a", version_id="v1", **kwargs)
+        return export_plan_ics(
+            plan,
+            owner="workspace-a",
+            version_id="v1",
+            reminder_minutes=reminder_minutes,
+        )
 
     def test_default_is_ten_minutes_before_with_a_calm_message(self) -> None:
         """A display alarm triggers ten minutes ahead and names the task."""
@@ -372,13 +377,17 @@ class CalendarLanguageTests(unittest.TestCase):
     def test_spanish_text_and_stable_uids(self) -> None:
         """Alarm and fallback title read in Spanish; UIDs never change."""
         plan = self.plan("")
-        for build in (
-            lambda lang: export_plan_ics(
-                plan, owner="workspace-a", version_id="v1", lang=lang
+        pairs = (
+            (
+                export_plan_ics(plan, owner="workspace-a", version_id="v1", lang="en"),
+                export_plan_ics(plan, owner="workspace-a", version_id="v1", lang="es"),
             ),
-            lambda lang: export_feed_ics(plan, owner="workspace-a", lang=lang),
-        ):
-            english, spanish = build("en"), build("es")
+            (
+                export_feed_ics(plan, owner="workspace-a", lang="en"),
+                export_feed_ics(plan, owner="workspace-a", lang="es"),
+            ),
+        )
+        for english, spanish in pairs:
             (en_event,) = Calendar.from_ical(english).walk("VEVENT")
             (es_event,) = Calendar.from_ical(spanish).walk("VEVENT")
             self.assertEqual(str(en_event["UID"]), str(es_event["UID"]))

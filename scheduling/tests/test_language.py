@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from agent.messages import CATALOG as AGENT_MESSAGES
 from agent.texts_errors import AGENT_ERRORS
+from agent.texts_extension import EXTENSION
 from intake.texts_errors import INTAKE_ERRORS
 from scheduling.language import (
     Catalog,
@@ -42,6 +43,7 @@ CATALOGS = {
     "what-if": WHAT_IF,
     "calendar": CALENDAR,
     "validation": VALIDATION,
+    "extension email": EXTENSION,
 }
 SAMPLE = Catalog(
     {"due": "Due {when}.", "plain": "Nothing to fill."},
