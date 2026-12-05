@@ -97,6 +97,7 @@ ASSIGNMENTS: Final[tuple[tuple[str, int, tuple[int, int], int], ...]] = (
 # then: more than 4 hours a day can ever hold, less than 6 hours a day can.
 OVERLOAD_DAYS: Final = 4
 OVERLOAD_HOURS: Final = 13
+OVERLOAD_TITLE: Final = "Take-Home Exam"
 # Weekday numbers (Monday is 0) of the busy calendar's two recurring events.
 CLASS_DAYS: Final = frozenset({0, 2})
 JOB_DAYS: Final = frozenset({1, 3})
@@ -170,7 +171,10 @@ def ambiguous_text() -> str:
 def overload_text(today: date) -> str:
     """Build one extra assignment that overfills the days before it is due."""
     due = today + timedelta(days=OVERLOAD_DAYS)
-    lines = [COURSE, *assignment_line("Take-Home Exam", due, (9, 0), OVERLOAD_HOURS)]
+    lines = [
+        COURSE,
+        *assignment_line(OVERLOAD_TITLE, due, (9, 0), OVERLOAD_HOURS),
+    ]
     return "\n".join(lines) + "\n"
 
 
@@ -625,6 +629,18 @@ def scenario_clarify(prepared: Prepared, now: datetime) -> list[Check]:
                 and plan["version_id"] is None
                 and bool(explanation),
                 f"status={plan['result']['status']} explanation={explanation[:80]!r}",
+            )
+        )
+        titles = {
+            task["id"]: task["title"]
+            for task in reply(client.get(f"{INTAKE}/workspace")).json()["tasks"]
+        }
+        asked = [titles.get(task_id, task_id) for task_id in plan["at_risk"]]
+        checks.append(
+            Check(
+                "The email picker starts on the Take-Home Exam",
+                asked[:1] == [OVERLOAD_TITLE],
+                f"at_risk={asked}",
             )
         )
         raised = DAILY_LIMIT_MINUTES + 120

@@ -28,7 +28,11 @@ Two exact tools keep realistic workloads fast:
 Triage (``triage=True``) is for work that cannot all fit. Each task may get
 fewer blocks than it needs, never more, and the objective puts the
 importance-weighted count of unplanned blocks ahead of everything above:
-shortfall, then retention, then quality. Every hard rule still holds, and a
+shortfall, then retention, then quality. Between equally important tasks the
+shortfall falls on the one due last (a tie-break worth one ``unit`` per
+deadline rank, above retention and quality, below any importance weight), so
+earlier deadlines stay whole and the same task is named however the plan is
+laid out. Every hard rule still holds, and a
 dependent's blocks follow all of its prerequisite's planned blocks.
 Prerequisite horizons are not tightened, since a dependent may be cut short.
 The flow gains a task -> sink bypass arc whose unit cost is the task's
@@ -781,6 +785,18 @@ def _keeps_rules(
     return True
 
 
+def _deadline_ranks(tasks: Sequence[Task]) -> dict[str, int]:
+    """Rank tasks by deadline, latest first: the last-due task is 0.
+
+    Tasks due at the same instant share a rank. Triage uses it to choose which
+    of several equally important tasks absorbs a shortfall (see
+    ``_Objective.build``).
+    """
+    later_first = sorted({task.due for task in tasks}, reverse=True)
+    position = {due: rank for rank, due in enumerate(later_first)}
+    return {task.id: position[task.due] for task in tasks}
+
+
 def _slots(request: ScheduleRequest, *, triage: bool = False) -> _Slots:
     """Collect free blocks, their soft costs, local days and task horizons."""
     starts = request.free_block_starts()
@@ -1024,8 +1040,19 @@ class _Objective:
         skip: dict[str, int] = {}
         if triage:
             unit = weight * blocks + 2 * max_quality + 1
+            owed = [
+                task
+                for task in request.tasks
+                if task.required_blocks and task.id not in head_starts
+            ]
+            # Among tasks of equal importance, the shortfall falls on the one
+            # due last, so earlier deadlines stay whole. A step of ``unit``
+            # per rank outweighs all retention and quality; ``span`` scales
+            # the importance weight so no rank sum can outweigh one weight.
+            ranks = _deadline_ranks(owed)
+            span = 1 + sum(caps[task.id] * ranks[task.id] for task in owed)
             skip = {
-                task.id: unit * task.weight
+                task.id: unit * (span * task.weight + ranks.get(task.id, 0))
                 for task in request.tasks
                 if task.required_blocks
             }

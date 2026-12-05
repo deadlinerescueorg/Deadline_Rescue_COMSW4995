@@ -11,6 +11,7 @@ import io
 import os
 import tempfile
 import unittest
+from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -21,7 +22,8 @@ import uvicorn
 from fastapi.testclient import TestClient
 from starlette.types import Message, Receive, Scope, Send
 
-from intake.api import TOKEN, database
+from agent.api import app as agent_app
+from intake.api import COOKIE_NAME, TOKEN, database
 from intake.documents import extract, pdf_pages
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time
@@ -35,6 +37,11 @@ CLOCKS = (
     datetime(2026, 12, 5, 20, 30, tzinfo=ET),
     datetime(2026, 12, 6, 23, 45, tzinfo=ET),
 )
+
+
+def frozen_at(moment: datetime) -> Callable[[], datetime]:
+    """Return a planning-clock override that always answers ``moment``."""
+    return lambda: moment
 
 
 class Folder(unittest.TestCase):
@@ -163,9 +170,55 @@ class RehearsalTests(Folder):
         for now in CLOCKS:
             with self.subTest(now=now.isoformat()):
                 checks = self.run_at(now)
-                self.assertEqual(len(checks), 10)
+                self.assertEqual(len(checks), 11)
                 failed = [f"{c.label}: {c.detail}" for c in checks if not c.passed]
                 self.assertEqual(failed, [])
+
+    def test_the_overload_asks_about_the_take_home_exam_first(self) -> None:
+        """The email picker's default is the exam, and the endpoint agrees."""
+        for now in CLOCKS:
+            with self.subTest(now=now.isoformat()):
+                moment = now.astimezone(UTC)
+                prepared = demo.prepare(
+                    self.folder / "out",
+                    self.folder / f"db-{now.hour}-{now.day}",
+                    moment,
+                )
+                demo.seed_workspaces(prepared, moment)
+                client = demo.client_for("loaded")
+                demo.confirm(
+                    client, demo.parse_text(client, prepared.files.overload.read_text())
+                )
+                with demo.planning_clock(moment):
+                    plan = demo.make_plan(client, prepared.today)
+                titles = {
+                    task["id"]: task["title"]
+                    for task in client.get(f"{demo.INTAKE}/workspace").json()["tasks"]
+                }
+                self.assertEqual(plan["result"]["status"], "infeasible")
+                self.assertEqual(
+                    [titles[task_id] for task_id in plan["at_risk"]][:1],
+                    ["Take-Home Exam"],
+                )
+                with patch.dict(
+                    agent_app.dependency_overrides, {planning_time: frozen_at(moment)}
+                ):
+                    asked = TestClient(agent_app)
+                    asked.cookies.set(COOKIE_NAME, demo.workspace_token("loaded"))
+                    draft = asked.post(
+                        "/api/agent/extension-draft",
+                        json={
+                            "task_id": plan["at_risk"][0],
+                            **demo.window(prepared.today),
+                        },
+                        headers=demo.CSRF,
+                    )
+                self.assertEqual(draft.status_code, 200, draft.text)
+                self.assertTrue(
+                    draft.json()["subject"].startswith(
+                        "Request for an extension: Take-Home Exam"
+                    )
+                )
 
     def test_clock_override_is_removed_after_seeding(self) -> None:
         """Seeding must not leave the planning clock frozen in the app."""
@@ -357,7 +410,7 @@ class CommandTests(Folder):
         """A rehearsal prints one PASS line per expectation and exits 0."""
         code, out, _ = self.run_main("--rehearse")
         self.assertEqual(code, 0)
-        self.assertEqual(out.count("PASS"), 10)
+        self.assertEqual(out.count("PASS"), 11)
         self.assertNotIn("FAIL", out)
 
     def test_rehearse_fails_when_an_expectation_fails(self) -> None:

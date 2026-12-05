@@ -285,13 +285,13 @@
       {
         "case_id": "crunch",
         "failed_mornings": 0,
-        "mornings_over_capacity": 10,
+        "mornings_over_capacity": 12,
         "peak_day_minutes": 240,
         "strategy": "exclude",
         "unchanged_replan_moves": 0,
         "unfinished": [
           [
-            "set-2",
+            "project",
             360
           ],
           [
@@ -351,7 +351,7 @@
       "rolling": {
         "exclude": {
           "failed_mornings": 0,
-          "mornings_over_capacity": 10,
+          "mornings_over_capacity": 12,
           "peak_day_minutes": 480,
           "unchanged_replan_moves": 0,
           "unfinished_minutes": 600

@@ -120,6 +120,18 @@ test("scenario 3: make the best plan anyway when it cannot all fit", async ({
     },
   });
   expect(reset.ok()).toBeTruthy();
+  // Other specs share this workspace and the first test above saved its own
+  // Take-Home Exam, so remove the assignments they added: the picker must be
+  // checked from exactly the workspace the presenter starts with.
+  const workspace = await page.request.get("/api/intake/workspace");
+  expect(workspace.ok()).toBeTruthy();
+  for (const task of (await workspace.json()).tasks) {
+    if (task.title !== "Take-Home Exam" && task.title !== "Peer Review") continue;
+    const removed = await page.request.delete(`/api/intake/tasks/${task.id}`, {
+      headers: { "X-Requested-With": "deadline-rescue" },
+    });
+    expect(removed.ok()).toBeTruthy();
+  }
   await page.reload();
   await expect(page.getByText("Your assignments")).toBeVisible();
   await overloadThatDoesNotFit(page);
