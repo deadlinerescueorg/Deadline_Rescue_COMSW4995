@@ -2102,6 +2102,40 @@ a.button:hover {
 
 /* ---------- Pace suggestions ---------- */
 
+/* The weekly recap: a calm, neutral card that follows the palette and theme. */
+.recap {
+  margin: 1rem 0;
+  padding: 0.85rem 1rem;
+  background: var(--lichen);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.recap h3 {
+  margin: 0 0 0.25rem;
+}
+
+.recap p,
+.recap__details {
+  margin: 0.4rem 0 0;
+}
+
+.recap__details {
+  padding-left: 1.2rem;
+  color: var(--ink-soft);
+}
+
+.recap__suggestion {
+  color: var(--ink-soft);
+}
+
+.recap-link {
+  margin: 0.5rem 0;
+}
+
 .pace {
   margin: 1rem 0;
   padding: 0.85rem 1rem;

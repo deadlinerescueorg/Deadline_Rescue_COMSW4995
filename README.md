@@ -162,6 +162,18 @@ still checks it. The estimate is a shrunk average of actual-to-estimated
 minutes, clamped to 0.5 to 2.0 and never offered before three finished
 assignments. Details: [docs/scheduling.md](docs/scheduling.md#pace-learning).
 
+### Weekly recap
+
+On your first visit of a new week, a calm card looks back at last week:
+"Last week you studied 9 hours across 5 days and finished 3 assignments.
+That's real progress." A small **This week** link in the plan view opens the
+same kind of card for the week so far, and the card can be dismissed. It
+never lists what was missed (a session that slipped gets one kind line, since
+your plan already adjusted), compares with the previous week only when it is
+encouraging, and may point out a lighter day next week. A week without study
+reads "A quiet week. Whenever you're ready, your plan is here." Details:
+[docs/scheduling.md](docs/scheduling.md#weekly-recap).
+
 ### Steps for big assignments
 
 A large assignment can be split into ordered steps: open **Break into steps**

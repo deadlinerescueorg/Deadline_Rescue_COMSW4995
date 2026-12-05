@@ -107,6 +107,7 @@ The combined app at `scheduling.api:app` mounts the existing intake application 
 | `POST /versions/{version_id}/checkins` | Needs the CSRF header. Records how a session went (`done`, `partly` with `minutes`, or `missed`) from 15 minutes before it starts (409 earlier; the focus timer can start that early, and its "I'm done" can come before the planned end), once per session of an approved version, and logs the work. Optional `actual_minutes` (1 to 1440, not with `missed`) is the focus timer's real minutes: stored with the first answer and used by [pace learning](#pace-learning), never logged as work. The work is stamped from the session's start and split at local midnight (in the plan's time zone) so each local day is charged its own share of the minutes. A `done` check-in adds its minutes back when the input fingerprint is computed, so doing the plan as approved keeps `inputs_changed` false; `partly` and `missed` make it true. Returns a receipt with `actual_minutes`, `already_recorded` and `superseded`. |
 | `GET /pace` | Read-only. Returns `{ready, finished_tasks, needed, ratio, message, suggestions}`. Each suggestion has `task_id`, `from_minutes`, `to_minutes`, `percent`, `basis` (`course` or `all`) and a calm `message`. Reading also records the first estimate of any task not seen yet (saving through this app already does). |
 | `POST /pace/apply` | Needs the CSRF header. Body `{tasks: [{task_id, from_minutes, to_minutes, revision}]}`; each suggestion from `GET /pace` carries the task `revision`. Re-confirms each task through intake's `/confirm` (so its checks apply) with that revision, then returns `{applied: [ids]}`. If any task was edited, deleted or given a different suggestion since the student looked, nothing is written and the answer is 409 ("This task changed since you looked. Here's the updated suggestion."); the UI refreshes and re-offers. The UI replans afterwards, so the solver and validator check the result. |
+| `GET /recap?week=YYYY-MM-DD&tz=Area/City` | Read-only. The [weekly recap](#weekly-recap) of the Monday-to-Sunday week containing `week` (default: the current local week) in the student's zone `tz` (default: the approved plan's, else UTC; 422 for an unknown zone). Returns `{week_start, week_end, timezone, quiet, minutes_studied, days_studied, longest_streak, sessions: {planned, done, partly, missed}, tasks_finished, deadlines_met, comparison, message, details, note, suggestion}`. |
 | `GET /versions/{version_id}/calendar.ics` | Returns `text/calendar` for the latest approved, independently validated version with study sessions in the current workspace while its input fingerprint matches. |
 | `GET /reminders` | Returns `{ "minutes": 10, "revision": 0 }`: minutes before a session the calendar reminds the student (0 is Off; default 10, revision 0 until saved). |
 | `PUT /reminders` | Body `{ "minutes": 0 \| 5 \| 10 \| 15 \| 30, "revision"?: int }`. 422 for any other value; 409 when `revision` is given and another tab saved since. Returns the saved `{minutes, revision}`. |
@@ -314,3 +315,44 @@ one at a time, and a failed one unflags only tasks intake still holds at the
 revision the student saw, so a losing concurrent apply never clears the
 winner's flag. Recording estimates on save is best effort: a plan-store error
 is logged and never fails the save.
+
+## Weekly recap
+
+`GET /api/scheduling/recap` (`scheduling/recap.py`, wording in
+`scheduling/recap_copy.py`) looks back at one local week, read-only and scoped
+to the workspace cookie. Definitions:
+
+- **Week.** Monday to Sunday in the student's zone (`tz`, else the approved
+  plan's). The bounds are two local midnights converted to UTC with
+  `zoneinfo`, so a week with a daylight-saving change is 167 or 169 hours and
+  nothing is dropped or counted twice. An entry's day is its local date.
+- **Minutes studied.** Work entries recorded in the week, including entries
+  whose task was deleted (`task` empty). A check-in from the focus timer
+  swaps its logged minutes for the timer's `actual_minutes` (bounded by
+  `pace.timed_minutes`) instead of adding to them, so a timed session is
+  counted once. Days studied are the distinct local days with work; the streak
+  is the longest run of consecutive such days in the week.
+- **Sessions.** Merged blocks of the latest approved plan that started in the
+  week and have ended, plus any session checked in that week (under any plan
+  version; a repeat answer keeps the kindest). `done` is kept, `partly` is
+  partly kept, `missed` counts for neither, and unanswered sessions are only
+  planned.
+- **Tasks finished** are tasks whose logged work reached the estimate and whose
+  last work entry fell in the week; **deadlines met** are those due in the
+  week with the last work before the due time.
+- **Comparison.** Against the previous week's minutes, only when this week
+  is more (over 10%) or similar (within 10%); never when it is less.
+- **Suggestion.** For the current week only: the lightest planned day of next
+  week when it plans at most half an average day ("Next week looks lighter on
+  Tuesday.").
+
+The copy is warm and factual ("This week you studied 9 hours across 5 days and
+finished 3 assignments. That's real progress."). A week without study is "A
+quiet week. Whenever you're ready, your plan is here." with no counts. Missed
+sessions are never listed or counted in the text; at most one kind line says
+"A couple of sessions slipped — that's normal; your plan already adjusted."
+
+The plan view (`ui/src/WeeklyRecap.jsx`, mounted once in `ScheduleDraft.jsx`)
+shows last week's card on the first visit of a new week when it has anything
+to say, until dismissed (remembered per week in localStorage), and a small
+"This week" link opens the current week's card at any time.

@@ -20,6 +20,7 @@ const REVISION_ID = "draft-a";
 const REVISION_PATH = `/api/scheduling/versions/${REVISION_ID}`;
 const LATEST_APPROVAL = "/api/scheduling/versions/latest-approved";
 const PACE = "/api/scheduling/pace";
+const RECAP = "/api/scheduling/recap";
 const AGENT_HISTORY = "/api/agent/history";
 const CONSTRAINTS = "/api/scheduling/constraints";
 const FEED = "/api/scheduling/feed";
@@ -120,7 +121,8 @@ function background(path, options, plan, extra = {}) {
       path === FEED ||
       path === "/api/scheduling/reminders" ||
       path === DOCUMENTS ||
-      path === PACE
+      path === PACE ||
+      path.startsWith(RECAP)
     )
       return reply(404, { detail: "Not Found" });
   }
