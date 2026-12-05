@@ -15,6 +15,7 @@ import ExtensionEmailButton from "./ExtensionEmail.jsx";
 import { cleanTitle, durationShort } from "./plan.js";
 import { timeOfDay } from "./time.js";
 import { CONSTRAINTS } from "./StudyLimits.jsx";
+import { ALLOW_REST_ONCE } from "./rest.js";
 
 /** A day's worth of minutes, the server's ceiling for the daily limit. */
 const DAY = 24 * 60;
@@ -41,6 +42,11 @@ export const ASK_FOR_HELP =
  *   worst first; the picker starts on the first one that is saved.
  * @param {string} [props.startDate] First day of the planning window.
  * @param {string} [props.timeZone] IANA zone of the planning window.
+ * @param {boolean} [props.restConflict] Rest rules keep time free that would
+ *   help; offer "allow this once" first, and a way to the Rest settings.
+ * @param {() => void} [props.onAllowRest] Remake this plan allowing rest
+ *   time once.
+ * @param {() => void} [props.onOpenRest] Open Settings at Rest.
  */
 export default function InfeasibleHelp({
   disabled,
@@ -51,6 +57,9 @@ export default function InfeasibleHelp({
   atRisk = [],
   startDate = "",
   timeZone = "",
+  restConflict = false,
+  onAllowRest,
+  onOpenRest,
 }) {
   const pickId = useId();
   const [picked, setPicked] = useState("");
@@ -127,9 +136,30 @@ export default function InfeasibleHelp({
     <div className="fix-options">
       <h4>Ways to make it fit</h4>
       <ul>
+        {restConflict && onAllowRest && (
+          <li>
+            <button
+              type="button"
+              disabled={disabled || saving}
+              onClick={onAllowRest}
+            >
+              {ALLOW_REST_ONCE}
+            </button>
+            <span className="hint">
+              Only the rest time this plan needs, and only for this plan. Your
+              rest rules stay as they are.
+            </span>
+            {onOpenRest && (
+              <button type="button" className="link" onClick={onOpenRest}>
+                Change my rest rules
+              </button>
+            )}
+          </li>
+        )}
         <li>
           <button
             type="button"
+            className={restConflict && onAllowRest ? "secondary" : undefined}
             disabled={disabled || saving}
             onClick={onTriage}
           >

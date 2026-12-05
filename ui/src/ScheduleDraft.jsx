@@ -12,11 +12,17 @@
  * approved and exported like any other, but it is never described as
  * covering everything, and later plans keep asking for triage until the
  * student makes an ordinary one.
+ *
+ * When the student's rest rules are why it doesn't fit (`rest_conflict`),
+ * one tap makes this plan with "allow this once" (`allow_rest_once`): rest
+ * time only where nothing else is left, for this plan alone. A pointer opens
+ * the Rest settings instead. The rules never bend silently.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import CheckIns from "./CheckIns.jsx";
 import { json, requestCalendar, requestJson, saveCalendar } from "./api.js";
 import InfeasibleHelp from "./InfeasibleHelp.jsx";
+import { ALLOW_REST_ONCE } from "./rest.js";
 import {
   awaitingCheckIn,
   checkInKey,
@@ -47,11 +53,12 @@ const OUTCOMES = new Map([
 
 /** A failed draft carries the server's explanation of why it cannot fit. */
 class DraftFailure extends Error {
-  constructor(message, explanation, status, atRisk = []) {
+  constructor(message, explanation, status, atRisk = [], restConflict = false) {
     super(message);
     this.explanation = explanation;
     this.status = status;
     this.atRisk = atRisk;
+    this.restConflict = restConflict;
   }
 }
 
@@ -96,6 +103,8 @@ function approvalSummary(sessions, timeZone, excluded, triage = false) {
  *   the next one asks for triage too.
  * @param {(triage: boolean) => void} [props.onTriage] Report whether the
  *   plan just made was a triage plan.
+ * @param {() => void} [props.onOpenRest] Open Settings at Rest, offered when
+ *   rest rules are why the work doesn't fit (`rest_conflict`).
  * @param {import("react").MutableRefObject} [props.controlsRef] Receives
  *   `{generate}` so the page summary can start a plan.
  * @param {(text: string) => void} [props.onAsk] Put a question in the
@@ -124,10 +133,13 @@ export default function ScheduleDraft({
   onCheckedIn = () => {},
   triageWanted = false,
   onTriage = () => {},
+  onOpenRest,
 }) {
   // The parent remounts this component (via its key) when the assistant
   // produces a new draft, so the initial value is the only one needed.
   const [draft, setDraft] = useState(initialDraft);
+  // The draft on screen was made with "allow this once" for rest time.
+  const [restOnce, setRestOnce] = useState(false);
   const [approvedVersion, setApprovedVersion] = useState(null);
   const [pending, setPending] = useState(null);
   const [error, setError] = useState(null);
@@ -252,6 +264,7 @@ export default function ScheduleDraft({
           explanation: error.explanation ?? null,
           status: error.status ?? null,
           atRisk: error.atRisk ?? [],
+          restConflict: Boolean(error.restConflict),
         });
       }
     } finally {
@@ -262,7 +275,11 @@ export default function ScheduleDraft({
     }
   }
 
-  function schedule(action, triage = wantsTriage) {
+  /**
+   * Make a draft or replan. `allowRest` is the one-tap "allow this once":
+   * this plan alone may use rest time where nothing else is left.
+   */
+  function schedule(action, triage = wantsTriage, allowRest = false) {
     const endpoint =
       action === "replan"
         ? `/api/scheduling/versions/${encodeURIComponent(previousVersion)}/replan`
@@ -275,6 +292,7 @@ export default function ScheduleDraft({
             start_date: startDate,
             timezone: timeZone,
             ...(triage ? { triage: true } : {}),
+            ...(allowRest ? { allow_rest_once: true } : {}),
           }),
           signal,
         }),
@@ -292,9 +310,11 @@ export default function ScheduleDraft({
               : null,
             status ?? null,
             Array.isArray(preview?.at_risk) ? preview.at_risk : [],
+            preview?.rest_conflict === true,
           );
         }
         setDraft(preview);
+        setRestOnce(allowRest);
         setApprovedVersion(null);
         onTriage(status === "triage");
         if (preview.version_id)
@@ -375,6 +395,10 @@ export default function ScheduleDraft({
       ? draft.explanation
       : null;
   const makeAgain = () => schedule(previousVersion ? "replan" : "generate");
+  // Keep asking for triage if that is what's showing; rest time may then
+  // make everything fit, which gives an ordinary plan.
+  const allowRestOnce = () =>
+    schedule(previousVersion ? "replan" : "generate", wantsTriage, true);
   const canDownload = versionPath && approved && hasSessions && !stale;
   return (
     <div className="schedule-draft">
@@ -445,6 +469,9 @@ export default function ScheduleDraft({
           atRisk={error.atRisk}
           startDate={startDate}
           timeZone={timeZone}
+          restConflict={error.restConflict}
+          onAllowRest={allowRestOnce}
+          onOpenRest={onOpenRest}
         />
       )}
       {isTriage && (
@@ -453,15 +480,37 @@ export default function ScheduleDraft({
             {triageLine.trim() ||
               "Here’s the best plan that fits. Some work gets less time."}
           </p>
-          <button
-            type="button"
-            className="secondary"
-            disabled={planningDisabled}
-            onClick={makeAgain}
-          >
-            Make the best plan again
-          </button>
+          <div className="actions">
+            {draft?.rest_conflict === true && (
+              <button
+                type="button"
+                disabled={planningDisabled}
+                onClick={allowRestOnce}
+              >
+                {ALLOW_REST_ONCE}
+              </button>
+            )}
+            <button
+              type="button"
+              className="secondary"
+              disabled={planningDisabled}
+              onClick={makeAgain}
+            >
+              Make the best plan again
+            </button>
+            {draft?.rest_conflict === true && onOpenRest && (
+              <button type="button" className="link" onClick={onOpenRest}>
+                Change my rest rules
+              </button>
+            )}
+          </div>
         </div>
+      )}
+      {restOnce && draft && !approved && (
+        <p className="hint rest-once">
+          This plan uses some of your rest time, just this once. Your rest rules
+          still apply to every plan after it.
+        </p>
       )}
       {explanation && (
         <details className="what-moved">
