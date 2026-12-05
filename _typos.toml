@@ -28,6 +28,29 @@ Minimun = "Minimun"
 mis = "mis"
 clase = "clase"
 Regresion = "Regresion"
+# Spanish words in the Spanish-syllabus reader (intake/language.py, when.py,
+# documents.py, weights.py) and its tests and evaluation documents
+# (evaluation/intake/bundles.json, split "spanish"). Each is correct Spanish
+# that the English dictionary would rewrite, so it is kept as written.
+curso = "curso"
+semestre = "semestre"
+informe = "informe"
+presentacion = "presentacion"
+requiere = "requiere"
+limite = "limite"
+hace = "hace"
+tema = "tema"
+profesional = "profesional"
+reportes = "reportes"
+profesor = "profesor"
+individuales = "individuales"
+evaluacion = "evaluacion"
+equivalen = "equivalen"
+componentes = "componentes"
+clases = "clases"
+sesion = "sesion"
+# Stem of the regex alternative "categor[ií]as?" in intake/weights.py.
+categor = "categor"
 
 [files]
 extend-exclude = [

@@ -21,11 +21,20 @@ LEAD = re.compile(r"^(?:\s*(?:#{1,6}|>|[-*•])(?=\s))+\s*")
 SEPARATOR = re.compile(r"^[\s|:+\-]+$")
 # A header cell that names the work: "Assessment", "Assignment", "Due".
 WORK_HEADER = re.compile(
-    r"(?:assessments?|assignments?|deliverables?|tasks?|homework)", re.IGNORECASE
+    r"(?:assessments?|assignments?|deliverables?|tasks?|homework"
+    # Spanish: "Evaluación", "Tarea", "Actividad", "Entregable", "Trabajo".
+    r"|evaluaci[oó]n(?:es)?|tareas?|actividad(?:es)?|entregables?|trabajos?"
+    r"|asignaci[oó]n(?:es)?)",
+    re.IGNORECASE,
 )
-DUE_HEADER = re.compile(r"due", re.IGNORECASE)
-# A header cell that holds the date: "Date", "Due date", "Deadline".
-DATE_HEADER = re.compile(r"(?:dates?|due\s+dates?|deadlines?)", re.IGNORECASE)
+DUE_HEADER = re.compile(r"due|entrega|vence", re.IGNORECASE)
+# A header cell that holds the date: "Date", "Due date", "Deadline"; in Spanish
+# "Fecha", "Fecha de entrega", "Fecha límite", "Vencimiento".
+DATE_HEADER = re.compile(
+    r"(?:dates?|due\s+dates?|deadlines?"
+    r"|fechas?(?:\s+(?:de\s+entrega|l[ií]mite|de\s+vencimiento))?|vencimiento)",
+    re.IGNORECASE,
+)
 MIN_PIPES = 2
 MIN_CSV_COLUMNS = 3
 
