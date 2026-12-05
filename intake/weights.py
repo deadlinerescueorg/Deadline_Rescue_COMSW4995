@@ -157,13 +157,18 @@ PREFIX = re.compile(
 SECTION_HEAD = re.compile(
     r"^\W{0,4}(?:course\s{1,3})?(?:grading|grades?|evaluation|assessments?|marking"
     r"|weights?|grade\s{1,3}(?:breakdown|distribution|weights?|components?|policy)"
-    r"|how\s{1,3}(?:you|students)\s{1,3}(?:will\s{1,3}be|are)\s{1,3}graded"
-    # Spanish headings: "Evaluación", "Sistema de evaluación", "Calificación",
-    # "Criterios de evaluación", "Ponderación", "Distribución de la nota".
-    r"|(?:sistema|criterios)\s{1,3}de\s{1,3}(?:evaluaci[oó]n|calificaci[oó]n)"
+    r"|how\s{1,3}(?:you|students)\s{1,3}(?:will\s{1,3}be|are)\s{1,3}graded)\b"
+    r"[^.]{0,40}$",
+    re.IGNORECASE,
+)
+# Spanish headings: "Evaluación", "Sistema de evaluación", "Calificación",
+# "Criterios de evaluación", "Ponderación", "Distribución de la nota". A line
+# with a digit is a statement ("Evaluación continua: 40%"), not a heading.
+SECTION_HEAD_ES = re.compile(
+    r"^\W{0,4}(?:(?:sistema|criterios)\s{1,3}de\s{1,3}(?:evaluaci[oó]n|calificaci[oó]n)"
     r"|evaluaci[oó]n|calificaci[oó]n(?:es)?|ponderaci[oó]n|porcentajes?"
     r"|distribuci[oó]n\s{1,3}de\s{1,3}(?:la\s{1,3})?(?:nota|calificaci[oó]n))\b"
-    r"[^.]{0,40}$",
+    r"[^.\d]{0,40}$",
     re.IGNORECASE,
 )
 # A table header cell that says the column holds weights.
@@ -278,9 +283,9 @@ MATCH_STOP_WORDS = frozenset(
 SPANISH_PLURALS = {
     "examenes": "examen",
     "parciales": "parcial",
-    "finales": "final",
     "talleres": "taller",
 }
+# "finales" is left out on purpose: it is also the English plural of "finale".
 
 
 class Weight(TypedDict):
@@ -581,7 +586,8 @@ class _Reader:
         # grading heading, so tables are tried first.
         if self._table_row(raw, text):
             return
-        if SECTION_HEAD.match(text) and len(text) <= MAX_CATEGORY_CHARS:
+        heading = SECTION_HEAD.match(text) or SECTION_HEAD_ES.match(text)
+        if heading and len(text) <= MAX_CATEGORY_CHARS:
             self.section = SECTION_LINES
             self.table = None
             return

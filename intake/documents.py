@@ -140,7 +140,7 @@ TASK = re.compile(
     r"|tareas?|laboratorios?|pr[aá]cticas?|proyectos?|ensayos?|informes?"
     r"|reportes?|presentaci[oó]n|presentaciones|ex[aá]men(?:es)?|parcial(?:es)?"
     r"|pruebas?|cuestionarios?|talleres|taller|entrega[ \t]{1,3}\d+"
-    r"|trabajos?[ \t]{1,3}(?:pr[aá]cticos?|finales?|en[ \t]{1,3}grupo|grupal))"
+    r"|trabajos?[ \t]{1,3}(?:pr[aá]cticos?|final(?:es)?|en[ \t]{1,3}grupo|grupal))"
     r"\d*\b",
     re.IGNORECASE,
 )
@@ -148,7 +148,8 @@ TASK = re.compile(
 DUE = re.compile(
     r"\b(?:due(?:\s+(?:date|by|on))?|deadline|submit\s+by|hand\s+in\s+by"
     r"|fecha[ \t]{1,3}(?:l[ií]mite|de[ \t]{1,3}entrega|tope)"
-    r"|(?:se[ \t]{1,3})?entrega(?![ \t]{1,3}\d{1,2}(?:[ \t]{0,3}[:.)–-]|[ \t]{0,3}$))"
+    r"|(?:se[ \t]{1,3})?entrega(?![ \t]{1,3}\d{1,2}"
+    r"(?:[ \t]{0,3}[:.)–-]|[ \t]{0,3}$|[ \t]{1,3}(?:el|para|hasta|antes)\b))"
     r"(?:[ \t]{1,3}(?:para[ \t]{1,3})?el)?"
     r"|vence|vencen|vencimiento|plazo[ \t]{1,3}de[ \t]{1,3}entrega)\b"
     r"\s*[:–-]?\s*",
@@ -173,7 +174,7 @@ REVIEW = re.compile(
     re.IGNORECASE,
 )
 CANCELLED = re.compile(
-    r"\bcancell?ed\b|\b(?:cancelad|suspendid|pospuest)[oa]s?\b", re.IGNORECASE
+    r"\bcancell?ed\b|\b(?:cancelad|suspendid)[oa]s?\b", re.IGNORECASE
 )
 # Registrar deadlines ("add deadline", "last day to drop") are not coursework,
 # even beside a date.

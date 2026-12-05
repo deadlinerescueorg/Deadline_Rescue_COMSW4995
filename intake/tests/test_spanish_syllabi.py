@@ -11,6 +11,7 @@ from datetime import date
 from intake.assisted import ground
 from intake.documents import Candidate, extract
 from intake.kinds import suggest_kind
+from intake.language import reads_day_first
 from intake.suggest import add_suggestions, suggest, term_of
 from intake.weights import extract_weights, match_category, tokens
 
@@ -434,6 +435,105 @@ class SuggestTests(unittest.TestCase):
         self.assertEqual(rows[0]["due"], "")
         self.assertEqual(rows[0]["suggested_due"], "2026-11-29")
         self.assertTrue(rows[0]["needs_date_review"])
+
+
+class ReviewRegressionTests(unittest.TestCase):
+    """Findings from the pull request review, each with the input that failed."""
+
+    def test_trabajo_final_singular_and_plural(self) -> None:
+        """``Trabajo final`` and ``Trabajos finales`` name work."""
+        for title in ("Trabajo final", "Trabajos finales", "Trabajo práctico"):
+            with self.subTest(title=title):
+                found = one(f"{title} el 18 de diciembre de 2026 a las 15:00")
+                self.assertEqual(found["title"], title)
+                self.assertEqual(found["due"], "2026-12-18T15:00")
+
+    def test_a_numbered_entrega_before_the_date_keeps_its_title(self) -> None:
+        """``Entrega 3 el 7 de diciembre`` is titled ``Entrega 3``."""
+        found = one("Entrega 3 el 7 de diciembre de 2026 a las 17:00")
+        self.assertEqual(found["title"], "Entrega 3")
+        self.assertEqual(found["due"], "2026-12-07T17:00")
+        cue = one("Tarea 6 – entrega 7 de diciembre de 2026 a las 17:00")
+        self.assertEqual(cue["title"], "Tarea 6")
+
+    def test_a_postponed_assignment_keeps_its_new_deadline(self) -> None:
+        """``pospuesta`` is not ``cancelada``."""
+        found = one(
+            "Tarea 4 pospuesta – entrega el 14 de diciembre de 2026 a las 23:59"
+        )
+        self.assertEqual(found["title"], "Tarea 4 pospuesta")
+        self.assertEqual(found["due"], "2026-12-14T23:59")
+        english = extract(["Project 1 pospuesto – due Dec 7, 2026 at 5 PM\n"], "x")
+        self.assertEqual([r["due"] for r in english], ["2026-12-07T17:00"])
+
+    def test_an_hours_suffix_cut_from_a_quote_still_sees_the_zone(self) -> None:
+        """``17:00 hrs EST`` after a quote that stops at ``17:00`` is zoned."""
+        document = (
+            f"{COURSE}Tarea 1 – entrega el 7 de diciembre de 2026 a las 17:00 hrs EST\n"
+        )
+        item = {
+            "title": "Tarea 1",
+            "course": "Estadística Aplicada",
+            "source_quote": "Tarea 1 – entrega el 7 de diciembre de 2026 a las 17:00",
+            "due_text": "7 de diciembre de 2026 a las 17:00",
+        }
+        found, _ = ground([item], [document], "Paste", None)
+        self.assertEqual(found[0]["due"], "")
+        found, _ = ground([item], [document], "Paste", "America/Chicago")
+        self.assertEqual(found[0]["due"], "2026-12-07T16:00")
+
+    def test_a_yearless_month_first_date_vetoes_day_first(self) -> None:
+        """``11/25`` has no month 25; ``5/20 puntos`` is a score, not a date."""
+        self.assertFalse(
+            reads_day_first(f"{COURSE}Tarea 3 – entrega 11/25 a las 18:30")
+        )
+        self.assertTrue(
+            reads_day_first(f"{COURSE}Tarea 3 – entrega 7/12 a las 18:30\n5/20 puntos")
+        )
+
+    def test_autumn_and_otono_are_one_term(self) -> None:
+        """Equivalent names in one document do not make the term ambiguous."""
+        self.assertEqual(term_of("Autumn 2026\nOtoño 2026"), ("autumn", 2026))
+        self.assertEqual(term_of("Otoño 2026\nAutumn 2026"), ("autumn", 2026))
+        self.assertEqual(term_of("Otoño 2026\nFall 2026"), ("fall", 2026))
+        self.assertIsNone(term_of("Autumn 2026\nPrimavera 2027"))
+        self.assertEqual(term_of("Autumn 2026"), ("autumn", 2026))
+
+    def test_a_spanish_anchor_counts_in_a_mixed_document(self) -> None:
+        """A stated Spanish year dates a yearless Spanish date nearby."""
+        text = "Homework 1 due 7 de diciembre de 2026\nHomework 2 due 14 de diciembre\n"
+        found = suggest("Homework 2 due 14 de diciembre", text, date(2027, 12, 1), None)
+        assert found is not None
+        self.assertEqual(found[0], "2026-12-14")
+
+    def test_an_english_dec_date_is_still_not_an_anchor(self) -> None:
+        """``7 Dec 2026`` does not become an anchor (English behaviour kept)."""
+        text = "Homework 1 due 7 Nov 2026\nHomework 2 due Dec 14\n"
+        found = suggest("Homework 2 due Dec 14", text, date(2027, 12, 1), None)
+        assert found is not None
+        self.assertEqual(found[0], "2027-12-14")
+
+    def test_a_weight_statement_headed_evaluacion_is_read(self) -> None:
+        """``Evaluación continua: 40%`` is a weight; ``Evaluación`` is a heading."""
+        self.assertEqual(
+            {
+                w["category"]: w["percent"]
+                for w in extract_weights(["Evaluación continua: 40%\n"])
+            },
+            {"Evaluación continua": 40},
+        )
+        self.assertEqual(
+            {
+                w["category"]: w["percent"]
+                for w in extract_weights(["Evaluación\n30 % Tareas\n"])
+            },
+            {"Tareas": 30},
+        )
+
+    def test_the_english_plural_finales_still_matches_finale(self) -> None:
+        """``Finales`` is not mapped to ``final``."""
+        weights = extract_weights(["Finales: 10%\n"])
+        self.assertIsNotNone(match_category("Finale 1", weights))
 
 
 class EnglishUnchangedTests(unittest.TestCase):

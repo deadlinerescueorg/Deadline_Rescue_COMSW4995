@@ -36,7 +36,7 @@ from zoneinfo import ZoneInfo
 from dateutil.parser import ParserError, parse
 
 from .documents import Candidate
-from .language import is_spanish, reads_day_first
+from .language import reads_day_first
 from .when import (
     DATE,
     MES,
@@ -128,14 +128,20 @@ def term_of(text: str) -> tuple[str, int] | None:
     Two different terms ("Fall 2026" and "Spring 2027") are ambiguous, so none
     is chosen.
     """
-    found = {
-        ((m["a"] or m["b"]).lower(), int(m["ay"] or m["by"]))
-        for m in TERM.finditer(text)
-    } | {
-        (SPANISH_TERMS[(m["a"] or m["b"]).casefold()], int(m["ay"] or m["by"]))
-        for m in TERM_ES.finditer(text)
-    }
-    return found.pop() if len(found) == 1 else None
+    # Keyed by the canonical term, so "Autumn 2026" and "Otoño 2026" are one
+    # term; the name as first written is kept for the note.
+    found: dict[tuple[str, int], str] = {}
+    for m in TERM.finditer(text):
+        name = (m["a"] or m["b"]).lower()
+        key = ("fall" if name == "autumn" else name, int(m["ay"] or m["by"]))
+        found.setdefault(key, name)
+    for m in TERM_ES.finditer(text):
+        name = SPANISH_TERMS[(m["a"] or m["b"]).casefold()]
+        found.setdefault((name, int(m["ay"] or m["by"])), name)
+    if len(found) != 1:
+        return None
+    (_, year), name = next(iter(found.items()))
+    return name, year
 
 
 def valid(year: int, month: int, day: int) -> date | None:
@@ -146,16 +152,28 @@ def valid(year: int, month: int, day: int) -> date | None:
         return None
 
 
+def _is_spanish_date(text: str, month: str) -> bool:
+    """Report whether a date match is Spanish rather than an English ``29 Nov 2026``.
+
+    It is when it has a ``de`` ("29 de nov. de 2026") or a month name that is
+    not an English month ("7 dic 2026").
+    """
+    return re.search(r"\bde\b", text, re.IGNORECASE) is not None or (
+        re.fullmatch(MONTH, month, re.IGNORECASE) is None
+    )
+
+
 def full_dates(text: str) -> list[date]:
     """Return every ISO or month-name date in ``text`` that states its year.
 
     Numeric ``1/2/2027`` dates are skipped because their order is ambiguous.
     """
     found: list[date] = []
-    spanish = is_spanish(text)
     for match in DATE.finditer(text):
-        if spanish and (day := SPANISH_DAY.fullmatch(match[0])) and day["year"]:
-            # "7 de diciembre de 2026" (dateutil does not know Spanish).
+        day = SPANISH_DAY.fullmatch(match[0])
+        if day and day["year"] and _is_spanish_date(match[0], day["month"]):
+            # "7 de diciembre de 2026" (dateutil does not know Spanish). This
+            # holds in any document: a Spanish date states its year as well.
             when = read_day(match[0], day_first=True)
             if when is not None:
                 found.append(when)

@@ -408,7 +408,9 @@ class _Document:
 
 # An AM/PM marker right after a time ("09:00 PM", "9 p.m.", "9 de la noche").
 MERIDIEM = re.compile(
-    r" ?[ap]\.? ?m\b\.?| de la (?:ma[ñn]ana|madrugada|tarde|noche)\b", re.IGNORECASE
+    r" ?[ap]\.? ?m\b\.?| de la (?:ma[ñn]ana|madrugada|tarde|noche)\b"
+    r"|[ \t]{1,3}(?:horas|hrs?|hs|h)\b\.?",
+    re.IGNORECASE,
 )
 # Characters that join the parts of one date or time ("11/25", "11:59").
 _JOINERS = frozenset("/:")

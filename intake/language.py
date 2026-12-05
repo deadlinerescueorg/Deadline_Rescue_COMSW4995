@@ -69,9 +69,12 @@ MIN_SPANISH: Final = 3
 #: written in English for a Spanish course (Spanish titles, English "due" and
 #: "PM") is more than a quarter English and so is not Spanish.
 MARGIN: Final = 4
-# A slash date only month-first can explain: "12/16/2026" has no month 16.
+# A slash date only month-first can explain: "12/16/2026" or "12/16" has no
+# month 16. A score such as "5/20 puntos" is not a date.
 _MONTH_FIRST_DATE = re.compile(
-    r"(?<![\d/])(?:0?[1-9]|1[0-2])/(?:1[3-9]|2\d|3[01])/\d{2,4}(?!\d)"
+    r"(?<![\d/])(?:0?[1-9]|1[0-2])/(?:1[3-9]|2\d|3[01])(?:/\d{2,4})?(?![\d/])"
+    r"(?![ \t]{0,2}(?:puntos?|pts?\b|points?|%))",
+    re.IGNORECASE,
 )
 #: How much of a document is scored.
 SAMPLE_CHARS: Final = 20_000
