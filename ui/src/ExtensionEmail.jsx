@@ -113,6 +113,13 @@ export function ExtensionEmailDialog({ request, onClose }) {
       },
       (error) => {
         if (controller.signal.aborted) return;
+        // 404/409 describe the plan, not a fault: the assignment fits, or is
+        // not at risk yet. That is good news, so it is said calmly and
+        // without a retry that could only give the same answer.
+        if (error.status === 404 || error.status === 409) {
+          setState({ phase: "nothing", message: error.message });
+          return;
+        }
         setState({
           phase: "failed",
           message:
@@ -169,6 +176,15 @@ export function ExtensionEmailDialog({ request, onClose }) {
         </p>
         <div role="status" aria-live="polite">
           {state.phase === "loading" && <p>Writing your draft…</p>}
+          {state.phase === "nothing" && (
+            <div className="calm-note">
+              <p>{state.message}</p>
+              <p className="hint">
+                Good news for this one. If a different assignment is tight,
+                close this and pick that one instead.
+              </p>
+            </div>
+          )}
         </div>
         {state.phase === "failed" && (
           <div className="error" role="alert">
