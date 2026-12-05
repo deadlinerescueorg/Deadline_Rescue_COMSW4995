@@ -460,6 +460,14 @@ def triage_result(request: ScheduleRequest) -> SolveResult:
             _TRIAGE_CACHE.move_to_end(key)
             return _TRIAGE_CACHE[key]
     result = solve_schedule(request, triage=True)
+    if result.status not in (
+        SolveStatus.FEASIBLE,
+        SolveStatus.OPTIMAL,
+        SolveStatus.TRIAGE,
+    ):
+        # A timeout or solver error is not an answer worth sharing; the next
+        # reader should try again.
+        return result
     with _TRIAGE_LOCK:
         # A concurrent solve of the same request may have finished first;
         # keep its answer so every reader sees one.

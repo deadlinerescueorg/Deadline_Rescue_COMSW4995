@@ -35,7 +35,7 @@ from agent.extension import (
 from scheduling.api import app as scheduling_app
 from scheduling.api import planning_time, triage_cache_clear
 from scheduling.models import ScheduleRequest, Task
-from scheduling.solver import SolveResult, solve_schedule
+from scheduling.solver import SolveResult, SolveStatus, solve_schedule
 
 ZONE = "America/New_York"
 NOW = datetime(2026, 11, 25, 14, tzinfo=UTC)
@@ -357,6 +357,21 @@ class ExtensionDraftTests(ExtensionHarness):
             response = self.draft(task_id=preview["at_risk"][0], headers={})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(len(triage_solves), 1)
+
+    def test_an_unresolved_triage_solve_is_not_shared(self) -> None:
+        """A timeout is retried by the next reader instead of being remembered."""
+        self.save(
+            assignment(ESSAY, "Essay", "normal"), assignment(QUIZ, "Quiz", "normal")
+        )
+        triage_cache_clear()
+        with patch(
+            "scheduling.api.solve_schedule",
+            return_value=SolveResult(SolveStatus.UNRESOLVED, "UNKNOWN"),
+        ):
+            self.client.post("/api/scheduling/preview", json=WINDOW)
+        response = self.draft(task_id=QUIZ, headers={})
+        self.assertIn(response.status_code, (200, 409), response.text)
+        self.assertNotIn("could not be worked out", response.text)
 
     def test_every_assignment_the_preview_ranks_at_risk_can_ask_for_time(self) -> None:
         """The picker's default never meets "that fits, nothing to ask for"."""
