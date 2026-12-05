@@ -110,6 +110,24 @@ describe("Settings → Reminders", () => {
     await waitFor(() => expect(select.value).toBe("30"));
   });
 
+  it("does not claim the latest value when reloading it fails", async () => {
+    const mock = serve({ stale: true });
+    const user = userEvent.setup();
+    render(<CalendarReminders />);
+    const select = await screen.findByLabelText("Remind me");
+    await waitFor(() => expect(select.disabled).toBe(false));
+    const base = mock.getMockImplementation();
+    mock.mockImplementation((path, options = {}) =>
+      options.method === "PUT" || mock.mock.calls.length < 3
+        ? base(path, options)
+        : Promise.resolve(reply(500, { detail: "boom" })),
+    );
+    await user.selectOptions(select, "5");
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /could not be loaded/i,
+    );
+  });
+
   it("hides itself when the server has no reminders route", async () => {
     serve({ missing: true });
     const { container } = render(<CalendarReminders />);

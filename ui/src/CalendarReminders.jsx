@@ -73,10 +73,12 @@ export default function CalendarReminders() {
           const latest = await requestJson(REMINDERS);
           setMinutes(latest.minutes);
           setRevision(latest.revision);
+          setError(CHANGED_ELSEWHERE);
         } catch {
-          // Keep what is shown; the message below still explains.
+          setError(
+            "Your reminder changed in another tab, and the latest could not be loaded. Reload the page to see it.",
+          );
         }
-        setError(CHANGED_ELSEWHERE);
       } else setError(e.message || "Something went wrong. Try again.");
     } finally {
       setBusy(false);
