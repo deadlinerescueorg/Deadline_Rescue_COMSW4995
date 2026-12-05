@@ -8,7 +8,7 @@
  */
 
 import { t } from "./i18n/index.js";
-import { requestLanguage, resolveLanguage } from "./i18n/language.js";
+import { requestLanguage } from "./i18n/language.js";
 import { noteResponse } from "./offline.js";
 
 export const BASE = "/api/intake";
@@ -250,14 +250,9 @@ function fieldName(part) {
 function describeProblem({ loc, msg, type }) {
   // Pydantic prefixes custom validator messages with "Value error, ".
   let text = msg.replace(/^Value error, /, "") || t("api.invalidValue");
-  if (type in PROBLEM_TYPES) {
-    text = t(PROBLEM_TYPES[type]);
-  } else if (type && type !== "value_error" && resolveLanguage() !== "en") {
-    // Pydantic's own wording is English only: say it plainly instead of
-    // mixing languages. Messages from the server's validators (value_error)
-    // are shown as the server wrote them.
-    text = t("api.invalidValue");
-  }
+  // The server words every other problem in the request's language, so its
+  // message is shown as written.
+  if (type in PROBLEM_TYPES) text = t(PROBLEM_TYPES[type]);
   const where = fieldLabel(loc);
   return where ? t("api.problem", { where, text }) : text;
 }

@@ -17,7 +17,8 @@ and ``agent``), so it imports nothing from them:
 * :class:`Catalog` holds one area's English and Spanish templates;
 * :class:`LocalizedHTTPException` is an ``HTTPException`` whose English ``detail`` is
   re-rendered in the request's language by the handler that
-  :func:`install_localized_errors` registers on an app.
+  :func:`install_localized_errors` registers on an app, which also words
+  request-validation (422) problems in that language.
 
 English text is never changed by any of this: English is the default and the
 catalogs' English templates are the original wording, byte for byte.
@@ -25,13 +26,20 @@ catalogs' English templates are the original wording, byte for byte.
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
-from fastapi.exception_handlers import http_exception_handler
+from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import (
+    http_exception_handler,
+    request_validation_exception_handler,
+)
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
-Lang = Literal["en", "es"]
+from .catalog import Catalog, Lang
+from .texts_validation import localize_problem
+
 DEFAULT: Final[Lang] = "en"
 # Request header the UI sends with the student's chosen (or browser) language.
 LANGUAGE_HEADER: Final = "X-Chat-Language"
@@ -79,25 +87,6 @@ def language_of(request: Request) -> Lang:
     return header_language(
         request.headers.get(LANGUAGE_HEADER), request.headers.get(ACCEPT_LANGUAGE)
     )
-
-
-@dataclass(frozen=True)
-class Catalog:
-    """One area's student-facing templates, in English and Spanish.
-
-    Templates use :meth:`str.format` fields; both languages of a key must use
-    the same ``{fields}`` (a test checks every catalog for this). English is
-    the original wording, so English output never changes.
-    """
-
-    en: Mapping[str, str]
-    es: Mapping[str, str]
-
-    def text(self, lang: Lang, key: str, **fields: object) -> str:
-        """Return template ``key`` in ``lang`` with ``fields`` filled in."""
-        if lang != "es":
-            return self.en[key].format(**fields)
-        return self.es[key].format(**fields)
 
 
 class LocalizedHTTPException(HTTPException):
@@ -150,10 +139,28 @@ async def localized_error_handler(request: Request, exc: Exception) -> Response:
     return await http_exception_handler(request, exc)
 
 
+async def validation_error_handler(request: Request, exc: Exception) -> Response:
+    """Answer a 422 with each problem's message in the request's language.
+
+    English requests get FastAPI's own response untouched. Spanish ones get
+    the same body with only each problem's ``msg`` rewritten (see
+    :mod:`scheduling.texts_validation`).
+    """
+    if not isinstance(exc, RequestValidationError):
+        raise exc
+    lang = language_of(request)
+    if lang == "en":
+        return await request_validation_exception_handler(request, exc)
+    problems = [localize_problem(lang, problem) for problem in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(problems)})
+
+
 def install_localized_errors(app: FastAPI) -> None:
-    """Register the localized error handler on ``app``.
+    """Register the localized error handlers on ``app``.
 
     Each FastAPI app (including mounted ones) handles its own exceptions, so
-    every app that can raise a :class:`LocalizedHTTPException` installs this.
+    every app that can raise a :class:`LocalizedHTTPException` or a 422
+    installs this.
     """
     app.add_exception_handler(LocalizedHTTPException, localized_error_handler)
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
