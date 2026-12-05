@@ -56,6 +56,7 @@ import {
 import ErrorBoundary from "./ErrorBoundary.jsx";
 import Hero from "./Hero.jsx";
 import { t, useI18n } from "./i18n/index.js";
+import { resolveLanguage } from "./i18n/language.js";
 import { loadModelKey } from "./modelKey.js";
 import { useOffline, writesBlocked } from "./offline.js";
 import { clearOfflineData } from "./serviceWorker.js";
@@ -215,10 +216,14 @@ export default function App() {
   // Load the workspace on mount (and on retry); ignore stale replies.
   useEffect(() => {
     let active = true;
-    api("/workspace").then(
-      async (data) => {
-        if (!active) return;
-        // Load approval after intake has established the workspace cookie.
+    // Read the workspace, then the approval (which needs the workspace cookie
+    // intake sets). The server words the plan's notes in the request's
+    // language, so if the student switched while this was in flight, read
+    // both again: the newest language must win over a slower, older answer.
+    async function read() {
+      let asked = resolveLanguage();
+      let data = await api("/workspace");
+      for (;;) {
         let plan;
         try {
           ({ plan } = await requestJson(
@@ -230,6 +235,13 @@ export default function App() {
             setLoadError(t("app.error.restorePlan", { message: e.message }));
           }
         }
+        if (!active || resolveLanguage() === asked) return { data, plan };
+        asked = resolveLanguage();
+        data = await api("/workspace");
+      }
+    }
+    read().then(
+      ({ data, plan }) => {
         if (!active) return;
         const workspace = workspaceShape(data);
         setSaved(workspace);
@@ -322,10 +334,12 @@ export default function App() {
 
   // The approved plan's notes are written per request too: after a switch,
   // read them again, keeping the plan on screen if the server cannot answer.
+  // (Before the first load finishes, that load itself keeps up with a switch.)
   const shownLang = useRef(lang);
   useEffect(() => {
     if (shownLang.current === lang) return;
     shownLang.current = lang;
+    if (!ready) return;
     let active = true;
     requestJson("/api/scheduling/versions/latest-approved").then(
       ({ plan }) =>
@@ -340,7 +354,18 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [lang]);
+  }, [lang, ready]);
+
+  // Calendar apps fetch the feed with no language header, so tell the server
+  // which language to write its calendar text in. It is a preference, so a
+  // failure (or a server without the route) is ignored.
+  useEffect(() => {
+    if (!ready) return;
+    requestJson(
+      "/api/scheduling/language",
+      json({ language: lang }, "PUT"),
+    ).catch(() => {});
+  }, [lang, ready]);
 
   // After accepting, replan through the normal path once the page is idle, so
   // the validator checks the result. Without a plan area it only clears.

@@ -3,15 +3,16 @@
  * The plan actions in Spanish: making, approving and the "does not fit"
  * help. The API client is replaced so no request leaves the test.
  */
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { requestJson } from "./api.js";
+import { api, requestJson } from "./api.js";
 import { saveLanguagePreference } from "./i18n/language.js";
 import ScheduleDraft from "./ScheduleDraft.jsx";
 
 vi.mock("./api.js", async (importOriginal) => ({
   ...(await importOriginal()),
+  api: vi.fn(),
   requestJson: vi.fn(),
 }));
 
@@ -100,6 +101,44 @@ describe("ScheduleDraft in Spanish", () => {
       screen.getByRole("button", { name: "Descargar calendario (.ics)" }),
     ).toBeTruthy();
     expect(screen.queryByText(/Plan approved/)).toBeNull();
+  });
+
+  it("re-reads an open triage draft's explanation after a language switch", async () => {
+    saveLanguagePreference("en");
+    const draft = {
+      version_id: "t1",
+      start_date: "2030-01-07",
+      timezone: "America/New_York",
+      explanation: "Not everything fits.",
+      result: {
+        status: "triage",
+        sessions: preview.result.sessions,
+        shortfalls: [{ task_id: "lab", missing_minutes: 30 }],
+      },
+    };
+    api.mockResolvedValue({
+      plans: [
+        { version: "other", explanation: "Otro plan." },
+        { version: "t1", explanation: "No todo cabe." },
+      ],
+    });
+    render(
+      <ScheduleDraft
+        startDate="2030-01-07"
+        timeZone="America/New_York"
+        tasks={tasks}
+        disabled={false}
+        previousVersion={null}
+        restoredPlan={null}
+        initialDraft={draft}
+        onDraftVersion={() => {}}
+      />,
+    );
+    expect(screen.getByText("Not everything fits.")).toBeTruthy();
+    act(() => saveLanguagePreference("es"));
+    expect(await screen.findByText("No todo cabe.")).toBeTruthy();
+    expect(screen.queryByText("Not everything fits.")).toBeNull();
+    expect(api).toHaveBeenCalledWith("/workspace");
   });
 
   it("explains a plan that does not fit and offers ways to fix it", async () => {

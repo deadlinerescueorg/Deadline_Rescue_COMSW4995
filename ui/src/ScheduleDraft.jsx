@@ -25,7 +25,13 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import CheckIns from "./CheckIns.jsx";
-import { json, requestCalendar, requestJson, saveCalendar } from "./api.js";
+import {
+  api,
+  json,
+  requestCalendar,
+  requestJson,
+  saveCalendar,
+} from "./api.js";
 import FocusSession from "./FocusSession.jsx";
 import {
   finishTimer,
@@ -197,6 +203,35 @@ export default function ScheduleDraft({
   const statusLine = useRef(null);
   // Set after approval so focus can move once the new buttons render.
   const focusAfterApproval = useRef(false);
+  // A draft's explanation is written by the server in the language of the
+  // request that made it, and the draft is held in state, so after a language
+  // switch read the stored version's explanation again. Only some drafts have
+  // one to re-read (a triage draft's); the others keep what they have.
+  const shownLang = useRef(lang);
+  const draftVersion = draft?.version_id;
+  useEffect(() => {
+    if (shownLang.current === lang) return;
+    shownLang.current = lang;
+    if (!draftVersion) return;
+    let active = true;
+    api("/workspace").then(
+      (data) => {
+        const entry = data?.plans?.find(
+          (item) => item.version === draftVersion,
+        );
+        if (!active || typeof entry?.explanation !== "string") return;
+        setDraft((current) =>
+          current?.version_id === draftVersion
+            ? { ...current, explanation: entry.explanation }
+            : current,
+        );
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [lang, draftVersion]);
   const plan = draft ?? restoredPlan;
   const version = plan?.version_id;
   const versionPath = version
