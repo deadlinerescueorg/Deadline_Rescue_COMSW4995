@@ -416,6 +416,28 @@ class PlanStore:
         with self._database() as database:
             return _read_checkins(database, owner, version_id)
 
+    def owner_checkins(self, owner: str) -> list[CheckIn]:
+        """Read every check-in of the owner across all plan versions (read-only)."""
+        with self._database() as database:
+            rows = database.execute(
+                "SELECT session_id, task_id, start, end, outcome, logged_minutes,"
+                " actual_minutes FROM session_checkins WHERE owner = ?"
+                " ORDER BY start, session_id",
+                (owner,),
+            ).fetchall()
+        return [
+            CheckIn(
+                sid,
+                task,
+                datetime.fromisoformat(start),
+                datetime.fromisoformat(end),
+                cast("Outcome", outcome),
+                minutes,
+                actual,
+            )
+            for sid, task, start, end, outcome, minutes, actual in rows
+        ]
+
     def record_checkin(
         self,
         owner: str,
