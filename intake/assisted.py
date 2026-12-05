@@ -99,7 +99,14 @@ EXTRACTION_MAX_TOKENS = 16_384
 # table with a free model); the cap leaves room for the JSON answer.
 REASONING_TOKENS = 4_096
 EXTRACTION_TIMEOUT_ENV = "DEADLINE_EXTRACT_TIMEOUT"
-EXTRACTION_TIMEOUT_SECONDS = 60.0
+# A live gemini-3-flash-preview call took 49.6 s on a one-line input, and a
+# multi-page syllabus has more to read and up to 16,384 output tokens to write.
+# 150 s is about three times that single-line reading. It is a true total
+# deadline for the one request (see ``send_within_deadline``), runs on a
+# threadpool worker rather than a sandbox slot (those guard only the file
+# parsers), and the browser sets no fetch timeout, so nothing upstream cuts it
+# short. A slower provider can raise it to MAX_EXTRACTION_TIMEOUT_SECONDS.
+EXTRACTION_TIMEOUT_SECONDS = 150.0
 MAX_EXTRACTION_TIMEOUT_SECONDS = 240.0
 
 ASSISTANT = "assistant"
@@ -259,7 +266,7 @@ class _Item(BaseModel):
 def extraction_timeout(environ: Mapping[str, str] | None = None) -> float:
     """Return the per-call extraction timeout in seconds.
 
-    ``DEADLINE_EXTRACT_TIMEOUT`` overrides the 60-second default; values that
+    ``DEADLINE_EXTRACT_TIMEOUT`` overrides the 150-second default; values that
     are not numbers or fall outside 0 to 240 seconds use the default.
     """
     env = os.environ if environ is None else environ

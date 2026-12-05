@@ -2,7 +2,7 @@
  * Generate the app icons (`public/icons/`) from one calm design: a soft
  * daybreak sun with a check mark, rising over a green hill.
  *
- * Run with `npm run icons` after changing the artwork. The PNGs are committed,
+ * Run with `npm run icons` after changing the artwork. The icon images are committed,
  * so a normal build and the tests never need this script. It rasterizes the
  * SVG with Playwright's Chromium (already a dev dependency), so no image
  * library is added. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use another

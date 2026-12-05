@@ -15,6 +15,16 @@ export const REASONS = {
   busy: "The assistant is busy, so this uses the standard wording.",
   model_error:
     "The assistant couldn’t answer just now, so this uses the standard wording.",
+  timeout:
+    "The assistant took too long, so this uses the standard wording. You can try again in a moment.",
+  rate_limited:
+    "Your model provider asked for a short pause, so this uses the standard wording. Try again in a minute.",
+  key_rejected:
+    "Your provider didn’t accept the saved key, so this uses the standard wording. You can check it in Settings.",
+  unavailable:
+    "Your model provider isn’t available right now, so this uses the standard wording.",
+  provider_rejected:
+    "Your model provider couldn’t take this request, so this uses the standard wording.",
   token_limit:
     "The assistant’s answer was cut off, so this uses the standard wording.",
   rejected:
