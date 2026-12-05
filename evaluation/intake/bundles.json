@@ -3346,5 +3346,323 @@
     "document": "# Introduction to Digital Humanities - Tufts University, Fall 2025\nStarting in Week 2, we will have a reading quiz approximately every other class. These quizzes\n### 1/3 Labs and midterm projects\nWe will start a lab in class approximately every other week; the lab will be due at 11:59 p.m.\nfollowing the next class.\n",
     "tasks": [],
     "calendar": "exception"
+  },
+  {
+    "bundle": 68,
+    "split": "spanish",
+    "format": "text",
+    "document": "Curso: Introducción a la Programación\nSección 01: lunes y miércoles de 10:00 a 11:30 en el aula B-204.\n\nTarea 1 – Variables y tipos de datos – fecha límite: 29 de noviembre de 2026 a las 23:59\nTarea 2 – Funciones y recursión – se entrega el lunes 7 de diciembre de 2026 a las 17:00\nProyecto final – entrega: 14 de diciembre de 2026, 23:59 h",
+    "tasks": [
+      {
+        "title": "Tarea 1 – Variables y tipos de datos",
+        "course": "Introducción a la Programación",
+        "due": "2026-11-29T23:59",
+        "excerpt": "Tarea 1 – Variables y tipos de datos – fecha límite: 29 de noviembre de 2026 a las 23:59"
+      },
+      {
+        "title": "Tarea 2 – Funciones y recursión",
+        "course": "Introducción a la Programación",
+        "due": "2026-12-07T17:00",
+        "excerpt": "Tarea 2 – Funciones y recursión – se entrega el lunes 7 de diciembre de 2026 a las 17:00"
+      },
+      {
+        "title": "Proyecto final",
+        "course": "Introducción a la Programación",
+        "due": "2026-12-14T23:59",
+        "excerpt": "Proyecto final – entrega: 14 de diciembre de 2026, 23:59 h"
+      }
+    ],
+    "calendar": "weekly"
+  },
+  {
+    "bundle": 69,
+    "split": "spanish",
+    "format": "text",
+    "document": "Curso: Historia Contemporánea\n\nEnsayo 1 – vence a las 11:59 p. m. del miércoles 2 de diciembre de 2026\nReseña del libro – entrega el 9 DE DICIEMBRE DE 2026 a las 6:00 p. m.\nInforme de lectura – vence el viernes 11 de diciembre de 2026 a las 8:00 a. m.",
+    "tasks": [
+      {
+        "title": "Ensayo 1",
+        "course": "Historia Contemporánea",
+        "due": "2026-12-02T23:59",
+        "excerpt": "Ensayo 1 – vence a las 11:59 p. m. del miércoles 2 de diciembre de 2026"
+      },
+      {
+        "title": "Reseña del libro",
+        "course": "Historia Contemporánea",
+        "due": "2026-12-09T18:00",
+        "excerpt": "Reseña del libro – entrega el 9 DE DICIEMBRE DE 2026 a las 6:00 p. m."
+      },
+      {
+        "title": "Informe de lectura",
+        "course": "Historia Contemporánea",
+        "due": "2026-12-11T08:00",
+        "excerpt": "Informe de lectura – vence el viernes 11 de diciembre de 2026 a las 8:00 a. m."
+      }
+    ],
+    "calendar": "transparent"
+  },
+  {
+    "bundle": 70,
+    "split": "spanish",
+    "format": "text",
+    "document": "Curso: Estadística Aplicada\n\nTarea 3 – fecha de entrega: 07/12/2026 a las 18:30\nTarea 4 – fecha de entrega: 15/12/2026 a las 18:30\nQuiz 2 – se entrega el 25/11/2026 a las 10:00\nQuiz 3 – se entrega el 03/12/2026 a las 14:00",
+    "tasks": [
+      {
+        "title": "Tarea 3",
+        "course": "Estadística Aplicada",
+        "due": "2026-12-07T18:30",
+        "excerpt": "Tarea 3 – fecha de entrega: 07/12/2026 a las 18:30"
+      },
+      {
+        "title": "Tarea 4",
+        "course": "Estadística Aplicada",
+        "due": "2026-12-15T18:30",
+        "excerpt": "Tarea 4 – fecha de entrega: 15/12/2026 a las 18:30"
+      },
+      {
+        "title": "Quiz 2",
+        "course": "Estadística Aplicada",
+        "due": "",
+        "excerpt": "Quiz 2 – se entrega el 25/11/2026 a las 10:00"
+      },
+      {
+        "title": "Quiz 3",
+        "course": "Estadística Aplicada",
+        "due": "2026-12-03T14:00",
+        "excerpt": "Quiz 3 – se entrega el 03/12/2026 a las 14:00"
+      }
+    ],
+    "calendar": "all-day"
+  },
+  {
+    "bundle": 71,
+    "split": "spanish",
+    "format": "text",
+    "document": "Curso: Física General I\n\nLaboratorio 1 – entrega antes de las 9 del 30 de noviembre de 2026\nLaboratorio 2 – entrega antes de las 9 de la mañana del 7 de diciembre de 2026\nLaboratorio 3 – entrega el 14 de diciembre de 2026 a la medianoche\nLaboratorio 4 – entrega el 16 de diciembre de 2026 al mediodía",
+    "tasks": [
+      {
+        "title": "Laboratorio 1",
+        "course": "Física General I",
+        "due": "",
+        "excerpt": "Laboratorio 1 – entrega antes de las 9 del 30 de noviembre de 2026"
+      },
+      {
+        "title": "Laboratorio 2",
+        "course": "Física General I",
+        "due": "2026-12-07T09:00",
+        "excerpt": "Laboratorio 2 – entrega antes de las 9 de la mañana del 7 de diciembre de 2026"
+      },
+      {
+        "title": "Laboratorio 3",
+        "course": "Física General I",
+        "due": "",
+        "excerpt": "Laboratorio 3 – entrega el 14 de diciembre de 2026 a la medianoche"
+      },
+      {
+        "title": "Laboratorio 4",
+        "course": "Física General I",
+        "due": "2026-12-16T12:00",
+        "excerpt": "Laboratorio 4 – entrega el 16 de diciembre de 2026 al mediodía"
+      }
+    ],
+    "calendar": "overlap"
+  },
+  {
+    "bundle": 72,
+    "split": "spanish",
+    "format": "text",
+    "document": "Curso: Cálculo II\nSemestre de otoño 2026\n\nTarea 5 – entrega el 29 de noviembre\nTarea 6 – entrega 7/12 a las 23:59\nParcial 2 el 11 de diciembre a las 15:00",
+    "tasks": [
+      {
+        "title": "Tarea 5",
+        "course": "Cálculo II",
+        "due": "",
+        "excerpt": "Tarea 5 – entrega el 29 de noviembre"
+      },
+      {
+        "title": "Tarea 6",
+        "course": "Cálculo II",
+        "due": "",
+        "excerpt": "Tarea 6 – entrega 7/12 a las 23:59"
+      },
+      {
+        "title": "Parcial 2",
+        "course": "Cálculo II",
+        "due": "",
+        "excerpt": "Parcial 2 el 11 de diciembre a las 15:00"
+      }
+    ],
+    "calendar": "floating"
+  },
+  {
+    "bundle": 73,
+    "split": "spanish",
+    "format": "text",
+    "document": "Curso: Química Orgánica\n\n| Evaluación | Fecha de entrega | Peso |\n|---|---|---|\n| Taller 1 | 30 de noviembre de 2026, 23:59 h | 10 % |\n| Taller 2 | 9 de diciembre de 2026, 18:00 h | 10 % |\n| Examen final | 16 de diciembre de 2026 | 40 % |",
+    "tasks": [
+      {
+        "title": "Taller 1",
+        "course": "Química Orgánica",
+        "due": "2026-11-30T23:59",
+        "excerpt": "| Taller 1 | 30 de noviembre de 2026, 23:59 h | 10 % |"
+      },
+      {
+        "title": "Taller 2",
+        "course": "Química Orgánica",
+        "due": "2026-12-09T18:00",
+        "excerpt": "| Taller 2 | 9 de diciembre de 2026, 18:00 h | 10 % |"
+      },
+      {
+        "title": "Examen final",
+        "course": "Química Orgánica",
+        "due": "",
+        "excerpt": "| Examen final | 16 de diciembre de 2026 | 40 % |"
+      }
+    ],
+    "calendar": "exception"
+  },
+  {
+    "bundle": 74,
+    "split": "spanish",
+    "format": "text",
+    "document": "Curso: Biología Celular\n\nExamen parcial el martes 1 de diciembre de 2026 a las 14:00. Vale 20 % de la nota final.\nExamen final el 18 de diciembre de 2026 a las 09:00 h\nPrueba 3 – se entrega el 4 de diciembre de 2026 a las 20:00",
+    "tasks": [
+      {
+        "title": "Examen parcial",
+        "course": "Biología Celular",
+        "due": "2026-12-01T14:00",
+        "excerpt": "Examen parcial el martes 1 de diciembre de 2026 a las 14:00. Vale 20 % de la nota final."
+      },
+      {
+        "title": "Examen final",
+        "course": "Biología Celular",
+        "due": "2026-12-18T09:00",
+        "excerpt": "Examen final el 18 de diciembre de 2026 a las 09:00 h"
+      },
+      {
+        "title": "Prueba 3",
+        "course": "Biología Celular",
+        "due": "2026-12-04T20:00",
+        "excerpt": "Prueba 3 – se entrega el 4 de diciembre de 2026 a las 20:00"
+      }
+    ],
+    "calendar": "weekly"
+  },
+  {
+    "bundle": 75,
+    "split": "spanish",
+    "format": "text",
+    "document": "Curso: Ética Profesional\n\nEl horario de atención es el martes 3 de noviembre de 2026 a las 15:00.\nLa fecha límite para dar de baja la asignatura es el 20 de noviembre de 2026.\nSesión de repaso del examen final – jueves 10 de diciembre de 2026 a las 16:00\nClase cancelada: 5 de noviembre de 2026\nLas tareas no se aceptan fuera de plazo.\nEnsayo – fecha límite: 11 de diciembre de 2026 a las 23:59",
+    "tasks": [
+      {
+        "title": "Ensayo",
+        "course": "Ética Profesional",
+        "due": "2026-12-11T23:59",
+        "excerpt": "Ensayo – fecha límite: 11 de diciembre de 2026 a las 23:59"
+      }
+    ],
+    "calendar": "transparent"
+  },
+  {
+    "bundle": 76,
+    "split": "spanish",
+    "format": "text",
+    "document": "Curso: Sociología\n\nReseña crítica – entrega el próximo viernes\nProyecto de grupo – fecha límite: semana 3\nInforme final – entrega: viernes 18 de diciembre de 2026 antes de las 23:00",
+    "tasks": [
+      {
+        "title": "Reseña crítica",
+        "course": "Sociología",
+        "due": "",
+        "excerpt": "Reseña crítica – entrega el próximo viernes"
+      },
+      {
+        "title": "Proyecto de grupo",
+        "course": "Sociología",
+        "due": "",
+        "excerpt": "Proyecto de grupo – fecha límite: semana 3"
+      },
+      {
+        "title": "Informe final",
+        "course": "Sociología",
+        "due": "2026-12-18T23:00",
+        "excerpt": "Informe final – entrega: viernes 18 de diciembre de 2026 antes de las 23:00"
+      }
+    ],
+    "calendar": "all-day"
+  },
+  {
+    "bundle": 77,
+    "split": "spanish",
+    "format": "text",
+    "document": "Course: Spanish 201 – Intermediate Spanish\nTarea 1 (written homework) is due 07/12/2026 at 5 PM.\nFinal composition – due Dec 14, 2026 at 11:59 PM.",
+    "tasks": [
+      {
+        "title": "Tarea 1 (written homework)",
+        "course": "Spanish 201 – Intermediate Spanish",
+        "due": "",
+        "excerpt": "Tarea 1 (written homework) is due 07/12/2026 at 5 PM."
+      },
+      {
+        "title": "Final composition",
+        "course": "Spanish 201 – Intermediate Spanish",
+        "due": "2026-12-14T23:59",
+        "excerpt": "Final composition – due Dec 14, 2026 at 11:59 PM."
+      }
+    ],
+    "calendar": "overlap"
+  },
+  {
+    "bundle": 78,
+    "split": "spanish",
+    "format": "text",
+    "document": "CURSO: ÁLGEBRA LINEAL\n\nTAREA 1 – ENTREGA EL MIERCOLES 2 DE DICIEMBRE DE 2026 A LAS 11:59 P. M.\nTarea 2 – entrega el viernes 4 de dic. de 2026 a las 23:59 hrs\nLaboratorio 3 – fecha límite: 11 dic 2026, 14:30",
+    "tasks": [
+      {
+        "title": "TAREA 1",
+        "course": "ÁLGEBRA LINEAL",
+        "due": "2026-12-02T23:59",
+        "excerpt": "TAREA 1 – ENTREGA EL MIERCOLES 2 DE DICIEMBRE DE 2026 A LAS 11:59 P. M."
+      },
+      {
+        "title": "Tarea 2",
+        "course": "ÁLGEBRA LINEAL",
+        "due": "2026-12-04T23:59",
+        "excerpt": "Tarea 2 – entrega el viernes 4 de dic. de 2026 a las 23:59 hrs"
+      },
+      {
+        "title": "Laboratorio 3",
+        "course": "ÁLGEBRA LINEAL",
+        "due": "2026-12-11T14:30",
+        "excerpt": "Laboratorio 3 – fecha límite: 11 dic 2026, 14:30"
+      }
+    ],
+    "calendar": "floating"
+  },
+  {
+    "bundle": 79,
+    "split": "spanish",
+    "format": "text",
+    "document": "Curso: Programación Web\n\nProyecto 2 – entrega el 16/12/2026, 23:59\nProyecto 3 – entrega el 11/12/2026, 22:00\nProyecto final – fecha límite: 21 de diciembre de 2026 a las 22:00 (hora del este)",
+    "tasks": [
+      {
+        "title": "Proyecto 2",
+        "course": "Programación Web",
+        "due": "2026-12-16T23:59",
+        "excerpt": "Proyecto 2 – entrega el 16/12/2026, 23:59"
+      },
+      {
+        "title": "Proyecto 3",
+        "course": "Programación Web",
+        "due": "2026-12-11T22:00",
+        "excerpt": "Proyecto 3 – entrega el 11/12/2026, 22:00"
+      },
+      {
+        "title": "Proyecto final",
+        "course": "Programación Web",
+        "due": "",
+        "excerpt": "Proyecto final – fecha límite: 21 de diciembre de 2026 a las 22:00 (hora del este)"
+      }
+    ],
+    "calendar": "exception"
   }
 ]
