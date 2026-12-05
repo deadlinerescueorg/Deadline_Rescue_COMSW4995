@@ -37,6 +37,7 @@ import AppearanceSettings from "./AppearanceSettings.jsx";
 import AssistantSettings from "./AssistantSettings.jsx";
 import BusyTimes from "./BusyTimes.jsx";
 import CalendarFeed from "./CalendarFeed.jsx";
+import CalendarReminders from "./CalendarReminders.jsx";
 import CalendarImport from "./CalendarImport.jsx";
 import Checklist from "./Checklist.jsx";
 import DeleteAllData from "./DeleteAllData.jsx";
@@ -274,10 +275,11 @@ export default function App() {
    * @param {() => Promise<string|void>} task Returns the success message.
    * @param {(error: Error|null) => (HTMLElement|null|undefined)} [focus]
    *   Chooses what to focus afterwards; defaults to nothing.
+   * @param {string} [waiting] Status shown while the task runs.
    */
-  async function run(section, task, focus) {
+  async function run(section, task, focus, waiting = "Working…") {
     setWorking(true);
-    setFeedback({ section, status: "Working…", error: "" });
+    setFeedback({ section, status: waiting, error: "" });
     try {
       const status = await task();
       setFeedback({ section, status: status ?? "", error: "" });
@@ -399,6 +401,11 @@ export default function App() {
           : draftsRef.current.length
             ? headings.review.current
             : extractField.current,
+      // The student's model can take a minute or two; the built-in reader is
+      // instant, so only a saved key gets the longer promise.
+      loadModelKey()
+        ? "Reading your syllabus… this can take a minute or two"
+        : undefined,
     );
   }
 
@@ -1204,6 +1211,7 @@ export default function App() {
             headingRef={headings.busy}
           />
           <SavedDocuments key={generation} disabled={busy} />
+          <CalendarReminders key={generation} />
           <CalendarFeed key={generation} />
           <section aria-labelledby="history-title" className="panel">
             <h2 id="history-title">Plan history</h2>

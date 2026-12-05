@@ -17,6 +17,7 @@ from unittest.mock import patch
 import httpx2
 
 from evaluation.intake import run
+from intake import calendars, pdf
 from intake.api import app, model_transport
 
 
@@ -168,6 +169,24 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(dev["deadline_recall"], want)
         self.assertTrue(all(b["round_trip_tasks"] for b in report["bundles"]))
         self.assertTrue(all(b["round_trip_calendar"] for b in report["bundles"]))
+
+    def test_replay_ignores_the_sandbox_wall_clock_budget(self) -> None:
+        """A starved host must not turn the parser's 10-15 s budget into a 422.
+
+        The calendar and PDF readers run in child processes with a wall-clock
+        budget. Under CPU load a child can miss it, which once failed the
+        evaluation on ``/api/intake/calendar``. The replay checks parsing,
+        not host speed, so it lifts the budget; here the budget is made
+        impossibly small and the replay must still pass.
+        """
+        cases = [c for c in run.load_bundles() if c["bundle"] in {1, 2}]
+        with (
+            patch.object(calendars, "TIME_LIMIT_SECONDS", 0.0),
+            patch.object(pdf, "TIME_LIMIT_SECONDS", 0.0),
+        ):
+            report = run.evaluate(cases)
+        self.assertTrue(all(b["round_trip_calendar"] for b in report["bundles"]))
+        self.assertTrue(all(b["round_trip_tasks"] for b in report["bundles"]))
 
     def test_main_prints_to_stdout(self) -> None:
         """Without ``--output`` the scorecard goes to standard output."""

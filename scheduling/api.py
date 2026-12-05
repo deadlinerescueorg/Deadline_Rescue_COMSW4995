@@ -4,6 +4,8 @@ import json
 import logging
 import os
 import sqlite3
+import threading
+from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
@@ -65,7 +67,7 @@ from .feed import (
     new_token,
 )
 from .intake_adapter import IntakeScheduleRequest, request_from_intake
-from .models import ScheduleRequest, Session, as_utc
+from .models import BLOCK_MINUTES, ScheduleRequest, Session, as_utc
 from .pace_report import (
     PaceReport,
     apply_suggestions,
@@ -78,8 +80,10 @@ from .plan_store import (
     MAX_UNAPPROVED_DRAFTS,
     PlanStore,
     StaleConstraintsError,
+    StaleReminderError,
     UnreadableVersionError,
 )
+from .reminders import REMINDER_CHOICES
 from .replan import PlanDiff, ReplanResult, replan_schedule
 from .solver import SolveResult, SolveStatus, solve_schedule
 from .validation import TaskShortfall, task_shortfalls, validate_schedule
@@ -413,6 +417,68 @@ class SolvedInputs:
         return _input_revision(self.inputs, self.constraints)
 
 
+# Triage answers by request. Equally weighted tasks can compete for one short
+# stretch, and the solver runs in parallel, so two solves of the same request
+# may leave different tasks short. The preview's at-risk ranking and the
+# extension-email endpoint both ask "which tasks does triage leave short?"; they
+# must get one answer, so it is solved once and shared. Free study blocks
+# depend on ``now`` only through the half-hour grid, so ``now`` is floored to
+# it in the key; entries age out as the clock moves on.
+_TRIAGE_CACHE: OrderedDict[ScheduleRequest, SolveResult] = OrderedDict()
+_TRIAGE_CACHE_SIZE = 16
+_TRIAGE_LOCK = threading.Lock()
+
+
+def _grid_now(request: ScheduleRequest) -> ScheduleRequest:
+    """Return ``request`` with ``now`` floored to the 30-minute block grid."""
+    moment = as_utc(request.now)
+    floored = moment.replace(
+        minute=moment.minute - moment.minute % BLOCK_MINUTES,
+        second=0,
+        microsecond=0,
+    )
+    return replace(request, now=floored)
+
+
+def triage_cache_clear() -> None:
+    """Forget every shared triage answer (used by tests)."""
+    with _TRIAGE_LOCK:
+        _TRIAGE_CACHE.clear()
+
+
+def triage_result(request: ScheduleRequest) -> SolveResult:
+    """Return the best-plan-anyway outcome of ``request``, solved once.
+
+    The preview's ``at_risk`` list and the extension-email endpoint both read
+    their shortfalls from here, so the assignment the picker starts on is
+    always one the endpoint agrees is short.
+
+    Raises:
+        Exception: Whatever the solver raises; failures are not cached.
+    """
+    key = _grid_now(request)
+    with _TRIAGE_LOCK:
+        if key in _TRIAGE_CACHE:
+            _TRIAGE_CACHE.move_to_end(key)
+            return _TRIAGE_CACHE[key]
+    result = solve_schedule(request, triage=True)
+    if result.status not in (
+        SolveStatus.FEASIBLE,
+        SolveStatus.OPTIMAL,
+        SolveStatus.TRIAGE,
+    ):
+        # A timeout or solver error is not an answer worth sharing; the next
+        # reader should try again.
+        return result
+    with _TRIAGE_LOCK:
+        # A concurrent solve of the same request may have finished first;
+        # keep its answer so every reader sees one.
+        result = _TRIAGE_CACHE.setdefault(key, result)
+        while len(_TRIAGE_CACHE) > _TRIAGE_CACHE_SIZE:
+            _TRIAGE_CACHE.popitem(last=False)
+    return result
+
+
 def _at_risk(request: ScheduleRequest, result: SolveResult) -> tuple[str, ...]:
     """Name the tasks an infeasible request would leave short, worst first.
 
@@ -423,7 +489,7 @@ def _at_risk(request: ScheduleRequest, result: SolveResult) -> tuple[str, ...]:
     if result.status != SolveStatus.INFEASIBLE:
         return ()
     try:
-        triage = solve_schedule(request, triage=True)
+        triage = triage_result(request)
     except Exception:
         # Advisory only: never lose the infeasible answer the student asked for.
         logger.exception("Could not rank the at-risk assignments")
@@ -830,7 +896,12 @@ def download_calendar(version_id: str, owner: Owner, store: PlanStorage) -> Resp
     if latest is None or latest.version_id != plan.version_id:
         raise HTTPException(409, "Download the latest approved version.")
     try:
-        calendar = export_plan_ics(latest, owner=owner, version_id=version_id)
+        calendar = export_plan_ics(
+            latest,
+            owner=owner,
+            version_id=version_id,
+            reminder_minutes=store.reminder_minutes(owner),
+        )
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
     return Response(
@@ -987,7 +1058,13 @@ def read_feed(
         granted = _feed_access(limits, digest, owner)
         if isinstance(granted, Response):
             return granted
-        body = export_feed_ics(store.latest_approved_strict(granted), owner=granted)
+        # The setting is read per request, so a change reaches the calendar app
+        # on its next refresh.
+        body = export_feed_ics(
+            store.latest_approved_strict(granted),
+            owner=granted,
+            reminder_minutes=store.reminder_minutes(granted),
+        )
     except sqlite3.Error:
         logger.exception("The feed store could not be read.")
         return _feed_error(503, {"Retry-After": "60"})
@@ -1047,6 +1124,52 @@ def save_constraints(
     except StaleConstraintsError:
         raise HTTPException(409, STALE_LIMITS) from None
     return ConstraintsRecord(**saved.model_dump(), revision=revision)
+
+
+class ReminderRecord(BaseModel):
+    """The calendar reminder lead time (``/reminders``).
+
+    ``minutes`` is 0 (Off), 5, 10, 15 or 30. ``revision`` is 0 until the first
+    save; a PUT that carries it is refused with 409 when another tab saved
+    since, and omitting it saves unconditionally.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    minutes: int
+    revision: int | None = Field(default=None, ge=0)
+
+
+STALE_REMINDER = "Your reminder changed in another tab. Here is the latest."
+
+
+@router.get("/reminders")
+def read_reminders(owner: Owner, store: PlanStorage) -> ReminderRecord:
+    """Return how long before a session the calendar reminds the student."""
+    minutes, revision = store.reminder_state(owner)
+    return ReminderRecord(minutes=minutes, revision=revision)
+
+
+@router.put("/reminders")
+def save_reminders(
+    body: ReminderRecord, owner: Owner, store: PlanStorage
+) -> ReminderRecord:
+    """Save the reminder lead time. It never makes an approved plan stale.
+
+    Raises:
+        HTTPException: 422 for a lead time that is not offered; 409 when
+            ``revision`` is given and the setting changed since.
+    """
+    if body.minutes not in REMINDER_CHOICES:
+        raise HTTPException(
+            422, f"Choose Off or one of {list(REMINDER_CHOICES[1:])} minutes."
+        )
+    try:
+        minutes, revision = store.save_reminder(
+            owner, body.minutes, expected_revision=body.revision
+        )
+    except StaleReminderError:
+        raise HTTPException(409, STALE_REMINDER) from None
+    return ReminderRecord(minutes=minutes, revision=revision)
 
 
 app = FastAPI(title="Deadline Rescue · Scheduling preview")

@@ -5,10 +5,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import NAMESPACE_URL, uuid5
 
-from icalendar import Calendar, Event
+from icalendar import Alarm, Calendar, Event
 
 from .checkins import session_blocks
 from .models import ScheduleRequest, Session, as_utc
+from .reminders import DEFAULT_REMINDER_MINUTES, check_reminder_minutes
 from .validation import validate_schedule
 
 _SUMMARY_CONTROLS = dict.fromkeys((*range(32), 127), " ")
@@ -37,8 +38,17 @@ class StoredPlanVersion:
     triage: bool = False
 
 
-def export_plan_ics(plan: StoredPlanVersion, *, owner: str, version_id: str) -> bytes:
+def export_plan_ics(
+    plan: StoredPlanVersion,
+    *,
+    owner: str,
+    version_id: str,
+    reminder_minutes: int = DEFAULT_REMINDER_MINUTES,
+) -> bytes:
     """Return every session of the authorized snapshot as calendar events.
+
+    Each event gets a display alarm ``reminder_minutes`` before it starts
+    (0 means none); see :mod:`scheduling.reminders`.
 
     Back-to-back 30-minute blocks of one task are merged into one event, as
     in the UI. Sessions that have already passed are exported too, so the
@@ -59,10 +69,15 @@ def export_plan_ics(plan: StoredPlanVersion, *, owner: str, version_id: str) -> 
         raise ValueError("The approved plan failed independent validation.")
     if not plan.sessions:
         raise ValueError("The approved plan has no study sessions.")
-    return _calendar_bytes(plan, owner)
+    return _calendar_bytes(plan, owner, reminder_minutes=reminder_minutes)
 
 
-def export_feed_ics(plan: StoredPlanVersion | None, *, owner: str) -> bytes:
+def export_feed_ics(
+    plan: StoredPlanVersion | None,
+    *,
+    owner: str,
+    reminder_minutes: int = DEFAULT_REMINDER_MINUTES,
+) -> bytes:
     """Return the calendar a subscription serves for ``owner``'s latest approval.
 
     The events and their stable UIDs are exactly those of
@@ -83,13 +98,34 @@ def export_feed_ics(plan: StoredPlanVersion | None, *, owner: str) -> bytes:
             raise PermissionError("Only an approved plan of this owner can be served.")
         if validate_schedule(plan.request, plan.sessions, partial=plan.triage):
             raise ValueError("The approved plan failed independent validation.")
-    return _calendar_bytes(plan, owner, feed=True)
+    return _calendar_bytes(plan, owner, feed=True, reminder_minutes=reminder_minutes)
+
+
+def _alarm(title: str, minutes: int) -> Alarm:
+    """A display alarm ``minutes`` before an event, naming only its title.
+
+    The text reuses the event's already-sanitized summary title, so a reminder
+    never shows more than the event does. Escaping and line folding are done
+    by the iCalendar writer.
+    """
+    alarm = Alarm()
+    alarm.add("action", "DISPLAY")
+    unit = "minute" if minutes == 1 else "minutes"
+    what = f"Study session for {title}" if title else "Your study session"
+    alarm.add("description", f"{what} starts in {minutes} {unit}")
+    alarm.add("trigger", timedelta(minutes=-minutes))
+    return alarm
 
 
 def _calendar_bytes(
-    plan: StoredPlanVersion | None, owner: str, *, feed: bool = False
+    plan: StoredPlanVersion | None,
+    owner: str,
+    *,
+    feed: bool = False,
+    reminder_minutes: int = DEFAULT_REMINDER_MINUTES,
 ) -> bytes:
     """Render ``plan``'s blocks (none when ``plan`` is None) as iCalendar."""
+    check_reminder_minutes(reminder_minutes)
     calendar = Calendar()
     calendar.add("prodid", _PRODID)
     calendar.add("version", "2.0")
@@ -115,5 +151,7 @@ def _calendar_bytes(
             titles.get(session.task_id, "").translate(_SUMMARY_CONTROLS).split()
         )
         event.add("summary", title or "Study session")
+        if reminder_minutes:
+            event.add_component(_alarm(title, reminder_minutes))
         calendar.add_component(event)
     return bytes(calendar.to_ical())

@@ -58,12 +58,13 @@ from scheduling.api import (
     SchedulePreview,
     current_version,
     delete_workspace_data,
+    triage_result,
     workspace_request,
 )
 from scheduling.api import app as scheduling_app
 from scheduling.models import ScheduleRequest
 from scheduling.plan_store import PlanStore
-from scheduling.solver import SolveStatus, solve_schedule
+from scheduling.solver import SolveStatus
 from scheduling.validation import TaskShortfall, task_shortfalls
 
 from . import extension, identity
@@ -78,7 +79,7 @@ from .byok import (
 )
 from .byok import UserModelSettings as UserModel
 from .guardrails import MAX_MESSAGE_CHARS
-from .llm import ChatModel, ModelError, ModelErrorKind, timeout_from_env
+from .llm import ChatModel, ModelError, timeout_from_env
 from .loop import TurnResult, run_turn
 from .memory import ActionEntry, ActionStatus, AgentStore, ChatMessage, Proposal
 from .messages import (
@@ -505,7 +506,10 @@ def _cut_short(
             start_date=body.start_date, timezone=_timezone(body.timezone)
         )
         request = workspace_request(ws.owner, window, ws.now, ws.plans).request
-        result = solve_schedule(request, triage=True)
+        # The same answer the preview's at-risk ranking read (see
+        # ``triage_result``), so the picker's default is never a task this
+        # route calls fitting.
+        result = triage_result(request)
         if result.status not in (
             SolveStatus.FEASIBLE,
             SolveStatus.OPTIMAL,
@@ -590,11 +594,7 @@ def extension_draft(
                 extension.build_prompt(facts), ()
             )
         except ModelError as error:
-            reason = (
-                extension.Reason.TRUNCATED
-                if error.kind is ModelErrorKind.TRUNCATED
-                else extension.Reason.MODEL_ERROR
-            )
+            reason = extension.reason_for_error(error.kind)
         else:
             paragraph = extension.check_paragraph(reply.content, facts)
             if paragraph is None:
