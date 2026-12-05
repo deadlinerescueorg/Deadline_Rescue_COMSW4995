@@ -118,6 +118,7 @@ function background(path, options, plan, extra = {}) {
       path === AGENT_HISTORY ||
       path === CONSTRAINTS ||
       path === FEED ||
+      path === "/api/scheduling/reminders" ||
       path === DOCUMENTS ||
       path === PACE
     )
