@@ -1776,6 +1776,213 @@ summary {
   width: 6.5rem;
 }
 
+/* ---------- Today and the focus view ---------- */
+
+.focus-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.focus-status .status-line:empty {
+  display: none;
+}
+
+.today {
+  margin: 1rem 0;
+  padding: 0.85rem 1rem;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+}
+
+.today h3 {
+  margin: 0 0 0.25rem;
+}
+
+.today__list {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.today__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--line);
+}
+
+.today__what {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 10rem;
+}
+
+.today__what span {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+/* A quiet, full-screen room: page colours, nothing else on screen. */
+.focus {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: clamp(1rem, 4vw, 2.5rem);
+  background: var(--fog);
+  color: var(--ink);
+}
+
+.focus__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.focus__label {
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+}
+
+.focus__body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  width: min(100%, 40rem);
+  margin: 0 auto;
+  padding: 2rem 0;
+  text-align: center;
+}
+
+.focus__title {
+  font-family: var(--serif);
+  font-size: clamp(1.8rem, 5vw, 2.6rem);
+  font-weight: 450;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+.focus__planned,
+.focus__lead {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: clamp(1rem, 2.6vw, 1.15rem);
+}
+
+.focus__lead {
+  color: var(--ink);
+}
+
+.focus__clock {
+  margin: 0.5rem 0 0;
+  font-size: clamp(4rem, 22vw, 9rem);
+  font-weight: 300;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--pine-strong);
+}
+
+.focus__clock.is-paused {
+  opacity: 0.6;
+}
+
+.focus__bar {
+  width: min(100%, 24rem);
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--lichen);
+  overflow: hidden;
+}
+
+.focus__bar span {
+  display: block;
+  height: 100%;
+  background: var(--pine);
+  border-radius: inherit;
+}
+
+.focus__actions,
+.focus__quiet,
+.focus__form {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.focus__actions button {
+  min-width: 8.5rem;
+  min-height: 3rem;
+  font-size: 1.05rem;
+}
+
+.focus__form label,
+.focus__fix label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.95rem;
+  text-align: left;
+}
+
+.focus__form input,
+.focus__fix input {
+  width: 7rem;
+}
+
+.focus__fix {
+  margin-top: 0.5rem;
+  color: var(--ink-soft);
+}
+
+.focus__fix summary {
+  cursor: pointer;
+}
+
+.focus__fix[open] label {
+  margin-top: 0.5rem;
+}
+
+.focus__chime {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 1.25rem;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+}
+
+.focus__quiet button {
+  border-color: transparent;
+}
+
+/* The bar eases between seconds only when motion is welcome. */
+@media (prefers-reduced-motion: no-preference) {
+  .focus__bar span {
+    transition: width 900ms linear;
+  }
+
+  .focus__body {
+    animation: settle 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+}
+
 .tag--ask {
   text-decoration: none;
   background: var(--paper);

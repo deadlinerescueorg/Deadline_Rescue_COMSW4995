@@ -57,6 +57,7 @@ import { loadModelKey } from "./modelKey.js";
 import { useOffline, writesBlocked } from "./offline.js";
 import { clearOfflineData } from "./serviceWorker.js";
 import { cleanTitle, durationShort } from "./plan.js";
+import { clearTimer } from "./focusTimer.js";
 import { loadReview, saveReview } from "./persist.js";
 import PaceSuggestions from "./PaceSuggestions.jsx";
 import PlanningWindow from "./PlanningWindow.jsx";
@@ -721,8 +722,10 @@ export default function App() {
           deleteFailure(e, "workspace", "Deleting all data");
         }
         // Start over as a brand-new workspace (the server cleared the cookie)
-        // and drop the offline copies of the old one.
+        // and drop the offline copies of the old one. A focus timer belongs
+        // to a deleted plan now; forget it too.
         await clearOfflineData();
+        clearTimer();
         setDrafts([]);
         setRestoredPlan(null);
         setAgentDraft(null);

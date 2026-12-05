@@ -9,6 +9,13 @@ A check-in is recorded at most once per ``(owner, version_id, session_id)``:
 the first answer wins and later attempts, even with another outcome, return it
 unchanged. ``done`` logs the session's minutes, ``partly`` logs the minutes the
 student chose and ``missed`` logs nothing.
+
+Logged work is progress against the estimate and is capped at what the
+assignment has left, because the planner and the validator rely on it never
+exceeding the estimate. A check-in made from the focus timer also stores
+``actual_minutes``, the time the timer really measured. It is kept apart from
+the logged minutes and never touches progress; pace learning reads it so that
+sessions which ran long (or finished early) teach the true pace.
 """
 
 from collections.abc import Iterable
@@ -84,6 +91,9 @@ class CheckIn:
 
     ``logged_minutes`` is the work actually added to the assignment, which can
     be less than the answer implies when the assignment had less left to do.
+    ``actual_minutes`` is the focus timer's measure of the time really spent
+    (pauses excluded), or ``None`` for a check-in made without the timer. It
+    is never capped by the estimate and never logged as progress.
     """
 
     session_id: str
@@ -92,3 +102,4 @@ class CheckIn:
     end: datetime
     outcome: Outcome
     logged_minutes: int
+    actual_minutes: int | None = None

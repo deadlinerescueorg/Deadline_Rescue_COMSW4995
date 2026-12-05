@@ -8,7 +8,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, cast
@@ -695,14 +695,25 @@ def approve_version(
     return ApprovalReceipt(approved.version_id, cast("datetime", approved.approved_at))
 
 
+# A focus session may begin a little before its planned start (the UI offers
+# "Start session" this early), so a check-in is accepted from then on.
+EARLY_CHECK_IN = timedelta(minutes=15)
+
+
 class CheckInRequest(BaseModel):
-    """How one planned session went; ``minutes`` only for ``partly``."""
+    """How one planned session went; ``minutes`` only for ``partly``.
+
+    ``actual_minutes`` comes from the focus timer: the minutes it measured
+    (pauses excluded). It is optional, only for ``done`` and ``partly``, and
+    is stored for pace learning without changing the work logged.
+    """
 
     model_config = ConfigDict(extra="forbid")
     task_id: Short
     start: AwareDatetime
     outcome: Outcome
     minutes: int | None = Field(default=None, gt=0, le=24 * 60)
+    actual_minutes: int | None = Field(default=None, gt=0, le=24 * 60)
 
 
 @dataclass(frozen=True)
@@ -712,7 +723,8 @@ class CheckInReceipt:
     ``already_recorded`` marks a repeat tap or retry: nothing new was logged and
     the original answer is returned. ``superseded`` marks a check-in on a
     version that is no longer the latest approval; the work was still logged
-    but the client should not offer a replan from it.
+    but the client should not offer a replan from it. ``actual_minutes`` is
+    the focus timer's real minutes stored with the first answer, or ``None``.
     """
 
     session_id: str
@@ -721,6 +733,7 @@ class CheckInReceipt:
     end: datetime
     outcome: Outcome
     logged_minutes: int
+    actual_minutes: int | None
     already_recorded: bool
     superseded: bool
 
@@ -740,8 +753,13 @@ def check_in_session(
     because the student really did the work (or not) under that plan: work is
     logged, and the receipt says ``superseded`` so no replan is offered from a
     stale plan. A draft that was never approved is refused (409), as is a
-    session that has not ended (409). Raises 422 when the session is not in
-    the plan or ``minutes`` does not fit the outcome and session length.
+    session more than ``EARLY_CHECK_IN`` from its start (409); after that it
+    is accepted before its planned end, which is how the focus timer's "I'm
+    done" checks in. Raises
+    422 when the session is not in the plan, ``minutes`` does not fit the
+    outcome and session length, or ``actual_minutes`` comes with ``missed``.
+    The timer's ``actual_minutes`` is stored with the check-in (first answer
+    wins) and never logged as work, so progress stays capped at the estimate.
     """
     plan = _owned_version(owner, version_id, store)
     if plan.approved_at is None:
@@ -760,14 +778,16 @@ def check_in_session(
     )
     if block is None:
         raise HTTPException(422, "That session is not part of this plan.")
-    if block.end > now:
-        raise HTTPException(409, "That session has not ended yet.")
+    if block.start - EARLY_CHECK_IN > now:
+        raise HTTPException(409, "That session has not started yet.")
     length = int((block.end - block.start).total_seconds() // 60)
     planned = {"done": length, "partly": body.minutes, "missed": 0}[body.outcome]
     if body.outcome == "partly" and (body.minutes is None or body.minutes > length):
         raise HTTPException(422, f"Choose 1 to {length} minutes for a partial session.")
     if body.outcome != "partly" and body.minutes is not None:
         raise HTTPException(422, "Minutes only apply to a partly done session.")
+    if body.outcome == "missed" and body.actual_minutes is not None:
+        raise HTTPException(422, "Timed minutes only apply to work you did.")
     # Work belongs to the local day(s) it was planned on, in the plan's zone.
     # A session over local midnight is split so each day's study limit is
     # charged for its own share. The block comes from the stored plan, never
@@ -778,7 +798,13 @@ def check_in_session(
     session_id = session_id_for(block.task_id, block.start)
     entry_id = str(uuid5(NAMESPACE_URL, f"checkin:{owner}:{version_id}:{session_id}"))
     checkin = CheckIn(
-        session_id, block.task_id, block.start, block.end, body.outcome, 0
+        session_id,
+        block.task_id,
+        block.start,
+        block.end,
+        body.outcome,
+        0,
+        body.actual_minutes,
     )
 
     # Every local day the session touches, whatever this answer's minutes.
@@ -830,6 +856,7 @@ def check_in_session(
         stored.end,
         stored.outcome,
         stored.logged_minutes,
+        stored.actual_minutes,
         already_recorded=existed,
         superseded=latest is None or latest.version_id != version_id,
     )

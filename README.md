@@ -132,10 +132,27 @@ offer **Fit the rest into my week** (so does **Done** after the last session),
 which runs the usual replan and shows why sessions moved. **Delete all my
 data** removes check-ins too. Details: [docs/design.md](docs/design.md#session-check-ins).
 
+### Focus timer
+
+Today's sessions (from 15 minutes before they begin) and sessions waiting
+for a check-in have **Start session**.
+It opens a calm full-screen view with the assignment, a large clock counting
+toward the planned length, **Pause**/**Resume** and **I'm done**, plus an
+optional soft chime at the planned end (off unless you turn it on). It works
+on phones and in every theme, and stays still when your device asks for
+reduced motion. The timer keeps its start time and pauses in this browser, so
+a reload picks it up where it was; one session runs at a time. **I'm done**
+asks "How did it go?" with Done, Partly or Missed already filled in from the
+real time, through the same check-in as above. The real minutes are kept
+beside your logged progress (which still stops at the estimate), so pace
+suggestions learn when sessions run long or finish early. Details:
+[docs/scheduling.md](docs/scheduling.md#pace-learning).
+
 ### Pace suggestions
 
 After you finish a few assignments, the app can notice when your estimates
-were short (you raised an estimate while working on a task) and offer, calmly
+were short (a timed session ran long, or you raised an estimate while
+working on a task) and offer, calmly
 and only as an option, to give tasks still in progress a little more room:
 "You've tended to need about 20% more time than estimated on your
 assignments. Plan with that?" Each suggestion can be used, or set aside with

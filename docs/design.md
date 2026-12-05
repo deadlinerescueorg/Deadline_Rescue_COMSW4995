@@ -365,10 +365,11 @@ again.
 
 A session is a run of back-to-back 30-minute blocks of one assignment (the
 card on the week grid). `POST /api/scheduling/versions/{id}/checkins` takes
-`{task_id, start, outcome, minutes?}` for the session starting at `start` and
-stores one row per `(owner, version, session)` in `session_checkins` (plan
-store; the table came with schema version 2, and the store is now at
-version 4). The session id is `task_id@UTC start`.
+`{task_id, start, outcome, minutes?, actual_minutes?}` for the session
+starting at `start` and stores one row per `(owner, version, session)` in
+`session_checkins` (plan store; the table came with schema version 2,
+`actual_minutes` with version 5, the current one). The session id is
+`task_id@UTC start`.
 
 - **Outcomes.** `done` logs the whole session, `partly` logs `minutes`
   (1 to the session length) and `missed` logs nothing. Work goes through the
@@ -381,8 +382,15 @@ version 4). The session id is `task_id@UTC start`.
 - **Idempotent.** The first answer wins. A repeat, even with another outcome,
   returns it with `already_recorded: true` and logs nothing.
 - **Refusals.** 404 for an unknown version, 409 for an unapproved draft or a
-  session that has not ended, 422 for a session not in the plan or minutes
-  that do not fit the outcome.
+  session more than 15 minutes from its start, 422 for a session not in the
+  plan or minutes that do not fit the outcome. From then on a session is
+  accepted before its planned end, so the focus timer (which can start that
+  early) can check in at "I'm done"; the "How did it go?" list still waits
+  for the end.
+- **Real minutes.** A check-in from the focus timer may carry
+  `actual_minutes` (not with `missed`). It is stored with the first answer
+  and read only by pace learning; the work logged is the same as without it,
+  so progress stays capped at the estimate.
 - **Older approved versions.** A check-in on a version that is no longer the
   latest approval is accepted: the student really did (or skipped) the work,
   so it is logged. The receipt says `superseded: true` and the UI offers no

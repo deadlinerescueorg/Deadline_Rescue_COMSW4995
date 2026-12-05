@@ -24,18 +24,20 @@ from .checkins import CheckIn, Outcome
 from .constraints import StudentConstraints
 from .export import StoredPlanVersion
 from .models import ScheduleRequest, Session, as_utc
-from .pace import PaceSample
+from .pace import PaceSample, real_minutes, timed_minutes
 from .reminders import DEFAULT_REMINDER_MINUTES, check_reminder_minutes
 from .validation import validate_schedule
 
 MAX_UNAPPROVED_DRAFTS = 50
 # PRAGMA user_version 1 added plan_versions.approval_seq; 2 added session_checkins;
-# 3 added pace_tasks; 4 added workspace_constraints.revision.
+# 3 added pace_tasks; 4 added workspace_constraints.revision; 5 added
+# session_checkins.actual_minutes.
 _APPROVAL_SEQUENCE_VERSION = 1
 _CHECKINS_VERSION = 2
 _PACE_VERSION = 3
 _CONSTRAINT_REVISION_VERSION = 4
-_SCHEMA_VERSION = _CONSTRAINT_REVISION_VERSION
+_ACTUAL_MINUTES_VERSION = 5
+_SCHEMA_VERSION = _ACTUAL_MINUTES_VERSION
 _PACE_TABLE = (
     "CREATE TABLE IF NOT EXISTS pace_tasks ("
     " owner TEXT NOT NULL, task TEXT NOT NULL, course TEXT NOT NULL,"
@@ -336,16 +338,35 @@ class PlanStore:
         """Return one sample per finished, never-adjusted task.
 
         Finished means the logged minutes reached the estimate. The sample
-        compares the first estimate with the minutes it took in the end.
+        compares the first estimate with the minutes it took in the end:
+        the logged minutes, except that sessions checked in from the focus
+        timer count at the minutes the timer measured (``pace.real_minutes``,
+        each bounded by ``pace.timed_minutes``). Those check-ins are summed
+        across every version of the plan, just as the work they logged is.
         """
         with self._database() as database:
             rows = database.execute(
-                "SELECT course, first_minutes, logged FROM pace_tasks"
+                "SELECT task, course, first_minutes, logged FROM pace_tasks"
                 " WHERE owner = ? AND adjusted = 0 AND logged > 0"
                 " AND logged >= final_minutes ORDER BY task",
                 (owner,),
             ).fetchall()
-        return [PaceSample(course, first, logged) for course, first, logged in rows]
+            timed = database.execute(
+                "SELECT task_id, start, end, logged_minutes, actual_minutes"
+                " FROM session_checkins"
+                " WHERE owner = ? AND actual_minutes IS NOT NULL",
+                (owner,),
+            ).fetchall()
+        shares: dict[str, tuple[int, int]] = {}
+        for task, start, end, logged, actual in timed:
+            planned = datetime.fromisoformat(end) - datetime.fromisoformat(start)
+            measured = timed_minutes(actual, int(planned.total_seconds() // 60))
+            before = shares.get(task, (0, 0))
+            shares[task] = (before[0] + logged, before[1] + measured)
+        return [
+            PaceSample(course, first, real_minutes(logged, *shares.get(task, (0, 0))))
+            for task, course, first, logged in rows
+        ]
 
     def set_feed(self, owner: str, token_hash: str, created_at: datetime) -> None:
         """Make ``token_hash`` the owner's one calendar-feed credential.
@@ -434,8 +455,8 @@ class PlanStore:
             stored = replace(checkin, logged_minutes=log_work())
             database.execute(
                 "INSERT INTO session_checkins (owner, version_id, session_id,"
-                " task_id, start, end, outcome, logged_minutes, recorded)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " task_id, start, end, outcome, logged_minutes, recorded,"
+                " actual_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     owner,
                     version_id,
@@ -446,6 +467,7 @@ class PlanStore:
                     stored.outcome,
                     stored.logged_minutes,
                     as_utc(recorded_at).isoformat(),
+                    stored.actual_minutes,
                 ),
             )
             return stored, False
@@ -580,8 +602,9 @@ def _migrate(database: sqlite3.Connection) -> None:
 
     Version 1 adds ``approval_seq`` and numbers existing approvals in their
     timestamp order (draft order for ties), matching the old ordering.
-    Version 2 adds the ``session_checkins`` table, 3 the ``pace_tasks`` one
-    and 4 ``workspace_constraints.revision``; ``_SCHEMA_VERSION`` is 4.
+    Version 2 adds the ``session_checkins`` table, 3 the ``pace_tasks`` one,
+    4 ``workspace_constraints.revision`` and 5 the nullable
+    ``session_checkins.actual_minutes``; ``_SCHEMA_VERSION`` is 5.
     """
     if database.execute("PRAGMA user_version").fetchone()[0] >= _SCHEMA_VERSION:
         return
@@ -598,7 +621,23 @@ def _migrate(database: sqlite3.Connection) -> None:
             database.execute(_PACE_TABLE)
         if version < _CONSTRAINT_REVISION_VERSION:
             _add_constraint_revision(database)
+        if version < _ACTUAL_MINUTES_VERSION:
+            _add_actual_minutes(database)
         database.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+
+
+def _add_actual_minutes(database: sqlite3.Connection) -> None:
+    """Migration 5: keep the focus timer's real minutes beside each check-in.
+
+    Existing check-ins were not timed, so they read as ``NULL`` (no timer).
+    """
+    columns = {
+        row[1] for row in database.execute("PRAGMA table_info(session_checkins)")
+    }
+    if "actual_minutes" not in columns:
+        database.execute(
+            "ALTER TABLE session_checkins ADD COLUMN actual_minutes INTEGER"
+        )
 
 
 def _add_constraint_revision(database: sqlite3.Connection) -> None:
@@ -639,8 +678,8 @@ def _read_checkins(
 ) -> list[CheckIn]:
     """Read check-ins for one version, or the one for ``session_id``."""
     rows = database.execute(
-        "SELECT session_id, task_id, start, end, outcome, logged_minutes"
-        " FROM session_checkins WHERE owner = ? AND version_id = ?"
+        "SELECT session_id, task_id, start, end, outcome, logged_minutes,"
+        " actual_minutes FROM session_checkins WHERE owner = ? AND version_id = ?"
         " AND (? IS NULL OR session_id = ?) ORDER BY start, session_id",
         (owner, version_id, session_id, session_id),
     ).fetchall()
@@ -652,8 +691,9 @@ def _read_checkins(
             datetime.fromisoformat(end),
             cast("Outcome", outcome),
             minutes,
+            actual,
         )
-        for sid, task, start, end, outcome, minutes in rows
+        for sid, task, start, end, outcome, minutes, actual in rows
     ]
 
 

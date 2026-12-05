@@ -133,6 +133,32 @@ export function awaitingCheckIn(sessions, checkIns, now = new Date()) {
 }
 
 /**
+ * Today's sessions that can still be started: blocks on today's local date
+ * (in the plan's zone) or in progress, that have not ended and have no
+ * check-in yet. Ended ones wait in "How did it go?" instead.
+ *
+ * @param {object[]} sessions Schedule sessions (30-minute blocks).
+ * @param {{task_id: string, start: string}[]} checkIns Recorded check-ins.
+ * @param {string} timeZone IANA zone of the plan.
+ * @param {Date} [now]
+ * @returns {object[]} Blocks from `mergeSessions`, in start order.
+ */
+export function todayBlocks(sessions, checkIns, timeZone, now = new Date()) {
+  const answered = new Set(
+    (checkIns ?? []).map((c) => checkInKey(c.task_id, c.start)),
+  );
+  const today = localDay(now, timeZone);
+  return mergeSessions(sessions).filter(
+    (block) =>
+      Date.parse(block.end) > now.getTime() &&
+      // In progress counts too, even when it began before midnight.
+      (localDay(block.start, timeZone) === today ||
+        Date.parse(block.start) <= now.getTime()) &&
+      !answered.has(checkInKey(block.task_id, block.start)),
+  );
+}
+
+/**
  * Total minutes across sessions that have not ended yet.
  *
  * @param {object[]} sessions Schedule sessions.
