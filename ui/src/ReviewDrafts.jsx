@@ -24,6 +24,46 @@ const READER_LABELS = {
   "built-in": "Read by the built-in reader",
 };
 const QUICK_HOURS = [1, 2, 3, 5];
+const PRIORITY_LABELS = Object.fromEntries(PRIORITIES);
+
+/**
+ * A priority the server suggested from the syllabus's grade weights, or
+ * null when the field is missing or malformed. It is advice only: the draft's
+ * own `priority` changes when the student presses the button, never before.
+ *
+ * @param {object} draft
+ * @returns {{priority: string, label: string, quote: string, where: string,
+ *   basis: string} | null}
+ */
+function readPriorityAdvice(draft) {
+  const s = draft.priority_suggestion;
+  const percent = Number(s?.percent);
+  const perItem = Number(s?.per_item);
+  if (
+    !s ||
+    !PRIORITY_LABELS[s.priority] ||
+    typeof s.quote !== "string" ||
+    !s.quote ||
+    !Number.isFinite(percent) ||
+    !Number.isFinite(perItem)
+  ) {
+    return null;
+  }
+  const source = String(draft.source ?? "");
+  const where = /\.pdf$/i.test(source)
+    ? `${source}, page ${s.page}`
+    : "pasted text";
+  const items = Number(s.items);
+  const share =
+    items > 1 ? `, split across ${items} assignments (${perItem}% each)` : "";
+  return {
+    priority: s.priority,
+    label: PRIORITY_LABELS[s.priority],
+    quote: s.quote,
+    where,
+    basis: `${s.category}: ${percent}% of the grade${share}.`,
+  };
+}
 
 /** Minutes string to an hours value for the input ("" stays empty). */
 function toHours(minutes) {
@@ -81,6 +121,8 @@ export default function ReviewDrafts({
             const suggestion = needsDate
               ? readSuggestion(d.suggested_due)
               : null;
+            // Likewise for a priority suggested from the grade weights.
+            const advice = readPriorityAdvice(d);
             return (
               <article
                 key={d.id}
@@ -245,6 +287,31 @@ export default function ReviewDrafts({
                     ))}
                   </div>
                 </fieldset>
+                {advice && (
+                  <div className="priority-suggestion">
+                    <p className="hint">
+                      <span>
+                        {`Suggested: ${advice.label} priority — “${advice.quote}” (${advice.where})`}
+                      </span>
+                      {(d.priority ?? "normal") !== advice.priority && (
+                        <>
+                          {" "}
+                          <button
+                            type="button"
+                            className="link"
+                            aria-label={`Use ${advice.label} priority for assignment ${i + 1}`}
+                            onClick={() =>
+                              onEdit(d.id, "priority", advice.priority)
+                            }
+                          >
+                            Use {advice.label} priority
+                          </button>
+                        </>
+                      )}
+                    </p>
+                    <p className="hint">{advice.basis}</p>
+                  </div>
+                )}
                 {d.note && <p className="hint">{d.note}</p>}
                 {READER_LABELS[d.reader] && (
                   <p className="hint reader-label">{READER_LABELS[d.reader]}</p>

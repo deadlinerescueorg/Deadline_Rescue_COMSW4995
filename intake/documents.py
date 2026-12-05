@@ -232,6 +232,25 @@ class Origin(NamedTuple):
     page: int
 
 
+class PrioritySuggestion(TypedDict):
+    """A priority suggested from the syllabus's grading weights (advice only).
+
+    ``percent`` is the weight of the whole ``category``, ``items`` how many
+    drafts of the document belong to it and ``per_item`` their share
+    (``percent / items``). ``quote`` and ``page`` are where the document states
+    the weight. The review screen shows it and applies it only on a click
+    (see :mod:`intake.weights`).
+    """
+
+    priority: str
+    category: str
+    percent: float
+    items: int
+    per_item: float
+    quote: str
+    page: int
+
+
 class Candidate(TypedDict):
     """Draft assignment awaiting student review.
 
@@ -245,6 +264,9 @@ class Candidate(TypedDict):
     draft read by the student's model (see :mod:`intake.assisted`).
     ``document`` is added by the API after parsing: the id of the staged
     document the draft came from (see :mod:`intake.library`).
+    ``priority_suggestion`` is present only when the document states a grade
+    weight for the draft's category (see :class:`PrioritySuggestion`); it never
+    changes ``priority``.
     """
 
     id: str
@@ -261,6 +283,7 @@ class Candidate(TypedDict):
     needs_date_review: bool
     reader: str
     document: NotRequired[str]
+    priority_suggestion: NotRequired[PrioritySuggestion]
 
 
 def effort(text: str) -> int | None:

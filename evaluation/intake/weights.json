@@ -1,0 +1,207 @@
+[
+  {
+    "id": 1,
+    "layout": "markdown table",
+    "document": "COMS W4111 Syllabus\n\n## Grading\n\n| Component | Weight |\n|---|---|\n| Problem sets | 30% |\n| Midterm | 20% |\n| Final project | 40% |\n| Participation | 10% |\n",
+    "weights": [
+      {"category": "Problem sets", "percent": 30},
+      {"category": "Midterm", "percent": 20},
+      {"category": "Final project", "percent": 40},
+      {"category": "Participation", "percent": 10}
+    ],
+    "assignments": [
+      {"title": "Problem Set 3", "category": "Problem sets"},
+      {"title": "Midterm Exam", "category": "Midterm"},
+      {"title": "Final Project Report", "category": "Final project"},
+      {"title": "Reading response 4", "category": null}
+    ]
+  },
+  {
+    "id": 2,
+    "layout": "bullet list with a total line",
+    "document": "HIST UN2001 Syllabus\n\nGrade breakdown\n\n- Essays: 45%\n- Reading quizzes: 15%\n- Final exam: 40%\n- Total: 100%\n",
+    "weights": [
+      {"category": "Essays", "percent": 45},
+      {"category": "Reading quizzes", "percent": 15},
+      {"category": "Final exam", "percent": 40}
+    ],
+    "assignments": [
+      {"title": "Essay 2", "category": "Essays"},
+      {"title": "Reading Quiz 5", "category": "Reading quizzes"},
+      {"title": "Final Exam", "category": "Final exam"}
+    ]
+  },
+  {
+    "id": 3,
+    "layout": "inline sentence list",
+    "document": "BIOL UN3000\nYour course grade is based on lab reports (35%), a midterm exam (25%), a final exam (30%) and attendance (10%).\n",
+    "weights": [
+      {"category": "lab reports", "percent": 35},
+      {"category": "midterm exam", "percent": 25},
+      {"category": "final exam", "percent": 30},
+      {"category": "attendance", "percent": 10}
+    ],
+    "assignments": [
+      {"title": "Lab Report 2", "category": "lab reports"},
+      {"title": "Midterm Exam", "category": "midterm exam"},
+      {"title": "Final Exam", "category": "final exam"}
+    ]
+  },
+  {
+    "id": 4,
+    "layout": "percent first list",
+    "document": "MATH UN2010 Linear Algebra\n\nGrade breakdown\n30% Homework assignments\n25% Midterm exam\n35% Final exam\n10% Lab reports\n",
+    "weights": [
+      {"category": "Homework assignments", "percent": 30},
+      {"category": "Midterm exam", "percent": 25},
+      {"category": "Final exam", "percent": 35},
+      {"category": "Lab reports", "percent": 10}
+    ],
+    "assignments": [
+      {"title": "Homework 2", "category": "Homework assignments"},
+      {"title": "Midterm exam", "category": "Midterm exam"},
+      {"title": "Lab Report 1", "category": "Lab reports"}
+    ]
+  },
+  {
+    "id": 5,
+    "layout": "sentences with worth and counts for",
+    "document": "ENGL UN3100\nProblem sets are worth 30% of the grade. The midterm counts for 20% of your final grade. The final project is worth 40%. Class participation makes up the remaining 10%.\n",
+    "weights": [
+      {"category": "Problem sets", "percent": 30},
+      {"category": "midterm", "percent": 20},
+      {"category": "final project", "percent": 40},
+      {"category": "Class participation", "percent": 10}
+    ],
+    "assignments": [
+      {"title": "Problem Set 1", "category": "Problem sets"},
+      {"title": "Midterm", "category": "midterm"},
+      {"title": "Final Project Proposal", "category": "final project"}
+    ]
+  },
+  {
+    "id": 6,
+    "layout": "percents that are not weights",
+    "document": "CS 101 Syllabus\n\nGrading\nHomework 25%\nQuizzes 15%\nExams 60%\n\nPolicies\nLate work loses 10% per day.\n100% attendance is required at lab sessions.\nLetter grades: A 93-100%, A- 90-92%, B+ 87-89%.\nA passing grade is 60% or higher.\nMost students spend about 50% of their time on the project.\n",
+    "weights": [
+      {"category": "Homework", "percent": 25},
+      {"category": "Quizzes", "percent": 15},
+      {"category": "Exams", "percent": 60}
+    ],
+    "assignments": [
+      {"title": "Homework 4", "category": "Homework"},
+      {"title": "Quiz 2", "category": "Quizzes"},
+      {"title": "Project proposal", "category": null}
+    ]
+  },
+  {
+    "id": 7,
+    "layout": "tab table with a bare number column",
+    "document": "PHYS UN1201\nItem\tPercent of grade\nQuizzes\t10\nLabs\t30\nExams\t60\n",
+    "weights": [
+      {"category": "Quizzes", "percent": 10},
+      {"category": "Labs", "percent": 30},
+      {"category": "Exams", "percent": 60}
+    ],
+    "assignments": [
+      {"title": "Lab 3", "category": "Labs"},
+      {"title": "Quiz 1", "category": "Quizzes"},
+      {"title": "Exam 2", "category": "Exams"}
+    ]
+  },
+  {
+    "id": 8,
+    "layout": "csv table with a weight column",
+    "document": "STAT UN1101\nAssessment,Weight,Due\nHomework,20%,weekly\nProject,30%,Dec 10\nFinal exam,50%,Dec 18\n",
+    "weights": [
+      {"category": "Homework", "percent": 20},
+      {"category": "Project", "percent": 30},
+      {"category": "Final exam", "percent": 50}
+    ],
+    "assignments": [
+      {"title": "Homework 6", "category": "Homework"},
+      {"title": "Project Milestone 2", "category": "Project"},
+      {"title": "Final Exam", "category": "Final exam"}
+    ]
+  },
+  {
+    "id": 9,
+    "layout": "points out of a stated course total",
+    "document": "CHEM UN1604\nThe final exam is worth 200 points out of 1000 total course points. Each pre-lab quiz is worth 15 points out of 100 and is graded on the spot.\n",
+    "weights": [
+      {"category": "final exam", "percent": 20}
+    ],
+    "assignments": [
+      {"title": "Final Exam", "category": "final exam"},
+      {"title": "Pre-lab Quiz 2", "category": null}
+    ]
+  },
+  {
+    "id": 10,
+    "layout": "parenthesised percents on their own lines",
+    "document": "ECON UN2105\nHomework (45%)\nMidterm (20 %)\nFinal Exam (35%)\n",
+    "weights": [
+      {"category": "Homework", "percent": 45},
+      {"category": "Midterm", "percent": 20},
+      {"category": "Final Exam", "percent": 35}
+    ],
+    "assignments": [
+      {"title": "Homework 3", "category": "Homework"},
+      {"title": "Midterm Exam", "category": "Midterm"},
+      {"title": "Final Exam", "category": "Final Exam"}
+    ]
+  },
+  {
+    "id": 11,
+    "layout": "per-assignment weights",
+    "document": "ARTH UN3000 Grading\nResponse Paper 1 - 10%\nResponse Paper 2 - 10%\nResearch Paper - 50%\nPresentation - 30%\n",
+    "weights": [
+      {"category": "Response Paper 1", "percent": 10},
+      {"category": "Response Paper 2", "percent": 10},
+      {"category": "Research Paper", "percent": 50},
+      {"category": "Presentation", "percent": 30}
+    ],
+    "assignments": [
+      {"title": "Response Paper 1", "category": "Response Paper 1"},
+      {"title": "Response Paper 2", "category": "Response Paper 2"},
+      {"title": "Response Paper 3", "category": null},
+      {"title": "Research Paper Draft", "category": "Research Paper"}
+    ]
+  },
+  {
+    "id": 12,
+    "layout": "the word percent",
+    "document": "PSYC UN1001\nParticipation: 10 percent\nFinal exam worth 30 per cent\nThree papers, 20 percent each\nMidterm: 20 percent\n",
+    "weights": [
+      {"category": "Participation", "percent": 10},
+      {"category": "Final exam", "percent": 30},
+      {"category": "Midterm", "percent": 20}
+    ],
+    "assignments": [
+      {"title": "Final Exam", "category": "Final exam"},
+      {"title": "Paper 2", "category": null}
+    ]
+  },
+  {
+    "id": 13,
+    "layout": "no weights at all",
+    "document": "SOCI UN1000\nWeek 3: Reading response due Oct 4, 2026 at 11:59 PM.\nAbout 70% of students finish the reading in under two hours.\nLectures are recorded, so 100% attendance is not required.\n",
+    "weights": [],
+    "assignments": [
+      {"title": "Reading response", "category": null}
+    ]
+  },
+  {
+    "id": 14,
+    "layout": "the same category stated twice with different numbers",
+    "document": "CS 220\nGrading\nHomework 20%\nLabs 30%\nExams 50%\n\nUpdate: homework is now 30% of the grade.\n",
+    "weights": [
+      {"category": "Labs", "percent": 30},
+      {"category": "Exams", "percent": 50}
+    ],
+    "assignments": [
+      {"title": "Homework 1", "category": null},
+      {"title": "Lab 1", "category": "Labs"}
+    ]
+  }
+]

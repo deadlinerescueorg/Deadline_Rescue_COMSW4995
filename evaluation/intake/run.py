@@ -74,6 +74,7 @@ from agent.providers import (
     provider_named,
     selected_provider,
 )
+from evaluation.intake.weights_eval import WeightsReport, evaluate_weights
 from intake import calendars, pdf
 from intake.api import app, model_transport
 from intake.assisted import (
@@ -249,6 +250,8 @@ class Report(TypedDict):
     summary: dict[str, SplitSummary]
     bundles: list[BundleResult]
     extractor: NotRequired[ExtractorInfo]
+    # Grade-weight extraction and matching on weights.json (rules runs only).
+    weights: NotRequired[WeightsReport]
 
 
 @dataclass(frozen=True)
@@ -880,6 +883,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(error, file=sys.stderr)
         return 2
     report = evaluate(plan.cases, plan.extractor, plan.log)
+    if not plan.extractor.assisted:
+        # Grade-weight extraction is scored offline on its own fixtures, with
+        # the rules, so a model run's report stays about the model.
+        report["weights"] = evaluate_weights()
     if plan.info is not None:
         report["extractor"] = plan.info
     if args.record and plan.log is not None and plan.info is not None:

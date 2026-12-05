@@ -78,6 +78,7 @@ from . import lexical, library, stages
 from .assisted import Reading, StudentReader, read_document, reader_for
 from .calendars import BusyInterval, CalendarError, busy_intervals, zone
 from .documents import Candidate, DocumentError, pdf_pages
+from .weights import Weight
 
 LOG = logging.getLogger(__name__)
 # Unfinished assignments due in the future that one workspace may hold. Finished
@@ -169,6 +170,14 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " FROM intake_document_chunks c WHERE c.owner=intake_documents.owner"
         " AND c.document=intake_documents.id),0)",
     ),
+    (
+        # The grading weights a document states (see intake.weights), kept and
+        # deleted with the document so the assistant can cite them.
+        "CREATE TABLE IF NOT EXISTS intake_document_weights ("
+        " owner TEXT, document TEXT, seq INTEGER, category TEXT, percent REAL,"
+        " quote TEXT, page INTEGER, reader TEXT,"
+        " PRIMARY KEY(owner,document,seq))",
+    ),
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 # bm25 weights for the search table's columns (id, title, course, excerpt):
@@ -184,6 +193,7 @@ WORKSPACE_DELETES = (
     "DELETE FROM intake_calendars WHERE owner=?",
     "DELETE FROM intake_plans WHERE owner=?",
     "DELETE FROM intake_document_chunks WHERE owner=?",
+    "DELETE FROM intake_document_weights WHERE owner=?",
     "DELETE FROM intake_documents WHERE owner=?",
 )
 CALENDAR_DELETES = (
@@ -676,20 +686,26 @@ def require_csrf_header(request: Request) -> None:
 
 
 def attach_document(
-    owner: str, name: str, pages: list[str], candidates: list[Candidate]
+    owner: str,
+    name: str,
+    pages: list[str],
+    candidates: list[Candidate],
+    weights: Sequence[Weight] = (),
 ) -> None:
     """Stage the parsed text and tag each draft with the staged document's id.
 
-    Nothing is kept until the student confirms a draft from it (see
-    :mod:`intake.library`). Staging is best effort: if the database cannot
-    take it the drafts are returned without an id and Q&A uses excerpts. The
-    text is never logged.
+    The document's grading ``weights`` are staged with it. Nothing is kept
+    until the student confirms a draft from it (see :mod:`intake.library`).
+    Staging is best effort: if the database cannot take it the drafts are
+    returned without an id and Q&A uses excerpts. The text is never logged.
     """
     if not candidates:
         return
     try:
         with database() as db:
             document = library.stage(db, owner, name, pages, utc_now())
+            if document is not None:
+                library.store_weights(db, owner, document, weights)
     except sqlite3.Error as exc:
         LOG.warning("Could not stage a parsed document: %s", type(exc).__name__)
         return
@@ -722,7 +738,9 @@ def parse_text(
         )
     except DocumentError as exc:
         raise HTTPException(422, str(exc)) from exc
-    attach_document(owner, "Pasted instructions", [body.text], reading.candidates)
+    attach_document(
+        owner, "Pasted instructions", [body.text], reading.candidates, reading.weights
+    )
     return respond(reading, response)
 
 
@@ -775,7 +793,7 @@ def parse_pdf(
         )
     except DocumentError as exc:
         raise HTTPException(422, str(exc)) from exc
-    attach_document(owner, filename(file), pages, reading.candidates)
+    attach_document(owner, filename(file), pages, reading.candidates, reading.weights)
     return respond(reading, response)
 
 
