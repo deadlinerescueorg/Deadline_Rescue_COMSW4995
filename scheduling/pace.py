@@ -11,7 +11,9 @@ shrunk toward the whole-student one rather than toward 1.0.
 "Actual" prefers real minutes: sessions timed with the focus timer count at
 the minutes the timer measured, not at the capped minutes they logged (see
 :func:`real_minutes`), so overruns show up without the student having to
-raise an estimate by hand.
+raise an estimate by hand. Each timed session counts for at most
+``MAX_RATIO`` times its planned length (:func:`timed_minutes`), so a timer
+left running overnight cannot pin the pace on its own.
 
 The module is pure: no storage and no solver. Callers decide what to do with
 a ratio, and the planner is never told about it unless the student accepts a
@@ -20,6 +22,7 @@ suggestion, which simply edits an estimate.
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+from math import ceil
 from typing import Literal
 
 MIN_FINISHED = 3
@@ -78,6 +81,17 @@ def estimate_pace(samples: list[PaceSample]) -> Pace:
         if len(ratios) >= MIN_FINISHED
     }
     return Pace(finished=len(usable), ratio=overall, by_course=courses)
+
+
+def timed_minutes(actual: int, session_minutes: int) -> int:
+    """Return how many of a timed session's ``actual`` minutes pace believes.
+
+    At most ``MAX_RATIO`` times the planned session length: a session that
+    "took" ten hours is far more likely a timer nobody stopped, and the
+    estimator's own clamp would stop at "twice as long" anyway. Quick
+    sessions are kept as measured.
+    """
+    return min(actual, ceil(MAX_RATIO * max(0, session_minutes)))
 
 
 def real_minutes(logged: int, timed_logged: int, timed_actual: int) -> int:

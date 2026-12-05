@@ -118,7 +118,8 @@ data** removes check-ins too. Details: [docs/design.md](docs/design.md#session-c
 
 ### Focus timer
 
-Today's sessions, and sessions waiting for a check-in, have **Start session**.
+Today's sessions (from 15 minutes before they begin) and sessions waiting
+for a check-in have **Start session**.
 It opens a calm full-screen view with the assignment, a large clock counting
 toward the planned length, **Pause**/**Resume** and **I'm done**, plus an
 optional soft chime at the planned end (off unless you turn it on). It works

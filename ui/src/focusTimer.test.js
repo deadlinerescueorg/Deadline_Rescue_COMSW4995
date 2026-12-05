@@ -6,6 +6,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  canStartAt,
   CHIME_KEY,
   FOCUS_KEY,
   clearTimer,
@@ -21,6 +22,7 @@ import {
   prefill,
   reopenTimer,
   resumeTimer,
+  retarget,
   saveChime,
   saveTimer,
   startTimer,
@@ -105,6 +107,25 @@ describe("focus timer maths", () => {
     expect(matchesSession(timer, "v2", block)).toBe(false);
     expect(matchesSession(timer, "v1", { ...block, task_id: "x" })).toBe(false);
     expect(matchesSession(null, "v1", block)).toBe(false);
+  });
+});
+
+describe("timer across plan versions", () => {
+  it("moves to the shown approved plan when it has the same session", () => {
+    const timer = fresh();
+    const kept = [
+      { task_id: "lab", start: "2026-12-07T15:00:00.000Z", end: block.end },
+    ];
+    expect(retarget(timer, "v2", kept)).toEqual({ ...timer, version: "v2" });
+    const moved = [{ ...kept[0], start: "2026-12-07T18:00:00Z" }];
+    expect(retarget(timer, "v2", moved)).toBe(timer);
+    expect(retarget(timer, "v1", kept)).toBe(timer);
+    expect(retarget(null, "v2", kept)).toBeNull();
+  });
+
+  it("can start from a quarter of an hour before the session", () => {
+    expect(canStartAt(block, t0 - 15 * MIN)).toBe(true);
+    expect(canStartAt(block, t0 - 16 * MIN)).toBe(false);
   });
 });
 

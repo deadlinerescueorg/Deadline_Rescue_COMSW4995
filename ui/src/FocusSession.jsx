@@ -24,6 +24,7 @@ import {
   elapsedMs,
   finishTimer,
   isPaused,
+  LONG_RUN_FACTOR,
   MAX_ACTUAL_MINUTES,
   pauseTimer,
   plannedMs,
@@ -37,6 +38,7 @@ import {
   durationWords,
   relativeDay,
 } from "./plan.js";
+import { primeChime } from "./useFocusTimer.js";
 import useNow from "./useNow.js";
 
 const ONE_SECOND = 1000;
@@ -92,7 +94,9 @@ export default function FocusSession({
   }, [finished]);
 
   // Keep Tab inside the view and let Escape step back to the plan. The
-  // listener sits on the dialog itself and always calls the latest onHide.
+  // listener is on the document while the view is open, so it still works
+  // when focus fell to the page body (a click on empty space, or a button
+  // that became disabled). It always calls the latest onHide.
   const hide = useRef(onHide);
   useEffect(() => {
     hide.current = onHide;
@@ -114,17 +118,26 @@ export default function FocusSession({
       if (!items.length) return;
       const first = items[0];
       const last = items.at(-1);
-      if (event.shiftKey && document.activeElement === first) {
+      const inside = dialog.contains(document.activeElement);
+      if (!inside || (event.shiftKey && document.activeElement === first)) {
         event.preventDefault();
-        last.focus();
+        (event.shiftKey ? last : first).focus();
       } else if (!event.shiftKey && document.activeElement === last) {
         event.preventDefault();
         first.focus();
       }
     }
-    dialog.addEventListener("keydown", onKeyDown);
-    return () => dialog.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  // Browsers only play sound after a gesture on the page; any tap here
+  // wakes the chime (useful after a reload, before the planned end).
+  useEffect(() => {
+    if (!chime) return undefined;
+    document.addEventListener("pointerdown", primeChime);
+    return () => document.removeEventListener("pointerdown", primeChime);
+  }, [chime]);
 
   function done() {
     setProblem("");
@@ -188,6 +201,22 @@ export default function FocusSession({
     lead = "That’s the planned time. Finish whenever you’re ready.";
   if (paused) lead = "Paused. Take the time you need.";
   const share = planned ? Math.min(1, elapsed / planned) : 1;
+  const longRun =
+    finished && planned > 0 && elapsed > LONG_RUN_FACTOR * planned;
+  const realInput = (
+    <label>
+      Minutes you really spent
+      <input
+        type="number"
+        inputMode="numeric"
+        min={1}
+        max={MAX_ACTUAL_MINUTES}
+        placeholder={fill.actual ? String(fill.actual) : ""}
+        value={actual}
+        onChange={(event) => setActual(event.target.value)}
+      />
+    </label>
+  );
 
   return (
     <div
@@ -195,6 +224,7 @@ export default function FocusSession({
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
+      tabIndex={-1}
       ref={root}
     >
       <div className="focus__top">
@@ -310,21 +340,22 @@ export default function FocusSession({
               </button>
             </form>
           )}
-          <details className="focus__fix">
-            <summary>Timer not quite right?</summary>
-            <label>
-              Minutes you really spent
-              <input
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={MAX_ACTUAL_MINUTES}
-                placeholder={fill.actual ? String(fill.actual) : ""}
-                value={actual}
-                onChange={(event) => setActual(event.target.value)}
-              />
-            </label>
-          </details>
+          {longRun ? (
+            // Far past the plan: likely a timer that kept running, so the
+            // correction is in view rather than folded away.
+            <div className="focus__fix">
+              <p>
+                That’s much longer than planned. If the timer kept running, put
+                the minutes you really spent here.
+              </p>
+              {realInput}
+            </div>
+          ) : (
+            <details className="focus__fix">
+              <summary>Timer not quite right?</summary>
+              {realInput}
+            </details>
+          )}
           {problem && (
             <p className="error" role="alert">
               {problem}

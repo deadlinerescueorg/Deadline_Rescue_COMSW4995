@@ -24,7 +24,7 @@ from .checkins import CheckIn, Outcome
 from .constraints import StudentConstraints
 from .export import StoredPlanVersion
 from .models import ScheduleRequest, Session, as_utc
-from .pace import PaceSample, real_minutes
+from .pace import PaceSample, real_minutes, timed_minutes
 from .validation import validate_schedule
 
 MAX_UNAPPROVED_DRAFTS = 50
@@ -327,25 +327,32 @@ class PlanStore:
         Finished means the logged minutes reached the estimate. The sample
         compares the first estimate with the minutes it took in the end:
         the logged minutes, except that sessions checked in from the focus
-        timer count at the minutes the timer measured (``pace.real_minutes``).
-        Those check-ins are summed across every version of the plan, just as
-        the work they logged is.
+        timer count at the minutes the timer measured (``pace.real_minutes``,
+        each bounded by ``pace.timed_minutes``). Those check-ins are summed
+        across every version of the plan, just as the work they logged is.
         """
         with self._database() as database:
             rows = database.execute(
-                "SELECT p.course, p.first_minutes, p.logged,"
-                " COALESCE(SUM(c.logged_minutes), 0),"
-                " COALESCE(SUM(c.actual_minutes), 0)"
-                " FROM pace_tasks p LEFT JOIN session_checkins c"
-                " ON c.owner = p.owner AND c.task_id = p.task"
-                " AND c.actual_minutes IS NOT NULL"
-                " WHERE p.owner = ? AND p.adjusted = 0 AND p.logged > 0"
-                " AND p.logged >= p.final_minutes GROUP BY p.task ORDER BY p.task",
+                "SELECT task, course, first_minutes, logged FROM pace_tasks"
+                " WHERE owner = ? AND adjusted = 0 AND logged > 0"
+                " AND logged >= final_minutes ORDER BY task",
                 (owner,),
             ).fetchall()
+            timed = database.execute(
+                "SELECT task_id, start, end, logged_minutes, actual_minutes"
+                " FROM session_checkins"
+                " WHERE owner = ? AND actual_minutes IS NOT NULL",
+                (owner,),
+            ).fetchall()
+        shares: dict[str, tuple[int, int]] = {}
+        for task, start, end, logged, actual in timed:
+            planned = datetime.fromisoformat(end) - datetime.fromisoformat(start)
+            measured = timed_minutes(actual, int(planned.total_seconds() // 60))
+            before = shares.get(task, (0, 0))
+            shares[task] = (before[0] + logged, before[1] + measured)
         return [
-            PaceSample(course, first, real_minutes(logged, timed_logged, timed_actual))
-            for course, first, logged, timed_logged, timed_actual in rows
+            PaceSample(course, first, real_minutes(logged, *shares.get(task, (0, 0))))
+            for task, course, first, logged in rows
         ]
 
     def set_feed(self, owner: str, token_hash: str, created_at: datetime) -> None:

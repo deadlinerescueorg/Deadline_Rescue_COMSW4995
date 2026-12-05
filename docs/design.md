@@ -355,10 +355,11 @@ starting at `start` and stores one row per `(owner, version, session)` in
 - **Idempotent.** The first answer wins. A repeat, even with another outcome,
   returns it with `already_recorded: true` and logs nothing.
 - **Refusals.** 404 for an unknown version, 409 for an unapproved draft or a
-  session that has not started, 422 for a session not in the plan or minutes
-  that do not fit the outcome. A started session is accepted before its
-  planned end so the focus timer's "I'm done" can check in; the "How did it
-  go?" list still waits for the end.
+  session more than 15 minutes from its start, 422 for a session not in the
+  plan or minutes that do not fit the outcome. From then on a session is
+  accepted before its planned end, so the focus timer (which can start that
+  early) can check in at "I'm done"; the "How did it go?" list still waits
+  for the end.
 - **Real minutes.** A check-in from the focus timer may carry
   `actual_minutes` (not with `missed`). It is stored with the first answer
   and read only by pace learning; the work logged is the same as without it,

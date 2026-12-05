@@ -128,7 +128,7 @@ or added back, every change explained. Counts vary with the hour (for example
 ### Optional: the focus timer
 
 Before step 2, select **Start session** on the first row of **How did it
-go?** (or on a session under **Today**, once one has started). A calm
+go?** (or on a session under **Today**, from 15 minutes before it begins). A calm
 full-screen view shows the assignment and a large clock; **Pause** and
 **Resume** leave paused time out, and a reload brings the same timer back.
 Select **I'm done**: the view says how long you focused and asks "How did it

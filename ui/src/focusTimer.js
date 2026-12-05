@@ -16,7 +16,7 @@
  * then quietly does nothing, and the timer still works until the page
  * closes.
  */
-import { checkInKey } from "./plan.js";
+import { checkInKey, mergeSessions } from "./plan.js";
 
 export const FOCUS_KEY = "deadline-rescue:focus-timer";
 export const CHIME_KEY = "deadline-rescue:focus-chime";
@@ -24,6 +24,24 @@ export const CHIME_KEY = "deadline-rescue:focus-chime";
 const MS_PER_MINUTE = 60_000;
 /** The API's limit for a check-in's real minutes: one day. */
 export const MAX_ACTUAL_MINUTES = 24 * 60;
+/**
+ * How early a session may be started; matches the server's
+ * `EARLY_CHECK_IN`, before which its check-in would be refused.
+ */
+export const EARLY_START_MS = 15 * MS_PER_MINUTE;
+/** Beyond this many times the planned length, ask whether the timer ran on. */
+export const LONG_RUN_FACTOR = 2;
+
+/**
+ * Whether `block` can be started (and so checked in) at `now`.
+ *
+ * @param {{start: string}} block
+ * @param {number} now Epoch milliseconds.
+ * @returns {boolean}
+ */
+export function canStartAt(block, now) {
+  return Date.parse(block.start) - EARLY_START_MS <= now;
+}
 
 /**
  * @typedef {object} FocusTimer
@@ -184,6 +202,29 @@ export function matchesSession(timer, version, block) {
     checkInKey(timer.task_id, timer.start) ===
       checkInKey(block.task_id, block.start),
   );
+}
+
+/**
+ * The timer as the shown approved plan should use it.
+ *
+ * A timer started on an approved version stays valid when the student
+ * replans and approves again, and the new plan often keeps the same session.
+ * Checking in on the old version would leave the new one asking about that
+ * session again (and log it twice), so when the shown plan has the same
+ * session (assignment and start) the timer moves to it.
+ *
+ * @param {FocusTimer|null} timer
+ * @param {string|undefined} version The shown approved version.
+ * @param {object[]|undefined} sessions Its sessions.
+ * @returns {FocusTimer|null}
+ */
+export function retarget(timer, version, sessions) {
+  if (!timer || !version || timer.version === version) return timer;
+  const key = checkInKey(timer.task_id, timer.start);
+  const same = mergeSessions(sessions).find(
+    (block) => checkInKey(block.task_id, block.start) === key,
+  );
+  return same ? { ...timer, version, end: same.end } : timer;
 }
 
 /**

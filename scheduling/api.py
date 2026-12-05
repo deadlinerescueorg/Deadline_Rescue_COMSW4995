@@ -6,7 +6,7 @@ import os
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, cast
@@ -629,6 +629,11 @@ def approve_version(
     return ApprovalReceipt(approved.version_id, cast("datetime", approved.approved_at))
 
 
+# A focus session may begin a little before its planned start (the UI offers
+# "Start session" this early), so a check-in is accepted from then on.
+EARLY_CHECK_IN = timedelta(minutes=15)
+
+
 class CheckInRequest(BaseModel):
     """How one planned session went; ``minutes`` only for ``partly``.
 
@@ -682,8 +687,9 @@ def check_in_session(
     because the student really did the work (or not) under that plan: work is
     logged, and the receipt says ``superseded`` so no replan is offered from a
     stale plan. A draft that was never approved is refused (409), as is a
-    session that has not started (409); a started one is accepted before its
-    planned end, which is how the focus timer's "I'm done" checks in. Raises
+    session more than ``EARLY_CHECK_IN`` from its start (409); after that it
+    is accepted before its planned end, which is how the focus timer's "I'm
+    done" checks in. Raises
     422 when the session is not in the plan, ``minutes`` does not fit the
     outcome and session length, or ``actual_minutes`` comes with ``missed``.
     The timer's ``actual_minutes`` is stored with the check-in (first answer
@@ -706,7 +712,7 @@ def check_in_session(
     )
     if block is None:
         raise HTTPException(422, "That session is not part of this plan.")
-    if block.start > now:
+    if block.start - EARLY_CHECK_IN > now:
         raise HTTPException(409, "That session has not started yet.")
     length = int((block.end - block.start).total_seconds() // 60)
     planned = {"done": length, "partly": body.minutes, "missed": 0}[body.outcome]

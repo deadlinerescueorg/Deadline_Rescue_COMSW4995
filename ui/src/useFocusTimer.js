@@ -104,7 +104,9 @@ export function useStoredTimer() {
  * Play the chime once when a running timer reaches its planned length.
  *
  * With the chime off nothing plays, but the moment is still marked, so
- * turning the chime on later does not ring for a time already passed.
+ * turning the chime on later does not ring for a time already passed. When
+ * several tabs show the same timer, the first to mark it rings; the others
+ * see the stored mark and stay quiet.
  *
  * @param {import("./focusTimer.js").FocusTimer|null} timer
  * @param {boolean} enabled The student's chime preference.
@@ -115,7 +117,10 @@ export function useChime(timer, enabled, setTimer) {
     if (!timer || timer.finishedAt !== null || timer.chimed || isPaused(timer))
       return undefined;
     const ring = (late) => {
-      if (enabled && late < LATE_CHIME_MS) playChime();
+      // Another tab with the same timer may have rung a moment ago.
+      const stored = loadTimer();
+      const rung = stored?.startedAt === timer.startedAt && stored.chimed;
+      if (enabled && !rung && late < LATE_CHIME_MS) playChime();
       setTimer({ ...timer, chimed: true });
     };
     const left = plannedMs(timer) - elapsedMs(timer, Date.now());

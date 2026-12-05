@@ -24,7 +24,9 @@ import { json, requestCalendar, requestJson, saveCalendar } from "./api.js";
 import FocusSession from "./FocusSession.jsx";
 import {
   loadChime,
+  loadTimer,
   matchesSession,
+  retarget,
   saveChime,
   startTimer,
 } from "./focusTimer.js";
@@ -232,7 +234,11 @@ export default function ScheduleDraft({
 
   // The focus timer: one at a time, stored so a reload reopens it (unless
   // the student had stepped back to the plan, which is stored too).
-  const [timer, setTimer] = useStoredTimer();
+  const [storedTimer, setTimer] = useStoredTimer();
+  // Started on an earlier approval that this one keeps? Check in here.
+  const timer = checkInOpen
+    ? retarget(storedTimer, version, sessions)
+    : storedTimer;
   const focusOpen = Boolean(timer && !timer.hidden);
   const [chime, setChime] = useState(loadChime);
   const [focusResult, setFocusResult] = useState({ text: "", offer: false });
@@ -249,7 +255,8 @@ export default function ScheduleDraft({
   }, [focusOpen]);
 
   function startFocus(block) {
-    if (timer) return;
+    // One timer at a time, even if another tab started one a moment ago.
+    if (timer || loadTimer()) return;
     if (chime) primeChime();
     setFocusResult({ text: "", offer: false });
     setTimer(

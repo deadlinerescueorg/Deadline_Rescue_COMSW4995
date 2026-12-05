@@ -165,13 +165,36 @@ describe("FocusSession check-in", () => {
   it("lets the student correct a timer left running", async () => {
     const fetchMock = serve({ outcome: "done", logged_minutes: 60 });
     setup(timed(300, true));
-    await userEvent.click(screen.getByText("Timer not quite right?"));
+    // Five times the plan: the correction is offered up front.
+    expect(screen.getByText(/much longer than planned/)).toBeTruthy();
+    expect(screen.queryByText("Timer not quite right?")).toBeNull();
     await userEvent.type(
       screen.getByRole("spinbutton", { name: "Minutes you really spent" }),
       "70",
     );
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(sent(fetchMock).actual_minutes).toBe(70);
+  });
+
+  it("folds the correction away when the time looks right", async () => {
+    const fetchMock = serve({ outcome: "done", logged_minutes: 60 });
+    setup(timed(50, true));
+    expect(screen.queryByText(/much longer than planned/)).toBeNull();
+    await userEvent.click(screen.getByText("Timer not quite right?"));
+    await userEvent.type(
+      screen.getByRole("spinbutton", { name: "Minutes you really spent" }),
+      "45",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(sent(fetchMock).actual_minutes).toBe(45);
+  });
+
+  it("keeps Tab inside the view, even after focus fell to the page", async () => {
+    setup(timed(10));
+    const dialog = screen.getByRole("dialog");
+    document.body.focus();
+    await userEvent.tab();
+    expect(dialog.contains(document.activeElement)).toBe(true);
   });
 
   it("Missed sends no real minutes", async () => {

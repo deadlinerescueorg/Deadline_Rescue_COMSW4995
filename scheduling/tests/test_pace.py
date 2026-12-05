@@ -41,6 +41,7 @@ from scheduling.pace import (
     ratio_for,
     real_minutes,
     scaled_total,
+    timed_minutes,
 )
 from scheduling.pace_report import PaceReport
 from scheduling.plan_store import PaceTask, PlanStore
@@ -137,6 +138,14 @@ class EstimatorTests(unittest.TestCase):
         # Capped to nothing (the estimate was already met) yet 20 real minutes.
         self.assertEqual(real_minutes(60, timed_logged=0, timed_actual=20), 80)
         self.assertEqual(real_minutes(60, timed_logged=0, timed_actual=0), 60)
+
+    def test_a_runaway_timer_counts_as_twice_the_session_at_most(self) -> None:
+        """A timer left running all night cannot pin the pace on its own."""
+        self.assertEqual(timed_minutes(1440, session_minutes=60), 120)
+        self.assertEqual(timed_minutes(85, session_minutes=60), 85)
+        self.assertEqual(timed_minutes(10, session_minutes=60), 10)
+        self.assertEqual(timed_minutes(45, session_minutes=25), 45)
+        self.assertEqual(timed_minutes(60, session_minutes=25), 50)
 
     def test_inconsistent_timer_data_falls_back_to_logged(self) -> None:
         """Timed shares above the logged total cannot be trusted."""

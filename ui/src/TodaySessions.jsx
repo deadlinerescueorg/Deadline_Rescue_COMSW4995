@@ -2,14 +2,22 @@
  * "Today": the approved plan's sessions still ahead today, each with a
  * "Start session" button that opens the focus view.
  *
+ * A session can be started from 15 minutes before its planned start (the
+ * server accepts its check-in from then); until then the row says when.
  * Only one focus timer runs at a time. While one runs, its own row offers
  * "Return to your session" and the other rows wait, with one line saying
  * why. Sessions that already ended are not listed here; they wait in "How
  * did it go?", which has its own "Start session" for a session done late.
  */
 import { useId } from "react";
-import { matchesSession } from "./focusTimer.js";
-import { checkInKey, clockRange, shortTitle, todayBlocks } from "./plan.js";
+import { canStartAt, EARLY_START_MS, matchesSession } from "./focusTimer.js";
+import {
+  checkInKey,
+  clock,
+  clockRange,
+  shortTitle,
+  todayBlocks,
+} from "./plan.js";
 
 /**
  * @param {object} props
@@ -66,6 +74,15 @@ export default function TodaySessions({
                 <button type="button" onClick={onReturn}>
                   Return to your session
                 </button>
+              ) : !canStartAt(block, now.getTime()) ? (
+                // The check-in would be refused before then (server rule).
+                <span className="hint">
+                  You can start from{" "}
+                  {clock(
+                    new Date(Date.parse(block.start) - EARLY_START_MS),
+                    timeZone,
+                  )}
+                </span>
               ) : (
                 <button
                   type="button"

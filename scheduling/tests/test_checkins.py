@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 from httpx2 import Response
 
 from intake.api import COOKIE_NAME, check_recorded, log_work_capped
-from scheduling.api import app, planning_time
+from scheduling.api import EARLY_CHECK_IN, app, planning_time
 from scheduling.checkins import (
     CheckIn,
     session_blocks,
@@ -328,6 +328,23 @@ class TimedCheckInTests(CheckInHarness):
         self.assertEqual(response.json()["logged_minutes"], self.length())
         self.assertTrue(self.check_in("done").json()["already_recorded"])
 
+    def test_a_session_started_a_little_early_can_be_checked_in(self) -> None:
+        """Starting the timer just before the planned start still checks in."""
+        block = self.block()
+        self.clock[0] = block.start - EARLY_CHECK_IN
+        response = self.client.post(
+            ROUTE.format(self.version),
+            json={
+                "task_id": block.task_id,
+                "start": block.start.isoformat(),
+                "outcome": "partly",
+                "minutes": 10,
+                "actual_minutes": 10,
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(logged_minutes(self.owner), 10)
+
     def test_real_minutes_teach_the_pace_in_both_directions(self) -> None:
         """Finished tasks sample the timer's minutes, not the capped ones."""
         store = PlanStore(Path(os.environ["DEADLINE_PLAN_DB"]))
@@ -342,18 +359,29 @@ class TimedCheckInTests(CheckInHarness):
         halves = sum(self.length(i) // 2 for i in quick)
         self.assertEqual(samples, {(60, 60 + 15 * len(slow)), (120, halves)})
 
+    def test_a_timer_left_running_counts_as_twice_the_session(self) -> None:
+        """A whole day on the clock is stored as sent but bounded for pace."""
+        store = PlanStore(Path(os.environ["DEADLINE_PLAN_DB"]))
+        for index in self.blocks_of(OTHER_ID):
+            response = self.check_in("done", index=index, actual=24 * 60)
+            self.assertEqual(response.json()["actual_minutes"], 24 * 60)
+        self.client.get("/api/scheduling/pace").raise_for_status()
+        (sample,) = store.pace_samples(self.owner)
+        self.assertEqual((sample.estimated, sample.actual), (60, 120))
+
 
 class CheckInRulesTests(CheckInHarness):
     """When a check-in is refused or treated specially."""
 
     def test_a_session_that_has_not_started_is_refused(self) -> None:
-        """A check-in is accepted once the session starts, never before.
+        """A check-in is refused until shortly before the session starts.
 
-        The focus timer's "I'm done" can come before the planned end; the
-        "How did it go?" list still waits for the end.
+        The focus timer may start up to ``EARLY_CHECK_IN`` early and its "I'm
+        done" can come before the planned end; the "How did it go?" list
+        still waits for the end.
         """
         block = self.block()
-        self.clock[0] = block.start - timedelta(minutes=1)
+        self.clock[0] = block.start - EARLY_CHECK_IN - timedelta(minutes=1)
         response = self.client.post(
             ROUTE.format(self.version),
             json={
