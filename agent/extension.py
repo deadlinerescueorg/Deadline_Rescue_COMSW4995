@@ -38,6 +38,7 @@ from scheduling.solver import SolveStatus, solve_schedule
 from scheduling.validation import task_shortfalls
 
 from .guardrails import fence, injection_signals
+from .llm import ModelErrorKind
 
 MAX_PARAGRAPH_CHARS = 900
 MAX_SUBJECT_CHARS = 140
@@ -88,11 +89,35 @@ class Reason(StrEnum):
     NO_KEY = "no_key"
     FLAGGED = "flagged"
     BUSY = "busy"
+    # The model call failed; each kind of failure has its own reason so the
+    # student is told what to do. ``MODEL_ERROR`` is the catch-all (for
+    # example a malformed reply). ``REJECTED`` below is different: the model
+    # answered but its text contradicted the plan.
     MODEL_ERROR = "model_error"
+    TIMEOUT = "timeout"
+    RATE_LIMITED = "rate_limited"
+    KEY_REJECTED = "key_rejected"
+    UNAVAILABLE = "unavailable"
+    PROVIDER_REJECTED = "provider_rejected"
     # The reply was cut off at the output cap, so it is never used.
     TRUNCATED = "token_limit"
     REJECTED = "rejected"
     NO_DATE = "no_date"
+
+
+def reason_for_error(kind: ModelErrorKind) -> Reason:
+    """Map a failed model call to the reason shown beside the template.
+
+    Only the category is used; the provider's detail text is never surfaced.
+    """
+    return {
+        ModelErrorKind.TIMEOUT: Reason.TIMEOUT,
+        ModelErrorKind.RATE_LIMITED: Reason.RATE_LIMITED,
+        ModelErrorKind.KEY_REJECTED: Reason.KEY_REJECTED,
+        ModelErrorKind.UNAVAILABLE: Reason.UNAVAILABLE,
+        ModelErrorKind.REJECTED: Reason.PROVIDER_REJECTED,
+        ModelErrorKind.TRUNCATED: Reason.TRUNCATED,
+    }.get(kind, Reason.MODEL_ERROR)
 
 
 def clean_field(text: str) -> str:

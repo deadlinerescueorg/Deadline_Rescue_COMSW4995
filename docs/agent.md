@@ -167,7 +167,9 @@ more time?" email. The model never supplies a fact.
    contain the proposed deadline verbatim, and contain no other date, weekday,
    time or duration than the server's. Otherwise it is replaced by the
    template. `reason` says why: `no_key`, `flagged`, `busy` (turn allowance),
-   `model_error`, `token_limit` (the reply was cut off at the output cap),
+   `timeout`, `rate_limited`, `key_rejected`, `unavailable`,
+   `provider_rejected` (the provider refused the request), `model_error` (any
+   other model failure), `token_limit` (the reply was cut off at the output cap),
    `rejected` or `no_date`.
    Either deadline may be written in any ordinary form of the same instant
    (full or short month and weekday, `27th`, `9 AM`, `9:00 a.m.`, year and

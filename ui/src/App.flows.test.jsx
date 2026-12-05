@@ -304,6 +304,32 @@ describe("grounded reading", () => {
     });
   });
 
+  it("says reading can take a minute or two while the model works", async () => {
+    let finish = () => {};
+    const slow = () =>
+      new Promise((resolve) => {
+        finish = () => resolve(reply(200, CANDIDATES));
+      });
+    serve({
+      [WORKSPACE]: ok({ tasks: [], busy: [] }),
+      "POST /api/intake/parse/text": slow,
+    });
+    await open();
+    await selectPlanningWindow();
+    await userEvent.type(
+      screen.getByLabelText("Paste assignment instructions"),
+      "Lab 4 due Dec 4, 2026 at 5:00 PM ET",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Find assignments" }),
+    );
+    await screen.findByText(
+      "Reading your syllabus… this can take a minute or two",
+    );
+    finish();
+    await screen.findByRole("heading", { name: "Check details" });
+  });
+
   it("sends the key with PDFs and no Content-Type", async () => {
     const fetchMock = serve({
       [WORKSPACE]: ok({ tasks: [], busy: [] }),
