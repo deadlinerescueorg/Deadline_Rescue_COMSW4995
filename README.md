@@ -93,6 +93,16 @@ their own servers, so they can only follow it when the app is served at a
 public HTTPS address; a link to `127.0.0.1` will not update them. No new
 environment variables are involved.
 
+**Install it, and open today offline.** The app is installable (a web app
+manifest and icons), and on a phone it offers a one-time, dismissible "Add to
+home screen" hint. A small service worker, registered in production builds
+only, keeps the app and your latest plan, so with no connection you still see
+today's plan under a calm "You're offline" banner. Changes need a connection:
+every write is disabled while offline, and nothing is queued or synced in the
+background. Chat, document text, the calendar feed and anything carrying a
+model key are never cached, and **Delete all my data** clears the stored plan
+too. Details: [offline design](docs/design.md#installable-app-and-offline-today).
+
 The server needs no model key to run. The chat assistant is bring-your-own-key:
 each student pastes their own Gemini or OpenRouter key under **Settings →
 Assistant**, and the browser sends it with each chat request. Without a key

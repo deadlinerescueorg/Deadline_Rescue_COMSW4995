@@ -1,0 +1,31 @@
+/* Offline banner and the "Add to home screen" hint: soft, never alarming. */
+
+.offline-banner,
+.install-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin: 0.75rem auto;
+  padding: 0.7rem 1rem;
+  max-width: 62rem;
+  color: var(--daybreak-ink);
+  background: var(--daybreak-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+}
+
+.install-hint {
+  color: var(--ink);
+  background: var(--lichen);
+}
+
+.install-hint p {
+  margin: 0;
+  flex: 1 1 14rem;
+}
+
+.install-hint .actions {
+  display: flex;
+  gap: 0.5rem;
+}
