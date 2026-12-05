@@ -250,7 +250,28 @@ class ExtensionDraftTests(ExtensionHarness):
         self.handler = lambda _r: httpx2.Response(500, json={"error": {}})
         data = self.draft().json()
         self.assertEqual(data["source"], "template")
-        self.assertEqual(data["reason"], Reason.MODEL_ERROR)
+        self.assertEqual(data["reason"], Reason.UNAVAILABLE)
+
+    def test_each_kind_of_model_failure_names_its_own_reason(self) -> None:
+        """Timeouts, rate limits, refused keys and outages are told apart."""
+
+        def timing_out(_request: httpx2.Request) -> httpx2.Response:
+            raise httpx2.ReadTimeout("slow")
+
+        cases = {
+            "timeout": timing_out,
+            "rate_limited": lambda _r: httpx2.Response(429, json={"error": {}}),
+            "key_rejected": lambda _r: httpx2.Response(401, json={"error": {}}),
+            "unavailable": lambda _r: httpx2.Response(503, json={"error": {}}),
+            "provider_rejected": lambda _r: httpx2.Response(400, json={"error": {}}),
+            "model_error": lambda _r: httpx2.Response(200, json={"choices": []}),
+        }
+        for reason, handler in cases.items():
+            with self.subTest(reason=reason):
+                self.handler = handler
+                data = self.draft().json()
+                self.assertEqual(data["source"], "template")
+                self.assertEqual(data["reason"], reason)
 
     def test_a_cut_off_reply_falls_back_with_token_limit(self) -> None:
         """Gemini's reasoning can use the cap; the cut text is never used."""
