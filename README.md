@@ -190,6 +190,19 @@ to use some rest time **just this once** (only where nothing else is left, for
 that plan alone) or a link to your Rest settings; the rules never bend
 silently. Details: [docs/scheduling.md](docs/scheduling.md#how-the-planner-works).
 
+### Exam prep with spaced review
+
+Tick **Exam or quiz** on a task (review suggests it when a title says
+"Midterm", "Final exam" or "Quiz 3", but only your click changes it) and the
+plan spreads its study over several days before it instead of one long block
+the night before: three or more days when time allows, no day above about 40%
+of it, and a short light review on the last day. It is a soft preference:
+deadline work, rest rules and daily limits always come first, and the plan
+says how it went ("Midterm review is spread over Tue, Thu, and Sat, a little
+each day, which helps it stick.", or "Only 2 days were free before Midterm, so
+review is split across those."). Details:
+[docs/scheduling.md](docs/scheduling.md#how-the-planner-works).
+
 ### Progress and replanning
 
 Log completed minutes on the remaining-work checklist, or tell the assistant.
@@ -293,7 +306,7 @@ caveats.
 | Evaluation | What it covers | Write-up | Committed results |
 | --- | --- | --- | --- |
 | Intake extraction | 67 annotated document and calendar bundles (12 development, 12 held out, 10 stress, 15 real-syllabus development excerpts, 18 real-syllabus held-out excerpts under open licenses). **Headline: on the 18 real held-out excerpts the parser reaches only 1/39 explicit-deadline recall (2.6%), 19.8% assignment recall and 23.0% candidate precision, far below the 90% target.** The same parser scores 90.7% precision and 98.6% recall on the 15 development excerpts it was tuned on. Templated splits score 100%. **With the student's own model key, grounded extraction (every item must quote the document; dates still come from the parser) reaches 29/39 explicit deadlines (74.4%), 80.2% assignment recall and 75.6% candidate precision on the same held-out excerpts** in one frozen run with a free model; a second free model reaches 33/39 ([real-model record](evaluation/intake/real-model/README.md)) | [evaluation/intake/README.md](evaluation/intake/README.md) | [results.json](evaluation/intake/results.json) |
-| Scheduling | 72 two-turn planning scenarios (20 development, 40 held-out variants, 12 open-horizon stress): valid plans, feasibility status, preserved work, moved blocks, latency. Plus 18 overloaded triage cases: 18/18 valid triage plans, all matching an exhaustive search's least priority-weighted shortfall. Plus 8 head-start cases for work due after the window (8/8 valid, deadline work unchanged, no night or over-six-hour days) and 3 rolling replays where head starts avoid the later crunch and a no-change replan moves nothing. Plus 13 rest-rule cases (days off, meals, earliest and latest times, both DST changes, a 45-minute offset): 13/13 pass, no plan uses rest time except the allowed-once case, which borrows exactly the 2 hours it needs | [docs/scheduling.md](docs/scheduling.md#evaluation) | [evaluation/scheduling/results.json](evaluation/scheduling/results.json) |
+| Scheduling | 72 two-turn planning scenarios (20 development, 40 held-out variants, 12 open-horizon stress): valid plans, feasibility status, preserved work, moved blocks, latency. Plus 18 overloaded triage cases: 18/18 valid triage plans, all matching an exhaustive search's least priority-weighted shortfall. Plus 8 head-start cases for work due after the window (8/8 valid, deadline work unchanged, no night or over-six-hour days) and 3 rolling replays where head starts avoid the later crunch and a no-change replan moves nothing. Plus 13 rest-rule cases (days off, meals, earliest and latest times, both DST changes, a 45-minute offset): 13/13 pass, no plan uses rest time except the allowed-once case, which borrows exactly the 2 hours it needs. Plus 8 exam cases: 8/8 pass with deadline work unharmed, and spaced review lowers the mean largest daily share of exam study from 60% to 44% (2.7 to 3.6 review days) | [docs/scheduling.md](docs/scheduling.md#evaluation) | [evaluation/scheduling/results.json](evaluation/scheduling/results.json) |
 | Agent adversarial | 32 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/agent.md](docs/agent.md#adversarial-failure-and-task-evaluation) | [evaluation/agent/results.json](evaluation/agent/results.json) |
 | Retrieval | 74 labeled queries over 5 seeded workspaces (exact, paraphrase, course-only, typo, abbreviation, decision, negative) against the agent's keyword search. **Headline: after indexing courses, OR-matching, stemming, aliases and typo correction, recall@5 rose from 0.32 to 0.89 on the held-out-by-hash check half (0.34 to 0.94 overall), with 0 false positives on 6 negatives.** Remaining failures are decision paraphrases with no shared word | [evaluation/retrieval/README.md](evaluation/retrieval/README.md) | [results.json](evaluation/retrieval/results.json) |
 
@@ -353,7 +366,7 @@ From the repository root, with the quickstart environment active:
 python -m evaluation.intake.run > /tmp/intake-results.json
 python -m scripts.compare_results evaluation/intake/results.json /tmp/intake-results.json
 
-# Scheduling: 72 scenarios plus 18 triage, 8 head-start, 9 staged and 13 rest cases with the CP-SAT planner
+# Scheduling: 72 scenarios plus 18 triage, 8 head-start, 9 staged, 13 rest and 8 exam cases with the CP-SAT planner
 python -m evaluation.scheduling --output /tmp/scheduling.json
 python -m scripts.compare_results evaluation/scheduling/results.json /tmp/scheduling.json
 

@@ -92,6 +92,12 @@ Open `http://127.0.0.1:8000/?demo=fresh`. Heading: **Let’s get you a plan.**
    private subscription link instead, so later approvals reach the calendar
    without another download. Say: "Anyone with the link can see session titles
    and times; **Get a new link** or **Turn off** ends it."
+9. Optional, **Exam or quiz**: in **Your assignments**, tick **Exam or quiz**
+   on an assignment and select **Make my plan** again. **About this plan**
+   now says how its review is spread ("... review is spread over Mon, Wed,
+   and Thu, a little each day, which helps it stick."). Say: "Exams get
+   spaced review instead of one long night; deadline work still comes first."
+   Untick it to put the demo back.
 
 ## Scenario 2: recovery after a missed work session
 
