@@ -74,10 +74,18 @@ from starlette.types import Message
 # response schemas from TypedDict return annotations.
 from typing_extensions import TypedDict
 
+from scheduling.language import (
+    Catalog,
+    LocalizedHTTPException,
+    install_localized_errors,
+    language_of,
+)
+
 from . import lexical, library, stages
 from .assisted import Reading, StudentReader, read_document, reader_for
 from .calendars import BusyInterval, CalendarError, busy_intervals, zone
 from .documents import Candidate, DocumentError, pdf_pages
+from .texts_errors import INTAKE_ERRORS
 from .weights import Weight
 
 LOG = logging.getLogger(__name__)
@@ -207,9 +215,6 @@ CALENDAR_DELETES = (
 )
 
 
-TOO_LARGE = "Request body is too large."
-
-
 class BodyLimitRoute(APIRoute):
     """Route that refuses bodies larger than :data:`MAX_BODY_BYTES`.
 
@@ -227,7 +232,10 @@ class BodyLimitRoute(APIRoute):
         async def limited(request: Request) -> Response:
             length = request.headers.get("content-length", "")
             if length.isdigit() and int(length) > MAX_BODY_BYTES:
-                return JSONResponse({"detail": TOO_LARGE}, status_code=413)
+                return JSONResponse(
+                    {"detail": INTAKE_ERRORS.text(language_of(request), "too_large")},
+                    status_code=413,
+                )
             receive = request.receive
             received = 0
 
@@ -238,7 +246,7 @@ class BodyLimitRoute(APIRoute):
                     received += len(message.get("body", b""))
                     if received > MAX_BODY_BYTES:
                         # FastAPI re-raises HTTPException from body parsing.
-                        raise HTTPException(status_code=413, detail=TOO_LARGE)
+                        raise LocalizedHTTPException(413, INTAKE_ERRORS, "too_large")
                 return message
 
             return await handler(Request(request.scope, counted))
@@ -382,9 +390,7 @@ def workspace(
     server cannot silently ignore the sign-in requirement.
     """
     if os.getenv("DEADLINE_IDENTITY_HEADER", "").strip():
-        raise HTTPException(
-            503, "Sign-in is enabled; serve the app with agent.api:app."
-        )
+        raise LocalizedHTTPException(503, INTAKE_ERRORS, "sign_in_required")
     token = (
         dr_workspace
         if dr_workspace and TOKEN.fullmatch(dr_workspace)
@@ -425,19 +431,20 @@ def require_time(value: object) -> object:
     return value
 
 
-STALE_MESSAGE = "This task changed since you looked. Here is the latest version."
-
-
-class StaleTask(HTTPException):
+class StaleTask(LocalizedHTTPException):
     """409: the task was edited after the revision the caller saw.
 
     Callers that carry the revision they showed the student (pace apply, agent
     proposals, the task list) get this instead of overwriting the newer edit.
+    The message is a catalog entry (``catalog``/``key``), so it reaches the
+    student in the request's language.
     """
 
-    def __init__(self, message: str = STALE_MESSAGE) -> None:
+    def __init__(
+        self, catalog: Catalog = INTAKE_ERRORS, key: str = "stale_task"
+    ) -> None:
         """Answer 409 with a calm, student-facing message."""
-        super().__init__(409, message)
+        super().__init__(409, catalog, key)
 
 
 class TaskUpdate(BaseModel):
@@ -716,7 +723,9 @@ def require_csrf_header(request: Request) -> None:
         HTTPException: 403 when the header is missing or has another value.
     """
     if request.headers.get(CSRF_HEADER) != CSRF_VALUE:
-        raise HTTPException(403, f"Send the {CSRF_HEADER}: {CSRF_VALUE} header.")
+        raise LocalizedHTTPException(
+            403, INTAKE_ERRORS, "csrf_header", header=CSRF_HEADER, value=CSRF_VALUE
+        )
 
 
 def attach_document(
@@ -785,10 +794,14 @@ def upload_bytes(file: UploadFile, suffix: str, limit: int) -> bytes:
         HTTPException: 422 for the wrong extension, 413 when over ``limit``.
     """
     if not (file.filename or "").lower().endswith(suffix):
-        raise HTTPException(422, f"Choose a {suffix} file.")
+        raise LocalizedHTTPException(
+            422, INTAKE_ERRORS, "wrong_file_type", suffix=suffix
+        )
     data = file.file.read(limit + 1)
     if len(data) > limit:
-        raise HTTPException(413, f"File exceeds {limit // 1024} KiB.")
+        raise LocalizedHTTPException(
+            413, INTAKE_ERRORS, "file_too_big", limit_kib=limit // 1024
+        )
     return data
 
 
@@ -1004,16 +1017,12 @@ def record_work(task_id: UUID, body: WorkEntry, owner: Owner) -> dict[str, int]:
         state = work_state(db, owner, str(task_id), str(body.entry_id))
         if state.entry:
             if state.entry != (str(task_id), body.minutes):
-                raise HTTPException(
-                    409, "Work entry already used for a different update."
-                )
+                raise LocalizedHTTPException(409, INTAKE_ERRORS, "work_entry_used")
             return {"logged_minutes": body.minutes}
         if state.remaining is None:
-            raise HTTPException(404, "Assignment not found.")
+            raise LocalizedHTTPException(404, INTAKE_ERRORS, "task_not_found")
         if body.minutes > state.remaining:
-            raise HTTPException(
-                409, "Remaining work changed. Refresh before logging progress."
-            )
+            raise LocalizedHTTPException(409, INTAKE_ERRORS, "work_changed")
         append_work(
             db,
             owner,
@@ -1068,7 +1077,7 @@ def log_work_capped(
         return logged
 
 
-EMPTY_FINISH = "Log the time you spent first, then mark it done."
+EMPTY_FINISH = INTAKE_ERRORS.text("en", "empty_finish")
 
 
 def finish_task(owner: str, task_id: str, revision: int | None) -> Finished:
@@ -1091,7 +1100,7 @@ def finish_task(owner: str, task_id: str, revision: int | None) -> Finished:
             (owner, task_id),
         ).fetchone()
         if row is None:
-            raise HTTPException(404, "Assignment not found.")
+            raise LocalizedHTTPException(404, INTAKE_ERRORS, "task_not_found")
         done = int(
             db.execute(
                 "SELECT COALESCE(SUM(minutes),0) FROM intake_work"
@@ -1104,7 +1113,7 @@ def finish_task(owner: str, task_id: str, revision: int | None) -> Finished:
         if revision is not None and revision != row["revision"]:
             raise StaleTask
         if done == 0:
-            raise HTTPException(422, EMPTY_FINISH)
+            raise LocalizedHTTPException(422, INTAKE_ERRORS, "empty_finish")
         (fresh,) = next_revisions(db, owner, 1)
         db.execute(
             "UPDATE intake_tasks SET minutes=?,revision=? WHERE owner=? AND id=?",
@@ -1278,7 +1287,7 @@ def write_tasks(
         )
     )
     if any(r[6] < completed.get(r[1], 0) for r in records):
-        raise HTTPException(409, "Estimate is below the work already completed.")
+        raise LocalizedHTTPException(409, INTAKE_ERRORS, "estimate_below_done")
     records = [
         (*record, revision)
         for record, revision in zip(
@@ -1305,10 +1314,7 @@ def write_tasks(
     return len(records)
 
 
-LATE_STAGE = (
-    "An assignment can't be due before one of its stages. Choose a later date, "
-    "or move that stage's deadline earlier first."
-)
+LATE_STAGE = INTAKE_ERRORS.text("en", "late_stage")
 
 
 def check_stage_deadlines(db: sqlite3.Connection, owner: str, ids: set[str]) -> None:
@@ -1332,7 +1338,7 @@ def check_stage_deadlines(db: sqlite3.Connection, owner: str, ids: set[str]) -> 
         if touched and datetime.fromisoformat(stage_due) > datetime.fromisoformat(
             parent_due
         ):
-            raise HTTPException(422, LATE_STAGE)
+            raise LocalizedHTTPException(422, INTAKE_ERRORS, "late_stage")
 
 
 def utc_due(local: datetime, timezone: str) -> str:
@@ -1347,22 +1353,16 @@ def utc_due(local: datetime, timezone: str) -> str:
     except CalendarError as exc:
         raise HTTPException(422, str(exc)) from exc
     if local.tzinfo is not None:
-        raise HTTPException(422, "Use a local date and time in the selected time zone.")
+        raise LocalizedHTTPException(422, INTAKE_ERRORS, "local_datetime")
     aware = local.replace(tzinfo=tz)
     # Wall-clock times that are skipped or repeated by a DST transition
     # have different offsets for fold=0 and fold=1.
     if aware.utcoffset() != aware.replace(fold=1).utcoffset():
-        raise HTTPException(
-            422,
-            "Deadline falls in a skipped or repeated clock hour. "
-            "Choose an unambiguous time.",
-        )
+        raise LocalizedHTTPException(422, INTAKE_ERRORS, "ambiguous_clock")
     try:
         return aware.astimezone(UTC).isoformat()
     except OverflowError as exc:
-        raise HTTPException(
-            422, "Choose a deadline within the supported date range."
-        ) from exc
+        raise LocalizedHTTPException(422, INTAKE_ERRORS, "deadline_range") from exc
 
 
 def check_capacity(db: sqlite3.Connection, owner: str) -> None:
@@ -1382,20 +1382,15 @@ def check_capacity(db: sqlite3.Connection, owner: str) -> None:
         (owner, owner, utc_now().isoformat(timespec="seconds")),
     ).fetchone()[0]
     if upcoming > MAX_TASKS:
-        raise HTTPException(
-            422,
-            f"A workspace supports up to {MAX_TASKS} unfinished assignments "
-            "that are not yet due. Remove past-due ones or clear finished "
-            "ones first.",
+        raise LocalizedHTTPException(
+            422, INTAKE_ERRORS, "too_many_tasks", limit=MAX_TASKS
         )
     stored = db.execute(
         "SELECT COUNT(*) FROM intake_tasks WHERE owner=?", (owner,)
     ).fetchone()[0]
     if stored > MAX_STORED_TASKS:
-        raise HTTPException(
-            422,
-            f"A workspace stores up to {MAX_STORED_TASKS} assignments. "
-            "Clear finished assignments first.",
+        raise LocalizedHTTPException(
+            422, INTAKE_ERRORS, "too_many_stored", limit=MAX_STORED_TASKS
         )
 
 
@@ -1433,10 +1428,8 @@ def import_calendar(
         }
         replaced = source in sources
         if not replaced and len(sources) >= MAX_CALENDARS:
-            raise HTTPException(
-                422,
-                f"A workspace supports up to {MAX_CALENDARS} calendar files. "
-                "Delete one before importing another.",
+            raise LocalizedHTTPException(
+                422, INTAKE_ERRORS, "too_many_calendars", limit=MAX_CALENDARS
             )
         db.execute(
             "DELETE FROM intake_busy WHERE owner=? AND source=?", (owner, source)
@@ -1475,7 +1468,7 @@ def update_task(task_id: UUID, body: TaskUpdate, owner: Owner) -> TaskLinks:
             (owner, task),
         ).fetchone()
         if row is None:
-            raise HTTPException(404, "Assignment not found.")
+            raise LocalizedHTTPException(404, INTAKE_ERRORS, "task_not_found")
         if body.revision is not None and body.revision != row[0]:
             raise StaleTask
         graph = stages.load_graph(db, owner)
@@ -1563,11 +1556,11 @@ def stage_parent(
         (owner, parent),
     ).fetchone()
     if row is None:
-        raise HTTPException(404, "Assignment not found.")
+        raise LocalizedHTTPException(404, INTAKE_ERRORS, "task_not_found")
     if revision is not None and revision != row["revision"]:
         raise StaleTask
     if row["parent"] is not None:
-        raise HTTPException(422, "A stage can't be split into stages of its own.")
+        raise LocalizedHTTPException(422, INTAKE_ERRORS, "stage_of_stage")
     rows = db.execute(
         "SELECT id,parent,due,title FROM intake_tasks WHERE owner=? AND parent=?",
         (owner, parent),
@@ -1603,16 +1596,14 @@ def add_stage(task_id: UUID, body: StageDraft, owner: Owner) -> AddedStage:
         db.execute("BEGIN IMMEDIATE")
         found = stage_parent(db, owner, parent, body.revision)
         if len(found.stages) >= stages.MAX_STAGES:
-            raise HTTPException(
-                422, f"An assignment can have up to {stages.MAX_STAGES} stages."
+            raise LocalizedHTTPException(
+                422, INTAKE_ERRORS, "too_many_stages", limit=stages.MAX_STAGES
             )
         due = found.due
         if body.due is not None:
             due = utc_due(body.due, found.timezone)
             if datetime.fromisoformat(due) > datetime.fromisoformat(found.due):
-                raise HTTPException(
-                    422, "A stage can't be due after the assignment itself."
-                )
+                raise LocalizedHTTPException(422, INTAKE_ERRORS, "stage_after_parent")
         done = db.execute(
             "SELECT COALESCE(SUM(minutes),0) FROM intake_work WHERE owner=? AND task=?",
             (owner, parent),
@@ -1665,7 +1656,7 @@ def reorder_stages(
         db.execute("BEGIN IMMEDIATE")
         found = stage_parent(db, owner, parent, body.revision)
         if sorted(order) != sorted(found.stages):
-            raise StaleTask("These stages changed since you looked. Here they are now.")
+            raise StaleTask(key="stale_stages")
         graph = stages.load_graph(db, owner)
         after = stages.chain(graph, parent, order)
         bump_revisions(db, owner, relink(db, owner, graph, after) | {parent})
@@ -1762,7 +1753,7 @@ def delete_task(task_id: UUID, owner: Owner) -> None:
             "SELECT 1 FROM intake_tasks WHERE owner=? AND id=?", (owner, task)
         ).fetchone()
         if found is None:
-            raise HTTPException(404, "Assignment not found.")
+            raise LocalizedHTTPException(404, INTAKE_ERRORS, "task_not_found")
         staged = [
             r[0]
             for r in db.execute(
@@ -1792,7 +1783,7 @@ def delete_document(document_id: DocumentId, owner: Owner) -> None:
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         if not library.remove(db, owner, document_id):
-            raise HTTPException(404, "Document not found.")
+            raise LocalizedHTTPException(404, INTAKE_ERRORS, "document_not_found")
 
 
 def document_pieces(owner: str, course: str = "") -> list[library.Piece]:
@@ -1832,7 +1823,7 @@ def delete_calendar(
             db.execute(statement, args).rowcount for statement in CALENDAR_DELETES
         )
         if not deleted:
-            raise HTTPException(404, "Calendar not found.")
+            raise LocalizedHTTPException(404, INTAKE_ERRORS, "calendar_not_found")
 
 
 def delete_owner_data(owner: str) -> None:
@@ -1862,6 +1853,8 @@ def delete_workspace(owner: Owner, response: Response) -> None:
 
 
 app = FastAPI(title="Deadline Rescue · Intake")
+# Catalog-backed errors answer in the language the request asked for.
+install_localized_errors(app)
 app.include_router(router)
 dist = Path(__file__).parent.parent / "ui" / "dist"
 if dist.exists():

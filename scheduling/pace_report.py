@@ -26,6 +26,7 @@ from intake.api import (
     save_tasks,
 )
 
+from .language import Lang
 from .pace import (
     MIN_FINISHED,
     ROUND_TO,
@@ -36,8 +37,8 @@ from .pace import (
     scaled_total,
 )
 from .plan_store import PaceTask, PlanStore
+from .texts_pace import PACE
 
-STALE_SUGGESTION = "This task changed since you looked. Here's the updated suggestion."
 # Applies of one workspace run one at a time (striped by owner, so the locks
 # stay few): a second apply then sees the first one's flags and is refused,
 # instead of racing it and clearing them when its own save loses.
@@ -75,12 +76,16 @@ def _percent(ratio: float) -> int:
     return round((ratio - 1) * 100 / ROUND_TO) * ROUND_TO
 
 
-def _sentence(percent: int, course: str, basis: Basis) -> str:
+def _sentence(percent: int, course: str, basis: Basis, lang: Lang = "en") -> str:
     """A calm one-line suggestion, never framed as a shortcoming."""
-    amount = f"{abs(percent)}% {'more' if percent > 0 else 'less'} time"
-    where = f"on {course} work" if basis == "course" else "on your assignments"
-    return (
-        f"You've tended to need about {amount} than estimated {where}. Plan with that?"
+    where = PACE.text(
+        lang, "where_course" if basis == "course" else "where_all", course=course
+    )
+    return PACE.text(
+        lang,
+        "suggest_more" if percent > 0 else "suggest_less",
+        percent=abs(percent),
+        where=where,
     )
 
 
@@ -97,20 +102,20 @@ def pace_tasks(inputs: PlanningInputs) -> list[PaceTask]:
     ]
 
 
-def build_report(owner: str, store: PlanStore) -> PaceReport:
-    """Learn the pace and list suggestions for tasks with time left."""
+def build_report(owner: str, store: PlanStore, lang: Lang = "en") -> PaceReport:
+    """Learn the pace and list suggestions for tasks with time left.
+
+    The report message and each suggestion's message are written in ``lang``.
+    """
     store.sync_pace(owner, pace_tasks(planning_inputs(owner)))
     pace = estimate_pace(store.pace_samples(owner))
-    suggestions = _suggestions(owner, store, pace)
+    suggestions = _suggestions(owner, store, pace, lang)
     if pace.ratio is None:
-        message = (
-            "Once you have finished a few assignments, Deadline Rescue can "
-            "offer to fit your plan to how you really work."
-        )
+        message = PACE.text(lang, "report_not_ready")
     elif suggestions:
-        message = "Based on your finished work, a few estimates could use more room."
+        message = PACE.text(lang, "report_suggestions")
     else:
-        message = "Your estimates are lining up well with how you work."
+        message = PACE.text(lang, "report_lined_up")
     return {
         "ready": pace.ratio is not None,
         "finished_tasks": pace.finished,
@@ -121,7 +126,10 @@ def build_report(owner: str, store: PlanStore) -> PaceReport:
     }
 
 
-def _suggestions(owner: str, store: PlanStore, pace: Pace) -> list[Suggestion]:
+def _suggestions(
+    owner: str, store: PlanStore, pace: Pace, lang: Lang = "en"
+) -> list[Suggestion]:
+    """List the suggestions for tasks with time left, worded in ``lang``."""
     adjusted = store.pace_adjusted(owner)
     found: list[Suggestion] = []
     for task in planning_inputs(owner)["tasks"]:
@@ -146,7 +154,7 @@ def _suggestions(owner: str, store: PlanStore, pace: Pace) -> list[Suggestion]:
                 "ratio": round(ratio, 3),
                 "percent": percent,
                 "basis": basis,
-                "message": _sentence(percent, task["course"], basis),
+                "message": _sentence(percent, task["course"], basis, lang),
             }
         )
     return found
@@ -185,7 +193,7 @@ def _apply(
             or suggestion["from_minutes"] != seen
             or suggestion["to_minutes"] != offered
         ):
-            raise StaleTask(STALE_SUGGESTION)
+            raise StaleTask(PACE, "stale_suggestion")
     items: list[tuple[Task, str]] = []
     for task_id, (_, _, revision) in wanted.items():
         items.append(
@@ -210,7 +218,7 @@ def _apply(
         # another process, which flagged it too) keeps its flag.
         _unflag_unchanged(owner, store, wanted)
         if isinstance(error, StaleTask):
-            raise StaleTask(STALE_SUGGESTION) from None
+            raise StaleTask(PACE, "stale_suggestion") from None
         raise
     return applied
 

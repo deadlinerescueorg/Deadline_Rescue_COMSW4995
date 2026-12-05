@@ -5,6 +5,12 @@ why a block moved. These functions derive those explanations from the request
 itself, so the student sees reasons the solver's inputs actually support. The
 scheduling API returns them as ``SchedulePreview.explanation`` and the agent
 reuses them through ``agent.explain``.
+
+Every sentence comes from the ``scheduling.texts_explain`` catalog, and every
+public function takes a keyword ``lang`` (English by default, which keeps the
+original wording byte for byte). The API passes the request's language, so a
+student who reads the app in Spanish gets the same facts in Spanish; the
+agent's tools keep English, since their text goes to the model.
 """
 
 from collections.abc import Mapping, Sequence
@@ -14,6 +20,7 @@ from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 from .checkins import session_blocks
+from .language import Lang
 from .models import (
     BLOCK,
     BLOCK_MINUTES,
@@ -29,34 +36,40 @@ from .models import (
 from .replan import MovedSession, PlanDiff
 from .solver import SolveResult, SolveStatus, is_night, solve_schedule
 from .spacing import MIN_REVIEW_DAYS, exam_spacing
+from .texts_explain import EXPLAIN
 from .validation import TaskShortfall, head_start_progress
+from .wording import (
+    WEEKDAYS_EN,
+    WEEKDAYS_PLURAL_ES,
+    at_clock,
+    clock,
+    day_label,
+    join_and,
+    join_es,
+    short_date,
+    short_weekday,
+    weekday_name,
+)
 
 # Wall-clock cap on the solve that confirms rest allowed once would fit work
 # with prerequisite links before the plan offers it (see _fits_with_rest).
 REST_CHECK_SECONDS = 2.0
 
+
+def status_text(status: SolveStatus, *, lang: Lang = "en") -> str:
+    """Say what a solver outcome means for the student, in ``lang``."""
+    return EXPLAIN.text(lang, f"status_{status.value}")
+
+
+# The English status lines, as the agent's tools and older callers read them.
 STATUS_TEXT: dict[SolveStatus, str] = {
-    SolveStatus.FEASIBLE: "A complete schedule passed independent validation.",
-    SolveStatus.OPTIMAL: (
-        "A complete schedule passed independent validation and keeps as many "
-        "earlier study blocks as possible."
-    ),
-    SolveStatus.TRIAGE: (
-        "This plan leaves some confirmed work unplanned. It passed independent "
-        "validation and plans as much as the solver found room for, most "
-        "important first; the work it leaves out is listed."
-    ),
-    SolveStatus.INFEASIBLE: "The solver proved that the confirmed work cannot fit.",
-    SolveStatus.UNRESOLVED: (
-        "The solver ran out of time before finding a schedule. This does not "
-        "prove that the work cannot fit; nothing was changed."
-    ),
-    SolveStatus.SOLVER_ERROR: "The solver failed unexpectedly; nothing was changed.",
-    SolveStatus.INVALID_PLAN: (
-        "The solver's schedule failed independent validation, so it was "
-        "discarded and nothing was changed."
-    ),
+    status: status_text(status) for status in SolveStatus
 }
+
+
+def _t(lang: Lang, key: str, **fields: object) -> str:
+    """Shorthand for an explanation template in ``lang``."""
+    return EXPLAIN.text(lang, key, **fields)
 
 
 @dataclass(frozen=True)
@@ -72,21 +85,25 @@ class Shortfall:
 HALF_DAY = 12  # Hours on a 12-hour clock face.
 
 
-def local_label(value: datetime, timezone: str) -> str:
-    """Format an instant as a local label such as ``Wed, Nov 25, 9:30 AM``."""
+def local_label(value: datetime, timezone: str, *, lang: Lang = "en") -> str:
+    """Format an instant as a local label such as ``Wed, Nov 25, 9:30 AM``.
+
+    In Spanish: ``mié 25 nov, 9:30 a. m.``.
+    """
     local = value.astimezone(ZoneInfo(timezone))
-    return f"{local_day(local)}, {_clock(local)}"
+    return f"{local_day(local, lang=lang)}, {_clock(local, lang=lang)}"
 
 
-def local_day(value: datetime) -> str:
+def local_day(value: datetime, *, lang: Lang = "en") -> str:
     """Format a local date as ``Wed, Nov 25`` (no zero padding, as the UI shows)."""
-    return f"{value:%a}, {value:%b} {value.day}"
+    return day_label(lang, value)
 
 
-def _clock(value: datetime, *, meridiem: bool = True) -> str:
+def _clock(value: datetime, *, meridiem: bool = True, lang: Lang = "en") -> str:
     """Format a local time as ``9:30 AM`` (``9:30`` when ``meridiem`` is off)."""
-    text = f"{value.hour % HALF_DAY or HALF_DAY}:{value.minute:02d}"
-    return f"{text} {'AM' if _is_am(value) else 'PM'}" if meridiem else text
+    if meridiem:
+        return clock(lang, value)
+    return f"{value.hour % HALF_DAY or HALF_DAY}:{value.minute:02d}"
 
 
 def _is_am(value: datetime) -> bool:
@@ -262,14 +279,16 @@ def rest_conflict(request: ScheduleRequest, result: SolveResult) -> bool:
     return any(_rest_gain(item, opened) for item in shortfalls)
 
 
-def _combined_rules(request: ScheduleRequest) -> str:
+def _combined_rules(request: ScheduleRequest, lang: Lang) -> str:
     """Name the rules that combine to limit a plan, rest time when it binds."""
     if _rest_kept(request) and request.rest_block_starts():
-        return "ordering, daily limits, rest time and busy times"
-    return "ordering, daily limits and busy times"
+        return _t(lang, "rules_rest")
+    return _t(lang, "rules_plain")
 
 
-def explain_infeasible(request: ScheduleRequest, titles: Mapping[str, str]) -> str:
+def explain_infeasible(
+    request: ScheduleRequest, titles: Mapping[str, str], *, lang: Lang = "en"
+) -> str:
     """Explain a proven infeasible request in terms of capacity, when possible.
 
     When rest rules are what keeps the time short (the work would have a
@@ -281,51 +300,49 @@ def explain_infeasible(request: ScheduleRequest, titles: Mapping[str, str]) -> s
     """
     shortfalls = capacity_shortfalls(request)
     if not shortfalls:
-        return (
-            "Every deadline has enough free time on its own, but the tasks cannot "
-            f"all fit together once {_combined_rules(request)} are combined. "
-            "Freeing time or moving a deadline would help."
-        )
+        return _t(lang, "infeasible_combined", rules=_combined_rules(request, lang))
     first = shortfalls[0]
     names = ", ".join(
-        titles.get(task_id, "an assignment") for task_id in first.task_ids
+        titles.get(task_id, _t(lang, "an_assignment")) for task_id in first.task_ids
     )
     missing = first.required_minutes - first.available_minutes
-    lead = (
-        f"Work due by {local_label(first.due, request.timezone)} ({names}) needs "
-        f"{duration_words(first.required_minutes)}, but only "
-        f"{duration_words(first.available_minutes)} of study time"
-    )
+    facts = {
+        "due": local_label(first.due, request.timezone, lang=lang),
+        "names": names,
+        "required": duration_words(first.required_minutes, lang=lang),
+        "available": duration_words(first.available_minutes, lang=lang),
+        "missing": duration_words(missing, lang=lang),
+    }
     opened = _opened(request)
     if opened is not None and _fits_with_rest(request):
-        return (
-            f"{lead} is free before then once your rest is kept "
-            f"({rest_summary(request.rest)}). Using about "
-            f"{duration_words(missing)} of rest time before then would cover it. "
-            "You can let this plan use rest time just this once, or change your "
-            "rest rules in Settings."
+        return _t(
+            lang,
+            "infeasible_rest_fits",
+            rest=rest_summary(request.rest, lang=lang),
+            **facts,
         )
-    text = (
-        f"{lead} remain before then. About {duration_words(missing)} more would "
-        "need to be freed, or a deadline, estimate or daily limit changed."
-    )
+    text = _t(lang, "infeasible_short", **facts)
     if gain := _rest_gain(first, opened):
-        text += (
-            f" Your rest rules ({rest_summary(request.rest)}) also keep "
-            f"{duration_words(gain)} free before then."
+        text += _t(
+            lang,
+            "infeasible_rest_gain",
+            rest=rest_summary(request.rest, lang=lang),
+            gain=duration_words(gain, lang=lang),
         )
     return text
 
 
-def duration_words(minutes: int) -> str:
-    """Format minutes in words: ``17 hours``, ``2 hours 30 minutes``, ``45 minutes``."""
+def duration_words(minutes: int, *, lang: Lang = "en") -> str:
+    """Format minutes in words: ``17 hours``, ``2 hours 30 minutes``, ``45 minutes``.
+
+    In Spanish: ``17 horas``, ``2 horas y 30 minutos``, ``45 minutos``.
+    """
     hours, rest = divmod(minutes, 60)
-    parts = []
-    if hours:
-        parts.append(f"{hours} hour{'s' if hours != 1 else ''}")
-    if rest or not hours:
-        parts.append(f"{rest} minute{'s' if rest != 1 else ''}")
-    return " ".join(parts)
+    hours_text = _t(lang, "hours_one" if hours == 1 else "hours_many", count=hours)
+    minutes_text = _t(lang, "minutes_one" if rest == 1 else "minutes_many", count=rest)
+    if hours and rest:
+        return _t(lang, "hours_minutes", hours=hours_text, minutes=minutes_text)
+    return hours_text if hours else minutes_text
 
 
 def duration(minutes: int) -> str:
@@ -340,8 +357,13 @@ def duration(minutes: int) -> str:
     return f"{hours} h" if not rest else f"{hours} h {rest} min"
 
 
-def _series(parts: Sequence[str]) -> str:
-    """Join independent clauses as ``a``, ``a, and b`` or ``a, b, and c``."""
+def _series(parts: Sequence[str], lang: Lang) -> str:
+    """Join independent clauses as ``a``, ``a, and b`` or ``a, b, and c``.
+
+    Spanish uses no serial comma: ``a y b``, ``a, b y c``.
+    """
+    if lang == "es":
+        return join_es(list(parts))
     *rest, last = parts
     return ", ".join(rest) + ", and " + last if rest else last
 
@@ -349,7 +371,9 @@ def _series(parts: Sequence[str]) -> str:
 _RANK = {Importance.LOW: 0, Importance.NORMAL: 1, Importance.HIGH: 2}
 
 
-def _triage_lead(request: ScheduleRequest, shortfalls: Sequence[TaskShortfall]) -> str:
+def _triage_lead(
+    request: ScheduleRequest, shortfalls: Sequence[TaskShortfall], lang: Lang
+) -> str:
     """Say what still fits: all work above the most important cut task.
 
     The lead only claims a fit for priorities that some task with work
@@ -363,16 +387,18 @@ def _triage_lead(request: ScheduleRequest, shortfalls: Sequence[TaskShortfall]) 
         if task.required_blocks and task.id not in paced
     }
     if worst == _RANK[Importance.LOW] and present - {worst}:
-        return "Everything important fits."
+        return _t(lang, "triage_lead_important")
     if worst == _RANK[Importance.NORMAL] and _RANK[Importance.HIGH] in present:
-        return "Everything marked high priority fits."
-    return "Not everything is in this plan, so the most important work comes first."
+        return _t(lang, "triage_lead_high")
+    return _t(lang, "triage_lead_some")
 
 
 def explain_triage(
     request: ScheduleRequest,
     shortfalls: Sequence[TaskShortfall],
     titles: Mapping[str, str],
+    *,
+    lang: Lang = "en",
 ) -> str:
     """Summarize a triage plan: what fits, what is cut short, and why.
 
@@ -382,18 +408,21 @@ def explain_triage(
     combination of rules when no single deadline is over capacity.
     """
     if not shortfalls:
-        return "Everything fits."
+        return _t(lang, "everything_fits")
+    fallback = _t(lang, "an_assignment")
     parts = [
-        f"{titles.get(item.task_id, 'an assignment')} is skipped"
+        _t(lang, "triage_skipped", name=titles.get(item.task_id, fallback))
         if not item.planned_minutes
-        else (
-            f"{titles.get(item.task_id, 'an assignment')} gets "
-            f"{duration_words(item.planned_minutes)} of its "
-            f"{duration_words(item.remaining_minutes)}"
+        else _t(
+            lang,
+            "triage_partial",
+            name=titles.get(item.task_id, fallback),
+            planned=duration_words(item.planned_minutes, lang=lang),
+            remaining=duration_words(item.remaining_minutes, lang=lang),
         )
         for item in shortfalls
     ]
-    details = _series(parts)
+    details = _series(parts, lang)
     capacity = capacity_shortfalls(request)
     helped = False
     if capacity:
@@ -402,38 +431,37 @@ def explain_triage(
         # The same test as ``rest_conflict``, so the offer and the button agree.
         helped = any(_rest_gain(item, opened) for item in capacity)
         kept = (
-            f" once your rest is kept ({rest_summary(request.rest)})"
+            _t(lang, "triage_rest_kept", rest=rest_summary(request.rest, lang=lang))
             if _rest_gain(first, opened)
             else ""
         )
-        reason = (
-            f"the work due by {local_label(first.due, request.timezone)} needs "
-            f"{duration_words(first.required_minutes)}, but only "
-            f"{duration_words(first.available_minutes)} of study time is free before "
-            f"then{kept}."
+        reason = _t(
+            lang,
+            "triage_capacity",
+            due=local_label(first.due, request.timezone, lang=lang),
+            required=duration_words(first.required_minutes, lang=lang),
+            available=duration_words(first.available_minutes, lang=lang),
+            kept=kept,
         )
     else:
         # No capacity certificate: name the binding rules without claiming
         # that no better plan exists (a timed-out search may return a hint),
         # or that rest time would help.
-        rules = (
-            "busy times, rest time"
+        rules = _t(
+            lang,
+            "triage_rules_rest"
             if _rest_kept(request) and request.rest_block_starts()
-            else "busy times"
+            else "triage_rules_plain",
         )
-        reason = (
-            "no single deadline is over capacity, but the deadlines, daily "
-            f"limit, {rules} and task order together limit this plan."
-        )
-    closing = (
-        "You can change an assignment's priority and make the plan again, or "
-        "let this plan use some rest time just this once."
-        if helped
-        else "You can change an assignment's priority and make the plan again."
-    )
-    return (
-        f"{_triage_lead(request, shortfalls)} {details[0].upper()}{details[1:]}. "
-        f"Here's why: {reason} {closing}"
+        reason = _t(lang, "triage_combined", rules=rules)
+    closing = _t(lang, "triage_close_rest" if helped else "triage_close")
+    return _t(
+        lang,
+        "triage",
+        lead=_triage_lead(request, shortfalls, lang),
+        details=f"{details[0].upper()}{details[1:]}",
+        reason=reason,
+        closing=closing,
     )
 
 
@@ -441,6 +469,8 @@ def explain_head_starts(
     request: ScheduleRequest,
     sessions: Sequence[Session],
     titles: Mapping[str, str],
+    *,
+    lang: Lang = "en",
 ) -> list[str]:
     """Explain each head start on work due after the window, in task order.
 
@@ -455,32 +485,35 @@ def explain_head_starts(
     for item in head_start_progress(request, sessions):
         if not item.target_minutes:
             continue
-        name = titles.get(item.task_id, "an assignment")
-        due = local_day(item.due.astimezone(ZoneInfo(request.timezone)))
+        name = titles.get(item.task_id, _t(lang, "an_assignment"))
+        due = local_day(item.due.astimezone(ZoneInfo(request.timezone)), lang=lang)
         # The free daytime can run out for many reasons (busy time, study
         # hours, the daily limit, work due sooner, the six-hour day), so the
         # reason names the rules head starts follow, not one binding limit.
-        rule = (
-            "since head starts come after work due sooner and keep days to six hours."
-        )
+        rule = _t(lang, "head_start_rule")
         if not item.planned_minutes:
-            lines.append(
-                f"No head start on {name}, due {due}, yet: no free daytime is "
-                f"left, {rule}"
-            )
+            lines.append(_t(lang, "head_start_none", name=name, due=due, rule=rule))
             continue
-        lead = (
-            f"A head start on {name}, due {due}: "
-            f"{duration_words(item.planned_minutes)} of its "
-            f"{duration_words(item.remaining_minutes)} in these two weeks"
+        lead = _t(
+            lang,
+            "head_start_lead",
+            name=name,
+            due=due,
+            planned=duration_words(item.planned_minutes, lang=lang),
+            remaining=duration_words(item.remaining_minutes, lang=lang),
         )
         if item.missing_blocks:
             lines.append(
-                f"{lead}. A fair share is {duration_words(item.target_minutes)}, but "
-                f"the rest doesn't fit in the free daytime left, {rule}"
+                _t(
+                    lang,
+                    "head_start_short",
+                    lead=lead,
+                    target=duration_words(item.target_minutes, lang=lang),
+                    rule=rule,
+                )
             )
         else:
-            lines.append(f"{lead}, its fair share of the time until then.")
+            lines.append(_t(lang, "head_start_full", lead=lead))
     return lines
 
 
@@ -488,13 +521,16 @@ def explain_head_starts(
 _WEEK = 7
 
 
-def _day_list(days: Sequence[date]) -> str:
+def _day_list(days: Sequence[date], lang: Lang) -> str:
     """Name review days as ``Tue, Thu and Sat``, with dates past one week."""
     span = (days[-1] - days[0]).days if days else 0
     labels = [
-        f"{day:%a}" if span < _WEEK else f"{day:%a} {day:%b} {day.day}" for day in days
+        short_weekday(lang, day)
+        if span < _WEEK
+        else f"{short_weekday(lang, day)} {short_date(lang, day)}"
+        for day in days
     ]
-    return _and(labels)
+    return _and(labels, lang)
 
 
 def _free_days(request: ScheduleRequest, task: Task) -> int:
@@ -513,6 +549,8 @@ def explain_spacing(
     request: ScheduleRequest,
     sessions: Sequence[Session],
     titles: Mapping[str, str],
+    *,
+    lang: Lang = "en",
 ) -> list[str]:
     """Say how each exam's review is spread over the days before it.
 
@@ -528,13 +566,10 @@ def explain_spacing(
     for report in exam_spacing(request, sessions):
         if not report.days:
             continue
-        name = titles.get(report.task_id, "the exam")
-        days = _day_list(report.days)
+        name = titles.get(report.task_id, _t(lang, "the_exam"))
+        days = _day_list(report.days, lang)
         if report.spread:
-            lines.append(
-                f"{name} review is spread over {days}, a little each day, "
-                "which helps it stick."
-            )
+            lines.append(_t(lang, "spacing_spread", name=name, days=days))
             continue
         if report.task_id in paced:
             continue
@@ -543,16 +578,12 @@ def explain_spacing(
         # night-only time, say, is named by its days instead.
         if 0 < free < MIN_REVIEW_DAYS and free == len(report.days):
             lines.append(
-                f"Only one day was free before {name}, so its review is on that day."
+                _t(lang, "spacing_one_day", name=name)
                 if free == 1
-                else f"Only {free} days were free before {name}, so review is "
-                "split across those."
+                else _t(lang, "spacing_few_days", name=name, free=free)
             )
         else:
-            lines.append(
-                f"{name} review is on {days}, the days with room left around "
-                "your other work and limits."
-            )
+            lines.append(_t(lang, "spacing_room", name=name, days=days))
     return lines
 
 
@@ -585,10 +616,12 @@ class _MoveReason:
     rest: bool = False
 
 
-def _move_reason(previous: Session, request: ScheduleRequest) -> _MoveReason:
+def _move_reason(
+    previous: Session, request: ScheduleRequest, lang: Lang
+) -> _MoveReason:
     """Name the input change that displaced a block from its old time."""
     if _overlaps_busy(previous, request):
-        return _MoveReason(0, "its old time now overlaps busy or blocked time")
+        return _MoveReason(0, _t(lang, "move_busy"))
     if not request.rest_allowed_once and (
         found := request.rest.first_rest(
             previous.start, previous.end, ZoneInfo(request.timezone)
@@ -597,48 +630,34 @@ def _move_reason(previous: Session, request: ScheduleRequest) -> _MoveReason:
         # Named from the first rest minute itself, so a block that runs into
         # a day off or a meal names that day or meal.
         rule, local = found
-        return _MoveReason(1, rest_reason(request.rest, rule, local), rest=True)
+        return _MoveReason(
+            1, rest_reason(request.rest, rule, local, lang=lang), rest=True
+        )
     if _outside_study_hours(previous, request):
-        return _MoveReason(2, "its old time is now outside your study hours")
-    return _MoveReason(3, "other changes needed that time")
+        return _MoveReason(2, _t(lang, "move_outside"))
+    return _MoveReason(3, _t(lang, "move_other"))
 
 
-_PAIR = 2
-_WEEKDAYS = (
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-)
+def _wall(value: time, lang: Lang) -> str:
+    """Format a wall-clock time as ``8:30 AM`` (``8:30 a. m.`` in Spanish)."""
+    return clock(lang, value)
 
 
-def _wall(value: time) -> str:
-    """Format a wall-clock time as ``8:30 AM``."""
-    return f"{value.hour % HALF_DAY or HALF_DAY}:{value.minute:02d} " + (
-        "AM" if value.hour < HALF_DAY else "PM"
-    )
-
-
-def _wall_range(meal: MealWindow) -> str:
+def _wall_range(meal: MealWindow, lang: Lang) -> str:
     """Format a meal window as ``12:00-1:00 PM`` (one AM/PM when shared)."""
-    end = _wall(meal.end)
+    end = _wall(meal.end, lang)
     if (meal.start.hour < HALF_DAY) == (meal.end.hour < HALF_DAY):
-        return f"{_wall(meal.start).rsplit(' ', 1)[0]}-{end}"
-    return f"{_wall(meal.start)}-{end}"
+        start = meal.start
+        return f"{start.hour % HALF_DAY or HALF_DAY}:{start.minute:02d}-{end}"
+    return f"{_wall(meal.start, lang)}-{end}"
 
 
-def _and(parts: Sequence[str]) -> str:
-    """Join items as ``a``, ``a and b`` or ``a, b, and c``."""
-    # A pair needs no serial comma.
-    if len(parts) <= _PAIR:
-        return " and ".join(parts)
-    return ", ".join(parts[:-1]) + ", and " + parts[-1]
+def _and(parts: Sequence[str], lang: Lang) -> str:
+    """Join items as ``a``, ``a and b`` or ``a, b, and c`` (``a, b y c``)."""
+    return join_and(lang, list(parts))
 
 
-def rest_summary(rest: RestRules) -> str:
+def rest_summary(rest: RestRules, *, lang: Lang = "en") -> str:
     """Describe the rest rules in one phrase, as plans and messages quote them.
 
     For example ``Sundays off, 12:00-1:00 PM kept free for meals, and no
@@ -646,51 +665,66 @@ def rest_summary(rest: RestRules) -> str:
     """
     parts: list[str] = []
     if rest.days_off:
-        parts.append(_and([f"{_WEEKDAYS[day]}s" for day in rest.days_off]) + " off")
+        # "Sundays" in English; Spanish has its own plural weekday names.
+        names = WEEKDAYS_PLURAL_ES if lang == "es" else WEEKDAYS_EN
+        days = [_t(lang, "rest_day_plural", day=names[day]) for day in rest.days_off]
+        parts.append(_t(lang, "rest_days_off", days=_and(days, lang)))
     if rest.meals:
-        parts.append(
-            _and([_wall_range(meal) for meal in rest.meals]) + " kept free for meals"
-        )
+        windows = _and([_wall_range(meal, lang) for meal in rest.meals], lang)
+        key = "rest_meals_one" if len(rest.meals) == 1 else "rest_meals_many"
+        parts.append(_t(lang, key, windows=windows))
     if rest.no_study_before is not None:
-        parts.append(f"no study before {_wall(rest.no_study_before)}")
+        parts.append(
+            _t(lang, "rest_no_before", time=at_clock(lang, rest.no_study_before))
+        )
     if rest.no_study_after is not None:
-        parts.append(f"no study after {_wall(rest.no_study_after)}")
-    return _and(parts)
+        parts.append(
+            _t(lang, "rest_no_after", time=at_clock(lang, rest.no_study_after))
+        )
+    return _and(parts, lang)
 
 
-def rest_reason(rest: RestRules, rule: RestRule, local: datetime) -> str:
+def rest_reason(
+    rest: RestRules, rule: RestRule, local: datetime, *, lang: Lang = "en"
+) -> str:
     """Name one rule as the reason a moment is kept free.
 
     ``local`` is the moment in the plan's time zone, so a day off reads
     "Sunday is your day off" and a meal names its own window.
     """
     if rule is RestRule.DAY_OFF:
-        return f"{_WEEKDAYS[local.weekday()]} is your day off"
+        return _t(lang, "reason_day_off", day=weekday_name(lang, local.weekday()))
     if rule is RestRule.MEAL:
-        meal = next((m for m in rest.meals if m.covers(local.time())), None)
-        window = _wall_range(meal) if meal else "that time"
-        return f"{window} is kept free for meals"
+        return _t(lang, "reason_meal", window=_meal_window(rest, local, lang))
     if rule is RestRule.NO_STUDY_AFTER and rest.no_study_after is not None:
-        return f"you don't study after {_wall(rest.no_study_after)}"
+        return _t(lang, "reason_after", time=at_clock(lang, rest.no_study_after))
     if rest.no_study_before is not None:
-        return f"you don't study before {_wall(rest.no_study_before)}"
-    return "that time is rest time"
+        return _t(lang, "reason_before", time=at_clock(lang, rest.no_study_before))
+    return _t(lang, "reason_rest")
 
 
-def _rest_place(rest: RestRules, rule: RestRule, local: datetime) -> str:
+def _meal_window(rest: RestRules, local: datetime, lang: Lang) -> str:
+    """Name the meal window that covers ``local``, or "that time"."""
+    meal = next((m for m in rest.meals if m.covers(local.time())), None)
+    return _wall_range(meal, lang) if meal else _t(lang, "that_time")
+
+
+def _rest_place(rest: RestRules, rule: RestRule, local: datetime, lang: Lang) -> str:
     """Say where borrowed rest time was: ``Sunday, your day off`` and so on."""
     if rule is RestRule.DAY_OFF:
-        return f"{_WEEKDAYS[local.weekday()]}, your day off"
+        return _t(lang, "place_day_off", day=weekday_name(lang, local.weekday()))
     if rule is RestRule.MEAL:
-        return rest_reason(rest, rule, local).replace(" is kept free for", " for")
+        return _t(lang, "place_meal", window=_meal_window(rest, local, lang))
     if rule is RestRule.NO_STUDY_AFTER and rest.no_study_after is not None:
-        return f"after {_wall(rest.no_study_after)}"
+        return _t(lang, "place_after", time=at_clock(lang, rest.no_study_after))
     if rest.no_study_before is not None:
-        return f"before {_wall(rest.no_study_before)}"
-    return "rest time"
+        return _t(lang, "place_before", time=at_clock(lang, rest.no_study_before))
+    return _t(lang, "place_rest")
 
 
-def explain_rest(request: ScheduleRequest, sessions: Sequence[Session]) -> list[str]:
+def explain_rest(
+    request: ScheduleRequest, sessions: Sequence[Session], *, lang: Lang = "en"
+) -> list[str]:
     """Say what rest a plan keeps, or what it borrowed when allowed once.
 
     Empty without rest rules. Otherwise one line: the rules the plan kept,
@@ -701,7 +735,7 @@ def explain_rest(request: ScheduleRequest, sessions: Sequence[Session]) -> list[
     if rest.is_empty:
         return []
     if not request.rest_allowed_once:
-        return [f"Your rest is protected: {rest_summary(rest)}."]
+        return [_t(lang, "rest_protected", summary=rest_summary(rest, lang=lang))]
     zone = ZoneInfo(request.timezone)
     minutes = 0
     places: list[str] = []
@@ -713,20 +747,23 @@ def explain_rest(request: ScheduleRequest, sessions: Sequence[Session]) -> list[
             local = moment.astimezone(zone)
             if (rule := rest.rule_at(local)) is not None:
                 minutes += 1
-                place = _rest_place(rest, rule, local)
+                place = _rest_place(rest, rule, local, lang)
                 if place not in places:
                     places.append(place)
             moment = moment.replace(second=0, microsecond=0) + MINUTE
     if not minutes:
-        return ["This plan didn't need any of your rest time after all."]
+        return [_t(lang, "rest_unused")]
     return [
-        f"Just this once, this plan uses {duration_words(minutes)} of your rest "
-        f"time ({'; '.join(places)}). Your rest rules apply again to your next "
-        "plan."
+        _t(
+            lang,
+            "rest_used",
+            duration=duration_words(minutes, lang=lang),
+            places="; ".join(places),
+        )
     ]
 
 
-def local_range(session: Session, timezone: str) -> str:
+def local_range(session: Session, timezone: str, *, lang: Lang = "en") -> str:
     """Format a session as ``Wed, Nov 25, 2:00-4:00 PM``.
 
     AM or PM is named once when both ends share it; the end gets its own date
@@ -735,9 +772,15 @@ def local_range(session: Session, timezone: str) -> str:
     zone = ZoneInfo(timezone)
     start, end = session.start.astimezone(zone), session.end.astimezone(zone)
     if end.date() != start.date():
-        return f"{local_label(start, timezone)}-{local_label(end, timezone)}"
+        return (
+            f"{local_label(start, timezone, lang=lang)}-"
+            f"{local_label(end, timezone, lang=lang)}"
+        )
     shared = _is_am(start) == _is_am(end)
-    return f"{local_day(start)}, {_clock(start, meridiem=not shared)}-{_clock(end)}"
+    return (
+        f"{local_day(start, lang=lang)}, "
+        f"{_clock(start, meridiem=not shared, lang=lang)}-{_clock(end, lang=lang)}"
+    )
 
 
 def merged_sessions(sessions: Sequence[Session]) -> list[Session]:
@@ -765,7 +808,11 @@ def grouped_moves(moves: Sequence[MovedSession]) -> list[list[MovedSession]]:
 
 
 def explain_changes(
-    changes: PlanDiff, request: ScheduleRequest, titles: Mapping[str, str]
+    changes: PlanDiff,
+    request: ScheduleRequest,
+    titles: Mapping[str, str],
+    *,
+    lang: Lang = "en",
 ) -> list[str]:
     """Describe each moved, added and removed future session in one sentence.
 
@@ -773,35 +820,51 @@ def explain_changes(
     as the UI shows them. Lines are ordered moved, added, removed, each by time.
     """
     zone = request.timezone
+    fallback = _t(lang, "study_block")
     lines: list[str] = []
     for group in grouped_moves(changes.moved):
-        title = titles.get(group[0].current.task_id, "Study block")
+        title = titles.get(group[0].current.task_id, fallback)
         previous = session_blocks(m.previous for m in group)[0]
         current = session_blocks(m.current for m in group)[0]
         # Report the strongest reason found on any block of the run.
-        reason = min(_move_reason(m.previous, request) for m in group)
-        span = f"from {local_range(previous, zone)} to {local_range(current, zone)}"
-        if reason.rest:
-            # Name the rest rule first: "Sunday is your day off, so this moved".
-            lines.append(f"{title}: {reason.text}, so this moved {span}.")
-        else:
-            lines.append(f"{title}: moved {span} because {reason.text}.")
+        reason = min(_move_reason(m.previous, request, lang) for m in group)
+        span = _t(
+            lang,
+            "move_span",
+            old=local_range(previous, zone, lang=lang),
+            new=local_range(current, zone, lang=lang),
+        )
+        # A rest rule is named first: "Sunday is your day off, so this moved".
+        key = "moved_rest" if reason.rest else "moved"
+        lines.append(_t(lang, key, title=title, reason=reason.text, span=span))
     for session in merged_sessions(changes.added):
-        title = titles.get(session.task_id, "Study block")
-        lines.append(f"{title}: added {local_range(session, zone)}.")
-    for session in merged_sessions(changes.removed):
-        title = titles.get(session.task_id, "Study block")
+        title = titles.get(session.task_id, fallback)
         lines.append(
-            f"{title}: removed {local_range(session, zone)}; it is no longer "
-            "needed or no longer fits."
+            _t(lang, "added", title=title, when=local_range(session, zone, lang=lang))
+        )
+    for session in merged_sessions(changes.removed):
+        title = titles.get(session.task_id, fallback)
+        lines.append(
+            _t(lang, "removed", title=title, when=local_range(session, zone, lang=lang))
         )
     return lines
+
+
+def _plain_and(names: Sequence[str], lang: Lang) -> str:
+    """Join names as ``a``, ``a and b`` or ``a, b and c`` (no serial comma)."""
+    if lang == "es":
+        return join_es(list(names))
+    return (
+        names[0] if len(names) == 1 else (", ".join(names[:-1]) + " and " + names[-1])
+    )
 
 
 def explain_order(
     request: ScheduleRequest,
     sessions: Sequence[Session],
     titles: Mapping[str, str],
+    *,
+    lang: Lang = "en",
 ) -> list[str]:
     """Say which planned work waits for other planned work (stage order).
 
@@ -826,7 +889,7 @@ def explain_order(
     }
 
     def name(task_id: str) -> str:
-        return titles.get(task_id, "an assignment")
+        return titles.get(task_id, _t(lang, "an_assignment"))
 
     lines: list[str] = []
     covered: set[str] = set()
@@ -839,27 +902,21 @@ def explain_order(
             chain.append(after[chain[-1]][0])
         if len(chain) > 1 and len(after[chain[-1]]) == 0:
             covered.update(chain[1:])
-            lines.append(
-                "In order: "
-                + ", then ".join(name(t) for t in chain)
-                + ". Each starts once the one before is planned to finish."
-            )
+            steps = _t(lang, "order_then").join(name(t) for t in chain)
+            lines.append(_t(lang, "order_chain", chain=steps))
     for task_id in sorted(before, key=first.__getitem__):
         if before[task_id] and task_id not in covered:
             names = sorted(name(p) for p in before[task_id])
-            joined = (
-                names[0]
-                if len(names) == 1
-                else (", ".join(names[:-1]) + " and " + names[-1])
-            )
-            verb = "is" if len(names) == 1 else "are"
+            key = "order_after_one" if len(names) == 1 else "order_after_many"
             lines.append(
-                f"{name(task_id)} starts once {joined} {verb} planned to finish."
+                _t(lang, key, name=name(task_id), joined=_plain_and(names, lang))
             )
     return lines
 
 
-def explain_waiting(waiting: Sequence[str], titles: Mapping[str, str]) -> list[str]:
+def explain_waiting(
+    waiting: Sequence[str], titles: Mapping[str, str], *, lang: Lang = "en"
+) -> list[str]:
     """Say which later steps are held back until the steps before them are done.
 
     ``waiting`` are task ids the intake adapter left out of this plan because
@@ -867,11 +924,5 @@ def explain_waiting(waiting: Sequence[str], titles: Mapping[str, str]) -> list[s
     """
     if not waiting:
         return []
-    names = [titles.get(task_id, "an assignment") for task_id in waiting]
-    joined = (
-        names[0] if len(names) == 1 else (", ".join(names[:-1]) + " and " + names[-1])
-    )
-    return [
-        f"Up next, once the steps before them are done: {joined}. They aren't "
-        "planned yet; make the plan again as you finish each step."
-    ]
+    names = [titles.get(task_id, _t(lang, "an_assignment")) for task_id in waiting]
+    return [_t(lang, "waiting", joined=_plain_and(names, lang))]

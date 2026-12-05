@@ -46,6 +46,7 @@ from intake.api import (
 )
 from intake.documents import Candidate, DocumentError, extract, pdf_pages
 from scheduling.api import (
+    PlanningContext,
     PreviewRequest,
     SchedulePreview,
     preview_schedule,
@@ -812,10 +813,19 @@ def generate_plan(ctx: ToolContext, _: NoArgs) -> str:
     """Solve and validate a new draft from current confirmed inputs."""
     _no_pending_change(ctx)
     try:
-        preview = preview_schedule(ctx.window, ctx.owner, ctx.now, ctx.plans)
+        preview = preview_schedule(ctx.window, _planning(ctx))
     except HTTPException as error:
         raise _http_failure(error) from error
     return _plan_report(ctx, preview)
+
+
+def _planning(ctx: ToolContext) -> PlanningContext:
+    """The scheduling endpoints' context for this turn, in English.
+
+    The tool's report goes to the model, which answers in the student's own
+    language, so the plan explanation it reads stays English.
+    """
+    return PlanningContext(ctx.owner, ctx.plans, ctx.now)
 
 
 def generate_triage_plan(ctx: ToolContext, _: NoArgs) -> str:
@@ -823,7 +833,7 @@ def generate_triage_plan(ctx: ToolContext, _: NoArgs) -> str:
     _no_pending_change(ctx)
     window = ctx.window.model_copy(update={"triage": True})
     try:
-        preview = preview_schedule(window, ctx.owner, ctx.now, ctx.plans)
+        preview = preview_schedule(window, _planning(ctx))
     except HTTPException as error:
         raise _http_failure(error) from error
     return _plan_report(ctx, preview)
@@ -851,7 +861,7 @@ def replan(ctx: ToolContext, args: VersionArgs) -> str:
     _no_pending_change(ctx)
     baseline = _baseline(ctx, args.version_id)
     try:
-        preview = replan_version(baseline, ctx.window, ctx.owner, ctx.now, ctx.plans)
+        preview = replan_version(baseline, ctx.window, _planning(ctx))
     except HTTPException as error:
         raise _http_failure(error) from error
     earlier = ctx.plans.get(ctx.owner, baseline)

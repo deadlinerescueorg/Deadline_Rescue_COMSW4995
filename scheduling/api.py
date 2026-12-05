@@ -1,4 +1,13 @@
-"""Generate, revise, approve, and export workspace schedule versions."""
+"""Generate, revise, approve, and export workspace schedule versions.
+
+Text the student reads (plan explanations, what-if summaries, the recap,
+pace suggestions and error details) is written in the language the request
+asks for (``X-Chat-Language``, then ``Accept-Language``; see
+``scheduling.language``). Endpoints declare ``lang: RequestLanguage``, and
+errors are raised as ``LocalizedHTTPException`` from the ``SCHEDULING_ERRORS``
+catalog. Nothing language-specific is stored: explanations are derived from
+the stored plan on every read, so a stored version reads in either language.
+"""
 
 import json
 import logging
@@ -70,7 +79,6 @@ from .checkins import (
 )
 from .constraints import RestSettings, StudentConstraints, apply_constraints
 from .explain import (
-    STATUS_TEXT,
     explain_changes,
     explain_head_starts,
     explain_infeasible,
@@ -80,6 +88,7 @@ from .explain import (
     explain_triage,
     explain_waiting,
     rest_conflict,
+    status_text,
 )
 from .export import StoredPlanVersion, export_feed_ics, export_plan_ics
 from .feed import (
@@ -91,6 +100,12 @@ from .feed import (
     new_token,
 )
 from .intake_adapter import IntakeScheduleRequest, request_from_intake
+from .language import (
+    Lang,
+    LocalizedHTTPException,
+    RequestLanguage,
+    install_localized_errors,
+)
 from .models import BLOCK_MINUTES, ScheduleRequest, Session, as_utc
 from .pace_report import (
     PaceReport,
@@ -111,6 +126,7 @@ from .recap import Recap, build_recap
 from .reminders import REMINDER_CHOICES
 from .replan import PlanDiff, ReplanResult, replan_schedule
 from .solver import SolveResult, SolveStatus, solve_schedule
+from .texts_errors import SCHEDULING_ERRORS
 from .validation import TaskShortfall, task_shortfalls, validate_schedule
 from .whatif import WhatIfFacts, WhatIfStatus, what_if_status, what_if_summary
 
@@ -240,8 +256,36 @@ PlanningTime = Annotated[datetime, Depends(planning_time)]
 PlanStorage = Annotated[PlanStore, Depends(plan_store)]
 
 
-def _history_entry(plan: StoredPlanVersion) -> PlanVersion:
-    """Present the same immutable draft used for validation and export in intake."""
+@dataclass(frozen=True)
+class PlanningContext:
+    """Whose plan, which store, the planning clock and the reader's language.
+
+    The endpoints that solve or summarise a plan take these together. The
+    agent's tools build one directly and keep English, since their text goes
+    to the model.
+    """
+
+    owner: str
+    store: PlanStore
+    now: datetime
+    lang: Lang = "en"
+
+
+def planning_context(
+    owner: Owner, store: PlanStorage, now: PlanningTime, lang: RequestLanguage
+) -> PlanningContext:
+    """FastAPI dependency: the planning context of this request."""
+    return PlanningContext(owner, store, now, lang)
+
+
+Planning = Annotated[PlanningContext, Depends(planning_context)]
+
+
+def _history_entry(plan: StoredPlanVersion, lang: Lang = "en") -> PlanVersion:
+    """Present the same immutable draft used for validation and export in intake.
+
+    A triage draft's explanation is written in ``lang`` from the stored plan.
+    """
     titles = dict(plan.titles)
     entry = PlanVersion(
         start_date=plan.request.start_date.isoformat(),
@@ -263,7 +307,7 @@ def _history_entry(plan: StoredPlanVersion) -> PlanVersion:
     if plan.triage:
         gaps = task_shortfalls(plan.request, plan.sessions)
         entry["shortfalls"] = [asdict(gap) for gap in gaps]
-        entry["explanation"] = explain_triage(plan.request, gaps, titles)
+        entry["explanation"] = explain_triage(plan.request, gaps, titles, lang=lang)
     return entry
 
 
@@ -318,17 +362,12 @@ def _owned_version(owner: str, version_id: str, store: PlanStore) -> StoredPlanV
     try:
         plan = store.get(owner, version_id)
     except UnreadableVersionError as error:
-        raise HTTPException(
-            410,
-            "This plan version can no longer be read, for example because its "
-            "time zone is no longer supported. Generate a new draft.",
+        raise LocalizedHTTPException(
+            410, SCHEDULING_ERRORS, "version_unreadable"
         ) from error
     if plan is None:
-        raise HTTPException(
-            404,
-            "The requested plan version is unavailable. Only the newest "
-            f"{MAX_UNAPPROVED_DRAFTS} unapproved drafts are kept; generate a new "
-            "draft.",
+        raise LocalizedHTTPException(
+            404, SCHEDULING_ERRORS, "version_unavailable", count=MAX_UNAPPROVED_DRAFTS
         )
     return plan
 
@@ -337,7 +376,7 @@ def current_version(owner: str, version_id: str, store: PlanStore) -> StoredPlan
     """Check that an owned version still matches the current inputs."""
     plan = _owned_version(owner, version_id, store)
     if plan.input_revision != _plan_revision(owner, plan, store):
-        raise HTTPException(409, "Workspace inputs changed. Generate a new draft.")
+        raise LocalizedHTTPException(409, SCHEDULING_ERRORS, "inputs_changed")
     return plan
 
 
@@ -428,10 +467,11 @@ def _adapt_workspace(
         b["source"] for b in inputs["busy"]
     }
     if sources - covered:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             409,
-            "Reimport these calendars for the selected date and time zone: "
-            + ", ".join(sorted(sources - covered)),
+            SCHEDULING_ERRORS,
+            "reimport",
+            sources=", ".join(sorted(sources - covered)),
         )
     try:
         adapted = request_from_intake(
@@ -550,42 +590,51 @@ def _at_risk(request: ScheduleRequest, result: SolveResult) -> tuple[str, ...]:
 
 
 def _explanation(
-    request: ScheduleRequest,
+    adapted: IntakeScheduleRequest,
     result: SolveResult,
     changes: PlanDiff | None,
     titles: dict[str, str],
-    waiting: Sequence[str] = (),
+    lang: Lang = "en",
 ) -> str | None:
-    """Explain an outcome from the solved request (see ``SchedulePreview``)."""
+    """Explain an outcome from the solved request (see ``SchedulePreview``).
+
+    Later steps the adapter held back (``adapted.waiting``) are named too.
+    Written in ``lang`` at response time; nothing of it is stored.
+    """
+    request = adapted.request
+    waiting = [task_id for task_id, _ in adapted.waiting]
     status = result.status
+    sessions = result.sessions
     if status == SolveStatus.INFEASIBLE:
-        return explain_infeasible(request, titles)
+        return explain_infeasible(request, titles, lang=lang)
     if status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL, SolveStatus.TRIAGE):
-        lines = explain_rest(request, result.sessions)
-        lines.extend(explain_head_starts(request, result.sessions, titles))
-        lines.extend(explain_spacing(request, result.sessions, titles))
-        lines.extend(explain_order(request, result.sessions, titles))
-        lines.extend(explain_waiting(waiting, titles))
+        lines = explain_rest(request, sessions, lang=lang)
+        lines.extend(explain_head_starts(request, sessions, titles, lang=lang))
+        lines.extend(explain_spacing(request, sessions, titles, lang=lang))
+        lines.extend(explain_order(request, sessions, titles, lang=lang))
+        lines.extend(explain_waiting(waiting, titles, lang=lang))
         if changes:
-            lines.extend(explain_changes(changes, request, titles))
+            lines.extend(explain_changes(changes, request, titles, lang=lang))
         if status == SolveStatus.TRIAGE:
-            lines.insert(0, explain_triage(request, result.shortfalls, titles))
+            lines.insert(
+                0, explain_triage(request, result.shortfalls, titles, lang=lang)
+            )
         return "\n".join(lines) or None
-    return STATUS_TEXT[status]
+    return status_text(status, lang=lang)
 
 
 def _draft_response(
     adapted: IntakeScheduleRequest,
     solved: SolvedInputs,
-    owner: str,
-    store: PlanStore,
+    ctx: PlanningContext,
     result: SolveResult | ReplanResult,
 ) -> SchedulePreview:
     """Save a validated outcome as a new draft and prepare its response.
 
     ``solved`` holds the values the request was built from, so the stored
     fingerprint describes exactly what was solved even if the student edits
-    tasks or limits while the solver runs.
+    tasks or limits while the solver runs. The draft is saved for
+    ``ctx.owner`` in ``ctx.store``; the response's text is in ``ctx.lang``.
     """
     inputs = solved.inputs
     changes = None
@@ -607,9 +656,9 @@ def _draft_response(
         SolveStatus.OPTIMAL,
         SolveStatus.TRIAGE,
     ):
-        stored = store.save_draft(
+        stored = ctx.store.save_draft(
             StoredPlanVersion(
-                owner,
+                ctx.owner,
                 uuid4().hex,
                 adapted.request,
                 result.sessions,
@@ -619,7 +668,7 @@ def _draft_response(
             )
         )
         version_id = stored.version_id
-        entry = _history_entry(stored)
+        entry = _history_entry(stored, ctx.lang)
     return SchedulePreview(
         adapted.request.start_date,
         adapted.request.timezone,
@@ -628,28 +677,25 @@ def _draft_response(
         version_id,
         changes,
         entry,
-        _explanation(adapted.request, result, changes, names, waiting),
+        _explanation(adapted, result, changes, names, ctx.lang),
         _at_risk(adapted.request, result),
         rest_conflict(adapted.request, result),
     )
 
 
 @router.post("/preview")
-def preview_schedule(
-    body: PreviewRequest, owner: Owner, now: PlanningTime, store: PlanStorage
-) -> SchedulePreview:
+def preview_schedule(body: PreviewRequest, ctx: Planning) -> SchedulePreview:
     """Solve confirmed work against the saved busy intervals in this workspace."""
+    owner, store = ctx.owner, ctx.store
     inputs = planning_inputs(owner)
     constraints = store.constraints(owner)
-    adapted = _adapt_workspace(inputs, body, now, constraints, logged_work(owner))
+    adapted = _adapt_workspace(inputs, body, ctx.now, constraints, logged_work(owner))
     result = (
         solve_schedule(adapted.request, triage=True)
         if body.triage
         else solve_schedule(adapted.request)
     )
-    return _draft_response(
-        adapted, SolvedInputs(inputs, constraints), owner, store, result
-    )
+    return _draft_response(adapted, SolvedInputs(inputs, constraints), ctx, result)
 
 
 @dataclass(frozen=True)
@@ -721,14 +767,10 @@ def replan_from(
 
 @router.post("/versions/{version_id}/replan")
 def replan_version(
-    version_id: str,
-    body: PreviewRequest,
-    owner: Owner,
-    now: PlanningTime,
-    store: PlanStorage,
+    version_id: str, body: PreviewRequest, ctx: Planning
 ) -> SchedulePreview:
     """Revise a prior workspace plan using current confirmed work and busy times."""
-    plan = replan_request(owner, version_id, body, now, store)
+    plan = replan_request(ctx.owner, version_id, body, ctx.now, ctx.store)
     try:
         outcome = replan_schedule(
             plan.adapted.request,
@@ -737,7 +779,7 @@ def replan_version(
         )
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
-    return _draft_response(plan.adapted, plan.solved, owner, store, outcome)
+    return _draft_response(plan.adapted, plan.solved, ctx, outcome)
 
 
 class ConstraintsRecord(StudentConstraints):
@@ -749,9 +791,6 @@ class ConstraintsRecord(StudentConstraints):
     """
 
     revision: int | None = Field(default=None, ge=0)
-
-
-STALE_LIMITS = "Your limits changed in another tab. Here are the latest."
 
 
 def limits_after(
@@ -776,9 +815,6 @@ class RestRecord(RestSettings):
     """
 
     revision: int | None = Field(default=None, ge=0)
-
-
-STALE_REST = "Your rest settings changed in another tab. Here are the latest."
 
 
 def rest_after(body: RestRecord, current: StudentConstraints) -> StudentConstraints:
@@ -919,10 +955,8 @@ def _what_if_slot(owner: str) -> Iterator[None]:
     """
     with _WHAT_IF_LOCK:
         if owner in _WHAT_IF_ACTIVE or len(_WHAT_IF_ACTIVE) >= WHAT_IF_MAX_ACTIVE:
-            raise HTTPException(
-                429,
-                "Still working out your last preview. Give it a moment.",
-                headers={"Retry-After": "3"},
+            raise LocalizedHTTPException(
+                429, SCHEDULING_ERRORS, "preview_busy", headers={"Retry-After": "3"}
             )
         _WHAT_IF_ACTIVE.add(owner)
     try:
@@ -953,7 +987,7 @@ def _proposed_inputs(body: WhatIfRequest, owner: str, store: PlanStore) -> Solve
         for edit in body.edits:
             row = saved.get(str(edit.id))
             if row is None:
-                raise HTTPException(404, "Assignment not found.")
+                raise LocalizedHTTPException(404, SCHEDULING_ERRORS, "task_not_found")
             items.append(
                 edited_task(
                     row,
@@ -967,14 +1001,14 @@ def _proposed_inputs(body: WhatIfRequest, owner: str, store: PlanStore) -> Solve
     current, revision = store.constraints_state(owner)
     if body.limits is not None:
         if body.limits.revision not in (None, revision):
-            raise HTTPException(409, STALE_LIMITS)
+            raise LocalizedHTTPException(409, SCHEDULING_ERRORS, "stale_limits")
         changed = limits_after(body.limits, current)
     elif body.rest is not None:
         if body.rest.revision not in (None, revision):
-            raise HTTPException(409, STALE_REST)
+            raise LocalizedHTTPException(409, SCHEDULING_ERRORS, "stale_rest")
         changed = rest_after(body.rest, current)
     else:
-        raise HTTPException(422, "Send a change to preview.")
+        raise LocalizedHTTPException(422, SCHEDULING_ERRORS, "send_change")
     return SolvedInputs(planning_inputs(owner), changed)
 
 
@@ -995,9 +1029,7 @@ def _solve_what_if(
 
 
 @router.post("/what-if")
-def what_if(
-    body: WhatIfRequest, owner: Owner, now: PlanningTime, store: PlanStorage
-) -> WhatIfPreview:
+def what_if(body: WhatIfRequest, ctx: Planning) -> WhatIfPreview:
     """Show how a proposed change would alter the plan, without saving anything.
 
     Takes the saved inputs plus one change (see :class:`WhatIfRequest`),
@@ -1013,6 +1045,7 @@ def what_if(
             429 while another preview of this workspace is running.
     """
     window = PreviewRequest(start_date=body.start_date, timezone=body.timezone)
+    owner, store, now = ctx.owner, ctx.store, ctx.now
     with _what_if_slot(owner):
         proposed = _proposed_inputs(body, owner, store)
         baseline = store.latest_approved(owner)
@@ -1034,7 +1067,7 @@ def what_if(
             raise HTTPException(409, str(error)) from error
         # Explaining an infeasible result can itself run a short solve, so it
         # happens while the slot is still held.
-        return _what_if_response(adapted, proposed.inputs, outcome, baseline)
+        return _what_if_response(adapted, proposed.inputs, outcome, baseline, ctx.lang)
 
 
 def _what_if_response(
@@ -1042,15 +1075,15 @@ def _what_if_response(
     inputs: PlanningInputs,
     outcome: ReplanResult,
     baseline: StoredPlanVersion | None,
+    lang: Lang = "en",
 ) -> WhatIfPreview:
     """Describe a solved what-if: status, summary, diff and explanation.
 
     Unfinished work due before the planning window is not in the plan, so it is
-    named instead of being implied to be on time.
+    named instead of being implied to be on time. The text is in ``lang``.
     """
     result = outcome.schedule
     names = {task["id"]: task["title"] for task in inputs["tasks"]}
-    waiting = [task_id for task_id, _ in adapted.waiting]
     open_work = {task["id"] for task in inputs["tasks"] if task["minutes"] > 0}
     excluded = tuple(i for i in adapted.excluded_task_ids if i in open_work)
     status = what_if_status(result.status)
@@ -1066,7 +1099,8 @@ def _what_if_response(
             has_baseline=baseline is not None,
             baseline_was_short=baseline is not None and baseline.triage,
             excluded=excluded,
-        )
+        ),
+        lang=lang,
     )
     return WhatIfPreview(
         status,
@@ -1077,7 +1111,7 @@ def _what_if_response(
         result.sessions,
         result.shortfalls,
         changes,
-        _explanation(adapted.request, result, changes, names, waiting),
+        _explanation(adapted, result, changes, names, lang),
         excluded,
     )
 
@@ -1091,7 +1125,7 @@ def approve_version(
     if plan.approved_at is None and any(
         session.start < now for session in plan.sessions
     ):
-        raise HTTPException(409, "The draft has already started. Generate a new draft.")
+        raise LocalizedHTTPException(409, SCHEDULING_ERRORS, "draft_started")
     try:
         approved = store.approve(owner, version_id, now)
     except LookupError as error:
@@ -1170,11 +1204,13 @@ def check_in_session(
     """
     plan = _owned_version(owner, version_id, store)
     if plan.approved_at is None:
-        raise HTTPException(409, "Approve this plan before checking in on it.")
+        raise LocalizedHTTPException(409, SCHEDULING_ERRORS, "approve_to_check_in")
     try:
         start = as_utc(body.start)
     except (ValueError, OverflowError) as error:
-        raise HTTPException(422, "That session start is not a valid time.") from error
+        raise LocalizedHTTPException(
+            422, SCHEDULING_ERRORS, "bad_session_start"
+        ) from error
     block = next(
         (
             b
@@ -1184,17 +1220,19 @@ def check_in_session(
         None,
     )
     if block is None:
-        raise HTTPException(422, "That session is not part of this plan.")
+        raise LocalizedHTTPException(422, SCHEDULING_ERRORS, "session_not_in_plan")
     if block.start - EARLY_CHECK_IN > now:
-        raise HTTPException(409, "That session has not started yet.")
+        raise LocalizedHTTPException(409, SCHEDULING_ERRORS, "session_not_started")
     length = int((block.end - block.start).total_seconds() // 60)
     planned = {"done": length, "partly": body.minutes, "missed": 0}[body.outcome]
     if body.outcome == "partly" and (body.minutes is None or body.minutes > length):
-        raise HTTPException(422, f"Choose 1 to {length} minutes for a partial session.")
+        raise LocalizedHTTPException(
+            422, SCHEDULING_ERRORS, "partial_minutes", length=length
+        )
     if body.outcome != "partly" and body.minutes is not None:
-        raise HTTPException(422, "Minutes only apply to a partly done session.")
+        raise LocalizedHTTPException(422, SCHEDULING_ERRORS, "minutes_partly_only")
     if body.outcome == "missed" and body.actual_minutes is not None:
-        raise HTTPException(422, "Timed minutes only apply to work you did.")
+        raise LocalizedHTTPException(422, SCHEDULING_ERRORS, "timed_minutes_done_only")
     # Work belongs to the local day(s) it was planned on, in the plan's zone.
     # A session over local midnight is split so each day's study limit is
     # charged for its own share. The block comes from the stored plan, never
@@ -1269,16 +1307,14 @@ def check_in_session(
     )
 
 
-INVALID_APPROVAL_REASON = (
-    "This approved plan no longer fits. Replan to fit your details."
-)
-
-
 @router.get("/versions/latest-approved")
 def restore_approval(
-    owner: Owner, store: PlanStorage, response: Response
+    owner: Owner, store: PlanStorage, response: Response, lang: RequestLanguage
 ) -> LatestApproval:
-    """Restore the last approval as a workspace-scoped snapshot for review or replan."""
+    """Restore the last approval as a workspace-scoped snapshot for review or replan.
+
+    The invalid reason and a triage plan's explanation are written in ``lang``.
+    """
     response.headers["Cache-Control"] = "private, no-store"
     plan = store.latest_approved(owner)
     if plan is None:
@@ -1298,7 +1334,7 @@ def restore_approval(
                 inputs_changed=True,
                 checkins=tuple(store.checkins(owner, plan.version_id)),
                 valid=False,
-                invalid_reason=INVALID_APPROVAL_REASON,
+                invalid_reason=SCHEDULING_ERRORS.text(lang, "invalid_approval"),
             )
         )
     shortfalls = task_shortfalls(plan.request, plan.sessions) if plan.triage else ()
@@ -1314,7 +1350,9 @@ def restore_approval(
             checkins=tuple(store.checkins(owner, plan.version_id)),
             shortfalls=shortfalls,
             explanation=(
-                explain_triage(plan.request, shortfalls, titles) if shortfalls else None
+                explain_triage(plan.request, shortfalls, titles, lang=lang)
+                if shortfalls
+                else None
             ),
         )
     )
@@ -1325,10 +1363,10 @@ def download_calendar(version_id: str, owner: Owner, store: PlanStorage) -> Resp
     """Download the latest approved version while its source inputs agree."""
     plan = current_version(owner, version_id, store)
     if plan.approved_at is None:
-        raise HTTPException(409, "Approve this plan version before downloading.")
+        raise LocalizedHTTPException(409, SCHEDULING_ERRORS, "approve_to_download")
     latest = store.latest_approved(owner)
     if latest is None or latest.version_id != plan.version_id:
-        raise HTTPException(409, "Download the latest approved version.")
+        raise LocalizedHTTPException(409, SCHEDULING_ERRORS, "download_latest")
     try:
         calendar = export_plan_ics(
             latest,
@@ -1384,11 +1422,7 @@ def require_csrf_header(request: Request) -> None:
     destroy a credential.
     """
     if request.headers.get(CSRF_HEADER) != CSRF_VALUE:
-        raise HTTPException(
-            403,
-            "This request did not come from the Deadline Rescue page. "
-            "Reload the page and try again.",
-        )
+        raise LocalizedHTTPException(403, SCHEDULING_ERRORS, "csrf")
 
 
 @router.get("/feed")
@@ -1419,10 +1453,8 @@ def create_feed(
     response.headers["Cache-Control"] = "private, no-store"
     wait = limits.creations.hit(hash_token(owner))
     if wait is not None:
-        raise HTTPException(
-            429,
-            "You have made several calendar links in a row. Try again later.",
-            headers={"Retry-After": str(wait)},
+        raise LocalizedHTTPException(
+            429, SCHEDULING_ERRORS, "feed_too_many", headers={"Retry-After": str(wait)}
         )
     token = new_token()
     store.set_feed(owner, hash_token(token), now)
@@ -1546,7 +1578,7 @@ def save_constraints(
             expected_revision=body.revision,
         )
     except StaleConstraintsError:
-        raise HTTPException(409, STALE_LIMITS) from None
+        raise LocalizedHTTPException(409, SCHEDULING_ERRORS, "stale_limits") from None
     return ConstraintsRecord(**saved.model_dump(), revision=revision)
 
 
@@ -1569,7 +1601,7 @@ def save_rest(body: RestRecord, owner: Owner, store: PlanStorage) -> Constraints
             expected_revision=body.revision,
         )
     except StaleConstraintsError:
-        raise HTTPException(409, STALE_REST) from None
+        raise LocalizedHTTPException(409, SCHEDULING_ERRORS, "stale_rest") from None
     return ConstraintsRecord(**saved.model_dump(), revision=revision)
 
 
@@ -1584,9 +1616,6 @@ class ReminderRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
     minutes: int
     revision: int | None = Field(default=None, ge=0)
-
-
-STALE_REMINDER = "Your reminder changed in another tab. Here is the latest."
 
 
 @router.get("/reminders")
@@ -1607,19 +1636,24 @@ def save_reminders(
             ``revision`` is given and the setting changed since.
     """
     if body.minutes not in REMINDER_CHOICES:
-        raise HTTPException(
-            422, f"Choose Off or one of {list(REMINDER_CHOICES[1:])} minutes."
+        raise LocalizedHTTPException(
+            422,
+            SCHEDULING_ERRORS,
+            "reminder_choice",
+            choices=list(REMINDER_CHOICES[1:]),
         )
     try:
         minutes, revision = store.save_reminder(
             owner, body.minutes, expected_revision=body.revision
         )
     except StaleReminderError:
-        raise HTTPException(409, STALE_REMINDER) from None
+        raise LocalizedHTTPException(409, SCHEDULING_ERRORS, "stale_reminder") from None
     return ReminderRecord(minutes=minutes, revision=revision)
 
 
 app = FastAPI(title="Deadline Rescue · Scheduling preview")
+# Catalog-backed errors answer in the language the request asked for.
+install_localized_errors(app)
 
 
 class PaceApplyItem(BaseModel):
@@ -1641,9 +1675,9 @@ class PaceApply(BaseModel):
 
 
 @router.get("/pace")
-def read_pace(owner: Owner, store: PlanStorage) -> PaceReport:
+def read_pace(owner: Owner, store: PlanStorage, lang: RequestLanguage) -> PaceReport:
     """Show the learned pace and optional per-task estimate suggestions."""
-    return build_report(owner, store)
+    return build_report(owner, store, lang=lang)
 
 
 @router.post("/pace/apply", dependencies=[Depends(require_csrf_header)])
@@ -1667,21 +1701,22 @@ def apply_pace(
 
 @router.get("/recap")
 def read_recap(
-    owner: Owner,
-    store: PlanStorage,
-    now: PlanningTime,
+    ctx: Planning,
     week: date | None = None,
     tz: Annotated[str | None, Query(max_length=100)] = None,
 ) -> Recap:
     """Show the gentle recap of one local week (default: the current one).
 
     ``week`` is any date in the wanted Monday-to-Sunday week; ``tz`` is the
-    student's IANA zone (default: the approved plan's). Read-only.
+    student's IANA zone (default: the approved plan's). Read-only; the
+    sentences are in the request's language.
     """
     try:
-        return build_recap(owner, store, now=now, week=week, timezone=tz)
+        return build_recap(
+            ctx.owner, ctx.store, now=ctx.now, week=week, timezone=tz, lang=ctx.lang
+        )
     except (KeyError, ValueError, OSError) as error:
-        raise HTTPException(422, "That time zone is not recognised.") from error
+        raise LocalizedHTTPException(422, SCHEDULING_ERRORS, "bad_timezone") from error
 
 
 app.include_router(router)
@@ -1743,21 +1778,20 @@ app.include_router(intake_hooks)
 
 
 @app.get("/api/intake/workspace")
-def combined_workspace(owner: Owner, store: PlanStorage) -> PlanningInputs:
+def combined_workspace(
+    owner: Owner, store: PlanStorage, lang: RequestLanguage
+) -> PlanningInputs:
     """Show scheduling snapshots alongside any pre-integration intake history."""
     inputs = planning_inputs(owner)
     # Remember first estimates before the student can edit them.
     store.sync_pace(owner, _pace_tasks(inputs))
-    versions = [_history_entry(plan) for plan in store.history(owner)]
+    versions = [_history_entry(plan, lang) for plan in store.history(owner)]
     inputs["plans"] = sorted(
         versions + inputs["plans"],
         key=lambda p: datetime.fromisoformat(p["recorded"]),
         reverse=True,
     )
     return inputs
-
-
-DELETE_FAILED = "Some of your data could not be deleted. Retry to finish deleting it."
 
 
 def delete_workspace_data(owner: str, store: PlanStore) -> None:
@@ -1783,7 +1817,7 @@ def delete_workspace(owner: Owner, store: PlanStorage, response: Response) -> No
     try:
         delete_workspace_data(owner, store)
     except sqlite3.Error as error:
-        raise HTTPException(503, DELETE_FAILED) from error
+        raise LocalizedHTTPException(503, SCHEDULING_ERRORS, "delete_failed") from error
     expire_workspace_cookie(response)
 
 

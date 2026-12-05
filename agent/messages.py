@@ -14,19 +14,38 @@ Choosing the language (:func:`choose_language`):
    (Spanish stopwords, accented letters, ``¿``/``¡``) decides;
 3. when unsure (short, mixed, or no clear Spanish signal) the answer is English.
 
-Plan explanations and head-start lines passed through from scheduling, and
-tool error text shown only to the model, stay in English for now.
+The language type, the header name and :func:`explicit_language` live in
+``scheduling.language``, shared with every other endpoint, and are
+re-exported here. Plan explanations and head-start lines the model passes
+through from its tools, and tool error text shown only to the model, stay in
+English.
 """
 
 import re
-from typing import Final, Literal
+from typing import Final
+
+from scheduling.language import (
+    DEFAULT,
+    LANGUAGE_HEADER,
+    Catalog,
+    Lang,
+    explicit_language,
+)
 
 from . import byok
 
-Lang = Literal["en", "es"]
-DEFAULT: Final[Lang] = "en"
-# Request header the UI sends with the browser's language tag.
-LANGUAGE_HEADER: Final = "X-Chat-Language"
+__all__ = [
+    "CATALOG",
+    "DEFAULT",
+    "LANGUAGE_HEADER",
+    "Lang",
+    "byok_error",
+    "choose_language",
+    "explicit_language",
+    "model_error",
+    "proposal_status",
+    "text",
+]
 
 # Words that are strongly Spanish and are not English words. Ambiguous short
 # words ("a", "no", "me", "he", "sin", "son") are left out on purpose.
@@ -78,18 +97,6 @@ def _spanish_score(message: str) -> tuple[int, int]:
         elif word in _ENGLISH_WORDS:
             english += 1
     return spanish, english
-
-
-def explicit_language(tag: str | None) -> Lang | None:
-    """Read a language tag such as ``"es-MX"``; None if absent or ``"auto"``.
-
-    Any recognised tag that is not Spanish (``"fr"``, ``"en-GB"``) selects
-    English, the only other catalog.
-    """
-    primary = re.split(r"[-_;,\s]", (tag or "").strip().lower(), maxsplit=1)[0]
-    if not primary or primary in {"auto", "*"}:
-        return None
-    return "es" if primary == "es" else "en"
 
 
 def choose_language(message: str, explicit: str | None = None) -> Lang:
@@ -170,7 +177,7 @@ _ES: Final[dict[str, str]] = {
     "imported_calendar": "el calendario adjunto, importado",
     "plan_preview": "una vista previa del plan, aquí abajo",
     "memory_blocked": (
-        "No pude leer tu espacio de trabajo guardado en este memento. "
+        "No pude leer tu espacio de trabajo guardado en este momento. "
         "No cambié tu plan ni tus registros."
     ),
     "timed_out": "Esto tardó más de lo permitido. {changes}",
@@ -181,7 +188,7 @@ _ES: Final[dict[str, str]] = {
     "tool_failed": (
         "No pude completar {name} después de {count} intentos: {summary} {changes}"
     ),
-    "try_again": " Inténtalo de nuevo en un memento.",
+    "try_again": " Inténtalo de nuevo en un momento.",
     "model_failure": "{detail} {changes}{again}",
     "busy_daily": (
         "El asistente está muy ocupado y llegó a su límite diario de mensajes."
@@ -198,7 +205,8 @@ _ES: Final[dict[str, str]] = {
     "apply_failed": "No se pudo aplicar este cambio: {detail}",
 }
 
-_CATALOG: Final[dict[Lang, dict[str, str]]] = {"en": _EN, "es": _ES}
+# The agent's catalog, also used by ``LocalizedHTTPException`` for its HTTP errors.
+CATALOG: Final = Catalog(_EN, _ES)
 
 # Proposal states as the student reads them after "ya está ...".
 _STATUS_ES: Final = {
@@ -244,7 +252,7 @@ _BYOK_ES: Final = {
 
 def text(lang: Lang, key: str, **fields: object) -> str:
     """Return catalog entry ``key`` in ``lang`` with ``fields`` filled in."""
-    return _CATALOG[lang][key].format(**fields)
+    return CATALOG.text(lang, key, **fields)
 
 
 def proposal_status(lang: Lang, status: str) -> str:
