@@ -50,7 +50,7 @@ export default function WhatIfPreview({
   context = "",
   onConflict,
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const headingId = useId();
   const [state, setState] = useState(IDLE);
   const button = useRef(null);
@@ -58,8 +58,9 @@ export default function WhatIfPreview({
   // Counts previews and discards, so a late answer to a discarded one is ignored.
   const ticket = useRef(0);
 
-  // A preview is only good for the change and planning window it was made for.
-  const identity = JSON.stringify([startDate, timeZone, resetKey]);
+  // A preview is only good for the change and planning window it was made
+  // for, and for the language its sentences were written in.
+  const identity = JSON.stringify([startDate, timeZone, resetKey, lang]);
   const shown = state.phase === "shown" && state.key === identity;
   useEffect(() => {
     if (shown) heading.current?.focus();

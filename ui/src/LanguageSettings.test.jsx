@@ -106,6 +106,20 @@ describe("the language header on API requests", () => {
     expect(sentLanguage(fetchStub)).toBe("en");
   });
 
+  it("keeps headers given as pairs or as a Headers object", async () => {
+    const fetchStub = stubFetch();
+    await api("/workspace", { headers: [["Accept", "application/json"]] });
+    expect(fetchStub.mock.calls.at(-1)[1].headers).toMatchObject({
+      accept: "application/json",
+      [LANGUAGE_HEADER]: "en-US",
+    });
+    await api("/workspace", { headers: new Headers({ "X-Test": "1" }) });
+    expect(fetchStub.mock.calls.at(-1)[1].headers).toMatchObject({
+      "x-test": "1",
+      [LANGUAGE_HEADER]: "en-US",
+    });
+  });
+
   it("sends it on writes too, next to the CSRF header", async () => {
     localStorage.setItem(LANGUAGE_KEY, "es");
     const fetchStub = stubFetch();

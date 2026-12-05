@@ -180,6 +180,32 @@ describe("language preference", () => {
     expect(resolveLanguage()).toBe("es");
   });
 
+  it("keeps a choice for this page when storage cannot save it", () => {
+    browserLanguages("en-US");
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota");
+    });
+    saveLanguagePreference("es");
+    expect(readLanguagePreference()).toBe("es");
+    expect(resolveLanguage()).toBe("es");
+    expect(requestLanguage()).toBe("es");
+
+    // Going back to the browser's language also works when removal fails.
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    saveLanguagePreference("auto");
+    expect(readLanguagePreference()).toBe("auto");
+    expect(resolveLanguage()).toBe("en");
+
+    // Once storage works again the saved value takes over.
+    vi.restoreAllMocks();
+    saveLanguagePreference("es");
+    expect(localStorage.getItem(LANGUAGE_KEY)).toBe("es");
+    saveLanguagePreference("auto");
+    expect(readLanguagePreference()).toBe("auto");
+  });
+
   it("ignores a damaged stored value", () => {
     localStorage.setItem(LANGUAGE_KEY, "klingon");
     expect(readLanguagePreference()).toBe("auto");

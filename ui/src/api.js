@@ -153,10 +153,13 @@ export function isMissingRoute(error) {
  */
 function withRequestHeaders(options) {
   const method = (options?.method ?? "GET").toUpperCase();
+  // `fetch` accepts a plain object, a list of [name, value] pairs or a
+  // `Headers`; spread only works on the first, so the others are flattened.
+  const given = options?.headers;
   const headers =
-    options?.headers instanceof Headers
-      ? Object.fromEntries(options.headers)
-      : options?.headers;
+    given instanceof Headers || Array.isArray(given)
+      ? Object.fromEntries(new Headers(given))
+      : given;
   return {
     ...options,
     headers: {

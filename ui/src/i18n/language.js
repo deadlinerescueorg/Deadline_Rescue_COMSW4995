@@ -33,12 +33,18 @@ export const LOCALES = Object.freeze({ en: "en-US", es: "es-419" });
 
 const listeners = new Set();
 
+// A choice that could not be written to storage (private mode, full quota).
+// It still applies for this page, as the doc above promises, and is dropped
+// as soon as a write works again.
+let unsavedChoice = null;
+
 /**
  * The saved choice, `"auto"` when nothing valid is stored.
  *
  * @returns {"auto" | "en" | "es"}
  */
 export function readLanguagePreference() {
+  if (unsavedChoice !== null) return unsavedChoice;
   try {
     const saved = localStorage.getItem(LANGUAGE_KEY);
     return LANGUAGES.includes(saved) ? saved : "auto";
@@ -58,8 +64,10 @@ export function saveLanguagePreference(preference) {
   try {
     if (preference === "auto") localStorage.removeItem(LANGUAGE_KEY);
     else localStorage.setItem(LANGUAGE_KEY, preference);
+    unsavedChoice = null;
   } catch {
-    // Private mode or a full quota: nothing more to do.
+    // Private mode or a full quota: keep the choice for this page only.
+    unsavedChoice = preference;
   }
   applyDocumentLanguage();
   for (const listener of [...listeners]) listener();

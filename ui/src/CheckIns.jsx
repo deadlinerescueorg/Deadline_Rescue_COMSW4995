@@ -133,14 +133,17 @@ export default function CheckIns({
   const [customError, setCustomError] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [result, setResult] = useState({ text: "", offer: false });
+  // The saved receipt, not its sentence, so the sentence is written in the
+  // language shown now even if the student switches after answering.
+  const [result, setResult] = useState({ receipt: null, offer: false });
+  const resultSentence = result.receipt ? resultText(result.receipt) : "";
   const titles = new Map((tasks ?? []).map((task) => [task.id, task.title]));
   const waiting = awaitingCheckIn(sessions, [...checkIns, ...local], now);
   const locked = disabled || saving;
 
   // The pressed row disappears; keep keyboard and screen reader users here.
   useEffect(() => {
-    if (result.text) status.current?.focus();
+    if (result.receipt) status.current?.focus();
   }, [result]);
 
   async function submit(block, outcome, minutes) {
@@ -176,7 +179,7 @@ export default function CheckIns({
       (s) => Date.parse(s.start) >= Date.parse(block.end),
     );
     const offer = !receipt.superseded && (receipt.outcome !== "done" || last);
-    setResult({ text: resultText(receipt), offer });
+    setResult({ receipt, offer });
     try {
       await onChecked(receipt);
     } catch {
@@ -197,7 +200,7 @@ export default function CheckIns({
     submit(block, "partly", minutes);
   }
 
-  if (!waiting.length && !result.text && !error) return null;
+  if (!waiting.length && !resultSentence && !error) return null;
   return (
     <section
       id="session-checkins"
@@ -211,7 +214,7 @@ export default function CheckIns({
         tabIndex={-1}
         className="status-line checkins__status"
       >
-        {result.text}
+        {resultSentence}
       </p>
       {result.offer && (
         <p>
@@ -219,7 +222,7 @@ export default function CheckIns({
             type="button"
             disabled={locked}
             onClick={() => {
-              setResult({ text: "", offer: false });
+              setResult({ receipt: null, offer: false });
               onReplan();
             }}
           >
