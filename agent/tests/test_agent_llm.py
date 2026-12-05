@@ -76,6 +76,14 @@ class ChatCompletionsModelTests(unittest.TestCase):
         self.assertEqual(reply.tool_calls, ())
         self.assertIsNone(reply.usage)
 
+    def test_finish_reason_is_kept_on_the_reply(self) -> None:
+        """The provider's finish_reason reaches the reply for evaluation reports."""
+        body = {"choices": [{"message": {"content": "Hi"}, "finish_reason": "stop"}]}
+        response = httpx2.Response(200, request=REQUEST, json=body)
+        with patch("agent.llm.post_within_deadline", return_value=response):
+            reply = self.model.complete([{"role": "user", "content": "hi"}], [])
+        self.assertEqual(reply.finish_reason, "stop")
+
     def test_failures_map_to_error_kinds(self) -> None:
         """Transport, status and parsing failures become typed model errors."""
         cases: list[tuple[object, ModelErrorKind, bool]] = [
