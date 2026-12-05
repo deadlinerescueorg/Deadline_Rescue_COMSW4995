@@ -110,7 +110,7 @@ sequenceDiagram
     UI->>P: POST /api/agent/proposals/id/apply
     P->>W: write, then validate the plan
     alt task changed since the proposal
-        W-->>UI: 409, nothing written
+        W-->>UI: 409, nothing written, proposal retired (ask again)
     else revision matches
         W-->>UI: validated draft, student approves it separately
     end
@@ -139,8 +139,8 @@ sequenceDiagram
   and is never stored. Providers come from an allowlist in `agent/providers.py`.
   Guards against server cost and key leakage (design.md, BYOK threat model).
 - **Citations are verified.** `cite_quotes` drops any quote not found verbatim in
-  the stored document, and a turn with no verified quote gets a fixed "couldn't
-  find it" reply. Guards against made-up syllabus answers.
+  the stored document, and a turn that searched documents but verified no quote
+  gets a fixed "couldn't find it" reply. Guards against made-up syllabus answers.
 - **Isolation and secret feed.** One owner per workspace across all three
   stores; the feed URL holds a token that is stored only as a hash. Guards
   against cross-student reads.
