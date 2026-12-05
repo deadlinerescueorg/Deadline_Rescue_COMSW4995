@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -247,7 +247,7 @@ class ToolContextTests(unittest.TestCase):
         summary = propose_task_update(
             self.ctx,
             TaskUpdateArgs(
-                task_id=task_id, due_local=datetime(2026, 11, 28, 22, tzinfo=UTC)
+                task_id=task_id, due_date=date(2026, 11, 28), due_time=time(17)
             ),
         )
         self.assertIn("2026-11-28 17:00 EST (UTC-05:00, Sat)", summary)
@@ -282,7 +282,11 @@ class ToolContextTests(unittest.TestCase):
             propose_task_update(
                 december,
                 TaskUpdateArgs.model_validate(
-                    {"task_id": TASK_ID, "due_local": "2026-01-15T17:00"}
+                    {
+                        "task_id": TASK_ID,
+                        "due_date": "2026-01-15",
+                        "due_time": "17:00",
+                    }
                 ),
             )
         self.assertFalse(caught.exception.retryable)
@@ -292,7 +296,7 @@ class ToolContextTests(unittest.TestCase):
         summary = propose_task_update(
             december,
             TaskUpdateArgs.model_validate(
-                {"task_id": TASK_ID, "due_local": "2027-01-15T17:00"}
+                {"task_id": TASK_ID, "due_date": "2027-01-15", "due_time": "17:00"}
             ),
         )
         self.assertIn("2027-01-15 17:00 EST (UTC-05:00, Fri)", summary)
@@ -377,21 +381,54 @@ class ToolContextTests(unittest.TestCase):
     def test_date_only_times_are_rejected_with_a_clear_error(self) -> None:
         """A bare date is not silently read as midnight."""
         self.confirm()
-        for name, arguments in (
-            (
-                "propose_task_update",
-                f'{{"task_id": "{TASK_ID}", "due_local": "2026-12-04"}}',
-            ),
-            (
-                "propose_constraints",
-                '{"add_blocked": [{"start": "2026-12-04", "end": "2026-12-04T10:00"}]}',
-            ),
-        ):
-            with self.subTest(name=name):
-                outcome = run_tool(self.ctx, name, arguments)
-                self.assertFalse(outcome.ok)
-                self.assertIn("Give a time as well as the date", outcome.content)
+        outcome = run_tool(
+            self.ctx,
+            "propose_constraints",
+            '{"add_blocked": [{"start": "2026-12-04", "end": "2026-12-04T10:00"}]}',
+        )
+        self.assertFalse(outcome.ok)
+        self.assertIn("Give a time as well as the date", outcome.content)
         self.assertEqual(self.ctx.proposals, [])
+
+    def test_deadline_without_a_time_asks_and_never_keeps_the_old_time(self) -> None:
+        """A date-only deadline proposes nothing; the server asks for the time."""
+        self.confirm()
+        outcome = run_tool(
+            self.ctx,
+            "propose_task_update",
+            f'{{"task_id": "{TASK_ID}", "due_date": "2026-11-27"}}',
+        )
+        self.assertTrue(outcome.ok)
+        self.assertEqual(self.ctx.proposals, [])
+        self.assertEqual(self.ctx.clarification, "What time on 2026-11-27 is it due?")
+        self.assertNotIn("13:00", outcome.content + (self.ctx.clarification or ""))
+
+    def test_deadline_question_is_spanish_for_a_spanish_turn(self) -> None:
+        """The server-written question follows the turn's language."""
+        self.confirm()
+        self.ctx.language = "es"
+        run_tool(
+            self.ctx,
+            "propose_task_update",
+            f'{{"task_id": "{TASK_ID}", "due_date": "2026-11-27", "total_minutes": 9}}',
+        )
+        self.assertEqual(self.ctx.proposals, [])
+        self.assertEqual(self.ctx.clarification, "¿A qué hora vence el 2026-11-27?")
+
+    def test_deadline_fields_are_strictly_validated(self) -> None:
+        """A time needs a date; the legacy combined field and bad forms are refused."""
+        self.confirm()
+        for arguments in (
+            f'{{"task_id": "{TASK_ID}", "due_time": "17:00"}}',
+            f'{{"task_id": "{TASK_ID}", "due_local": "2026-11-27T17:00"}}',
+            f'{{"task_id": "{TASK_ID}", "due_date": "2026-11-27", "due_time": 1700}}',
+            f'{{"task_id": "{TASK_ID}", "due_date": "2026-11-27T17:00"}}',
+        ):
+            with self.subTest(arguments=arguments):
+                outcome = run_tool(self.ctx, "propose_task_update", arguments)
+                self.assertFalse(outcome.ok)
+        self.assertEqual(self.ctx.proposals, [])
+        self.assertIsNone(self.ctx.clarification)
 
     def test_apply_rejects_unknown_and_vanished_targets(self) -> None:
         """Unknown proposal kinds and deleted tasks are not applied."""

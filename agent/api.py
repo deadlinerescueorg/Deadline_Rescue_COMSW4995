@@ -369,6 +369,7 @@ def chat(
         timezone=window.timezone,
         attachment=_attachment(file),
         language=language,
+        message=message,
     )
     refused = ws.memory.admit_turn(
         ws.owner, ws.clock, TURN_LIMITS, global_limits=shared_turn_limits()
