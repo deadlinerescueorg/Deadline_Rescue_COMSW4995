@@ -458,11 +458,11 @@ class TriageExplanationTests(unittest.TestCase):
         )
         self.assertEqual(
             explain_triage(self.request, shortfalls, self.titles),
-            "Everything marked high priority fits. Reading 9 gets 1 h of its "
-            "2 h, and Quiz prep is skipped. Here's why: the work due by Wed Nov "
-            "25 11:00 needs 4 h, but only 2 h of study time is free before "
-            "then. You can change an assignment's priority and make the plan "
-            "again.",
+            "Everything marked high priority fits. Reading 9 gets 1 hour of its "
+            "2 hours, and Quiz prep is skipped. Here's why: the work due by "
+            "Wed, Nov 25, 11:00 AM needs 4 hours, but only 2 hours of study "
+            "time is free before then. You can change an assignment's priority "
+            "and make the plan again.",
         )
 
     def test_only_low_priority_shortfalls_mean_everything_important_fits(
@@ -484,8 +484,8 @@ class TriageExplanationTests(unittest.TestCase):
             text.startswith("Everything important fits. Quiz prep is skipped. ")
         )
         self.assertIn(
-            "Here's why: the work due by Wed Nov 25 11:00 needs 3 h, but only "
-            "2 h of study time is free before then.",
+            "Here's why: the work due by Wed, Nov 25, 11:00 AM needs 3 hours, "
+            "but only 2 hours of study time is free before then.",
             text,
         )
 

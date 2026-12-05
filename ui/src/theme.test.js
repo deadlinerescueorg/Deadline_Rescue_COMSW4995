@@ -13,6 +13,7 @@ import {
   PALETTES,
   readTheme,
   saveTheme,
+  THEME_COLORS,
   THEME_KEY,
 } from "./theme.js";
 
@@ -90,6 +91,63 @@ describe("applyTheme", () => {
     applyTheme({ mode: "light", palette: "blue" });
     expect(root.dataset.theme).toBe("light");
     expect(root.dataset.palette).toBe("blue");
+  });
+});
+
+describe("the browser theme-color meta tags", () => {
+  /** Install the light/dark pair index.html ships and return its two tags. */
+  function installMetas() {
+    document.head.innerHTML = `
+      <meta name="theme-color" content="#e9f0ec" media="(prefers-color-scheme: light)" />
+      <meta name="theme-color" content="#111c18" media="(prefers-color-scheme: dark)" />`;
+    const [light, dark] = document.head.querySelectorAll(
+      'meta[name="theme-color"]',
+    );
+    return { light, dark };
+  }
+
+  afterEach(() => {
+    document.head.innerHTML = "";
+  });
+
+  it("gives every palette a light and a dark colour", () => {
+    for (const palette of PALETTES) {
+      expect(THEME_COLORS[palette.id].light).toMatch(/^#[0-9a-f]{6}$/);
+      expect(THEME_COLORS[palette.id].dark).toMatch(/^#[0-9a-f]{6}$/);
+    }
+  });
+
+  it("follows the system per tag when the mode is system", () => {
+    const { light, dark } = installMetas();
+    applyTheme({ mode: "system", palette: "blue" });
+    expect(light.content).toBe(THEME_COLORS.blue.light);
+    expect(dark.content).toBe(THEME_COLORS.blue.dark);
+  });
+
+  it("uses one colour for both tags when a mode is pinned", () => {
+    const { light, dark } = installMetas();
+    applyTheme({ mode: "dark", palette: "purple" });
+    expect(light.content).toBe(THEME_COLORS.purple.dark);
+    expect(dark.content).toBe(THEME_COLORS.purple.dark);
+    applyTheme({ mode: "light", palette: "pink" });
+    expect(light.content).toBe(THEME_COLORS.pink.light);
+    expect(dark.content).toBe(THEME_COLORS.pink.light);
+  });
+
+  it("is set by theme-init.js at first paint, in step with theme.js", () => {
+    for (const mode of MODES) {
+      for (const palette of PALETTES) {
+        const { light, dark } = installMetas();
+        saveTheme({ mode: mode.id, palette: palette.id });
+        runInitScript();
+        const expected = installMetas();
+        applyTheme({ mode: mode.id, palette: palette.id });
+        expect([light.content, dark.content]).toEqual([
+          expected.light.content,
+          expected.dark.content,
+        ]);
+      }
+    }
   });
 });
 

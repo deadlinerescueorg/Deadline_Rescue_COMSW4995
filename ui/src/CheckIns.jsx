@@ -8,7 +8,7 @@
  * the session length) and Missed logs nothing. The server remembers each
  * answer, so the same session is never asked about twice, even after a reload.
  *
- * Missed and Partly then offer "Replan the rest of my week"; so does Done
+ * Missed and Partly then offer one action, "Fit the rest into my week"; so does Done
  * when it was the last session of the plan. The result is announced through a
  * polite live region, and focus moves to it because the row that held the
  * pressed button disappears.
@@ -43,7 +43,7 @@ function whenText(block, timeZone, now) {
 }
 
 /** The sentence announced after an answer was saved. */
-function resultText(receipt, offer) {
+function resultText(receipt) {
   const logged = receipt.logged_minutes;
   const amount = logged ? `${durationWords(logged)} logged.` : "";
   if (receipt.outcome === "done") {
@@ -52,9 +52,8 @@ function resultText(receipt, offer) {
   if (receipt.outcome === "partly") {
     return logged ? `Thanks. ${amount}` : "Thanks for letting us know.";
   }
-  return offer
-    ? "No problem, it happens. Want to fit the rest into your week?"
-    : "No problem, it happens.";
+  // The offer's button sits right below, so the message itself stays short.
+  return "No problem, it happens.";
 }
 
 /**
@@ -68,7 +67,7 @@ function resultText(receipt, offer) {
  * @param {boolean} [props.disabled] Lock the buttons (another request runs).
  * @param {(receipt: object) => Promise<void>|void} [props.onChecked] Called
  *   after the server stored an answer, so the page can update its progress.
- * @param {() => void} props.onReplan Start "Replan the rest of my week".
+ * @param {() => void} props.onReplan Start "Fit the rest into my week".
  */
 export default function CheckIns({
   version,
@@ -124,7 +123,7 @@ export default function CheckIns({
       (s) => Date.parse(s.start) >= Date.parse(block.end),
     );
     const offer = !receipt.superseded && (receipt.outcome !== "done" || last);
-    setResult({ text: resultText(receipt, offer), offer });
+    setResult({ text: resultText(receipt), offer });
     try {
       await onChecked(receipt);
     } catch {
@@ -171,7 +170,7 @@ export default function CheckIns({
               onReplan();
             }}
           >
-            Replan the rest of my week
+            Fit the rest into my week
           </button>
         </p>
       )}

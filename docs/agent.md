@@ -95,7 +95,7 @@ A new proposal replaces an older pending one of the same kind for the same task 
 
 Explanations are deterministic. They come from `scheduling/explain.py` (re-exported by `agent/explain.py`; the scheduling API also returns them as `SchedulePreview.explanation`), not from the model:
 
-- **Head start:** for work due after the 14-day window, the plan tools pass on the API's own `SchedulePreview.explanation` ("A head start on X, due Wed Dec 30: …"), and tag each such session in the `sessions` list with `head_start_due`, its real due date, so the model can say it is early pacing and not a deadline inside the window.
+- **Head start:** for work due after the 14-day window, the plan tools pass on the API's own `SchedulePreview.explanation` ("A head start on X, due Wed, Dec 30: …"), and tag each such session in the `sessions` list with `head_start_due`, its real due date, so the model can say it is early pacing and not a deadline inside the window.
 - **Infeasible result:** the explanation cites the first deadline where cumulative required work exceeds the free time before it, after busy time and daily limits are applied. This is the capacity certificate. When no capacity gap exists, it says that combined constraints such as ordering are the cause.
 - **Moved session:** each move says whether the block's old time now overlaps busy or blocked time or falls outside the study hours.
 - **Unresolved result:** the text says the solver did not prove the work cannot fit, and that nothing was changed.

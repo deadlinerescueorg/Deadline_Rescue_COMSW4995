@@ -112,7 +112,7 @@ minutes (or any number up to the session length) and **Missed** logs nothing.
 The same session carries a gentle "How did it go?" link on the week grid. Each
 answer is saved on the server, once per session and approved version, so the
 question does not come back after a reload. **Missed** and **Partly** then
-offer **Replan the rest of my week** (so does **Done** after the last session),
+offer **Fit the rest into my week** (so does **Done** after the last session),
 which runs the usual replan and shows why sessions moved. **Delete all my
 data** removes check-ins too. Details: [docs/design.md](docs/design.md#session-check-ins).
 
