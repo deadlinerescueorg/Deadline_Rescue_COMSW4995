@@ -416,6 +416,37 @@ class RevisionTests(StorageCase):
         fresh = self.client.patch(url, json={"priority": "high", "revision": 2})
         self.assertEqual(fresh.status_code, 200)
 
+    def test_kind_edit_is_revision_checked(self) -> None:
+        """Marking a task as an exam bumps its revision and honors a stale one."""
+        item = task()
+        self.confirm(item)
+        self.assertEqual(self.saved()["kind"], "assignment")
+        self.confirm(item | {"minutes": 70})
+        url = f"{BASE}/tasks/{item['id']}"
+        stale = self.client.patch(url, json={"kind": "exam", "revision": 1})
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(self.saved()["kind"], "assignment")
+        fresh = self.client.patch(url, json={"kind": "exam", "revision": 2})
+        self.assertEqual(fresh.status_code, 200)
+        self.assertEqual(
+            fresh.json(),
+            {"priority": "normal", "kind": "exam", "prerequisites": []},
+        )
+        self.assertEqual(self.saved()["kind"], "exam")
+        self.assertEqual(self.saved()["revision"], 3)
+        bad = self.client.patch(url, json={"kind": "lecture"})
+        self.assertEqual(bad.status_code, 422)
+
+    def test_saving_without_a_kind_keeps_an_exam(self) -> None:
+        """Older clients (and pace apply) re-save tasks without a kind."""
+        item = task()
+        self.confirm(item | {"kind": "exam"})
+        self.assertEqual(self.saved()["kind"], "exam")
+        self.confirm(item | {"minutes": 70, "revision": self.saved()["revision"]})
+        self.assertEqual(self.saved()["kind"], "exam")
+        self.confirm(item | {"kind": "assignment"})
+        self.assertEqual(self.saved()["kind"], "assignment")
+
     def test_parallel_edits_from_one_revision_let_only_one_win(self) -> None:
         """Simultaneous saves of the same revision cannot both apply."""
         item = task()

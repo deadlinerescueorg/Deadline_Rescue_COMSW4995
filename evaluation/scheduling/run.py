@@ -19,7 +19,10 @@ without head starts (see :mod:`evaluation.scheduling.head_start`), and the
 stages through the intake adapter (see :mod:`evaluation.scheduling.staged`).
 The ``rest`` block (``--split rest``) plans around the student's rest rules
 (days off, meal times, earliest and latest study times), across DST changes
-and with "allow this once" (see :mod:`evaluation.scheduling.rest`).
+and with "allow this once" (see :mod:`evaluation.scheduling.rest`). The
+``exam`` block (``--split exam``) spreads exam review over several days and
+checks that deadline work is not harmed, with an advisory spacing metric
+(see :mod:`evaluation.scheduling.exam`).
 """
 
 import argparse
@@ -55,6 +58,7 @@ from scheduling.replan import plan_changes, replan_schedule
 from scheduling.validation import validate_schedule
 
 from .cases import Scenario, evaluation_cases, stress_cases
+from .exam import exam_cases, exam_summary, run_exam
 from .head_start import (
     head_start_cases,
     head_start_summary,
@@ -761,6 +765,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "head_start",
             "staged",
             "rest",
+            "exam",
         ),
         default="all",
     )
@@ -847,6 +852,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         report["staged"] = {
             "summary": staged_summary(staged),
             "cases": [asdict(row) for row in staged],
+        }
+    if args.split in ("all", "exam"):
+        exam = run_exam(
+            exam_cases(),
+            time_limit_seconds=EVALUATION_WALL_LIMIT_SECONDS,
+            deterministic_limit=EVALUATION_DETERMINISTIC_LIMIT,
+        )
+        report["exam"] = {
+            "summary": exam_summary(exam),
+            "cases": [asdict(row) for row in exam],
         }
     if args.split in ("all", "rest"):
         rest = run_rest(

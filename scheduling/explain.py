@@ -9,7 +9,7 @@ reuses them through ``agent.explain``.
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, time
+from datetime import date, datetime, time
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
@@ -24,9 +24,11 @@ from .models import (
     RestRules,
     ScheduleRequest,
     Session,
+    Task,
 )
 from .replan import MovedSession, PlanDiff
-from .solver import SolveResult, SolveStatus, solve_schedule
+from .solver import SolveResult, SolveStatus, is_night, solve_schedule
+from .spacing import MIN_REVIEW_DAYS, exam_spacing
 from .validation import TaskShortfall, head_start_progress
 
 # Wall-clock cap on the solve that confirms rest allowed once would fit work
@@ -479,6 +481,78 @@ def explain_head_starts(
             )
         else:
             lines.append(f"{lead}, its fair share of the time until then.")
+    return lines
+
+
+# A week: day labels within one week can be bare weekday names.
+_WEEK = 7
+
+
+def _day_list(days: Sequence[date]) -> str:
+    """Name review days as ``Tue, Thu and Sat``, with dates past one week."""
+    span = (days[-1] - days[0]).days if days else 0
+    labels = [
+        f"{day:%a}" if span < _WEEK else f"{day:%a} {day:%b} {day.day}" for day in days
+    ]
+    return _and(labels)
+
+
+def _free_days(request: ScheduleRequest, task: Task) -> int:
+    """Count local days with a free daytime block before the task is due."""
+    zone = ZoneInfo(request.timezone)
+    return len(
+        {
+            start.astimezone(zone).date()
+            for start in request.free_block_starts()
+            if start + BLOCK <= task.due and not is_night(start, request.timezone)
+        }
+    )
+
+
+def explain_spacing(
+    request: ScheduleRequest,
+    sessions: Sequence[Session],
+    titles: Mapping[str, str],
+) -> list[str]:
+    """Say how each exam's review is spread over the days before it.
+
+    Spread review (see ``scheduling.spacing.exam_spacing``) names its days.
+    Review that could not be spread says why, calmly: too few free days
+    before the exam, or other work and limits filling the rest. Exams with
+    nothing planned, and head-start exams that could not be spread (the head
+    start's own line covers them), get no line.
+    """
+    tasks = {task.id: task for task in request.tasks}
+    paced = request.head_start_targets()
+    lines: list[str] = []
+    for report in exam_spacing(request, sessions):
+        if not report.days:
+            continue
+        name = titles.get(report.task_id, "the exam")
+        days = _day_list(report.days)
+        if report.spread:
+            lines.append(
+                f"{name} review is spread over {days}, a little each day, "
+                "which helps it stick."
+            )
+            continue
+        if report.task_id in paced:
+            continue
+        free = _free_days(request, tasks[report.task_id])
+        # Only when the plan uses exactly the free daytime days; review in
+        # night-only time, say, is named by its days instead.
+        if 0 < free < MIN_REVIEW_DAYS and free == len(report.days):
+            lines.append(
+                f"Only one day was free before {name}, so its review is on that day."
+                if free == 1
+                else f"Only {free} days were free before {name}, so review is "
+                "split across those."
+            )
+        else:
+            lines.append(
+                f"{name} review is on {days}, the days with room left around "
+                "your other work and limits."
+            )
     return lines
 
 

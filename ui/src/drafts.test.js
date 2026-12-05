@@ -123,8 +123,28 @@ describe("parseNotices", () => {
 describe("withoutReader", () => {
   it("drops only the display-only reader field", () => {
     expect(withoutReader({ id: "a", reader: "assistant", title: "T" })).toEqual(
-      { id: "a", title: "T" },
+      { id: "a", title: "T", kind: "assignment" },
     );
+  });
+
+  it("carries the student's kind and drops the kind suggestion", () => {
+    const payload = withoutReader({
+      id: "a",
+      kind: "exam",
+      kind_suggestion: { kind: "exam", word: "Midterm" },
+    });
+    expect(payload).toEqual({ id: "a", kind: "exam" });
+    // A suggestion alone never changes the saved kind.
+    expect(
+      withoutReader({
+        id: "b",
+        kind_suggestion: { kind: "exam", word: "Quiz" },
+      }).kind,
+    ).toBe("assignment");
+  });
+
+  it("starts manual drafts as assignments", () => {
+    expect(blankDraft().kind).toBe("assignment");
   });
 });
 

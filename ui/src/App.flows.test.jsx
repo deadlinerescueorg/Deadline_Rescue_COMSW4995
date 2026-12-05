@@ -2088,6 +2088,54 @@ describe("calm defaults", () => {
     );
   });
 
+  it("marks an assignment as an exam from the checklist", async () => {
+    const fetchMock = serve({
+      [WORKSPACE]: [
+        ok({ tasks: [{ ...LATER, revision: 1 }], busy: [] }),
+        ok({ tasks: [{ ...LATER, revision: 2, kind: "exam" }], busy: [] }),
+      ],
+      "PATCH /api/intake/tasks/lab": ok({
+        priority: "normal",
+        kind: "exam",
+        prerequisites: [],
+      }),
+    });
+    await open();
+    const box = await screen.findByRole("checkbox", { name: "Exam or quiz" });
+    expect(box.checked).toBe(false);
+    await userEvent.click(box);
+    const [[, patch]] = calls(fetchMock, "PATCH /api/intake/tasks/lab");
+    expect(JSON.parse(patch.body)).toEqual({ kind: "exam", revision: 1 });
+    await screen.findByText("Saved. Make the plan again to spread its review.");
+    expect(screen.getByRole("checkbox", { name: "Exam or quiz" }).checked).toBe(
+      true,
+    );
+  });
+
+  it("reloads the checklist when an exam edit meets a newer revision", async () => {
+    const fetchMock = serve({
+      [WORKSPACE]: [
+        ok({ tasks: [{ ...LATER, revision: 1 }], busy: [] }),
+        ok({ tasks: [{ ...LATER, revision: 2 }], busy: [] }),
+      ],
+      "PATCH /api/intake/tasks/lab": () =>
+        reply(409, {
+          detail:
+            "This task changed since you looked. Here is the latest version.",
+        }),
+    });
+    await open();
+    await userEvent.click(
+      await screen.findByRole("checkbox", { name: "Exam or quiz" }),
+    );
+    const [[, patch]] = calls(fetchMock, "PATCH /api/intake/tasks/lab");
+    expect(JSON.parse(patch.body)).toEqual({ kind: "exam", revision: 1 });
+    await screen.findByText(/This task changed since you looked/);
+    expect(screen.getByRole("checkbox", { name: "Exam or quiz" }).checked).toBe(
+      false,
+    );
+  });
+
   it("keeps asking for triage after a restored triage plan and a priority edit", async () => {
     const restored = {
       version_id: "triage-a",

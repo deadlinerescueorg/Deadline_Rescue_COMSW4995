@@ -80,6 +80,7 @@ from .documents import (
     extract,
     workspace_zone,
 )
+from .kinds import annotate_kinds
 from .layout import row
 from .suggest import add_suggestions, suggest_draft, upload_date
 from .weights import (
@@ -659,6 +660,7 @@ def _candidate(
         "suggested_due": "",
         "minutes": None,
         "priority": "normal",
+        "kind": "assignment",
         "source": source,
         "page": document.page_at(starts[0]),
         "excerpt": document.text[starts[0] : starts[0] + len(quote)],
@@ -879,6 +881,7 @@ def _read(
     # two numbers is dropped even when the model quoted only one of them.
     weights = settle([*proposed, *read_weights(pages)])
     annotate(drafts, weights)
+    annotate_kinds(drafts)
     return Reading(
         drafts,
         Reader.ASSISTANT,
@@ -903,6 +906,7 @@ def _built_in(
     drafts = extract(request.pages, request.source, request.timezone)
     weights = extract_weights(request.pages)
     annotate(drafts, weights)
+    annotate_kinds(drafts)
     return Reading(
         drafts,
         Reader.BUILT_IN,
