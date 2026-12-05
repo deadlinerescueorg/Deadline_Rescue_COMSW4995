@@ -95,6 +95,41 @@ describe("WeeklyRecap", () => {
     expect(localStorage.getItem(DISMISSED_KEY)).toBe("2026-12-07");
   });
 
+  it("reads the week afresh when the link is opened", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem(DISMISSED_KEY, "2026-12-07");
+    const busy = {
+      ...thisWeek,
+      quiet: false,
+      message:
+        "This week you studied 45 minutes across 1 day. That's real progress.",
+    };
+    let calls = 0;
+    const load = vi.fn(async () => (calls++ === 0 ? thisWeek : busy));
+    render(<WeeklyRecap load={load} />);
+    await user.click(await screen.findByRole("button", { name: "This week" }));
+    const card = await screen.findByRole("region", { name: "Your week" });
+    expect(card.textContent).toContain("studied 45 minutes");
+  });
+
+  it("never replaces a card the student chose with a slow automatic one", async () => {
+    const user = userEvent.setup();
+    let release;
+    const slowLast = new Promise((resolve) => {
+      release = () => resolve(lastWeek);
+    });
+    const load = vi.fn(async (url) =>
+      url.includes("week=2026-11-30") ? slowLast : thisWeek,
+    );
+    render(<WeeklyRecap load={load} />);
+    await user.click(await screen.findByRole("button", { name: "This week" }));
+    await screen.findByRole("region", { name: "Your week" });
+    release();
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
+    expect(screen.queryByRole("region", { name: "Your last week" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Your week" })).toBeTruthy();
+  });
+
   it("does not greet a quiet last week with a card", async () => {
     render(
       <WeeklyRecap load={loader({ last: { ...lastWeek, quiet: true } })} />,

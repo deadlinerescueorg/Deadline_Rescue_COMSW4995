@@ -16,6 +16,10 @@ test.beforeEach(async ({ page }) => {
 test("weekly recap: open from the link, calm wording, dismiss", async ({
   page,
 }) => {
+  // Skip last week's automatic greeting so the link is the only way in.
+  await page.addInitScript(() =>
+    localStorage.setItem("deadline-rescue:recap-dismissed-week", "2026-12-07"),
+  );
   // The demo cookie is set by the first page load, so read the API after it.
   await page.goto("/?demo=missed");
   const zone = await page.evaluate(
@@ -29,11 +33,6 @@ test("weekly recap: open from the link, calm wording, dismiss", async ({
   expect(recap.week_start).toBe("2026-12-07");
 
   await page.getByRole("button", { name: /^Your plan/ }).click();
-  // A first visit may greet the student with last week's card; put it away.
-  const greeting = page.getByRole("region", { name: "Your last week" });
-  if (await greeting.isVisible()) {
-    await greeting.getByRole("button", { name: "Dismiss" }).click();
-  }
 
   await page.getByRole("button", { name: "This week" }).click();
   const card = page.getByRole("region", { name: "Your week" });

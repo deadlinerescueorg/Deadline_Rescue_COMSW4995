@@ -69,6 +69,9 @@ export default function WeeklyRecap({ load = requestJson }) {
   const [automatic, setAutomatic] = useState(false);
   // Move focus into the card only after the student opened it themselves.
   const focusHeading = useRef(false);
+  // Set once the student opens or closes a card, so a slower automatic
+  // card can never replace or revive what they chose.
+  const chosen = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -81,7 +84,8 @@ export default function WeeklyRecap({ load = requestJson }) {
         const last = await load(
           recapUrl(addDays(now.week_start, -ONE_WEEK_DAYS)),
         );
-        if (active && !last.quiet) {
+        // A card the student has already opened or closed is theirs to keep.
+        if (active && !chosen.current && !last.quiet) {
           setShown(last);
           setAutomatic(true);
         }
@@ -101,13 +105,24 @@ export default function WeeklyRecap({ load = requestJson }) {
     }
   }, [shown]);
 
-  function open() {
+  async function open() {
+    chosen.current = true;
+    // Work may have been logged since the page loaded: read the week afresh,
+    // falling back to what was loaded if the server cannot answer now.
+    let fresh = current;
+    try {
+      fresh = await load(recapUrl());
+      setCurrent(fresh);
+    } catch {
+      // Keep the recap loaded earlier.
+    }
     focusHeading.current = true;
     setAutomatic(false);
-    setShown(current);
+    setShown(fresh);
   }
 
   function close() {
+    chosen.current = true;
     if (automatic && current) {
       try {
         storage()?.setItem(DISMISSED_KEY, current.week_start);
