@@ -6,43 +6,48 @@
  * the few things that need the student's attention. Newsreader carries the
  * headline sentence at the top of the page; Lexend, designed to reduce
  * visual stress while reading, carries everything else.
+ *
+ * Theming. Every colour token is `light-dark(light, dark)`, so the page's
+ * `color-scheme` picks the side: "Match system" (the default) follows
+ * `prefers-color-scheme`, and Settings → Appearance can pin light or dark
+ * through `data-theme` on <html>. A palette (`data-palette`) swaps only the
+ * accent and surface tokens; the semantic ones (daybreak, alert) and the
+ * assignment colours stay the same in every palette. public/theme-init.js
+ * sets both attributes before first paint; themeContrast.test.js checks
+ * every palette and mode for WCAG AA contrast.
  */
 :root {
   color-scheme: light dark;
-  --ink: #1c2b26;
-  --ink-soft: #4a5d55;
-  --pine: #1f4d40;
-  --pine-strong: #173d33;
-  --on-pine: #ffffff;
-  --fog: #e9f0ec;
-  --paper: #fbfcfa;
-  --line: #cbd8d0;
-  --line-strong: #8fa69b;
-  --lichen: #d3e6da;
-  --daybreak: #f2c14e;
-  --daybreak-soft: #fcefc7;
-  --daybreak-ink: #5c4300;
-  --alert: #9b2f1a;
-  --alert-soft: #fbe5dd;
-  --shadow: 0 1px 2px rgb(23 61 51 / 6%), 0 8px 24px rgb(23 61 51 / 6%);
+  /* Attention: warm "daybreak" yellow, never red. */
+  --daybreak: light-dark(#f2c14e, #f2c14e);
+  --daybreak-soft: light-dark(#fcefc7, #3a3016);
+  --daybreak-ink: light-dark(#5c4300, #f8dc93);
+  /* Text on a solid daybreak fill (tags), the same in both modes. */
+  --on-daybreak: light-dark(#3a2a00, #3a2a00);
+  --alert: light-dark(#9b2f1a, #f2a58f);
+  --alert-soft: light-dark(#fbe5dd, #3b2019);
+  --shadow:
+    0 1px 2px light-dark(rgb(23 61 51 / 6%), rgb(0 0 0 / 30%)),
+    0 8px 24px light-dark(rgb(23 61 51 / 6%), rgb(0 0 0 / 0%));
+  --scrim: rgb(17 28 24 / 40%);
   --radius: 14px;
   --radius-small: 9px;
   --serif: "Newsreader Variable", "Iowan Old Style", Georgia, serif;
   --sans: "Lexend Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
 
   /* Assignment colours for calendar blocks and progress bars. */
-  --c0-bg: #dcebdf;
-  --c0-edge: #3f7a5e;
-  --c1-bg: #dde8f4;
-  --c1-edge: #3d6a99;
-  --c2-bg: #e8e0f2;
-  --c2-edge: #6c5596;
-  --c3-bg: #f3e8d2;
-  --c3-edge: #8f6b2a;
-  --c4-bg: #f4e0de;
-  --c4-edge: #9a4d45;
-  --c5-bg: #d5ecea;
-  --c5-edge: #2f7470;
+  --c0-bg: light-dark(#dcebdf, #1f3a2c);
+  --c0-edge: light-dark(#3f7a5e, #79c09b);
+  --c1-bg: light-dark(#dde8f4, #1d3046);
+  --c1-edge: light-dark(#3d6a99, #85b3e3);
+  --c2-bg: light-dark(#e8e0f2, #2e2640);
+  --c2-edge: light-dark(#6c5596, #b49ddf);
+  --c3-bg: light-dark(#f3e8d2, #3a3020);
+  --c3-edge: light-dark(#8f6b2a, #d9b46a);
+  --c4-bg: light-dark(#f4e0de, #3d2523);
+  --c4-edge: light-dark(#9a4d45, #e39a90);
+  --c5-bg: light-dark(#d5ecea, #183936);
+  --c5-edge: light-dark(#2f7470, #74c7c0);
 
   font-family: var(--sans);
   font-size: 96%;
@@ -52,37 +57,82 @@
   -webkit-font-smoothing: antialiased;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ink: #e2ece6;
-    --ink-soft: #a9bcb2;
-    --pine: #8cc8ac;
-    --pine-strong: #a8d8c1;
-    --on-pine: #10201b;
-    --fog: #111c18;
-    --paper: #18251f;
-    --line: #2c3d36;
-    --line-strong: #4f665c;
-    --lichen: #20352c;
-    --daybreak: #f2c14e;
-    --daybreak-soft: #3a3016;
-    --daybreak-ink: #f8dc93;
-    --alert: #f2a58f;
-    --alert-soft: #3b2019;
-    --shadow: 0 1px 2px rgb(0 0 0 / 30%);
-    --c0-bg: #1f3a2c;
-    --c0-edge: #79c09b;
-    --c1-bg: #1d3046;
-    --c1-edge: #85b3e3;
-    --c2-bg: #2e2640;
-    --c2-edge: #b49ddf;
-    --c3-bg: #3a3020;
-    --c3-edge: #d9b46a;
-    --c4-bg: #3d2523;
-    --c4-edge: #e39a90;
-    --c5-bg: #183936;
-    --c5-edge: #74c7c0;
-  }
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* ---------- Palettes ---------- */
+
+/* Green, the default: a cool fog-green page and deep pine actions. */
+:root,
+[data-palette="green"] {
+  --ink: light-dark(#1c2b26, #e2ece6);
+  --ink-soft: light-dark(#4a5d55, #a9bcb2);
+  --pine: light-dark(#1f4d40, #8cc8ac);
+  --pine-strong: light-dark(#173d33, #a8d8c1);
+  --on-pine: light-dark(#ffffff, #10201b);
+  --fog: light-dark(#e9f0ec, #111c18);
+  --paper: light-dark(#fbfcfa, #18251f);
+  --line: light-dark(#cbd8d0, #2c3d36);
+  --line-strong: light-dark(#6f877c, #647c71);
+  --lichen: light-dark(#d3e6da, #20352c);
+}
+
+/* Blue: soft sky and slate. */
+[data-palette="blue"] {
+  --ink: light-dark(#1b2633, #e2e9f1);
+  --ink-soft: light-dark(#4a5868, #a9b8c8);
+  --pine: light-dark(#24496e, #94bde3);
+  --pine-strong: light-dark(#1b3a59, #b0d0ee);
+  --on-pine: light-dark(#ffffff, #0f1b28);
+  --fog: light-dark(#e9eff5, #0f1720);
+  --paper: light-dark(#fbfcfe, #162230);
+  --line: light-dark(#cad6e2, #2a3a4c);
+  --line-strong: light-dark(#6d8299, #5f7790);
+  --lichen: light-dark(#d6e4f2, #1e3247);
+}
+
+/* Purple: muted lavender. */
+[data-palette="purple"] {
+  --ink: light-dark(#26212f, #ebe6f2);
+  --ink-soft: light-dark(#574f63, #b8afc6);
+  --pine: light-dark(#4f3d75, #bcaae0);
+  --pine-strong: light-dark(#3f3060, #d0c2ec);
+  --on-pine: light-dark(#ffffff, #1d1629);
+  --fog: light-dark(#efecf4, #16121d);
+  --paper: light-dark(#fcfbfd, #1f1928);
+  --line: light-dark(#d7d0e2, #352c42);
+  --line-strong: light-dark(#8a7f9e, #6f6385);
+  --lichen: light-dark(#e3dcef, #2d2540);
+}
+
+/* Pink: soft rose, kept well apart from the alert colour. */
+[data-palette="pink"] {
+  --ink: light-dark(#2e2228, #f3e6ec);
+  --ink-soft: light-dark(#614f58, #c8b1bd);
+  --pine: light-dark(#83385f, #e2a6c8);
+  --pine-strong: light-dark(#6c2c4e, #edc0d9);
+  --on-pine: light-dark(#ffffff, #2a1420);
+  --fog: light-dark(#f6eef2, #1c1318);
+  --paper: light-dark(#fefbfc, #261a21);
+  --line: light-dark(#e6d3dc, #432f3a);
+  --line-strong: light-dark(#94788b, #80606f);
+  --lichen: light-dark(#f2dde8, #3a2532);
+}
+
+/* A swatch in Settings shows its palette's colours, whatever is active. */
+.swatch {
+  display: inline-block;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  background: linear-gradient(135deg, var(--pine) 50%, var(--lichen) 50%);
+  flex: none;
 }
 
 *,
@@ -599,6 +649,7 @@ legend {
 /* ---------- Messages ---------- */
 
 .notice:not(:empty),
+.calm-note,
 .error,
 .attention {
   padding: 0.7rem 0.95rem;
@@ -610,9 +661,19 @@ legend {
   margin: 0;
 }
 
-.notice:not(:empty) {
+/* Reassuring news: the same calm tint as a notice, never alert red. */
+.notice:not(:empty),
+.calm-note {
   background: var(--lichen);
   color: var(--ink);
+}
+
+.calm-note p {
+  margin: 0;
+}
+
+.calm-note p + p {
+  margin-top: 0.35rem;
 }
 
 .error {
@@ -792,6 +853,52 @@ summary {
   outline-offset: -2px;
 }
 
+/* ---------- Settings: appearance ---------- */
+
+.appearance legend {
+  margin-bottom: 0.5rem;
+}
+
+.appearance fieldset + fieldset {
+  margin-top: 1.1rem;
+}
+
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.swatches label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.35rem 0.8rem 0.35rem 0.4rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.swatches input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.swatches label:has(input:checked) {
+  background: var(--lichen);
+  border-color: var(--pine);
+  box-shadow: inset 0 0 0 1px var(--pine);
+}
+
+.swatches label:has(input:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
 /* ---------- Assignments: progress, not paperwork ---------- */
 
 .assignments {
@@ -872,7 +979,7 @@ summary {
   border: 0;
   border-radius: 0;
   padding: 0;
-  background: rgb(17 28 24 / 40%);
+  background: var(--scrim);
   z-index: 20;
   cursor: default;
 }
