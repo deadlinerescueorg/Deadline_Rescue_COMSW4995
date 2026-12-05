@@ -8,6 +8,7 @@
  * backdrop closes it and returns focus to the button that opened it.
  */
 import { useEffect, useId, useRef } from "react";
+import { useI18n } from "./i18n/index.js";
 
 /**
  * @param {object} props
@@ -16,6 +17,7 @@ import { useEffect, useId, useRef } from "react";
  * @param {import("react").ReactNode} props.children Settings panels.
  */
 export default function SettingsDrawer({ open, onClose, children }) {
+  const { t } = useI18n();
   const titleId = useId();
   const panel = useRef(null);
   const heading = useRef(null);
@@ -36,7 +38,7 @@ export default function SettingsDrawer({ open, onClose, children }) {
       <button
         type="button"
         className="drawer-backdrop"
-        aria-label="Close settings"
+        aria-label={t("settings.closeLabel")}
         tabIndex={-1}
         onClick={onClose}
       />
@@ -49,10 +51,10 @@ export default function SettingsDrawer({ open, onClose, children }) {
       >
         <div className="panel-head">
           <h2 id={titleId} ref={heading} tabIndex={-1}>
-            Settings
+            {t("settings.title")}
           </h2>
           <button type="button" className="secondary" onClick={onClose}>
-            Close
+            {t("settings.close")}
           </button>
         </div>
         {children}

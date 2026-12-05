@@ -46,6 +46,7 @@
   /** Files served from the shell cache, cache-first. */
   const STATIC_PATHS = Object.freeze([
     "/manifest.webmanifest",
+    "/manifest.es.webmanifest",
     "/theme-init.js",
   ]);
   const STATIC_PREFIXES = Object.freeze(["/assets/", "/icons/"]);

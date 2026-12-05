@@ -7,9 +7,13 @@
  * problem so a form can focus the field that needs attention.
  */
 
+import { requestLanguage } from "./i18n/language.js";
 import { noteResponse } from "./offline.js";
 
 export const BASE = "/api/intake";
+
+/** Request header that tells the server which language to write in. */
+export const LANGUAGE_HEADER = "X-Chat-Language";
 
 /**
  * Header sent on every write, as a CSRF guard. A cross-site form cannot set
@@ -159,23 +163,32 @@ export function isMissingRoute(error) {
 }
 
 /**
- * Add `CSRF_HEADERS` to the options of a write; reads pass through as is.
+ * Add the headers every request carries: the student's language, so the
+ * server writes its own text (plan notes, errors, chat) in it, and, on a
+ * write, `CSRF_HEADERS`. The language header always reflects the current
+ * choice, so a caller cannot send a stale one by accident.
  *
  * @param {RequestInit} [options] Standard `fetch` options.
- * @returns {RequestInit | undefined}
+ * @returns {RequestInit}
  */
-function withCsrf(options) {
+function withRequestHeaders(options) {
   const method = (options?.method ?? "GET").toUpperCase();
-  if (SAFE_METHODS.has(method)) return options;
   const headers =
-    options.headers instanceof Headers
+    options?.headers instanceof Headers
       ? Object.fromEntries(options.headers)
-      : options.headers;
-  return { ...options, headers: { ...headers, ...CSRF_HEADERS } };
+      : options?.headers;
+  return {
+    ...options,
+    headers: {
+      ...headers,
+      ...(SAFE_METHODS.has(method) ? {} : CSRF_HEADERS),
+      [LANGUAGE_HEADER]: requestLanguage(),
+    },
+  };
 }
 
 async function checkedResponse(path, options) {
-  const res = await fetch(path, withCsrf(options));
+  const res = await fetch(path, withRequestHeaders(options));
   // A copy the service worker served from its cache puts the page in its
   // offline state (see offline.js).
   noteResponse(res);

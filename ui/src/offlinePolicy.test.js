@@ -92,6 +92,7 @@ describe("decideStrategy", () => {
     expect(decide("/assets/index-abc123.js")).toBe("static");
     expect(decide("/icons/icon-192.png")).toBe("static");
     expect(decide("/manifest.webmanifest")).toBe("static");
+    expect(decide("/manifest.es.webmanifest")).toBe("static");
     expect(decide("/theme-init.js")).toBe("static");
   });
 
