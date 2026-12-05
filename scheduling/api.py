@@ -78,8 +78,10 @@ from .plan_store import (
     MAX_UNAPPROVED_DRAFTS,
     PlanStore,
     StaleConstraintsError,
+    StaleReminderError,
     UnreadableVersionError,
 )
+from .reminders import REMINDER_CHOICES
 from .replan import PlanDiff, ReplanResult, replan_schedule
 from .solver import SolveResult, SolveStatus, solve_schedule
 from .validation import TaskShortfall, task_shortfalls, validate_schedule
@@ -830,7 +832,12 @@ def download_calendar(version_id: str, owner: Owner, store: PlanStorage) -> Resp
     if latest is None or latest.version_id != plan.version_id:
         raise HTTPException(409, "Download the latest approved version.")
     try:
-        calendar = export_plan_ics(latest, owner=owner, version_id=version_id)
+        calendar = export_plan_ics(
+            latest,
+            owner=owner,
+            version_id=version_id,
+            reminder_minutes=store.reminder_minutes(owner),
+        )
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
     return Response(
@@ -987,7 +994,13 @@ def read_feed(
         granted = _feed_access(limits, digest, owner)
         if isinstance(granted, Response):
             return granted
-        body = export_feed_ics(store.latest_approved_strict(granted), owner=granted)
+        # The setting is read per request, so a change reaches the calendar app
+        # on its next refresh.
+        body = export_feed_ics(
+            store.latest_approved_strict(granted),
+            owner=granted,
+            reminder_minutes=store.reminder_minutes(granted),
+        )
     except sqlite3.Error:
         logger.exception("The feed store could not be read.")
         return _feed_error(503, {"Retry-After": "60"})
@@ -1047,6 +1060,52 @@ def save_constraints(
     except StaleConstraintsError:
         raise HTTPException(409, STALE_LIMITS) from None
     return ConstraintsRecord(**saved.model_dump(), revision=revision)
+
+
+class ReminderRecord(BaseModel):
+    """The calendar reminder lead time (``/reminders``).
+
+    ``minutes`` is 0 (Off), 5, 10, 15 or 30. ``revision`` is 0 until the first
+    save; a PUT that carries it is refused with 409 when another tab saved
+    since, and omitting it saves unconditionally.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    minutes: int
+    revision: int | None = Field(default=None, ge=0)
+
+
+STALE_REMINDER = "Your reminder changed in another tab. Here is the latest."
+
+
+@router.get("/reminders")
+def read_reminders(owner: Owner, store: PlanStorage) -> ReminderRecord:
+    """Return how long before a session the calendar reminds the student."""
+    minutes, revision = store.reminder_state(owner)
+    return ReminderRecord(minutes=minutes, revision=revision)
+
+
+@router.put("/reminders")
+def save_reminders(
+    body: ReminderRecord, owner: Owner, store: PlanStorage
+) -> ReminderRecord:
+    """Save the reminder lead time. It never makes an approved plan stale.
+
+    Raises:
+        HTTPException: 422 for a lead time that is not offered; 409 when
+            ``revision`` is given and the setting changed since.
+    """
+    if body.minutes not in REMINDER_CHOICES:
+        raise HTTPException(
+            422, f"Choose Off or one of {list(REMINDER_CHOICES[1:])} minutes."
+        )
+    try:
+        minutes, revision = store.save_reminder(
+            owner, body.minutes, expected_revision=body.revision
+        )
+    except StaleReminderError:
+        raise HTTPException(409, STALE_REMINDER) from None
+    return ReminderRecord(minutes=minutes, revision=revision)
 
 
 app = FastAPI(title="Deadline Rescue · Scheduling preview")
