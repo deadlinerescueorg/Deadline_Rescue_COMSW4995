@@ -47,12 +47,12 @@ _ES: Final[dict[str, str]] = {
     ),
     "report_lined_up": "Tus estimaciones van muy bien con tu forma de trabajar.",
     "suggest_more": (
-        "Has tendido a necesitar cerca de un {percent}% más de tiempo del "
-        "estimado {where}. ¿Planeamos con eso?"
+        "Sueles necesitar alrededor de un {percent} % más de tiempo del "
+        "estimado {where}. ¿Planificamos con eso?"
     ),
     "suggest_less": (
-        "Has tendido a necesitar cerca de un {percent}% menos de tiempo del "
-        "estimado {where}. ¿Planeamos con eso?"
+        "Sueles necesitar alrededor de un {percent} % menos de tiempo del "
+        "estimado {where}. ¿Planificamos con eso?"
     ),
     "where_course": "en tus tareas de {course}",
     "where_all": "en tus tareas",

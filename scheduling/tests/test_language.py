@@ -92,13 +92,10 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(SAMPLE.text("en", "due", when="Fri"), "Due Fri.")
         self.assertEqual(SAMPLE.text("es", "due", when="vie"), "Vence vie.")
 
-    def test_spanish_sentence_ending_on_meridiem_has_one_period(self) -> None:
-        """``p. m.`` closing a sentence is not followed by a second period."""
+    def test_spanish_text_is_not_rewritten(self) -> None:
+        """Filled-in fields (even a title ending in ``p. m.``) pass through."""
         self.assertEqual(
-            SAMPLE.text("es", "due", when="el vie, 3 p. m."), "Vence el vie, 3 p. m."
-        )
-        self.assertEqual(
-            SAMPLE.text("en", "due", when="Fri 3 p. m."), "Due Fri 3 p. m.."
+            SAMPLE.text("es", "due", when="Clase 3 p. m."), "Vence Clase 3 p. m.."
         )
 
 

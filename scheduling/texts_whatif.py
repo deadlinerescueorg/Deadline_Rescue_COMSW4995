@@ -2,7 +2,7 @@
 
 The English templates are the original sentences, so English output is
 byte-identical. Spanish describes the change in the conditional ("se
-agregarían 2 sesiones el jue"), which is how a person talks about a change
+agregarían 2 sesiones (jue y vie)"), which is how a person talks about a change
 that has not been made. Both languages of a key use the same ``{fields}``.
 """
 
@@ -67,10 +67,10 @@ _ES: Final[dict[str, str]] = {
     "move": "{title} pasaría del {before} al {after}",
     "move_more_one": "se movería {count} sesión más",
     "move_more_many": "se moverían {count} sesiones más",
-    "add_one": "se agregaría {count} sesión el {days}",
-    "add_many": "se agregarían {count} sesiones el {days}",
-    "drop_one": "se quitaría {count} sesión el {days}",
-    "drop_many": "se quitarían {count} sesiones el {days}",
+    "add_one": "se agregaría {count} sesión ({days})",
+    "add_many": "se agregarían {count} sesiones ({days})",
+    "drop_one": "se quitaría {count} sesión ({days})",
+    "drop_many": "se quitarían {count} sesiones ({days})",
     "skipped": "{title} quedaría fuera",
     "partial": "{title} recibiría {planned} de un total de {remaining}",
     "no_baseline": "{no_plan} Con este cambio, tu plan tendría {sessions}.",

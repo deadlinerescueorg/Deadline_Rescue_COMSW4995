@@ -3,7 +3,7 @@
 The English forms are the ones the plan explanations always used (``Wed, Nov
 25``, ``9:30 AM``), so English text is unchanged. The Spanish forms are the
 neutral Latin-American ones a student would write: ``mié 25 nov``,
-``9:30 a. m.``, ``a, b y c``. Every helper takes the request's
+``09:30`` (24-hour, as the UI), ``a, b y c``. Every helper takes the request's
 :data:`~scheduling.language.Lang`.
 """
 
@@ -87,17 +87,20 @@ def day_label(lang: Lang, day: date) -> str:
 
 
 def meridiem(lang: Lang, hour: int) -> str:
-    """Return ``AM``/``PM`` (English) or ``a. m.``/``p. m.`` (Spanish)."""
+    """Return ``AM``/``PM`` in English; Spanish uses a 24-hour clock, so ``""``."""
     if lang == "es":
-        return "a. m." if hour < HALF_DAY else "p. m."
+        return ""
     return "AM" if hour < HALF_DAY else "PM"
 
 
 def clock(lang: Lang, value: datetime | time, *, minutes: bool = True) -> str:
-    """Format a wall-clock time: ``9:30 AM`` / ``9:30 a. m.``.
+    """Format a wall-clock time: ``9:30 AM`` / ``09:30`` (24-hour, as the UI).
 
-    With ``minutes`` off, whole hours drop their ``:00`` (``3 PM``).
+    In English, with ``minutes`` off, whole hours drop their ``:00``
+    (``3 PM``). Spanish always shows ``HH:MM`` (``16:00``).
     """
+    if lang == "es":
+        return f"{value.hour:02d}:{value.minute:02d}"
     text = f"{value.hour % HALF_DAY or HALF_DAY}"
     if minutes or value.minute:
         text += f":{value.minute:02d}"
@@ -105,10 +108,10 @@ def clock(lang: Lang, value: datetime | time, *, minutes: bool = True) -> str:
 
 
 def at_clock(lang: Lang, value: time) -> str:
-    """A time as it follows "before"/"after": ``10:00 PM`` / ``las 10:00 p. m.``.
+    """A time as it follows "before"/"after": ``10:00 PM`` / ``las 22:00``.
 
     Spanish names the hour with its article, which is singular for one
-    o'clock (``la 1:00 p. m.``).
+    o'clock (``la 01:00``, ``la 13:00``).
     """
     text = clock(lang, value)
     if lang != "es":

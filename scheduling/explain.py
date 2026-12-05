@@ -88,7 +88,7 @@ HALF_DAY = 12  # Hours on a 12-hour clock face.
 def local_label(value: datetime, timezone: str, *, lang: Lang = "en") -> str:
     """Format an instant as a local label such as ``Wed, Nov 25, 9:30 AM``.
 
-    In Spanish: ``mié 25 nov, 9:30 a. m.``.
+    In Spanish: ``mié 25 nov, 09:30``.
     """
     local = value.astimezone(ZoneInfo(timezone))
     return f"{local_day(local, lang=lang)}, {_clock(local, lang=lang)}"
@@ -100,8 +100,11 @@ def local_day(value: datetime, *, lang: Lang = "en") -> str:
 
 
 def _clock(value: datetime, *, meridiem: bool = True, lang: Lang = "en") -> str:
-    """Format a local time as ``9:30 AM`` (``9:30`` when ``meridiem`` is off)."""
-    if meridiem:
+    """Format a local time as ``9:30 AM`` (``9:30`` when ``meridiem`` is off).
+
+    Spanish is 24-hour (``09:30``), so it has no meridiem to drop.
+    """
+    if meridiem or lang == "es":
         return clock(lang, value)
     return f"{value.hour % HALF_DAY or HALF_DAY}:{value.minute:02d}"
 
@@ -639,14 +642,14 @@ def _move_reason(
 
 
 def _wall(value: time, lang: Lang) -> str:
-    """Format a wall-clock time as ``8:30 AM`` (``8:30 a. m.`` in Spanish)."""
+    """Format a wall-clock time as ``8:30 AM`` (``08:30`` in Spanish)."""
     return clock(lang, value)
 
 
 def _wall_range(meal: MealWindow, lang: Lang) -> str:
     """Format a meal window as ``12:00-1:00 PM`` (one AM/PM when shared)."""
     end = _wall(meal.end, lang)
-    if (meal.start.hour < HALF_DAY) == (meal.end.hour < HALF_DAY):
+    if lang != "es" and (meal.start.hour < HALF_DAY) == (meal.end.hour < HALF_DAY):
         start = meal.start
         return f"{start.hour % HALF_DAY or HALF_DAY}:{start.minute:02d}-{end}"
     return f"{_wall(meal.start, lang)}-{end}"

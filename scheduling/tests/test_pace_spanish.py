@@ -55,13 +55,13 @@ class SentenceTests(unittest.TestCase):
         """More and less time, for a course and overall."""
         self.assertEqual(
             pace_report._sentence(20, "CHEM 101", "course", "es"),
-            "Has tendido a necesitar cerca de un 20% más de tiempo del estimado"
-            " en tus tareas de CHEM 101. ¿Planeamos con eso?",
+            "Sueles necesitar alrededor de un 20 % más de tiempo del estimado"
+            " en tus tareas de CHEM 101. ¿Planificamos con eso?",
         )
         self.assertEqual(
             pace_report._sentence(-10, "CHEM 101", "all", "es"),
-            "Has tendido a necesitar cerca de un 10% menos de tiempo del estimado"
-            " en tus tareas. ¿Planeamos con eso?",
+            "Sueles necesitar alrededor de un 10 % menos de tiempo del estimado"
+            " en tus tareas. ¿Planificamos con eso?",
         )
 
     def test_catalog_parity(self) -> None:

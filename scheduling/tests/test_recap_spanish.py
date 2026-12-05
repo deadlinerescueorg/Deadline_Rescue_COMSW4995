@@ -81,12 +81,12 @@ class SpanishCopyTests(unittest.TestCase):
         self.assertEqual(
             text["message"],
             "Esta semana estudiaste 9 horas en 5 días y terminaste 3 tareas."
-            " Eso es un progreso real.",
+            " Es un avance real.",
         )
         self.assertEqual(
             text["details"],
             [
-                "Cumpliste 4 de 6 sesiones planeadas, y 1 a medias.",
+                "Cumpliste 4 de 6 sesiones planificadas, y 1 a medias.",
                 "2 fechas de entrega cumplidas.",
                 "Es más que la semana pasada.",
             ],
@@ -106,7 +106,7 @@ class SpanishCopyTests(unittest.TestCase):
         )
         text = compose(stats, "similar", None, lang="es")
         self.assertIn("1 hora en 1 día y terminaste 1 tarea.", text["message"])
-        self.assertEqual(text["details"][0], "Cumpliste 1 de 1 sesión planeada.")
+        self.assertEqual(text["details"][0], "Cumpliste 1 de 1 sesión planificada.")
         self.assertEqual(text["details"][1], "1 fecha de entrega cumplida.")
 
     def test_label_and_quiet_week(self) -> None:

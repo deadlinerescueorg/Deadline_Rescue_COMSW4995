@@ -77,8 +77,8 @@ def _when(
     """Format an instant as the student's local ``Fri 3 PM`` or ``Fri 3:30 PM``.
 
     ``dated`` adds the date (``Fri, Nov 27, 3 PM``), for a move whose two ends
-    would otherwise read alike on different weeks. Spanish reads ``vie 3 p. m.``
-    and ``vie 27 nov, 3 p. m.``.
+    would otherwise read alike on different weeks. Spanish reads ``vie 15:00``
+    and ``vie 27 nov, 15:00``.
     """
     local = value.astimezone(ZoneInfo(timezone))
     time_text = clock(lang, local, minutes=False)

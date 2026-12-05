@@ -57,7 +57,7 @@ _ES: Final[dict[str, str]] = {
     "not_in_window": "Esa tarea no está dentro de las dos semanas de este plan.",
     "due_after_window": (
         "Esa tarea vence después de tu plan de dos semanas, así que solo tiene "
-        "un adelanto planeado. Aún no está en riesgo, así que no hace falta "
+        "un adelanto planificado. Aún no está en riesgo, así que no hace falta "
         "pedir nada."
     ),
     "fits_plan": "Esa tarea cabe en tu plan, así que no hace falta pedir nada.",

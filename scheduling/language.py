@@ -97,13 +97,7 @@ class Catalog:
         """Return template ``key`` in ``lang`` with ``fields`` filled in."""
         if lang != "es":
             return self.en[key].format(**fields)
-        # A sentence that ends on "a. m." or "p. m." ends with that period,
-        # as Spanish spelling asks, instead of a doubled "p. m..".
-        return _MERIDIEM_STOP.sub(r"\1", self.es[key].format(**fields))
-
-
-# A Spanish meridiem abbreviation followed by a sentence's own period.
-_MERIDIEM_STOP: Final = re.compile(r"([ap]\. m\.)\.")
+        return self.es[key].format(**fields)
 
 
 class LocalizedHTTPException(HTTPException):

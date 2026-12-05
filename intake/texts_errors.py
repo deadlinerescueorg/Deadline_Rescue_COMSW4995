@@ -62,7 +62,7 @@ _ES: Final[dict[str, str]] = {
         "versión más reciente."
     ),
     "stale_stages": (
-        "Estas etapas cambiaron desde la última vez que las viste. Así están ahora."
+        "Estos pasos cambiaron desde la última vez que los viste. Así están ahora."
     ),
     "too_large": "El envío es demasiado grande. Prueba con algo más pequeño.",
     "csrf_header": (
@@ -93,8 +93,8 @@ _ES: Final[dict[str, str]] = {
         "Primero registra el tiempo que dedicaste y luego márcala como lista."
     ),
     "late_stage": (
-        "Una tarea no puede vencer antes que una de sus etapas. Elige una fecha "
-        "posterior o adelanta primero la fecha de esa etapa."
+        "Una tarea no puede vencer antes que uno de sus pasos. Elige una fecha "
+        "posterior o adelanta primero la fecha de ese paso."
     ),
     "local_datetime": (
         "Usa una fecha y una hora locales en la zona horaria que elegiste."
@@ -102,7 +102,7 @@ _ES: Final[dict[str, str]] = {
     "ambiguous_clock": (
         "Esa hora no existe o se repite por el cambio de horario. Elige otra hora."
     ),
-    "deadline_range": "Elige una fecha límite dentro del rango de fechas admitido.",
+    "deadline_range": "Elige una fecha de entrega dentro del rango de fechas admitido.",
     "too_many_tasks": (
         "Tu espacio admite hasta {limit} tareas sin terminar que aún no vencen. "
         "Quita primero las ya vencidas o limpia las terminadas."
@@ -114,9 +114,9 @@ _ES: Final[dict[str, str]] = {
         "Tu espacio admite hasta {limit} archivos de calendario. Elimina uno "
         "antes de importar otro."
     ),
-    "stage_of_stage": "Una etapa no se puede dividir en más etapas.",
-    "too_many_stages": "Una tarea puede tener hasta {limit} etapas.",
-    "stage_after_parent": "Una etapa no puede vencer después de la tarea misma.",
+    "stage_of_stage": "Un paso no se puede dividir en más pasos.",
+    "too_many_stages": "Una tarea puede tener hasta {limit} pasos.",
+    "stage_after_parent": "Un paso no puede vencer después de la tarea misma.",
 }
 
 INTAKE_ERRORS: Final = Catalog(_EN, _ES)

@@ -70,9 +70,16 @@ def weekend(minutes: int = 360, rest: RestRules | None = None) -> ScheduleReques
     )
 
 
+# A clock time or range: 12-hour in English, 24-hour in Spanish.
+CLOCK = re.compile(r"\d{1,2}:\d{2}(?:-\d{1,2}:\d{2})?(?:\s?[AP]M)?|\d{1,2}\s?[AP]M")
+
+
 def numbers(text: str) -> list[str]:
-    """Return the digits runs of ``text`` in order (times, counts, dates)."""
-    return re.findall(r"\d+", text)
+    """Return the digits runs of ``text`` (counts, dates), clock times aside.
+
+    Spanish shows 24-hour times, so the two languages' clock digits differ.
+    """
+    return re.findall(r"\d+", CLOCK.sub("", text))
 
 
 class SpanishCase(unittest.TestCase):
@@ -98,19 +105,17 @@ class FormatTests(SpanishCase):
         self.assertEqual(duration_words(150), "2 hours 30 minutes")
 
     def test_labels_and_ranges(self) -> None:
-        """Weekday and month abbreviations, a. m. / p. m., same numbers."""
+        """Weekday and month abbreviations, a 24-hour clock, same numbers."""
         morning = datetime(2026, 12, 11, 14, tzinfo=UTC)
-        self.assertEqual(
-            local_label(morning, ZONE, lang="es"), "vie 11 dic, 9:00 a. m."
-        )
+        self.assertEqual(local_label(morning, ZONE, lang="es"), "vie 11 dic, 09:00")
         start = datetime(2026, 12, 11, 15, tzinfo=UTC)
         within = Session("a", start, start + timedelta(hours=1))
         self.assertEqual(
-            local_range(within, ZONE, lang="es"), "vie 11 dic, 10:00-11:00 a. m."
+            local_range(within, ZONE, lang="es"), "vie 11 dic, 10:00-11:00"
         )
         across = Session("a", start, start + timedelta(hours=4))
         self.assertEqual(
-            local_range(across, ZONE, lang="es"), "vie 11 dic, 10:00 a. m.-2:00 p. m."
+            local_range(across, ZONE, lang="es"), "vie 11 dic, 10:00-14:00"
         )
 
     def test_spanish_lists_use_y_and_e(self) -> None:
@@ -145,9 +150,9 @@ class RestTests(SpanishCase):
         (line,) = explain_rest(request, (), lang="es")
         self.assertEqual(
             line,
-            "Tu descanso está protegido: sábados y domingos libres, 12:00-1:00 "
-            "p. m. y 6:00-7:00 p. m. reservados para comer, sin estudiar antes de "
-            "las 8:30 a. m. y sin estudiar después de las 10:00 p. m.",
+            "Tu descanso está protegido: sábados y domingos libres, 12:00-13:00 "
+            "y 18:00-19:00 reservados para comer, sin estudiar antes de "
+            "las 08:30 y sin estudiar después de las 22:00.",
         )
         (english,) = explain_rest(request, ())
         self.assertTrue(english.startswith("Your rest is protected: Saturdays"))
@@ -158,8 +163,8 @@ class RestTests(SpanishCase):
             meals=(MealWindow(time(11), time(13)),), no_study_after=time(13)
         )
         (line,) = explain_rest(weekend(rest=rules), (), lang="es")
-        self.assertIn("11:00 a. m.-1:00 p. m. reservado para comer", line)
-        self.assertIn("después de la 1:00 p. m.", line)
+        self.assertIn("11:00-13:00 reservado para comer", line)
+        self.assertIn("después de la 13:00", line)
 
     def test_borrowed_rest(self) -> None:
         """Allowed once: how much rest time was used, and where."""
@@ -168,9 +173,7 @@ class RestTests(SpanishCase):
         allowed = replace(request, rest_allowed_once=True)
         lunch = Session("essay", local(5, 11), local(5, 13))
         (line,) = explain_rest(allowed, (lunch,), lang="es")
-        self.assertIn(
-            "1 hora de tu tiempo de descanso (12:00-1:00 p. m., para comer)", line
-        )
+        self.assertIn("1 hora de tu tiempo de descanso (12:00-13:00, para comer)", line)
         (english,) = explain_rest(allowed, (lunch,))
         self.assert_spanish(line, english)
         late = Session("essay", local(5, 23, 45), local(6, 0, 15))
@@ -239,8 +242,8 @@ class ChangeTests(SpanishCase):
         spanish = explain_changes(diff, request, TITLES, lang="es")
         english = explain_changes(diff, request, TITLES)
         self.assertEqual(len(spanish), len(english))
-        self.assertIn("12:00-1:00 p. m. está reservado para comer", spanish[0])
-        self.assertIn("no estudias después de las 9:00 p. m.", spanish[1])
+        self.assertIn("12:00-13:00 está reservado para comer", spanish[0])
+        self.assertIn("no estudias después de las 21:00", spanish[1])
         self.assertIn("el domingo es tu día libre, así que se movió del", spanish[2])
         self.assertTrue(spanish[3].startswith("Informe: se agregó el lun 7 dic"))
         self.assertTrue(spanish[4].startswith("Prueba: se quitó el sáb 5 dic"))
@@ -257,8 +260,8 @@ class ChangeTests(SpanishCase):
         )
         self.assertEqual(
             line,
-            "Sesión de estudio: se movió del lun 7 dic, 9:00-9:30 a. m. al lun 7 "
-            "dic, 10:00-10:30 a. m. porque otros cambios necesitaban ese tiempo.",
+            "Sesión de estudio: se movió del lun 7 dic, 09:00-09:30 al lun 7 "
+            "dic, 10:00-10:30 porque otros cambios necesitaban ese tiempo.",
         )
 
 

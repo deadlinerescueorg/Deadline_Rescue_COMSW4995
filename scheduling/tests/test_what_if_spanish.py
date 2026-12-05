@@ -43,8 +43,11 @@ class WhatIfSpanishTests(unittest.TestCase):
     def assert_spanish(self, spanish: str, english: str) -> None:
         """Spanish differs, keeps every number, and has no English left."""
         self.assertNotEqual(spanish, english)
+        # Clock times are 12-hour in English and 24-hour in Spanish.
+        clock = re.compile(r"\d{1,2}:\d{2}|\d{1,2}\s?[AP]M")
         self.assertEqual(
-            sorted(re.findall(r"\d+", spanish)), sorted(re.findall(r"\d+", english))
+            sorted(re.findall(r"\d+", clock.sub("", spanish))),
+            sorted(re.findall(r"\d+", clock.sub("", english))),
         )
         self.assertIsNone(ENGLISH.search(spanish), spanish)
 
@@ -57,8 +60,8 @@ class WhatIfSpanishTests(unittest.TestCase):
         spanish, english = self.both(WhatIfFacts("fits", changes, ZONE, TITLES))
         self.assertEqual(
             spanish,
-            "Con este cambio, se agregarían 2 sesiones el jue y Laboratorio 4 "
-            "pasaría del vie 3 p. m. al sáb 10 a. m. Todo sigue a tiempo.",
+            "Con este cambio, se agregarían 2 sesiones (jue) y Laboratorio 4 "
+            "pasaría del vie 15:00 al sáb 10:00. Todo sigue a tiempo.",
         )
         self.assert_spanish(spanish, english)
 
@@ -75,10 +78,10 @@ class WhatIfSpanishTests(unittest.TestCase):
             removed=(block(LAB, 30, 9),),
         )
         spanish, english = self.both(WhatIfFacts("fits", changes, ZONE, TITLES))
-        self.assertIn("se agregaría 1 sesión el jue", spanish)
-        self.assertIn("del vie 20 nov, 3 p. m. al vie 27 nov, 9 a. m.", spanish)
+        self.assertIn("se agregaría 1 sesión (jue)", spanish)
+        self.assertIn("del vie 20 nov, 15:00 al vie 27 nov, 09:00", spanish)
         self.assertIn("se movería 1 sesión más", spanish)
-        self.assertIn("se quitaría 1 sesión el lun", spanish)
+        self.assertIn("se quitaría 1 sesión (lun)", spanish)
         self.assert_spanish(spanish, english)
 
     def test_triage_and_left_out_work(self) -> None:
