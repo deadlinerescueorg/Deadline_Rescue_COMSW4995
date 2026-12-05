@@ -5,8 +5,10 @@ pace suggestions and error details) is written in the language the request
 asks for (``X-Chat-Language``, then ``Accept-Language``; see
 ``scheduling.language``). Endpoints declare ``lang: RequestLanguage``, and
 errors are raised as ``LocalizedHTTPException`` from the ``SCHEDULING_ERRORS``
-catalog. Nothing language-specific is stored: explanations are derived from
+catalog. Plan text is not stored in a language: explanations are derived from
 the stored plan on every read, so a stored version reads in either language.
+The one stored preference is the workspace's UI language (``/language``), for
+the calendar feed, which calendar apps fetch with no language header.
 """
 
 import json
@@ -21,7 +23,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
-from typing import Annotated, cast
+from typing import Annotated, Literal, cast
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from fastapi import (
@@ -101,9 +103,11 @@ from .feed import (
 )
 from .intake_adapter import IntakeScheduleRequest, request_from_intake
 from .language import (
+    LANGUAGE_HEADER,
     Lang,
     LocalizedHTTPException,
     RequestLanguage,
+    explicit_language,
     install_localized_errors,
 )
 from .models import BLOCK_MINUTES, ScheduleRequest, Session, as_utc
@@ -1393,8 +1397,14 @@ def restore_approval(
 
 
 @router.get("/versions/{version_id}/calendar.ics", response_class=Response)
-def download_calendar(version_id: str, owner: Owner, store: PlanStorage) -> Response:
-    """Download the latest approved version while its source inputs agree."""
+def download_calendar(
+    version_id: str, owner: Owner, store: PlanStorage, request: Request
+) -> Response:
+    """Download the latest approved version while its source inputs agree.
+
+    The calendar text is in the language the UI sent (``X-Chat-Language``),
+    else the workspace's saved language.
+    """
     plan = current_version(owner, version_id, store)
     if plan.approved_at is None:
         raise LocalizedHTTPException(409, SCHEDULING_ERRORS, "approve_to_download")
@@ -1407,6 +1417,8 @@ def download_calendar(version_id: str, owner: Owner, store: PlanStorage) -> Resp
             owner=owner,
             version_id=version_id,
             reminder_minutes=store.reminder_minutes(owner),
+            lang=explicit_language(request.headers.get(LANGUAGE_HEADER))
+            or store.language(owner),
         )
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
@@ -1564,6 +1576,8 @@ def read_feed(
             store.latest_approved_strict(granted),
             owner=granted,
             reminder_minutes=store.reminder_minutes(granted),
+            # No header from a calendar app: the saved UI language decides.
+            lang=store.language(granted),
         )
     except sqlite3.Error:
         logger.exception("The feed store could not be read.")
@@ -1683,6 +1697,31 @@ def save_reminders(
     except StaleReminderError:
         raise LocalizedHTTPException(409, SCHEDULING_ERRORS, "stale_reminder") from None
     return ReminderRecord(minutes=minutes, revision=revision)
+
+
+class LanguageRecord(BaseModel):
+    """The UI language kept for text written without a header (``/language``)."""
+
+    model_config = ConfigDict(extra="forbid")
+    language: Literal["en", "es"]
+
+
+@router.get("/language")
+def read_language(owner: Owner, store: PlanStorage) -> LanguageRecord:
+    """Return the language the calendar feed and download are written in."""
+    return LanguageRecord(language=store.language(owner))
+
+
+@router.put("/language")
+def save_language(
+    body: LanguageRecord, owner: Owner, store: PlanStorage
+) -> LanguageRecord:
+    """Save the UI language so the calendar feed is written in it.
+
+    The UI sends this whenever its language changes. Like the reminder lead
+    time it is a preference: it never makes an approved plan stale.
+    """
+    return LanguageRecord(language=store.save_language(owner, body.language))
 
 
 app = FastAPI(title="Deadline Rescue · Scheduling preview")

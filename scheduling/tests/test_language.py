@@ -23,10 +23,12 @@ from scheduling.language import (
     localized_error_handler,
     request_language,
 )
+from scheduling.texts_calendar import CALENDAR
 from scheduling.texts_errors import SCHEDULING_ERRORS
 from scheduling.texts_explain import EXPLAIN
 from scheduling.texts_pace import PACE
 from scheduling.texts_recap import RECAP
+from scheduling.texts_validation import VALIDATION
 from scheduling.texts_whatif import WHAT_IF
 
 CATALOGS = {
@@ -38,6 +40,8 @@ CATALOGS = {
     "pace": PACE,
     "recap": RECAP,
     "what-if": WHAT_IF,
+    "calendar": CALENDAR,
+    "validation": VALIDATION,
 }
 SAMPLE = Catalog(
     {"due": "Due {when}.", "plain": "Nothing to fill."},

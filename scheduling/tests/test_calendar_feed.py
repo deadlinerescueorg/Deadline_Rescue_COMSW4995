@@ -647,6 +647,73 @@ class ReminderTests(FeedCase):
         self.assertEqual(PlanStore(self.plan_path).reminder_state(owner), (10, 0))
 
 
+class CalendarLanguageTests(FeedCase):
+    """The student's language is kept server-side for the header-less feed."""
+
+    LANGUAGE = "/api/scheduling/language"
+
+    def alarm_text(self, content: bytes) -> str:
+        """The description of the one VALARM in the calendar."""
+        (alarm,) = [
+            sub
+            for event in self.events(content)
+            for sub in event.subcomponents
+            if sub.name == "VALARM"
+        ]
+        return str(alarm["DESCRIPTION"])
+
+    def test_default_is_english_and_reads_back(self) -> None:
+        """A workspace that never chose gets English."""
+        self.assertEqual(self.client.get(self.LANGUAGE).json(), {"language": "en"})
+
+    def test_feed_and_download_follow_the_saved_language(self) -> None:
+        """No header on the feed: the saved choice decides, UIDs stay equal."""
+        version_id = self.approve(title="Informe")
+        url = self.create_feed()
+        before = self.new_client().get(url)
+        self.assertEqual(
+            self.alarm_text(before.content),
+            "Study session for Informe starts in 10 minutes",
+        )
+        saved = self.client.put(self.LANGUAGE, json={"language": "es"})
+        self.assertEqual(saved.json(), {"language": "es"})
+        after = self.new_client().get(url)
+        self.assertEqual(
+            self.alarm_text(after.content),
+            "Tu sesión de estudio de Informe empieza en 10 minutos",
+        )
+        self.assertNotEqual(before.headers["etag"], after.headers["etag"])
+        self.assertEqual(
+            [str(e["UID"]) for e in self.events(before.content)],
+            [str(e["UID"]) for e in self.events(after.content)],
+        )
+        download = self.client.get(
+            f"/api/scheduling/versions/{version_id}/calendar.ics"
+        )
+        self.assertIn("Tu sesión", self.alarm_text(download.content))
+        explicit = self.client.get(
+            f"/api/scheduling/versions/{version_id}/calendar.ics",
+            headers={"X-Chat-Language": "en"},
+        )
+        self.assertIn("Study session for", self.alarm_text(explicit.content))
+
+    def test_only_offered_languages_are_saved(self) -> None:
+        """Anything but en or es is refused and changes nothing."""
+        response = self.client.put(self.LANGUAGE, json={"language": "fr"})
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.client.get(self.LANGUAGE).json(), {"language": "en"})
+
+    def test_language_is_private_and_deleted_with_the_workspace(self) -> None:
+        """One workspace's choice is not another's, and deletion resets it."""
+        client = self.new_client(full_app)
+        client.put(self.LANGUAGE, json={"language": "es"}).raise_for_status()
+        owner = self.owner(client)
+        other = self.new_client(full_app)
+        self.assertEqual(other.get(self.LANGUAGE).json(), {"language": "en"})
+        client.delete("/api/intake/workspace", headers=CSRF).raise_for_status()
+        self.assertEqual(PlanStore(self.plan_path).language(owner), "en")
+
+
 class DeleteTests(FeedCase):
     """The feed disappears with the rest of a student's data."""
 
