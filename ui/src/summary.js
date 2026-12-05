@@ -88,9 +88,15 @@ export function summary({ ready, tasks, drafts, planState, timeZone, now }) {
     };
   }
   if (phase === "triage") {
+    // The headline keeps to the first two sentences: what happened and what
+    // gets less time. The full reason stays in the plan panel below, so the
+    // top of the page reads as reassurance, not a wall of numbers.
     const line = String(planState?.explanation ?? "")
       .split("\n")[0]
-      .trim();
+      .trim()
+      .split(/(?<=[.!?])\s+/)
+      .slice(0, 2)
+      .join(" ");
     const approved = Boolean(planState?.approved);
     return {
       title: approved
