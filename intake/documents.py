@@ -64,6 +64,7 @@ from .pdf import (
     pdf_pages,
     read_pdf,
 )
+from .texts_notes import NOTES
 from .when import (
     CLOCK,
     DATE,
@@ -270,11 +271,8 @@ EFFORT = re.compile(
     rf"{QUANTITY}",
     re.IGNORECASE,
 )
-NOTE_TRUNCATED = (
-    f"Only the first {MAX_CANDIDATES} assignments were drafted. "
-    "Upload the rest as a separate section."
-)
-NOTE_EFFORT = "Effort estimate taken from the source. Check it before confirming."
+NOTE_TRUNCATED = NOTES.text("en", "truncated", limit=MAX_CANDIDATES)
+NOTE_EFFORT = NOTES.en["effort"]
 TOO_LONG = "Inputs are limited to 80,000 characters."
 # Which reader produced a draft: this module's rules, or the grounded model
 # path in :mod:`intake.assisted`.

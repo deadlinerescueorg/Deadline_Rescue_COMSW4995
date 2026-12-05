@@ -25,6 +25,8 @@ from zoneinfo import ZoneInfo
 
 from dateutil.parser import parse
 
+from .texts_notes import NOTES
+
 MONTH = (
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?"
     r"|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
@@ -181,26 +183,16 @@ MONTH_ABBREVIATIONS = (
     *("Jul", "Aug", "Sep", "Oct", "Nov", "Dec"),
 )
 # Reviewer notes shown beside each candidate.
-NOTE_MISSING = "Enter the full deadline, including its local time."
-NOTE_MULTIPLE = "Multiple dates found. Check the source before choosing a deadline."
-NOTE_ZONED = (
-    "Source specifies a time zone. "
-    "Convert to the workspace time zone before confirming."
-)
-NOTE_AMBIGUOUS = (
-    "Numeric date order is ambiguous. Check the source before choosing a deadline."
-)
-NOTE_MERIDIEM = (
-    "The source time has no AM or PM. Check the source and enter the full time."
-)
-NOTE_MIDNIGHT = (
-    "“Midnight” (12 AM) can mean the start or end of the day. "
-    "Check the source before choosing a deadline."
-)
-NOTE_SHORT_YEAR = (
-    "The date has a two-digit year. Enter the full deadline with a four-digit year."
-)
-NOTE_VERIFY = "Verify the deadline in the selected time zone."
+# Their wording, in English and Spanish, is in ``intake.texts_notes``; the
+# parsers write English and the parse routes translate on the way out.
+NOTE_MISSING = NOTES.en["missing"]
+NOTE_MULTIPLE = NOTES.en["multiple"]
+NOTE_ZONED = NOTES.en["zoned"]
+NOTE_AMBIGUOUS = NOTES.en["ambiguous"]
+NOTE_MERIDIEM = NOTES.en["meridiem"]
+NOTE_MIDNIGHT = NOTES.en["midnight"]
+NOTE_SHORT_YEAR = NOTES.en["short_year"]
+NOTE_VERIFY = NOTES.en["verify"]
 
 
 def clock(match: re.Match[str], iso: bool) -> tuple[int, int] | str:
@@ -367,10 +359,7 @@ def undated_note(dates: list[re.Match[str]], tail: str) -> str:
 
 def day_first_note(day: int, month: int) -> str:
     """Return the reviewer note for a numeric date read day-first."""
-    return (
-        f"Read as {day} {MONTH_ABBREVIATIONS[month - 1]} (day/month) "
-        "because the document is in Spanish."
-    )
+    return NOTES.text("en", "day_first", day=day, month=MONTH_ABBREVIATIONS[month - 1])
 
 
 def date_order(text: str, day_first: bool) -> tuple[bool, str]:
@@ -468,9 +457,8 @@ def deadline(
         converted = convert(due, named, workspace)
         if converted is None:
             return "", NOTE_ZONED
-        note = (
-            f"Converted from {named.strip(' ,()')} to {workspace.key}. "
-            "Verify the deadline."
+        note = NOTES.text(
+            "en", "converted", source=named.strip(" ,()"), zone=workspace.key
         )
         return converted.isoformat(timespec="minutes"), f"{order} {note}".strip()
     return due.isoformat(timespec="minutes"), f"{order} {NOTE_VERIFY}".strip()

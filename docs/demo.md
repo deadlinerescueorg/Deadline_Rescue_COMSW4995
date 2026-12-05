@@ -295,10 +295,10 @@ summaries, the weekly recap) arrive in Spanish after the next refresh. Say: "The
 choice is kept on this device and overrides the browser's language." Select
 **Usar el de mi navegador** (Match my browser) to return to the default.
 
-Known limits, so they do not surprise you: the small review notes under each
-assignment in **Check details** ("Converted from ET ...") and the extension
-email stay in English, and so do the assignment titles, which come from the
-English syllabus.
+The small review notes under each assignment in **Check details** ("Convertida
+de ET a America/New_York. Verifica la fecha límite.") and the extension email
+("Solicitud de prórroga: ...") are in Spanish too. The one thing that stays in
+English is the assignment titles, which come from the English syllabus.
 
 ### Optional: offline and install
 

@@ -649,10 +649,13 @@ Caveats:
 - Calendar imports cover the window selected at import time. A new planning
   window or time zone needs a reimport.
 - The Spanish interface leaves a few server texts in English: Pydantic 422
-  validation messages, `.ics` and subscription-feed text (calendar apps send no
-  language header), tool results passed to the model, and the extension email's
-  own wording (the draft goes to an instructor whose language is unknown, and
-  the student edits it). Spanish syllabus parsing is separate (`intake/`).
+  validation messages, calendar parser errors, `.ics` and subscription-feed
+  text (calendar apps send no language header), and tool results passed to the
+  model. The extension email follows the interface language (or the language
+  chosen in its dialog, since the instructor's language is unknown and the
+  student edits it), and the review notes under "Check details" are written in
+  English by the parsers and translated on the way out
+  (`intake/texts_notes.py`). Spanish syllabus parsing is separate (`intake/`).
 
 ## Appendices
 

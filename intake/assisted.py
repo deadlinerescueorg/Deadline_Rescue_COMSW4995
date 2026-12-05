@@ -84,6 +84,7 @@ from .kinds import annotate_kinds
 from .language import reads_day_first
 from .layout import row
 from .suggest import add_suggestions, suggest_draft, upload_date
+from .texts_notes import NOTES
 from .weights import (
     MAX_WEIGHTS,
     Weight,
@@ -105,7 +106,7 @@ MAX_COURSE = 100
 # How far past its quote a stated estimate may be ("Expect about 4 hours." on
 # the next line), unless the next item's quote starts sooner.
 ESTIMATE_REACH = 300
-NOTE_TITLE = "The assistant worded this title; check it against the source."
+NOTE_TITLE = NOTES.en["title"]
 # A long syllabus can list dozens of items, each with a quote, so a reply needs
 # more room than a chat turn (``agent.llm.MAX_OUTPUT_TOKENS``, 8,192). Reasoning
 # models also spend part of it thinking; 4,096 of it is reserved for thinking on
