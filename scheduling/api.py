@@ -261,8 +261,8 @@ class PlanningContext:
     """Whose plan, which store, the planning clock and the reader's language.
 
     The endpoints that solve or summarise a plan take these together. The
-    agent's tools build one directly and keep English, since their text goes
-    to the model.
+    agent's tools build one directly in the student's language and ask
+    :class:`Draft` for the English wording their report to the model uses.
     """
 
     owner: str
@@ -623,12 +623,35 @@ def _explanation(
     return status_text(status, lang=lang)
 
 
+@dataclass(frozen=True)
+class Draft:
+    """A solved draft or replan and what it was solved from, for in-process use.
+
+    ``preview`` is the response the routes return, worded in the planning
+    context's language. :meth:`explanation` words the same outcome in any
+    language from the request that was solved, without solving again: the
+    agent's tools show the student their own language and give the model
+    English. Not a response model, and nothing of it is stored.
+    """
+
+    preview: SchedulePreview
+    adapted: IntakeScheduleRequest
+    names: dict[str, str]
+
+    def explanation(self, lang: Lang) -> str | None:
+        """``preview.explanation`` as it reads in ``lang``."""
+        preview = self.preview
+        return _explanation(
+            self.adapted, preview.result, preview.changes, self.names, lang
+        )
+
+
 def _draft_response(
     adapted: IntakeScheduleRequest,
     solved: SolvedInputs,
     ctx: PlanningContext,
     result: SolveResult | ReplanResult,
-) -> SchedulePreview:
+) -> Draft:
     """Save a validated outcome as a new draft and prepare its response.
 
     ``solved`` holds the values the request was built from, so the stored
@@ -669,7 +692,7 @@ def _draft_response(
         )
         version_id = stored.version_id
         entry = _history_entry(stored, ctx.lang)
-    return SchedulePreview(
+    preview = SchedulePreview(
         adapted.request.start_date,
         adapted.request.timezone,
         result,
@@ -681,11 +704,17 @@ def _draft_response(
         _at_risk(adapted.request, result),
         rest_conflict(adapted.request, result),
     )
+    return Draft(preview, adapted, names)
 
 
 @router.post("/preview")
 def preview_schedule(body: PreviewRequest, ctx: Planning) -> SchedulePreview:
     """Solve confirmed work against the saved busy intervals in this workspace."""
+    return draft_schedule(body, ctx).preview
+
+
+def draft_schedule(body: PreviewRequest, ctx: PlanningContext) -> Draft:
+    """Solve and save a draft as ``POST /preview`` does, keeping its inputs."""
     owner, store = ctx.owner, ctx.store
     inputs = planning_inputs(owner)
     constraints = store.constraints(owner)
@@ -770,6 +799,11 @@ def replan_version(
     version_id: str, body: PreviewRequest, ctx: Planning
 ) -> SchedulePreview:
     """Revise a prior workspace plan using current confirmed work and busy times."""
+    return draft_replan(version_id, body, ctx).preview
+
+
+def draft_replan(version_id: str, body: PreviewRequest, ctx: PlanningContext) -> Draft:
+    """Replan and save a draft as the replan route does, keeping its inputs."""
     plan = replan_request(ctx.owner, version_id, body, ctx.now, ctx.store)
     try:
         outcome = replan_schedule(

@@ -47,18 +47,16 @@ from intake.api import (
 )
 from intake.documents import Candidate, DocumentError, extract, pdf_pages
 from scheduling.api import (
+    Draft,
     PlanningContext,
     PreviewRequest,
     SchedulePreview,
-    preview_schedule,
-    replan_request,
-    replan_version,
-    workspace_request,
+    draft_replan,
+    draft_schedule,
     workspace_revision,
 )
 from scheduling.constraints import BlockedTime, StudentConstraints
 from scheduling.export import StoredPlanVersion
-from scheduling.models import ScheduleRequest
 from scheduling.pace_report import build_report
 from scheduling.plan_store import PlanStore
 from scheduling.solver import SolveStatus
@@ -136,8 +134,10 @@ class ToolContext:
     passages: dict[str, Passage] = field(default_factory=dict)
     citations: list[Citation] = field(default_factory=list)
     searched_documents: bool = False
-    # Language of the server-written text this turn; None lets ``run_turn``
-    # choose from the student's message (see :mod:`agent.messages`).
+    # Language of the server-written text this turn, including the plan and
+    # explanation the student sees (tool reports to the model stay English);
+    # None lets ``run_turn`` choose from the student's message (see
+    # :mod:`agent.messages`), and planning outside a turn reads English.
     language: Lang | None = None
 
     @property
@@ -746,27 +746,18 @@ def import_calendar_attachment(ctx: ToolContext, _: NoArgs) -> str:
     )
 
 
-def _infeasible_request(ctx: ToolContext, baseline: str | None) -> ScheduleRequest:
-    """Rebuild the request a draft or replan solved, for the capacity certificate.
-
-    Replans use ``scheduling.api.replan_request``, the same helper the replan
-    route solves, so the certificate describes exactly the solved request.
-    """
-    if baseline is None:
-        return workspace_request(ctx.owner, ctx.window, ctx.now, ctx.plans).request
-    plan = replan_request(ctx.owner, baseline, ctx.window, ctx.now, ctx.plans)
-    return plan.adapted.request
-
-
-def _plan_report(
-    ctx: ToolContext, preview: SchedulePreview, baseline: str | None = None
-) -> str:
+def _plan_report(ctx: ToolContext, draft: Draft) -> str:
     """Record a drafted outcome on the context and describe it for the model.
 
     Solver errors and invalid plans raise :class:`ToolError` so they count
     toward the turn's retry limit and end as a blocker, never as a plan.
     Titles are document-derived, so session lists and explanations are fenced.
+
+    The report and the remembered decision explain the outcome in English;
+    the student sees ``ctx.explanation`` and ``ctx.plan`` in the turn's
+    language. Both are worded from the one solve in ``draft``.
     """
+    preview = draft.preview
     status = preview.result.status
     if status in (SolveStatus.SOLVER_ERROR, SolveStatus.INVALID_PLAN):
         raise ToolError(STATUS_TEXT[status])
@@ -785,7 +776,7 @@ def _plan_report(
         )
         # The API's own explanation: head starts on work due after the window,
         # the triage summary of what fits and what is cut short, then changes.
-        explanation = (preview.explanation or "").splitlines()
+        explanation = (draft.explanation("en") or "").splitlines()
         if stored is not None:
             saved_as = f"saved as {version_label(stored, ctx.timezone)}"
             lines += [
@@ -820,9 +811,11 @@ def _plan_report(
             for s in preview.result.sessions[:40]
         ]
     elif status == SolveStatus.INFEASIBLE:
-        explanation = [explain_infeasible(_infeasible_request(ctx, baseline), titles)]
+        # The capacity certificate for exactly the request that was solved.
+        explanation = [explain_infeasible(draft.adapted.request, titles)]
     if explanation:
-        ctx.explanation = "\n".join(explanation)
+        # The same explanation in the student's language (the preview's).
+        ctx.explanation = preview.explanation
     details = {
         "sessions": sessions,
         "outside_window": [titles.get(i, i) for i in preview.excluded_task_ids],
@@ -859,19 +852,20 @@ def generate_plan(ctx: ToolContext, _: NoArgs) -> str:
     """Solve and validate a new draft from current confirmed inputs."""
     _no_pending_change(ctx)
     try:
-        preview = preview_schedule(ctx.window, _planning(ctx))
+        draft = draft_schedule(ctx.window, _planning(ctx))
     except HTTPException as error:
         raise _http_failure(error) from error
-    return _plan_report(ctx, preview)
+    return _plan_report(ctx, draft)
 
 
 def _planning(ctx: ToolContext) -> PlanningContext:
-    """The scheduling endpoints' context for this turn, in English.
+    """The scheduling endpoints' context for this turn, in the turn's language.
 
-    The tool's report goes to the model, which answers in the student's own
-    language, so the plan explanation it reads stays English.
+    The draft the student sees (``ctx.plan``, ``ctx.explanation``) reads in
+    their language; :func:`_plan_report` asks the :class:`Draft` for the
+    English wording of the same outcome, which is what the model reads.
     """
-    return PlanningContext(ctx.owner, ctx.plans, ctx.now)
+    return PlanningContext(ctx.owner, ctx.plans, ctx.now, ctx.language or "en")
 
 
 def generate_triage_plan(ctx: ToolContext, _: NoArgs) -> str:
@@ -879,10 +873,10 @@ def generate_triage_plan(ctx: ToolContext, _: NoArgs) -> str:
     _no_pending_change(ctx)
     window = ctx.window.model_copy(update={"triage": True})
     try:
-        preview = preview_schedule(window, _planning(ctx))
+        draft = draft_schedule(window, _planning(ctx))
     except HTTPException as error:
         raise _http_failure(error) from error
-    return _plan_report(ctx, preview)
+    return _plan_report(ctx, draft)
 
 
 def _baseline(ctx: ToolContext, version_id: str | None) -> str:
@@ -907,14 +901,14 @@ def replan(ctx: ToolContext, args: VersionArgs) -> str:
     _no_pending_change(ctx)
     baseline = _baseline(ctx, args.version_id)
     try:
-        preview = replan_version(baseline, ctx.window, _planning(ctx))
+        draft = draft_replan(baseline, ctx.window, _planning(ctx))
     except HTTPException as error:
         raise _http_failure(error) from error
     earlier = ctx.plans.get(ctx.owner, baseline)
     source = (
         "the earlier plan" if earlier is None else version_label(earlier, ctx.timezone)
     )
-    return f"Replanned from {source}.\n" + _plan_report(ctx, preview, baseline)
+    return f"Replanned from {source}.\n" + _plan_report(ctx, draft)
 
 
 def refresh_plan(ctx: ToolContext) -> str:

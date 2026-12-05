@@ -44,6 +44,30 @@ NEW_YORK = ZoneInfo(ZONE)
 SATURDAY = 5
 SUNDAY = 6
 TITLES = {"essay": "Ensayo", "lab": "Informe", "quiz": "Prueba", "exam": "Parcial"}
+# The status sentences as written before Spanish support, kept as literals so
+# a change to the English wording fails here instead of comparing with itself.
+ORIGINAL_STATUS_TEXT: dict[SolveStatus, str] = {
+    SolveStatus.FEASIBLE: "A complete schedule passed independent validation.",
+    SolveStatus.OPTIMAL: (
+        "A complete schedule passed independent validation and keeps as many "
+        "earlier study blocks as possible."
+    ),
+    SolveStatus.TRIAGE: (
+        "This plan leaves some confirmed work unplanned. It passed independent "
+        "validation and plans as much as the solver found room for, most "
+        "important first; the work it leaves out is listed."
+    ),
+    SolveStatus.INFEASIBLE: "The solver proved that the confirmed work cannot fit.",
+    SolveStatus.UNRESOLVED: (
+        "The solver ran out of time before finding a schedule. This does not "
+        "prove that the work cannot fit; nothing was changed."
+    ),
+    SolveStatus.SOLVER_ERROR: "The solver failed unexpectedly; nothing was changed.",
+    SolveStatus.INVALID_PLAN: (
+        "The solver's schedule failed independent validation, so it was "
+        "discarded and nothing was changed."
+    ),
+}
 # Words that only appear when English server text leaked into Spanish output.
 ENGLISH = re.compile(
     r"\b(the|and|is|are|your|hours?|minutes?|due|before|after|from|to|"
@@ -128,10 +152,11 @@ class FormatTests(SpanishCase):
         self.assertEqual(join_es([]), "")
 
     def test_every_status_has_spanish_text(self) -> None:
-        """Each solver outcome reads in Spanish; English is ``STATUS_TEXT``."""
+        """Each solver outcome reads in Spanish; English keeps its wording."""
         for status in SolveStatus:
             english = status_text(status)
-            self.assertEqual(english, STATUS_TEXT[status])
+            self.assertEqual(english, ORIGINAL_STATUS_TEXT[status])
+            self.assertEqual(STATUS_TEXT[status], ORIGINAL_STATUS_TEXT[status])
             self.assert_spanish(status_text(status, lang="es"), english)
 
 

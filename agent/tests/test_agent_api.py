@@ -27,7 +27,7 @@ from agent.proposals import apply_proposal
 from agent.tools import ToolError
 from intake.api import COOKIE_NAME, Confirmation, Confirmed, confirm, planning_inputs
 from scheduling.api import app as scheduling_app
-from scheduling.api import planning_time, preview_schedule, replan_version
+from scheduling.api import draft_replan, draft_schedule, planning_time
 from scheduling.models import ScheduleRequest
 from scheduling.plan_store import PlanStore
 from scheduling.solver import SolveResult, SolveStatus, solve_schedule
@@ -1091,8 +1091,8 @@ class TurnBudgetTests(AgentHarness):
             say("Here is the latest draft."),
         )
         with (
-            patch("agent.tools.preview_schedule", wraps=preview_schedule) as preview,
-            patch("agent.tools.replan_version", wraps=replan_version) as revise,
+            patch("agent.tools.draft_schedule", wraps=draft_schedule) as preview,
+            patch("agent.tools.draft_replan", wraps=draft_replan) as revise,
         ):
             result = self.chat("Plan, plan, plan")
         self.assertEqual((preview.call_count, revise.call_count), (1, 1))

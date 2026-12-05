@@ -707,6 +707,8 @@ def apply(
         memory=memory,
         start_date=window.start_date,
         timezone=window.timezone,
+        # The replanned draft and its explanation read in the student's language.
+        language=lang,
     )
     try:
         refresh_plan(ctx)
