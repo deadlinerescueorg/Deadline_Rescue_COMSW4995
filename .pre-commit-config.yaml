@@ -47,6 +47,10 @@ repos:
     rev: v1.53.0
     hooks:
       - id: typos
+        # Check only. The hook's default adds --write-changes, which silently
+        # rewrites valid Spanish words (for example "Vas" to "Was"); fix
+        # real typos by hand or allow a word in _typos.toml.
+        args: [--force-exclude]
 
   # YAML structure beyond "it parses": duplicate keys, indentation, spacing.
   - repo: https://github.com/adrienverge/yamllint
