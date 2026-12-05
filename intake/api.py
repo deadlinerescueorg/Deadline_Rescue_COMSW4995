@@ -319,6 +319,26 @@ def database() -> Generator[sqlite3.Connection, None, None]:
         conn.close()
 
 
+@contextmanager
+def trial_database() -> Generator[sqlite3.Connection, None, None]:
+    """Open the SQLite store for a trial write that is never kept.
+
+    Used to ask "what would the saved inputs look like if this were saved?"
+    with the real write's own checks. Everything written inside the block is
+    rolled back when it ends, whether it ends normally or by raising, so
+    nothing a caller does here can be seen by anyone else. Only the schema
+    migration, which any request performs first, is committed.
+    """
+    conn = sqlite3.connect(os.getenv("DEADLINE_DB", "deadline.sqlite3"), timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        migrate(conn)
+        yield conn
+    finally:
+        conn.rollback()
+        conn.close()
+
+
 def set_workspace_cookie(response: Response, token: str) -> None:
     """Issue or refresh the HTTP-only, same-site workspace cookie."""
     response.set_cookie(
@@ -815,61 +835,68 @@ def planning_inputs(owner: str) -> PlanningInputs:
     """Return confirmed tasks and busy intervals for a trusted ``owner`` id."""
     with database() as db:
         db.execute("BEGIN")
-        tasks = db.execute(
-            "SELECT id,title,course,due,timezone,t.minutes AS estimated_minutes,"
-            " COALESCE(w.done,0) AS completed_minutes, t.revision AS revision,"
-            " MAX(0,t.minutes-COALESCE(w.done,0)) AS minutes,priority,"
-            " COALESCE(kind,'assignment') AS kind,source,"
-            " page,excerpt,document,parent FROM intake_tasks t LEFT JOIN"
-            " (SELECT task,SUM(minutes) AS done FROM intake_work WHERE owner=?"
-            " GROUP BY task) w ON t.id=w.task WHERE t.owner=? ORDER BY due,title",
-            (owner, owner),
-        )
-        # Rows mirror the SELECT column lists and the column types in MIGRATIONS.
-        saved = cast("list[SavedTask]", [dict(row) for row in tasks])
-        graph = stages.load_graph(db, owner)
-        positions = stages.stage_positions(
-            (
-                stages.StageRow(t["id"], t["parent"], t["due"], t["title"])
-                for t in saved
-                if t["parent"] is not None
-            ),
-            graph,
-        )
-        for item in saved:
-            item["prerequisites"] = sorted(graph.get(item["id"], ()))
-            item["stage"] = positions.get(item["id"])
-        spans = db.execute(
-            "SELECT source, start, end FROM intake_busy WHERE owner=?"
-            " ORDER BY start, end",
-            (owner,),
-        )
-        busy = cast("list[SavedBusy]", [dict(row) for row in spans])
-        plans = db.execute(
-            "SELECT version, recorded, sessions FROM intake_plans "
-            "WHERE owner=? ORDER BY version DESC",
-            (owner,),
-        )
-        calendars = db.execute(
-            "SELECT source,first_day,timezone FROM intake_calendars WHERE owner=?"
-            " ORDER BY source",
-            (owner,),
-        )
-        return {
-            "calendars": cast("list[CalendarWindow]", [dict(row) for row in calendars]),
-            "tasks": saved,
-            "busy": busy,
-            "plans": [
-                PlanVersion(
-                    version=r["version"],
-                    recorded=r["recorded"],
-                    sessions=[
-                        Session.model_validate(v) for v in json.loads(r["sessions"])
-                    ],
-                )
-                for r in plans
-            ],
-        }
+        return read_planning_inputs(db, owner)
+
+
+def read_planning_inputs(db: sqlite3.Connection, owner: str) -> PlanningInputs:
+    """Read ``owner``'s planning inputs inside the caller's open transaction.
+
+    :func:`planning_inputs` is the usual entry point; a trial write
+    (:func:`trial_inputs`) reads through its own connection to see its
+    uncommitted rows.
+    """
+    tasks = db.execute(
+        "SELECT id,title,course,due,timezone,t.minutes AS estimated_minutes,"
+        " COALESCE(w.done,0) AS completed_minutes, t.revision AS revision,"
+        " MAX(0,t.minutes-COALESCE(w.done,0)) AS minutes,priority,"
+        " COALESCE(kind,'assignment') AS kind,source,"
+        " page,excerpt,document,parent FROM intake_tasks t LEFT JOIN"
+        " (SELECT task,SUM(minutes) AS done FROM intake_work WHERE owner=?"
+        " GROUP BY task) w ON t.id=w.task WHERE t.owner=? ORDER BY due,title",
+        (owner, owner),
+    )
+    # Rows mirror the SELECT column lists and the column types in MIGRATIONS.
+    saved = cast("list[SavedTask]", [dict(row) for row in tasks])
+    graph = stages.load_graph(db, owner)
+    positions = stages.stage_positions(
+        (
+            stages.StageRow(t["id"], t["parent"], t["due"], t["title"])
+            for t in saved
+            if t["parent"] is not None
+        ),
+        graph,
+    )
+    for item in saved:
+        item["prerequisites"] = sorted(graph.get(item["id"], ()))
+        item["stage"] = positions.get(item["id"])
+    spans = db.execute(
+        "SELECT source, start, end FROM intake_busy WHERE owner=? ORDER BY start, end",
+        (owner,),
+    )
+    busy = cast("list[SavedBusy]", [dict(row) for row in spans])
+    plans = db.execute(
+        "SELECT version, recorded, sessions FROM intake_plans "
+        "WHERE owner=? ORDER BY version DESC",
+        (owner,),
+    )
+    calendars = db.execute(
+        "SELECT source,first_day,timezone FROM intake_calendars WHERE owner=?"
+        " ORDER BY source",
+        (owner,),
+    )
+    return {
+        "calendars": cast("list[CalendarWindow]", [dict(row) for row in calendars]),
+        "tasks": saved,
+        "busy": busy,
+        "plans": [
+            PlanVersion(
+                version=r["version"],
+                recorded=r["recorded"],
+                sessions=[Session.model_validate(v) for v in json.loads(r["sessions"])],
+            )
+            for r in plans
+        ],
+    }
 
 
 def search_tasks(owner: str, query: str, course: str = "") -> list[str]:
@@ -1123,6 +1150,96 @@ def save_tasks(owner: str, items: Sequence[tuple[Task, str]]) -> Confirmed:
     Raises:
         HTTPException: as for :func:`confirm`.
     """
+    with database() as db:
+        count = write_tasks(db, owner, items)
+        # Keep the text of each document a confirmed draft came from, once.
+        # A document that does not fit never fails the confirmation.
+        # Only a draft being confirmed (no revision) keeps text: re-saving a
+        # saved task (pace apply, an agent update) must not make a pending copy
+        # of its document durable.
+        courses: dict[str, str] = {}
+        library.purge_expired(db, utc_now())
+        for task, _ in items:
+            if task.document and task.revision is None:
+                courses.setdefault(task.document, task.course)
+        kept = sum(library.keep(db, owner, d, c, utc_now()) for d, c in courses.items())
+    return {
+        "confirmed": count,
+        "documents_kept": kept,
+        "documents_skipped": len(courses) - kept,
+    }
+
+
+def edited_task(
+    row: SavedTask,
+    *,
+    minutes: int | None = None,
+    due: datetime | None = None,
+    timezone: str | None = None,
+    revision: int | None = None,
+) -> tuple[Task, str]:
+    """Rebuild a saved task as a :class:`Task` with a new estimate and/or deadline.
+
+    Returns the task and the zone its naive ``due`` is in, ready for
+    :func:`save_tasks` or :func:`trial_inputs`. A new ``due`` is a naive local
+    time in ``timezone``; without one the saved deadline is kept in the task's
+    own zone. ``minutes`` is the whole estimate (logged work included), and
+    ``revision`` is the one the student saw (see :class:`StaleTask`).
+    Everything else, including the saved document link, is kept as stored.
+    """
+    if due is None:
+        zone_name = row["timezone"]
+        local = datetime.fromisoformat(row["due"]).astimezone(zone(zone_name))
+        due = local.replace(tzinfo=None)
+    else:
+        zone_name = timezone or row["timezone"]
+    task = Task.model_validate(
+        {
+            "id": row["id"],
+            "title": row["title"],
+            "course": row["course"],
+            "due": due,
+            "minutes": row["estimated_minutes"] if minutes is None else minutes,
+            "priority": row["priority"],
+            "source": row["source"],
+            "page": row["page"],
+            "excerpt": row["excerpt"],
+            "document": row["document"],
+            "revision": revision,
+        }
+    )
+    return task, zone_name
+
+
+def trial_inputs(owner: str, items: Sequence[tuple[Task, str]]) -> PlanningInputs:
+    """Return the planning inputs ``owner`` would have if ``items`` were saved.
+
+    Runs the exact write :func:`save_tasks` runs, with all its checks (stale
+    revision, estimate below logged work, stage deadlines, task limits, zone
+    and deadline rules), inside a transaction that is rolled back, then reads
+    the inputs through that same transaction. Nothing is stored, no revision
+    is used up and no document text is kept.
+
+    Raises:
+        HTTPException: as for :func:`confirm`.
+    """
+    with trial_database() as db:
+        write_tasks(db, owner, items)
+        return read_planning_inputs(db, owner)
+
+
+def write_tasks(
+    db: sqlite3.Connection, owner: str, items: Sequence[tuple[Task, str]]
+) -> int:
+    """Upsert ``items`` and check the result, inside the caller's transaction.
+
+    Starts the transaction itself (``BEGIN IMMEDIATE``) and leaves it open for
+    the caller to commit or discard. Returns how many tasks were written.
+
+    Raises:
+        HTTPException: as for :func:`confirm`; the caller's transaction must
+            then be rolled back, as both callers' context managers do.
+    """
     records: list[tuple[Any, ...]] = []
     for task, timezone in items:
         records.append(
@@ -1142,66 +1259,50 @@ def save_tasks(owner: str, items: Sequence[tuple[Task, str]]) -> Confirmed:
                 task.kind,
             )
         )
-    with database() as db:
-        # Take the write lock before counting so concurrent batches cannot
-        # jointly exceed the limit.
-        db.execute("BEGIN IMMEDIATE")
-        # Refuse an edit based on an older read before writing anything.
-        stored_revisions = dict(
-            db.execute("SELECT id,revision FROM intake_tasks WHERE owner=?", (owner,))
+    # Take the write lock before counting so concurrent batches cannot
+    # jointly exceed the limit.
+    db.execute("BEGIN IMMEDIATE")
+    # Refuse an edit based on an older read before writing anything.
+    stored_revisions = dict(
+        db.execute("SELECT id,revision FROM intake_tasks WHERE owner=?", (owner,))
+    )
+    if any(
+        t.revision is not None and stored_revisions.get(str(t.id)) != t.revision
+        for t, _ in items
+    ):
+        raise StaleTask
+    completed = dict(
+        db.execute(
+            "SELECT task,SUM(minutes) FROM intake_work WHERE owner=? GROUP BY task",
+            (owner,),
         )
-        if any(
-            t.revision is not None and stored_revisions.get(str(t.id)) != t.revision
-            for t, _ in items
-        ):
-            raise StaleTask
-        completed = dict(
-            db.execute(
-                "SELECT task,SUM(minutes) FROM intake_work WHERE owner=? GROUP BY task",
-                (owner,),
-            )
+    )
+    if any(r[6] < completed.get(r[1], 0) for r in records):
+        raise HTTPException(409, "Estimate is below the work already completed.")
+    records = [
+        (*record, revision)
+        for record, revision in zip(
+            records, next_revisions(db, owner, len(records)), strict=True
         )
-        if any(r[6] < completed.get(r[1], 0) for r in records):
-            raise HTTPException(409, "Estimate is below the work already completed.")
-        records = [
-            (*record, revision)
-            for record, revision in zip(
-                records, next_revisions(db, owner, len(records)), strict=True
-            )
-        ]
-        db.executemany(
-            "INSERT INTO intake_tasks(owner,id,title,course,due,"
-            "timezone,minutes,priority,source,page,excerpt,document,kind,revision)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
-            " ON CONFLICT(owner,id) DO UPDATE SET title=excluded.title,"
-            "course=excluded.course,due=excluded.due,timezone=excluded.timezone,"
-            "minutes=excluded.minutes,priority=excluded.priority,"
-            "source=excluded.source,page=excluded.page,excerpt=excluded.excerpt,"
-            "document=COALESCE(excluded.document,intake_tasks.document),"
-            "kind=COALESCE(excluded.kind,intake_tasks.kind),"
-            "revision=excluded.revision",
-            records,
-        )
-        check_stage_deadlines(db, owner, {r[1] for r in records})
-        # Count after the upsert so a re-confirmed task is not counted twice;
-        # raising rolls the whole batch back.
-        check_capacity(db, owner)
-        # Keep the text of each document a confirmed draft came from, once.
-        # A document that does not fit never fails the confirmation.
-        # Only a draft being confirmed (no revision) keeps text: re-saving a
-        # saved task (pace apply, an agent update) must not make a pending copy
-        # of its document durable.
-        courses: dict[str, str] = {}
-        library.purge_expired(db, utc_now())
-        for task, _ in items:
-            if task.document and task.revision is None:
-                courses.setdefault(task.document, task.course)
-        kept = sum(library.keep(db, owner, d, c, utc_now()) for d, c in courses.items())
-    return {
-        "confirmed": len(records),
-        "documents_kept": kept,
-        "documents_skipped": len(courses) - kept,
-    }
+    ]
+    db.executemany(
+        "INSERT INTO intake_tasks(owner,id,title,course,due,"
+        "timezone,minutes,priority,source,page,excerpt,document,kind,revision)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+        " ON CONFLICT(owner,id) DO UPDATE SET title=excluded.title,"
+        "course=excluded.course,due=excluded.due,timezone=excluded.timezone,"
+        "minutes=excluded.minutes,priority=excluded.priority,"
+        "source=excluded.source,page=excluded.page,excerpt=excluded.excerpt,"
+        "document=COALESCE(excluded.document,intake_tasks.document),"
+        "kind=COALESCE(excluded.kind,intake_tasks.kind),"
+        "revision=excluded.revision",
+        records,
+    )
+    check_stage_deadlines(db, owner, {r[1] for r in records})
+    # Count after the upsert so a re-confirmed task is not counted twice;
+    # raising rolls the whole batch back.
+    check_capacity(db, owner)
+    return len(records)
 
 
 LATE_STAGE = (

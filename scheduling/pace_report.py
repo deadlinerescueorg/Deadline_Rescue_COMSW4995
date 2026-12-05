@@ -12,8 +12,6 @@ the task, or the suggestion for it, has moved since the student saw it.
 
 import sqlite3
 import threading
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
 # Pydantic needs typing_extensions.TypedDict on Python < 3.12 to build
 # response schemas from TypedDict return annotations.
@@ -23,6 +21,7 @@ from intake.api import (
     PlanningInputs,
     StaleTask,
     Task,
+    edited_task,
     planning_inputs,
     save_tasks,
 )
@@ -189,25 +188,13 @@ def _apply(
             raise StaleTask(STALE_SUGGESTION)
     items: list[tuple[Task, str]] = []
     for task_id, (_, _, revision) in wanted.items():
-        row = saved[task_id]
-        zone = ZoneInfo(row["timezone"])
-        due = datetime.fromisoformat(row["due"]).astimezone(zone).replace(tzinfo=None)
-        task = Task.model_validate(
-            {
-                "id": task_id,
-                "title": row["title"],
-                "course": row["course"],
-                "due": due,
-                "minutes": by_id[task_id]["to_minutes"],
-                "priority": row["priority"],
-                "source": row["source"],
-                "page": row["page"],
-                "excerpt": row["excerpt"],
-                "document": row["document"],
-                "revision": revision,
-            }
+        items.append(
+            edited_task(
+                saved[task_id],
+                minutes=by_id[task_id]["to_minutes"],
+                revision=revision,
+            )
         )
-        items.append((task, row["timezone"]))
     applied = list(wanted)
     # Flag first: the flag and the estimate live in different databases, and
     # a crash between the two writes must never leave a scaled estimate

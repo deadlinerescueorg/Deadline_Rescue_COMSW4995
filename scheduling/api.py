@@ -6,7 +6,8 @@ import os
 import sqlite3
 import threading
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
@@ -24,9 +25,17 @@ from fastapi import (
     Response,
 )
 from fastapi.responses import PlainTextResponse
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from intake.api import (
+    MAX_TASKS,
     BodyLimitRoute,
     Confirmation,
     Confirmed,
@@ -36,11 +45,15 @@ from intake.api import (
     PlanningInputs,
     PlanVersion,
     Short,
+    Task,
     check_recorded,
+    edited_task,
     expire_workspace_cookie,
     finish_task,
     log_work_capped,
     planning_inputs,
+    require_time,
+    trial_inputs,
 )
 from intake.api import Session as HistorySession
 from intake.api import app as intake_app
@@ -99,6 +112,7 @@ from .reminders import REMINDER_CHOICES
 from .replan import PlanDiff, ReplanResult, replan_schedule
 from .solver import SolveResult, SolveStatus, solve_schedule
 from .validation import TaskShortfall, task_shortfalls, validate_schedule
+from .whatif import WhatIfFacts, WhatIfStatus, what_if_status, what_if_summary
 
 router = APIRouter(prefix="/api/scheduling")
 logger = logging.getLogger(__name__)
@@ -664,8 +678,24 @@ def replan_request(
     input.
     """
     previous = _owned_version(owner, version_id, store)
-    inputs = planning_inputs(owner)
-    constraints = store.constraints(owner)
+    solved = SolvedInputs(planning_inputs(owner), store.constraints(owner))
+    return replan_from(owner, previous, solved, body, now)
+
+
+def replan_from(
+    owner: str,
+    previous: StoredPlanVersion,
+    solved: SolvedInputs,
+    body: PreviewRequest,
+    now: datetime,
+) -> ReplanInputs:
+    """Build the replan request of ``previous`` for the given inputs and limits.
+
+    :func:`replan_request` passes the saved ones; the what-if preview passes
+    the ones a proposed change would leave, so it solves exactly what saving
+    the change and replanning would. Raises as :func:`replan_request` does.
+    """
+    inputs, constraints = solved.inputs, solved.constraints
     adapted = _adapt_workspace(inputs, body, now, constraints, logged_work(owner))
     old_request = previous.request
     request = adapted.request
@@ -686,11 +716,7 @@ def replan_request(
         )
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
-    return ReplanInputs(
-        previous,
-        replace(adapted, request=request),
-        SolvedInputs(inputs, constraints),
-    )
+    return ReplanInputs(previous, replace(adapted, request=request), solved)
 
 
 @router.post("/versions/{version_id}/replan")
@@ -712,6 +738,319 @@ def replan_version(
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
     return _draft_response(plan.adapted, plan.solved, owner, store, outcome)
+
+
+class ConstraintsRecord(StudentConstraints):
+    """Limits plus the revision they were saved at (``/constraints``).
+
+    ``revision`` is 0 until the first save. A PUT that carries it is refused
+    with 409 when another tab saved since; omitting it replaces the limits
+    unconditionally.
+    """
+
+    revision: int | None = Field(default=None, ge=0)
+
+
+STALE_LIMITS = "Your limits changed in another tab. Here are the latest."
+
+
+def limits_after(
+    body: ConstraintsRecord, current: StudentConstraints
+) -> StudentConstraints:
+    """Return the limits ``PUT /constraints`` would save for ``body``.
+
+    The body replaces the limits; the rest rules stay as saved unless the body
+    names them. Shared with the what-if preview so both apply one rule.
+    """
+    limits = StudentConstraints.model_validate(body.model_dump(exclude={"revision"}))
+    if "rest" in body.model_fields_set:
+        return limits
+    return limits.model_copy(update={"rest": current.rest})
+
+
+class RestRecord(RestSettings):
+    """New rest rules and the limits revision they were edited from.
+
+    ``revision`` works as for ``ConstraintsRecord``: given and stale, the
+    save is refused with 409; omitted, the rules are replaced regardless.
+    """
+
+    revision: int | None = Field(default=None, ge=0)
+
+
+STALE_REST = "Your rest settings changed in another tab. Here are the latest."
+
+
+def rest_after(body: RestRecord, current: StudentConstraints) -> StudentConstraints:
+    """Return the limits ``PUT /constraints/rest`` would save for ``body``.
+
+    Only the rest rules change. Shared with the what-if preview so both apply
+    one rule.
+    """
+    rest = RestSettings.model_validate(body.model_dump(exclude={"revision"}))
+    return current.model_copy(update={"rest": rest})
+
+
+class TaskEdit(BaseModel):
+    """A new estimate and/or deadline for one saved assignment (a what-if edit).
+
+    ``due`` is a naive local time in the request's ``timezone``. ``revision``
+    is the one the student saw: an assignment edited since is a 409, exactly as
+    when the same change is saved.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    minutes: int | None = Field(default=None, gt=0, le=20160)
+    due: datetime | None = None
+    revision: int | None = Field(default=None, ge=1)
+
+    @field_validator("due", mode="before")
+    @classmethod
+    def require_time(cls, value: object) -> object:
+        """Reject date-only deadlines, as when saving a task."""
+        return require_time(value)
+
+    @model_validator(mode="after")
+    def require_a_change(self) -> "TaskEdit":
+        """Require a new estimate or deadline.
+
+        Raises:
+            ValueError: If neither is given.
+        """
+        if self.minutes is None and self.due is None:
+            raise ValueError("Send a new estimate or deadline to preview.")
+        return self
+
+
+class WhatIfRequest(BaseModel):
+    """One proposed change and the planning window to see it in.
+
+    Exactly one of ``tasks`` (new or revised assignments, as ``/confirm``
+    takes them), ``edits`` (a new estimate or deadline for saved ones),
+    ``limits`` (as ``PUT /constraints`` takes them) or ``rest`` (as
+    ``PUT /constraints/rest`` takes them). Each is checked by the rules of the
+    real save, revisions included, but none is saved.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    start_date: date
+    timezone: Short
+    tasks: list[Task] | None = Field(default=None, min_length=1, max_length=MAX_TASKS)
+    edits: list[TaskEdit] | None = Field(
+        default=None, min_length=1, max_length=MAX_TASKS
+    )
+    limits: ConstraintsRecord | None = None
+    rest: RestRecord | None = None
+
+    @model_validator(mode="after")
+    def require_one_change(self) -> "WhatIfRequest":
+        """Require exactly one kind of change.
+
+        Raises:
+            ValueError: If none, or more than one, is given.
+        """
+        given = [
+            name
+            for name in ("tasks", "edits", "limits", "rest")
+            if getattr(self, name) is not None
+        ]
+        if len(given) != 1:
+            raise ValueError(
+                "Preview one change at a time: tasks, edits, limits or rest."
+            )
+        return self
+
+
+@dataclass(frozen=True)
+class WhatIfPreview:
+    """How a proposed change would turn out. Nothing here has been saved.
+
+    ``status`` is ``fits`` (a complete plan), ``triage`` (it does not all fit;
+    ``sessions`` is the best plan the student would get by planning anyway and
+    ``shortfalls`` what it leaves out), ``infeasible`` (proven not to fit, with
+    no time left to work out the best plan) or ``unresolved`` (the solver could
+    not tell in time).
+
+    ``changes`` is the diff against the current approved plan, None when there
+    is none (``has_baseline`` is false) or the solver gave no plan.
+    ``summary`` is the calm sentence to show; ``explanation`` is the longer
+    deterministic text of a preview or replan (every moved, added or removed
+    session, why work is left out), or None.
+    """
+
+    status: WhatIfStatus
+    summary: str
+    has_baseline: bool
+    start_date: date
+    timezone: str
+    sessions: tuple[Session, ...]
+    shortfalls: tuple[TaskShortfall, ...]
+    changes: PlanDiff | None
+    explanation: str | None
+
+
+# What-if previews solve without saving, so nothing else limits how often one
+# is asked for. Each is one solve (two when the first proves the work cannot
+# fit and the best plan is then worked out), under the solver's usual time
+# budget, and a workspace may have only one running at a time and the server
+# only a few: a further request is told to wait instead of queueing solves.
+WHAT_IF_MAX_ACTIVE = 4
+_WHAT_IF_ACTIVE: set[str] = set()
+_WHAT_IF_LOCK = threading.Lock()
+
+
+@contextmanager
+def _what_if_slot(owner: str) -> Iterator[None]:
+    """Hold one of the few what-if solves the server runs at a time.
+
+    Raises:
+        HTTPException: 429 (with ``Retry-After``) when ``owner`` already has
+            one running or the server is at :data:`WHAT_IF_MAX_ACTIVE`.
+    """
+    with _WHAT_IF_LOCK:
+        if owner in _WHAT_IF_ACTIVE or len(_WHAT_IF_ACTIVE) >= WHAT_IF_MAX_ACTIVE:
+            raise HTTPException(
+                429,
+                "Still working out your last preview. Give it a moment.",
+                headers={"Retry-After": "3"},
+            )
+        _WHAT_IF_ACTIVE.add(owner)
+    try:
+        yield
+    finally:
+        with _WHAT_IF_LOCK:
+            _WHAT_IF_ACTIVE.discard(owner)
+
+
+def _proposed_inputs(body: WhatIfRequest, owner: str, store: PlanStore) -> SolvedInputs:
+    """Apply the proposed change to the saved inputs in memory, saving nothing.
+
+    Task changes run the real save's write inside a transaction that is rolled
+    back (:func:`intake.api.trial_inputs`), so every rule of the save applies;
+    limit changes use the save's own helpers and revision check.
+
+    Raises:
+        HTTPException: As the real save would: 404 for an unknown assignment
+            to edit, 409 for an old revision or a conflict with logged work,
+            and 422 for a refused deadline or too many assignments.
+    """
+    if body.tasks is not None:
+        items = [(task, body.timezone) for task in body.tasks]
+        return SolvedInputs(trial_inputs(owner, items), store.constraints(owner))
+    if body.edits is not None:
+        saved = {task["id"]: task for task in planning_inputs(owner)["tasks"]}
+        items = []
+        for edit in body.edits:
+            row = saved.get(str(edit.id))
+            if row is None:
+                raise HTTPException(404, "Assignment not found.")
+            items.append(
+                edited_task(
+                    row,
+                    minutes=edit.minutes,
+                    due=edit.due,
+                    timezone=body.timezone,
+                    revision=edit.revision,
+                )
+            )
+        return SolvedInputs(trial_inputs(owner, items), store.constraints(owner))
+    current, revision = store.constraints_state(owner)
+    if body.limits is not None:
+        if body.limits.revision not in (None, revision):
+            raise HTTPException(409, STALE_LIMITS)
+        changed = limits_after(body.limits, current)
+    elif body.rest is not None:
+        if body.rest.revision not in (None, revision):
+            raise HTTPException(409, STALE_REST)
+        changed = rest_after(body.rest, current)
+    else:
+        raise HTTPException(422, "Send a change to preview.")
+    return SolvedInputs(planning_inputs(owner), changed)
+
+
+def _solve_what_if(
+    request: ScheduleRequest, previous: Sequence[Session]
+) -> ReplanResult:
+    """Solve for a complete plan; when it cannot fit, find the best plan anyway.
+
+    Both solves run under the solver's usual time budget. If the second does
+    not produce a plan, the first (infeasible) answer stands.
+    """
+    outcome = replan_schedule(request, previous_sessions=previous)
+    if outcome.schedule.status != SolveStatus.INFEASIBLE:
+        return outcome
+    best = replan_schedule(request, previous_sessions=previous, triage=True)
+    planned = (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL, SolveStatus.TRIAGE)
+    return best if best.schedule.status in planned else outcome
+
+
+@router.post("/what-if")
+def what_if(
+    body: WhatIfRequest, owner: Owner, now: PlanningTime, store: PlanStorage
+) -> WhatIfPreview:
+    """Show how a proposed change would alter the plan, without saving anything.
+
+    Takes the saved inputs plus one change (see :class:`WhatIfRequest`),
+    validates it as the real save would, and solves it as a replan of the
+    latest approved plan, so the diff compares like with like and keeps
+    unchanged sessions where they are. Writes no assignment, limit, plan
+    version or pace row. Without an approved plan there is nothing to compare,
+    and the would-be plan is a fresh solve.
+
+    Raises:
+        HTTPException: As the real save would for an invalid change; 409 for
+            calendars that need a reimport or a baseline that no longer fits;
+            429 while another preview of this workspace is running.
+    """
+    window = PreviewRequest(start_date=body.start_date, timezone=body.timezone)
+    with _what_if_slot(owner):
+        proposed = _proposed_inputs(body, owner, store)
+        baseline = store.latest_approved(owner)
+        if baseline is None:
+            adapted = _adapt_workspace(
+                proposed.inputs,
+                window,
+                now,
+                proposed.constraints,
+                logged_work(owner),
+            )
+            previous: Sequence[Session] = ()
+        else:
+            plan = replan_from(owner, baseline, proposed, window, now)
+            adapted, previous = plan.adapted, plan.previous.sessions
+        try:
+            outcome = _solve_what_if(adapted.request, previous)
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
+    result = outcome.schedule
+    titles = {task["id"]: task["title"] for task in proposed.inputs["tasks"]}
+    waiting = [task_id for task_id, _ in adapted.waiting]
+    status = what_if_status(result.status)
+    changes = outcome.changes if baseline is not None else None
+    summary = what_if_summary(
+        WhatIfFacts(
+            status,
+            changes,
+            adapted.request.timezone,
+            titles,
+            result.shortfalls,
+            result.sessions,
+            has_baseline=baseline is not None,
+            baseline_was_short=baseline is not None and baseline.triage,
+        )
+    )
+    return WhatIfPreview(
+        status,
+        summary,
+        baseline is not None,
+        adapted.request.start_date,
+        adapted.request.timezone,
+        result.sessions,
+        result.shortfalls,
+        changes,
+        _explanation(adapted.request, result, changes, titles, waiting),
+    )
 
 
 @router.post("/versions/{version_id}/approve")
@@ -1148,20 +1487,6 @@ def read_feed(
     return Response(body, media_type="text/calendar", headers=headers)
 
 
-class ConstraintsRecord(StudentConstraints):
-    """Limits plus the revision they were saved at (``/constraints``).
-
-    ``revision`` is 0 until the first save. A PUT that carries it is refused
-    with 409 when another tab saved since; omitting it replaces the limits
-    unconditionally.
-    """
-
-    revision: int | None = Field(default=None, ge=0)
-
-
-STALE_LIMITS = "Your limits changed in another tab. Here are the latest."
-
-
 @router.get("/constraints")
 def read_constraints(owner: Owner, store: PlanStorage) -> ConstraintsRecord:
     """Return the limits this workspace declared, or none, with their revision."""
@@ -1185,33 +1510,15 @@ def save_constraints(
         HTTPException: 409 when ``revision`` is given and the limits changed
             since, so a stale tab cannot silently drop the newer change.
     """
-    limits = StudentConstraints.model_validate(body.model_dump(exclude={"revision"}))
-    keep_rest = "rest" not in body.model_fields_set
-
-    def change(current: StudentConstraints) -> StudentConstraints:
-        """Replace the limits, keeping the saved rest rules unless given."""
-        return limits.model_copy(update={"rest": current.rest}) if keep_rest else limits
-
     try:
         saved, revision = store.update_constraints(
-            owner, change, expected_revision=body.revision
+            owner,
+            lambda current: limits_after(body, current),
+            expected_revision=body.revision,
         )
     except StaleConstraintsError:
         raise HTTPException(409, STALE_LIMITS) from None
     return ConstraintsRecord(**saved.model_dump(), revision=revision)
-
-
-class RestRecord(RestSettings):
-    """New rest rules and the limits revision they were edited from.
-
-    ``revision`` works as for ``ConstraintsRecord``: given and stale, the
-    save is refused with 409; omitted, the rules are replaced regardless.
-    """
-
-    revision: int | None = Field(default=None, ge=0)
-
-
-STALE_REST = "Your rest settings changed in another tab. Here are the latest."
 
 
 @router.put("/constraints/rest")
@@ -1226,11 +1533,10 @@ def save_rest(body: RestRecord, owner: Owner, store: PlanStorage) -> Constraints
         HTTPException: 409 when ``revision`` is given and the limits changed
             since.
     """
-    rest = RestSettings.model_validate(body.model_dump(exclude={"revision"}))
     try:
         saved, revision = store.update_constraints(
             owner,
-            lambda current: current.model_copy(update={"rest": rest}),
+            lambda current: rest_after(body, current),
             expected_revision=body.revision,
         )
     except StaleConstraintsError:
