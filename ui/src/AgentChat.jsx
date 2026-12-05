@@ -291,7 +291,12 @@ export default function AgentChat({
         turn = await requestJson(`${AGENT}/chat`, {
           method: "POST",
           body,
-          headers: modelHeaders(modelKey),
+          // The browser language lets the server write its own fixed text
+          // (not-found replies, blockers) in the student's language.
+          headers: {
+            ...modelHeaders(modelKey),
+            ...(navigator.language && { "X-Chat-Language": navigator.language }),
+          },
         });
       } catch (e) {
         setMessages((current) => current.filter((m) => m !== sent));

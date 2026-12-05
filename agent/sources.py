@@ -26,6 +26,9 @@ from intake import lexical
 from intake.assisted import normalize
 from intake.library import Piece
 
+from .messages import Lang
+from .messages import text as message_text
+
 # Passages returned by one search.
 MAX_RESULTS = 5
 # A quote must be a real phrase, not a word that happens to occur anywhere,
@@ -35,16 +38,11 @@ MAX_QUOTE_CHARS = 500
 # bm25 weights for the search table's columns: id, course, source, text.
 WEIGHTS = (0.0, 2.0, 1.0, 1.0)
 # What the student is told when nothing in their documents grounds an answer.
-NOT_FOUND_CORE = (
-    "I couldn't find that in your uploaded documents, so I won't guess. "
-    "It may be in a document you haven't added yet, or worded differently. "
-    "Check with your instructor if you can't find it."
-)
-NOT_FOUND_REPLY = (
-    NOT_FOUND_CORE + " I'm happy to help with the rest of your plan in the meantime."
-)
+# English forms; :func:`not_found_core` and friends give any language.
+NOT_FOUND_CORE = message_text("en", "not_found_core")
+NOT_FOUND_REPLY = NOT_FOUND_CORE + message_text("en", "not_found_tail")
 # Stands in for quotation marks the model put around text no citation backs.
-UNVERIFIED_QUOTE = "[a quote I could not verify was removed]"
+UNVERIFIED_QUOTE = message_text("en", "unverified_quote")
 # Text in straight or curly double quotes, line breaks allowed. The length
 # floor is applied after folding (a ligature can grow), so short raw spans
 # match here; the cap stops stray inch marks pairing up across a long reply.
@@ -182,21 +180,25 @@ def stored_text(passage: Passage, quote: str) -> str:
     return " ".join(document[starts[at] : ends[at + len(wanted) - 1]].split())
 
 
-def neutralise_quotes(text: str, citations: Sequence[Citation]) -> str:
+def neutralise_quotes(
+    reply: str, citations: Sequence[Citation], language: Lang = "en"
+) -> str:
     """Replace quoted text that no verified citation backs.
 
     Rule: any span of ``text`` inside straight or curly double quotation marks
     that is at least :data:`MIN_QUOTE_CHARS` long (after folding) is kept only
     if it occurs inside one of this turn's verified citation quotes. Otherwise
-    the whole span, marks included, becomes :data:`UNVERIFIED_QUOTE`. Shorter
-    quoted words, single quotes and unquoted claims are left alone.
+    the whole span, marks included, becomes :data:`UNVERIFIED_QUOTE` (in
+    ``language``). Shorter quoted words, single quotes and unquoted claims are
+    left alone.
     """
     backed = [normalize(c.quote) for c in citations]
+    marker = message_text(language, "unverified_quote")
 
     def check(match: re.Match[str]) -> str:
         inner = normalize(match.group(1) or match.group(2))
         if len(inner) < MIN_QUOTE_CHARS or any(inner in b for b in backed):
             return match.group(0)
-        return UNVERIFIED_QUOTE
+        return marker
 
-    return _QUOTED.sub(check, text)
+    return _QUOTED.sub(check, reply)

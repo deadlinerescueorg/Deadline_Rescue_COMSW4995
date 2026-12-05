@@ -20,7 +20,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NamedTuple
 from uuid import uuid4
 
 import httpx2
@@ -81,6 +81,15 @@ from .guardrails import MAX_MESSAGE_CHARS
 from .llm import ChatModel, ModelError, ModelErrorKind, timeout_from_env
 from .loop import TurnResult, run_turn
 from .memory import ActionEntry, ActionStatus, AgentStore, ChatMessage, Proposal
+from .messages import (
+    LANGUAGE_HEADER,
+    Lang,
+    byok_error,
+    choose_language,
+    explicit_language,
+    proposal_status,
+    text,
+)
 from .proposals import apply_proposal
 from .tools import Attachment, ToolContext, ToolError, refresh_plan
 
@@ -199,12 +208,18 @@ def user_model(request: Request) -> UserModel:
         HTTPException: 400 without a key, 422 for an unknown provider or a
             malformed model or key. Details never repeat a header's value.
     """
+    language = header_language(request)
     try:
         return user_model_settings(request.headers)
     except MissingKeyError as error:
-        raise HTTPException(400, str(error)) from None
+        raise HTTPException(400, byok_error(language, str(error))) from None
     except UserModelError as error:
-        raise HTTPException(422, str(error)) from None
+        raise HTTPException(422, byok_error(language, str(error))) from None
+
+
+def header_language(request: Request) -> Lang:
+    """Read the UI's explicit language setting; English when it sent none."""
+    return explicit_language(request.headers.get(LANGUAGE_HEADER)) or "en"
 
 
 StudentKey = Annotated[UserModel, Depends(user_model)]
@@ -301,15 +316,37 @@ def chat_message(
     key header itself is validated by :func:`user_model`.
     """
     if not message.strip():
-        raise HTTPException(422, "Write a message for the assistant.")
+        raise HTTPException(
+            422,
+            text(
+                choose_language("", request.headers.get(LANGUAGE_HEADER)),
+                "write_message",
+            ),
+        )
     return redact(message, request.headers.get(KEY_HEADER, "").strip())
+
+
+class ChatInput(NamedTuple):
+    """The student's message and the language of the server's own text."""
+
+    message: str
+    language: Lang
+
+
+def chat_input(
+    request: Request, message: Annotated[str, Depends(chat_message)]
+) -> ChatInput:
+    """Pair the message with the explicit language setting, else its heuristic."""
+    return ChatInput(
+        message, choose_language(message, request.headers.get(LANGUAGE_HEADER))
+    )
 
 
 @router.post("/chat")
 def chat(
     ws: Workspace,
     model: Model,
-    message: Annotated[str, Depends(chat_message)],
+    entry: Annotated[ChatInput, Depends(chat_input)],
     window: Annotated[PreviewRequest, Depends(planning_window)],
     file: Annotated[UploadFile | None, File()] = None,
 ) -> TurnResult:
@@ -320,6 +357,7 @@ def chat(
     (``TURN_LIMITS``) and optionally server-wide (``shared_turn_limits``); a
     refused turn is a 429 with ``Retry-After`` and changes nothing.
     """
+    message, language = entry
     ctx = ToolContext(
         owner=ws.owner,
         turn=uuid4().hex,
@@ -329,19 +367,16 @@ def chat(
         start_date=window.start_date,
         timezone=window.timezone,
         attachment=_attachment(file),
+        language=language,
     )
     refused = ws.memory.admit_turn(
         ws.owner, ws.clock, TURN_LIMITS, global_limits=shared_turn_limits()
     )
     if refused is not None:
-        reason = (
-            "The assistant is busy and has reached its daily message limit."
-            if refused.shared
-            else "You are sending messages faster than the assistant allows."
-        )
+        reason = text(language, "busy_daily" if refused.shared else "too_fast")
         raise HTTPException(
             TOO_MANY_REQUESTS,
-            f"{reason} Please wait {refused.wait} seconds and try again.",
+            text(language, "please_wait", reason=reason, wait=refused.wait),
             headers={"Retry-After": str(refused.wait)},
         )
     return run_turn(model, ctx, message)
@@ -604,11 +639,13 @@ class ApplyResult:
     plan_error: str | None = None
 
 
-def _owned(owner: str, proposal_id: str, memory: AgentStore) -> Proposal:
+def _owned(
+    owner: str, proposal_id: str, memory: AgentStore, language: Lang = "en"
+) -> Proposal:
     """Find one of the owner's proposals."""
     proposal = memory.proposal(owner, proposal_id[:64])
     if proposal is None:
-        raise HTTPException(404, "That proposal is unavailable.")
+        raise HTTPException(404, text(language, "proposal_unavailable"))
     return proposal
 
 
@@ -630,7 +667,9 @@ def _log_proposal(
 
 
 @router.post("/proposals/{proposal_id}/apply")
-def apply(proposal_id: str, body: ApplyRequest, ws: Workspace) -> ApplyResult:
+def apply(
+    proposal_id: str, body: ApplyRequest, ws: Workspace, request: Request
+) -> ApplyResult:
     """Apply a proposal the student selected, then replan if requested.
 
     The proposal is claimed before its change runs, so a double-click or a
@@ -638,13 +677,14 @@ def apply(proposal_id: str, body: ApplyRequest, ws: Workspace) -> ApplyResult:
     the proposal to pending so the student can dismiss it.
     """
     owner, memory = ws.owner, ws.memory
-    proposal = _owned(owner, proposal_id, memory)
+    lang = header_language(request)
+    proposal = _owned(owner, proposal_id, memory, lang)
     window = PreviewRequest(
         start_date=body.start_date, timezone=_timezone(body.timezone)
     )
     if not memory.claim_proposal(owner, proposal.id, now=ws.clock):
-        current = _owned(owner, proposal_id, memory)
-        raise HTTPException(409, f"That proposal is already {current.status}.")
+        current = _owned(owner, proposal_id, memory, lang)
+        raise HTTPException(409, proposal_status(lang, current.status))
     try:
         apply_proposal(owner, proposal, ws.plans)
     except StaleTask as error:
@@ -652,16 +692,12 @@ def apply(proposal_id: str, body: ApplyRequest, ws: Workspace) -> ApplyResult:
         # could undo the newer edit, so retire it and let them ask again.
         memory.retire_proposal(owner, proposal.id)
         _log_proposal(ws, proposal, "error", "Not applied: the task changed.")
-        raise HTTPException(
-            409,
-            "This task changed since you looked. Ask the assistant for a fresh "
-            "suggestion.",
-        ) from error
+        raise HTTPException(409, text(lang, "task_changed")) from error
     except (HTTPException, ValueError) as error:
         memory.release_proposal(owner, proposal.id)
         detail = error.detail if isinstance(error, HTTPException) else str(error)
         _log_proposal(ws, proposal, "error", f"Could not apply: {detail}")
-        raise HTTPException(409, f"Could not apply this change: {detail}") from error
+        raise HTTPException(409, text(lang, "apply_failed", detail=detail)) from error
     except Exception:
         memory.release_proposal(owner, proposal.id)
         raise
@@ -694,12 +730,13 @@ def apply(proposal_id: str, body: ApplyRequest, ws: Workspace) -> ApplyResult:
 
 
 @router.post("/proposals/{proposal_id}/dismiss")
-def dismiss(proposal_id: str, ws: Workspace) -> Proposal:
+def dismiss(proposal_id: str, ws: Workspace, request: Request) -> Proposal:
     """Dismiss a pending proposal without changing anything."""
-    proposal = _owned(ws.owner, proposal_id, ws.memory)
+    lang = header_language(request)
+    proposal = _owned(ws.owner, proposal_id, ws.memory, lang)
     if not ws.memory.dismiss_proposal(ws.owner, proposal.id):
-        current = _owned(ws.owner, proposal_id, ws.memory)
-        raise HTTPException(409, f"That proposal is already {current.status}.")
+        current = _owned(ws.owner, proposal_id, ws.memory, lang)
+        raise HTTPException(409, proposal_status(lang, current.status))
     _log_proposal(ws, proposal, "dismissed", f"Student dismissed: {proposal.summary}")
     ws.memory.add_decision(
         ws.owner, proposal.turn, "dismissed", proposal.summary, ws.now
