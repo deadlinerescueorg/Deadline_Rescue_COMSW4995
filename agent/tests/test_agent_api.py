@@ -1860,6 +1860,25 @@ class DateOnlyDeadlineTests(AgentHarness):
         self.assertEqual(result["outcome"], "clarification")
         self.assertEqual(result["reply"], "Which Friday do you mean?")
 
+    def test_spelled_out_and_spanish_times_count_as_stated(self) -> None:
+        """Spelled-out English and Spanish clock times are stated, not guessed."""
+        for message in ("Friday at one p.m.", "El viernes a la 1 de la tarde."):
+            with self.subTest(message=message):
+                self.confirm()
+                self.script(
+                    call(
+                        "propose_task_update",
+                        {
+                            "task_id": TASK_ID,
+                            "due_date": "2026-11-27",
+                            "due_time": "13:00",
+                        },
+                    ),
+                    say("Apply it."),
+                )
+                result = self.chat(message)
+                self.assertEqual(len(result["proposals"]), 1)
+
 
 class StudyHoursTests(AgentHarness):
     """Agent limit changes respect study hours and rest saved through scheduling."""

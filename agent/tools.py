@@ -480,6 +480,8 @@ def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
             "title": task["title"],
             "course": task["course"],
             "due": _local(task["due"], ctx.timezone),
+            # A deadline's date and time are given in this zone.
+            "task_timezone": task["timezone"],
             "remaining_minutes": task["minutes"],
             "completed_minutes": task["completed_minutes"],
             "priority": task["priority"],
@@ -1029,7 +1031,10 @@ def propose_progress(ctx: ToolContext, args: ProgressArgs) -> str:
 # the Spanish "las 5", "17 h", "mediodía" / "medianoche".
 _CLOCK_TIME = re.compile(
     r"\d{1,2}:\d{2}|\b\d{1,2}\s*(?:[ap]\.?\s?m\b|h\b|hrs?\b)|\b(?:noon|midnight)\b"
-    r"|\blas\s+\d{1,2}\b|\bmedio\s?d[ií]a\b|\bmedianoche\b",
+    r"|\b(?:las?|a\s+la)\s+(?:\d{1,2}|una|dos|tres|cuatro|cinco|seis|siete|ocho"
+    r"|nueve|diez|once|doce)\b|\bmedio\s?d[ií]a\b|\bmedianoche\b"
+    r"|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+    r"\s*(?:[ap]\.?\s?m\b|o'?clock)",
     re.IGNORECASE,
 )
 
