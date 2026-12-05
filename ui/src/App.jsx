@@ -54,6 +54,7 @@ import ErrorBoundary from "./ErrorBoundary.jsx";
 import Hero from "./Hero.jsx";
 import { loadModelKey } from "./modelKey.js";
 import { cleanTitle, durationShort } from "./plan.js";
+import { clearTimer } from "./focusTimer.js";
 import { loadReview, saveReview } from "./persist.js";
 import PaceSuggestions from "./PaceSuggestions.jsx";
 import PlanningWindow from "./PlanningWindow.jsx";
@@ -709,6 +710,8 @@ export default function App() {
           deleteFailure(e, "workspace", "Deleting all data");
         }
         // Start over as a brand-new workspace (the server cleared the cookie).
+        // A focus timer belongs to a deleted plan now; forget it too.
+        clearTimer();
         setDrafts([]);
         setRestoredPlan(null);
         setAgentDraft(null);

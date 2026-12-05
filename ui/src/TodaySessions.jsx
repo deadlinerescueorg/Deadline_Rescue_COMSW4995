@@ -1,0 +1,86 @@
+/**
+ * "Today": the approved plan's sessions still ahead today, each with a
+ * "Start session" button that opens the focus view.
+ *
+ * Only one focus timer runs at a time. While one runs, its own row offers
+ * "Return to your session" and the other rows wait, with one line saying
+ * why. Sessions that already ended are not listed here; they wait in "How
+ * did it go?", which has its own "Start session" for a session done late.
+ */
+import { useId } from "react";
+import { matchesSession } from "./focusTimer.js";
+import { checkInKey, clockRange, shortTitle, todayBlocks } from "./plan.js";
+
+/**
+ * @param {object} props
+ * @param {string} props.version Approved plan version.
+ * @param {object[]} props.sessions The plan's sessions.
+ * @param {object[]} props.checkIns Check-ins recorded for this version.
+ * @param {Map<string, string>} props.titles Assignment titles by id.
+ * @param {string} props.timeZone IANA zone of the plan.
+ * @param {Date} props.now
+ * @param {object|null} props.timer The focus timer, if one exists.
+ * @param {(block: object) => void} props.onStart Start timing a session.
+ * @param {() => void} props.onReturn Reopen the running session.
+ */
+export default function TodaySessions({
+  version,
+  sessions,
+  checkIns,
+  titles,
+  timeZone,
+  now,
+  timer,
+  onStart,
+  onReturn,
+}) {
+  const headingId = useId();
+  const blocks = todayBlocks(sessions, checkIns, timeZone, now);
+  if (!blocks.length) return null;
+  const elsewhere =
+    timer && !blocks.some((block) => matchesSession(timer, version, block));
+  return (
+    <section className="today" aria-labelledby={headingId}>
+      <h3 id={headingId}>Today</h3>
+      {elsewhere && (
+        <p className="hint">
+          One session at a time: finish the one you started first.
+        </p>
+      )}
+      <ul className="today__list">
+        {blocks.map((block) => {
+          const title = shortTitle(
+            titles.get(block.task_id) ?? "Study session",
+          );
+          const mine = matchesSession(timer, version, block);
+          return (
+            <li
+              key={checkInKey(block.task_id, block.start)}
+              className="today__item"
+            >
+              <div className="today__what">
+                <strong>{title}</strong>
+                <span>{clockRange(block.start, block.end, timeZone)}</span>
+              </div>
+              {mine ? (
+                <button type="button" onClick={onReturn}>
+                  Return to your session
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={Boolean(timer)}
+                  onClick={() => onStart(block)}
+                >
+                  Start session
+                  <span className="visually-hidden">, {title}</span>
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
