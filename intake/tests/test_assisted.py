@@ -40,6 +40,7 @@ from intake.assisted import (
     Fallback,
     Reader,
     Reading,
+    extraction_timeout,
     read_document,
 )
 from intake.documents import (
@@ -488,6 +489,23 @@ class LimitTests(unittest.TestCase):
         with self.assertRaises(DocumentError):
             read_document([DOC], "Paste", "Mars/Base", model)
         self.assertEqual(model.calls, [])
+
+
+class TimeoutTests(unittest.TestCase):
+    """The extraction deadline leaves room for a slow model on a real syllabus."""
+
+    def test_the_default_allows_a_slow_gemini_reading(self) -> None:
+        """A one-line Gemini check took 49.6 s, so 60 s fell back too often."""
+        self.assertEqual(extraction_timeout({}), 150.0)
+
+    def test_the_override_and_its_bounds(self) -> None:
+        """Valid overrides win; junk and out-of-range values use the default."""
+        self.assertEqual(extraction_timeout({"DEADLINE_EXTRACT_TIMEOUT": "200"}), 200)
+        for bad in ("x", "0", "-5", "241"):
+            with self.subTest(bad=bad):
+                self.assertEqual(
+                    extraction_timeout({"DEADLINE_EXTRACT_TIMEOUT": bad}), 150.0
+                )
 
 
 class FallbackTests(unittest.TestCase):

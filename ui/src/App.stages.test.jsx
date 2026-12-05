@@ -63,6 +63,7 @@ function serve(routes) {
     "GET /api/intake/documents": missing,
     "GET /api/scheduling/constraints": missing,
     "GET /api/scheduling/feed": missing,
+    "GET /api/scheduling/reminders": missing,
     "GET /api/scheduling/pace": missing,
     ...routes,
   };

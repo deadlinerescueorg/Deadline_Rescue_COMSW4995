@@ -553,6 +553,100 @@ class RateLimitTests(FeedCase):
         self.assertLessEqual(len(limiter.tracked), 10)
 
 
+class ReminderTests(FeedCase):
+    """The reminder setting reaches the feed and the download at request time."""
+
+    REMINDERS = "/api/scheduling/reminders"
+
+    def triggers(self, content: bytes) -> list[timedelta]:
+        """The alarm triggers of every event, via the icalendar parser."""
+        return [
+            sub.decoded("TRIGGER")
+            for event in self.events(content)
+            for sub in event.subcomponents
+            if sub.name == "VALARM"
+        ]
+
+    def test_default_is_ten_minutes_and_reads_back(self) -> None:
+        """A new workspace reminds 10 minutes ahead, at revision 0."""
+        body = self.client.get(self.REMINDERS).json()
+        self.assertEqual(body, {"minutes": 10, "revision": 0})
+
+    def test_feed_honours_the_setting_on_the_next_fetch(self) -> None:
+        """Changing it changes the feed body, the ETag and the download."""
+        version_id = self.approve()
+        url = self.create_feed()
+        before = self.new_client().get(url)
+        self.assertEqual(self.triggers(before.content), [timedelta(minutes=-10)])
+        saved = self.client.put(self.REMINDERS, json={"minutes": 30})
+        self.assertEqual(saved.json(), {"minutes": 30, "revision": 1})
+        after = self.new_client().get(url)
+        self.assertEqual(self.triggers(after.content), [timedelta(minutes=-30)])
+        self.assertNotEqual(before.headers["etag"], after.headers["etag"])
+        self.assertEqual(
+            [str(e["UID"]) for e in self.events(before.content)],
+            [str(e["UID"]) for e in self.events(after.content)],
+        )
+        download = self.client.get(
+            f"/api/scheduling/versions/{version_id}/calendar.ics"
+        )
+        self.assertEqual(self.triggers(download.content), [timedelta(minutes=-30)])
+
+    def test_off_removes_every_alarm_from_the_feed(self) -> None:
+        """Off keeps the events but writes no VALARM."""
+        self.approve()
+        url = self.create_feed()
+        self.client.put(self.REMINDERS, json={"minutes": 0}).raise_for_status()
+        response = self.new_client().get(url)
+        self.assertTrue(self.events(response.content))
+        self.assertNotIn(b"VALARM", response.content)
+        self.assertEqual(self.client.get(self.REMINDERS).json()["minutes"], 0)
+
+    def test_the_alarm_text_adds_nothing_the_event_does_not_show(self) -> None:
+        """Only the title the event already carries appears in the alarm."""
+        self.approve(title="Reflexión de laboratorio — ¡año nuevo!")
+        content = self.new_client().get(self.create_feed()).content
+        (alarm,) = [
+            sub
+            for event in self.events(content)
+            for sub in event.subcomponents
+            if sub.name == "VALARM"
+        ]
+        self.assertEqual(
+            str(alarm["DESCRIPTION"]),
+            "Study session for Reflexión de laboratorio — ¡año nuevo! "
+            "starts in 10 minutes",
+        )
+        self.assertNotIn(b"Private source passage", content)
+        self.assertNotIn(self.owner(self.client).encode(), content)
+
+    def test_rejects_a_lead_time_that_is_not_offered(self) -> None:
+        """Only Off, 5, 10, 15 and 30 minutes are accepted."""
+        for minutes in (-5, 7, 60):
+            response = self.client.put(self.REMINDERS, json={"minutes": minutes})
+            self.assertEqual(response.status_code, 422, minutes)
+        self.assertEqual(self.client.get(self.REMINDERS).json()["revision"], 0)
+
+    def test_stale_revision_is_refused_with_409(self) -> None:
+        """A second tab holding an old revision cannot overwrite a newer save."""
+        self.client.put(self.REMINDERS, json={"minutes": 5}).raise_for_status()
+        stale = self.client.put(self.REMINDERS, json={"minutes": 15, "revision": 0})
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(self.client.get(self.REMINDERS).json()["minutes"], 5)
+        fresh = self.client.put(self.REMINDERS, json={"minutes": 15, "revision": 1})
+        self.assertEqual(fresh.json(), {"minutes": 15, "revision": 2})
+
+    def test_setting_is_private_and_deleted_with_the_workspace(self) -> None:
+        """One workspace's choice never shows in another's, and deletion resets it."""
+        client = self.new_client(full_app)
+        client.put(self.REMINDERS, json={"minutes": 0}).raise_for_status()
+        owner = self.owner(client)
+        other = self.new_client(full_app)
+        self.assertEqual(other.get(self.REMINDERS).json()["minutes"], 10)
+        client.delete("/api/intake/workspace", headers=CSRF).raise_for_status()
+        self.assertEqual(PlanStore(self.plan_path).reminder_state(owner), (10, 0))
+
+
 class DeleteTests(FeedCase):
     """The feed disappears with the rest of a student's data."""
 

@@ -93,6 +93,12 @@ their own servers, so they can only follow it when the app is served at a
 public HTTPS address; a link to `127.0.0.1` will not update them. No new
 environment variables are involved.
 
+**Reminders.** Every session in the download and the subscription carries a
+calendar alarm, so your own calendar app reminds you before it starts: no app
+or push notifications. Under **Settings → Reminders** choose Off, 5, 10
+(default), 15 or 30 minutes. The feed picks the change up on the next calendar
+refresh. Details: [calendar reminders](docs/scheduling.md#calendar-reminders).
+
 The server needs no model key to run. The chat assistant is bring-your-own-key:
 each student pastes their own Gemini or OpenRouter key under **Settings →
 Assistant**, and the browser sends it with each chat request. Without a key
@@ -217,7 +223,7 @@ routes.
 | `DEADLINE_AGENT_DAILY_TURNS` | agent | unset | Server-wide cap on chat turns per day across all workspaces, on top of the per-workspace limits (6 a minute, 100 a day). It protects the server, not a shared quota, because every student uses their own key. Unset, malformed or non-positive values mean no shared cap. |
 | `DEADLINE_AGENT_TIMEOUT` | agent | `30` | Seconds per model call. Values outside 0 to 120, or not numbers, fall back to 30. |
 | `DEADLINE_DRAFT_TIMEOUT` | agent | `90` | Seconds for the extension-email draft's model call before the template is used. Values outside 0 to 240, or not numbers, fall back to 90. |
-| `DEADLINE_EXTRACT_TIMEOUT` | intake | `60` | Seconds for one grounded model extraction on the student's key (`/parse/text`, `/parse/pdf`) before the built-in reader is used. Values outside 0 to 240, or not numbers, fall back to 60. |
+| `DEADLINE_EXTRACT_TIMEOUT` | intake | `150` | Seconds for one grounded model extraction on the student's key (`/parse/text`, `/parse/pdf`) before the built-in reader is used. Values outside 0 to 240, or not numbers, fall back to 150. |
 | `DEADLINE_IDENTITY_HEADER` | agent | unset | Trusted header set by an authenticating reverse proxy, for example `X-Forwarded-User`. When set, cookies are ignored, and standalone `intake.api:app` and `scheduling.api:app` answer 503. |
 | `DEADLINE_IDENTITY_SECRET` | agent | unset | HMAC key of at least 32 characters, used with the identity header. It is a permanent pseudonymization key: back it up and do not rotate it without migrating data. |
 
@@ -248,7 +254,7 @@ caveats.
 | --- | --- | --- | --- |
 | Intake extraction | 67 annotated document and calendar bundles (12 development, 12 held out, 10 stress, 15 real-syllabus development excerpts, 18 real-syllabus held-out excerpts under open licenses). **Headline: on the 18 real held-out excerpts the parser reaches only 1/39 explicit-deadline recall (2.6%), 19.8% assignment recall and 23.0% candidate precision, far below the 90% target.** The same parser scores 90.7% precision and 98.6% recall on the 15 development excerpts it was tuned on. Templated splits score 100%. **With the student's own model key, grounded extraction (every item must quote the document; dates still come from the parser) reaches 29/39 explicit deadlines (74.4%), 80.2% assignment recall and 75.6% candidate precision on the same held-out excerpts** in one frozen run with a free model; a second free model reaches 33/39 ([real-model record](evaluation/intake/real-model/README.md)) | [evaluation/intake/README.md](evaluation/intake/README.md) | [results.json](evaluation/intake/results.json) |
 | Scheduling | 72 two-turn planning scenarios (20 development, 40 held-out variants, 12 open-horizon stress): valid plans, feasibility status, preserved work, moved blocks, latency. Plus 18 overloaded triage cases: 18/18 valid triage plans, all matching an exhaustive search's least priority-weighted shortfall. Plus 8 head-start cases for work due after the window (8/8 valid, deadline work unchanged, no night or over-six-hour days) and 3 rolling replays where head starts avoid the later crunch and a no-change replan moves nothing. Plus 13 rest-rule cases (days off, meals, earliest and latest times, both DST changes, a 45-minute offset): 13/13 pass, no plan uses rest time except the allowed-once case, which borrows exactly the 2 hours it needs | [docs/scheduling.md](docs/scheduling.md#evaluation) | [evaluation/scheduling/results.json](evaluation/scheduling/results.json) |
-| Agent adversarial | 31 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/agent.md](docs/agent.md#adversarial-failure-and-task-evaluation) | [evaluation/agent/results.json](evaluation/agent/results.json) |
+| Agent adversarial | 32 scenarios: injection, isolation, malformed files, conflicting dates, timeouts, export and multi-turn tasks, against a compromised scripted model | [docs/agent.md](docs/agent.md#adversarial-failure-and-task-evaluation) | [evaluation/agent/results.json](evaluation/agent/results.json) |
 | Retrieval | 74 labeled queries over 5 seeded workspaces (exact, paraphrase, course-only, typo, abbreviation, decision, negative) against the agent's keyword search. **Headline: after indexing courses, OR-matching, stemming, aliases and typo correction, recall@5 rose from 0.32 to 0.89 on the held-out-by-hash check half (0.34 to 0.94 overall), with 0 false positives on 6 negatives.** Remaining failures are decision paraphrases with no shared word | [evaluation/retrieval/README.md](evaluation/retrieval/README.md) | [results.json](evaluation/retrieval/results.json) |
 
 Real-model runs use OpenRouter `:free` models at 0 USD and are recorded
@@ -346,6 +352,7 @@ python -m evaluation.agent --model --provider gemini --api-key-env GEMINI_API_KE
 | Document | Contents |
 | --- | --- |
 | [docs/design.md](docs/design.md) | System design document (start here) |
+| [docs/architecture.md](docs/architecture.md) | One-page architecture overview with diagrams |
 | [docs/demo.md](docs/demo.md) | Live demo runbook: seed script, three scenarios, fallback and reset |
 | [docs/proposal.md](docs/proposal.md) | Final project proposal ([PDF](docs/proposal.pdf)) |
 | [ui/README.md](ui/README.md) | Web interface: development server, layout, checks |
