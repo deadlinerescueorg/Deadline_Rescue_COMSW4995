@@ -33,18 +33,21 @@ Definitions (a "week" runs Monday to Sunday in the student's time zone):
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Required
 from zoneinfo import ZoneInfo
 
 # Pydantic needs typing_extensions.TypedDict on Python < 3.12 to build
 # response schemas from TypedDict return annotations.
-from typing_extensions import TypedDict
+from typing_extensions import TypedDict, Unpack
 
 from intake.api import database, planning_inputs
 
 from .checkins import CheckIn, session_blocks, session_id_for
+from .language import Lang
 from .pace import timed_minutes
 from .plan_store import PlanStore
 from .recap_copy import Comparison, WeekStats, compose
+from .texts_recap import RECAP
 
 # This week counts as "similar" to last week within this fraction.
 SIMILAR_BAND = 0.10
@@ -305,19 +308,30 @@ def _load_work(owner: str) -> tuple[list[WorkFact], list[TaskFact]]:
     return work, tasks
 
 
-def build_recap(
-    owner: str,
-    store: PlanStore,
-    *,
-    now: datetime,
-    week: date | None = None,
-    timezone: str | None = None,
-) -> Recap:
+class RecapOptions(TypedDict, total=False):
+    """Keyword options of :func:`build_recap`."""
+
+    now: Required[datetime]
+    week: date | None
+    timezone: str | None
+    lang: Lang
+
+
+def build_recap(owner: str, store: PlanStore, **options: Unpack[RecapOptions]) -> Recap:
     """Build the recap of the week containing ``week`` (default: today's week).
+
+    Keyword options: ``now`` (required, the current instant), ``week`` (any
+    date in the wanted week), ``timezone`` (an IANA zone name; default: the
+    plan's) and ``lang`` (the language of the sentences, including the week
+    label; default English).
 
     Raises:
         ValueError: when ``timezone`` is not a known IANA zone.
     """
+    now = options["now"]
+    week = options.get("week")
+    timezone = options.get("timezone")
+    lang = options.get("lang", "en")
     zone, zone_name = resolve_zone(owner, store, timezone)
     monday = monday_of(week or now.astimezone(zone).date())
     work, tasks = _load_work(owner)
@@ -341,9 +355,11 @@ def build_recap(
         if monday == current
         else None
     )
-    label = {0: "This week", -7: "Last week"}.get((monday - current).days, "That week")
+    label_key = {0: "label_this", -7: "label_last"}.get(
+        (monday - current).days, "label_other"
+    )
     comparison = compare(this.minutes, last.minutes)
-    text = compose(this, comparison, light, label)
+    text = compose(this, comparison, light, RECAP.text(lang, label_key), lang)
     return {
         "week_start": monday.isoformat(),
         "week_end": (monday + timedelta(days=6)).isoformat(),

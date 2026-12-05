@@ -10,6 +10,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AgentChat from "./AgentChat.jsx";
+import { requestLanguage } from "./i18n/language.js";
 
 const START = "2026-11-25";
 const ZONE = "America/New_York";
@@ -289,7 +290,7 @@ describe("AgentChat", () => {
       "X-Model-Provider": "gemini",
       "X-Model-Name": "gemini-3-flash-preview",
       "X-Model-Key": "SENTINEL-ui-key-0000",
-      "X-Chat-Language": navigator.language,
+      "X-Chat-Language": requestLanguage(),
     });
     expect(handlers.onPlan).toHaveBeenCalledWith(PLAN);
     expect(handlers.onWorkspaceChange).not.toHaveBeenCalled();
@@ -454,7 +455,7 @@ describe("AgentChat", () => {
     });
     expect(options.headers).toEqual({
       "Content-Type": "application/json",
-      "X-Chat-Language": navigator.language,
+      "X-Chat-Language": requestLanguage(),
       ...CSRF,
     });
     expect(handlers.onWorkspaceChange).toHaveBeenCalledTimes(1);
@@ -754,7 +755,10 @@ describe("AgentChat", () => {
     await waitFor(() => expect(screen.queryByText("hello")).toBeNull());
     expect(writes(fetchMock)[0]).toEqual([
       HISTORY,
-      { method: "DELETE", headers: { "X-Requested-With": "deadline-rescue" } },
+      {
+        method: "DELETE",
+        headers: { ...CSRF, "X-Chat-Language": requestLanguage() },
+      },
     ]);
   });
 

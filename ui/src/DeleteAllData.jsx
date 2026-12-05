@@ -8,14 +8,16 @@
  * open but "Delete everything" is locked, like every other action.
  */
 import { useEffect, useId, useRef, useState } from "react";
+import { useI18n } from "./i18n/index.js";
 import SectionStatus from "./SectionStatus.jsx";
 
+/** Catalog keys of what "Delete everything" removes, in display order. */
 const DELETED = [
-  "every saved assignment and the progress you logged",
-  "imported calendars and busy times",
-  "study limits and blocked periods",
-  "schedule drafts, approvals, session check-ins and plan history",
-  "the assistant conversation, action log and proposals",
+  "deleteAllData.item.tasks",
+  "deleteAllData.item.calendars",
+  "deleteAllData.item.limits",
+  "deleteAllData.item.plans",
+  "deleteAllData.item.assistant",
 ];
 
 /**
@@ -35,6 +37,7 @@ export default function DeleteAllData({
   feedback,
   headingRef,
 }) {
+  const { t } = useI18n();
   const titleId = useId();
   const dialogTitle = useId();
   const dialogText = useId();
@@ -78,11 +81,9 @@ export default function DeleteAllData({
   return (
     <section aria-labelledby={titleId} className="panel">
       <h2 id={titleId} ref={headingRef} tabIndex={-1}>
-        Your data
+        {t("deleteAllData.title")}
       </h2>
-      <p className="hint">
-        Your work is saved on the server for this browser only.
-      </p>
+      <p className="hint">{t("deleteAllData.hint")}</p>
       <SectionStatus section="data" feedback={feedback} />
       {!available ? null : open ? (
         <div
@@ -92,18 +93,15 @@ export default function DeleteAllData({
           aria-describedby={dialogText}
           className="confirm"
         >
-          <h3 id={dialogTitle}>Delete all your data?</h3>
+          <h3 id={dialogTitle}>{t("deleteAllData.dialogTitle")}</h3>
           <div id={dialogText}>
-            <p>This permanently deletes:</p>
+            <p>{t("deleteAllData.intro")}</p>
             <ul>
               {DELETED.map((item) => (
-                <li key={item}>{item}</li>
+                <li key={item}>{t(item)}</li>
               ))}
             </ul>
-            <p>
-              Calendar files you already downloaded stay on your device. This
-              cannot be undone.
-            </p>
+            <p>{t("deleteAllData.outro")}</p>
           </div>
           <div className="row">
             <button
@@ -113,7 +111,7 @@ export default function DeleteAllData({
               onClick={confirmDelete}
               onKeyDown={closeOnEscape}
             >
-              Delete everything
+              {t("deleteAllData.confirm")}
             </button>
             <button
               type="button"
@@ -122,7 +120,7 @@ export default function DeleteAllData({
               onClick={close}
               onKeyDown={closeOnEscape}
             >
-              Cancel
+              {t("common.cancel")}
             </button>
           </div>
         </div>
@@ -134,7 +132,7 @@ export default function DeleteAllData({
           disabled={disabled}
           onClick={() => setOpen(true)}
         >
-          Delete all my data
+          {t("deleteAllData.open")}
         </button>
       )}
     </section>

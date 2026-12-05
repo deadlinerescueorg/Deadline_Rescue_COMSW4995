@@ -17,6 +17,7 @@ import { configDefaults } from "vitest/config";
 // Files copied as is from `public/` that the service worker precaches.
 const PUBLIC_SHELL = [
   "/manifest.webmanifest",
+  "/manifest.es.webmanifest",
   "/theme-init.js",
   "/icons/icon.svg",
   "/icons/icon-192.png",

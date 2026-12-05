@@ -5,6 +5,7 @@
  * click away, since the week calendar already draws them.
  */
 import { useId } from "react";
+import { useI18n } from "./i18n/index.js";
 import SectionStatus from "./SectionStatus.jsx";
 import { formatInstant } from "./time.js";
 
@@ -36,18 +37,16 @@ export default function BusyTimes({
   feedback,
   headingRef,
 }) {
+  const { t } = useI18n();
   const titleId = useId();
   return (
     <section aria-labelledby={titleId} className="panel">
       <h2 id={titleId} ref={headingRef} tabIndex={-1}>
-        Your calendars
+        {t("busyTimes.title")}
       </h2>
       <SectionStatus section="busy" feedback={feedback} />
       {busy.length === 0 ? (
-        <p className="hint">
-          No calendars yet. Add one from the first step so plans avoid your
-          classes and shifts.
-        </p>
+        <p className="hint">{t("busyTimes.empty")}</p>
       ) : (
         bySource(busy).map(([source, intervals]) => {
           const seen = new Set();
@@ -60,17 +59,16 @@ export default function BusyTimes({
                     type="button"
                     className="link"
                     disabled={disabled}
-                    aria-label={`Remove calendar ${source}`}
+                    aria-label={t("busyTimes.removeLabel", { source })}
                     onClick={() => onRemove(source)}
                   >
-                    Remove calendar
+                    {t("busyTimes.remove")}
                   </button>
                 )}
               </div>
               <details>
                 <summary>
-                  {intervals.length} busy time
-                  {intervals.length === 1 ? "" : "s"}
+                  {t("busyTimes.count", { count: intervals.length })}
                 </summary>
                 <ul>
                   {intervals.map((b, i) => {

@@ -28,23 +28,25 @@ import {
   relativeDay,
   shortTitle,
 } from "./plan.js";
+import { formatDuration } from "./i18n/format.js";
+import { t, useI18n } from "./i18n/index.js";
 
 /** Minutes offered as one-tap choices for a partly done session. */
 const PRESET_MINUTES = [15, 30, 45];
 const MS_PER_MINUTE = 60_000;
-const FAILED = "Could not save that. Try again.";
-const STALE_PROGRESS =
-  "Saved, but the progress bars may be out of date. Reload to refresh them.";
 
 /** Minutes in a merged session block. */
 const lengthOf = (block) =>
   Math.round((Date.parse(block.end) - Date.parse(block.start)) / MS_PER_MINUTE);
 
-/** "Today, 9:00–10:00 AM": when a session was planned. */
+/** "Today, 9:00–10:00 AM" ("Hoy, 9:00–10:00"): when a session was planned. */
 function whenText(block, timeZone, now) {
   const day = relativeDay(block.start, timeZone, now);
   const label = day.charAt(0).toUpperCase() + day.slice(1);
-  return `${label}, ${clockRange(block.start, block.end, timeZone)}`;
+  return t("checkIns.when", {
+    day: label,
+    range: clockRange(block.start, block.end, timeZone),
+  });
 }
 
 /**
@@ -72,15 +74,19 @@ function timedPartly(timer, version, block) {
 /** The sentence announced after an answer was saved. */
 function resultText(receipt) {
   const logged = receipt.logged_minutes;
-  const amount = logged ? `${durationWords(logged)} logged.` : "";
+  const time = logged ? durationWords(logged) : "";
   if (receipt.outcome === "done") {
-    return logged ? `Nice. ${amount}` : "Nice. That one’s done.";
+    return logged
+      ? t("checkIns.result.doneLogged", { time })
+      : t("checkIns.result.doneNone");
   }
   if (receipt.outcome === "partly") {
-    return logged ? `Thanks. ${amount}` : "Thanks for letting us know.";
+    return logged
+      ? t("checkIns.result.partlyLogged", { time })
+      : t("checkIns.result.partlyNone");
   }
   // The offer's button sits right below, so the message itself stays short.
-  return "No problem, it happens.";
+  return t("checkIns.result.missed");
 }
 
 /**
@@ -117,6 +123,8 @@ export default function CheckIns({
   onReturn = () => {},
   onReview,
 }) {
+  // Subscribes to language changes; helpers above call the module-level `t`.
+  useI18n();
   const headingId = useId();
   const status = useRef(null);
   const [local, setLocal] = useState([]);
@@ -125,14 +133,17 @@ export default function CheckIns({
   const [customError, setCustomError] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [result, setResult] = useState({ text: "", offer: false });
-  const titles = new Map((tasks ?? []).map((t) => [t.id, t.title]));
+  // The saved receipt, not its sentence, so the sentence is written in the
+  // language shown now even if the student switches after answering.
+  const [result, setResult] = useState({ receipt: null, offer: false });
+  const resultSentence = result.receipt ? resultText(result.receipt) : "";
+  const titles = new Map((tasks ?? []).map((task) => [task.id, task.title]));
   const waiting = awaitingCheckIn(sessions, [...checkIns, ...local], now);
   const locked = disabled || saving;
 
   // The pressed row disappears; keep keyboard and screen reader users here.
   useEffect(() => {
-    if (result.text) status.current?.focus();
+    if (result.receipt) status.current?.focus();
   }, [result]);
 
   async function submit(block, outcome, minutes) {
@@ -156,7 +167,7 @@ export default function CheckIns({
         json(body),
       );
     } catch (e) {
-      setError(e.message || FAILED);
+      setError(e.message || t("checkIns.failed"));
       setSaving(false);
       return;
     }
@@ -168,11 +179,11 @@ export default function CheckIns({
       (s) => Date.parse(s.start) >= Date.parse(block.end),
     );
     const offer = !receipt.superseded && (receipt.outcome !== "done" || last);
-    setResult({ text: resultText(receipt), offer });
+    setResult({ receipt, offer });
     try {
       await onChecked(receipt);
     } catch {
-      setError(STALE_PROGRESS);
+      setError(t("checkIns.staleProgress"));
     }
     setSaving(false);
   }
@@ -182,28 +193,28 @@ export default function CheckIns({
     const minutes = Number(custom);
     const length = lengthOf(block);
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > length) {
-      setCustomError(`Enter a number between 1 and ${length}.`);
+      setCustomError(t("checkIns.customRange", { max: length }));
       return;
     }
     setCustomError("");
     submit(block, "partly", minutes);
   }
 
-  if (!waiting.length && !result.text && !error) return null;
+  if (!waiting.length && !resultSentence && !error) return null;
   return (
     <section
       id="session-checkins"
       className="checkins"
       aria-labelledby={headingId}
     >
-      <h3 id={headingId}>How did it go?</h3>
+      <h3 id={headingId}>{t("checkIns.heading")}</h3>
       <p
         role="status"
         ref={status}
         tabIndex={-1}
         className="status-line checkins__status"
       >
-        {result.text}
+        {resultSentence}
       </p>
       {result.offer && (
         <p>
@@ -211,11 +222,11 @@ export default function CheckIns({
             type="button"
             disabled={locked}
             onClick={() => {
-              setResult({ text: "", offer: false });
+              setResult({ receipt: null, offer: false });
               onReplan();
             }}
           >
-            Fit the rest into my week
+            {t("checkIns.replan")}
           </button>
         </p>
       )}
@@ -229,7 +240,7 @@ export default function CheckIns({
           {waiting.map((block) => {
             const key = checkInKey(block.task_id, block.start);
             const title = shortTitle(
-              titles.get(block.task_id) ?? "Study session",
+              titles.get(block.task_id) ?? t("checkIns.sessionFallback"),
             );
             const length = lengthOf(block);
             const choices = PRESET_MINUTES.filter((m) => m <= length);
@@ -247,7 +258,8 @@ export default function CheckIns({
                     disabled={locked}
                     onClick={() => submit(block, "done")}
                   >
-                    Done<span className="visually-hidden">, {title}</span>
+                    {t("checkIns.done")}
+                    <span className="visually-hidden">, {title}</span>
                   </button>
                   <button
                     type="button"
@@ -261,7 +273,8 @@ export default function CheckIns({
                       setCustomError("");
                     }}
                   >
-                    Partly<span className="visually-hidden">, {title}</span>
+                    {t("checkIns.partly")}
+                    <span className="visually-hidden">, {title}</span>
                   </button>
                   <button
                     type="button"
@@ -269,7 +282,8 @@ export default function CheckIns({
                     disabled={locked}
                     onClick={() => submit(block, "missed")}
                   >
-                    Missed<span className="visually-hidden">, {title}</span>
+                    {t("checkIns.missed")}
+                    <span className="visually-hidden">, {title}</span>
                   </button>
                   {onStart &&
                     (timed ? (
@@ -278,7 +292,7 @@ export default function CheckIns({
                         className="secondary"
                         onClick={onReturn}
                       >
-                        Return to your session
+                        {t("checkIns.returnToSession")}
                       </button>
                     ) : (
                       <button
@@ -287,7 +301,7 @@ export default function CheckIns({
                         disabled={locked || Boolean(timer)}
                         onClick={() => onStart(block)}
                       >
-                        Start session
+                        {t("checkIns.startSession")}
                         <span className="visually-hidden">, {title}</span>
                       </button>
                     ))}
@@ -296,7 +310,7 @@ export default function CheckIns({
                   <div
                     className="checkins__minutes"
                     role="group"
-                    aria-label={`How many minutes did you get done on ${title}?`}
+                    aria-label={t("checkIns.minutesGroup", { title })}
                   >
                     {choices.map((minutes) => (
                       <button
@@ -306,7 +320,7 @@ export default function CheckIns({
                         disabled={locked}
                         onClick={() => submit(block, "partly", minutes)}
                       >
-                        {minutes} min
+                        {formatDuration(minutes, { compact: true })}
                       </button>
                     ))}
                     <form
@@ -315,7 +329,7 @@ export default function CheckIns({
                       onSubmit={(event) => submitCustom(event, block)}
                     >
                       <label>
-                        Other minutes
+                        {t("checkIns.otherMinutes")}
                         <input
                           type="number"
                           inputMode="numeric"
@@ -330,7 +344,7 @@ export default function CheckIns({
                         className="secondary"
                         disabled={locked}
                       >
-                        Log minutes
+                        {t("checkIns.logMinutes")}
                       </button>
                     </form>
                     {customError && (

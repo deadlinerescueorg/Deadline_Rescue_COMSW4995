@@ -13,12 +13,15 @@
  */
 import { useEffect, useId, useState } from "react";
 import { isMissingRoute, json, requestJson } from "./api.js";
-import { REMINDER_CHOICES, REMINDERS } from "./calendarReminders.js";
-
-const CHANGED_ELSEWHERE =
-  "Your reminder changed in another tab. Here is the latest. Choose again if you still want to change it.";
+import {
+  REMINDER_CHOICES,
+  REMINDERS,
+  reminderLabel,
+} from "./calendarReminders.js";
+import { useI18n } from "./i18n/index.js";
 
 export default function CalendarReminders() {
+  const { t } = useI18n();
   const titleId = useId();
   const selectId = useId();
   const [state, setState] = useState("loading"); // loading | ready | hidden | failed
@@ -53,7 +56,7 @@ export default function CalendarReminders() {
   async function choose(next) {
     setBusy(true);
     setError("");
-    setStatus("Saving…");
+    setStatus(t("calendarReminders.saving"));
     try {
       const saved = await requestJson(
         REMINDERS,
@@ -63,8 +66,8 @@ export default function CalendarReminders() {
       setRevision(saved.revision);
       setStatus(
         saved.minutes
-          ? `Saved. Your calendar will remind you ${saved.minutes} minutes before each session.`
-          : "Saved. Your calendar won't remind you before sessions.",
+          ? t("calendarReminders.saved", { count: saved.minutes })
+          : t("calendarReminders.savedOff"),
       );
     } catch (e) {
       setStatus("");
@@ -73,13 +76,11 @@ export default function CalendarReminders() {
           const latest = await requestJson(REMINDERS);
           setMinutes(latest.minutes);
           setRevision(latest.revision);
-          setError(CHANGED_ELSEWHERE);
+          setError(t("calendarReminders.changedElsewhere"));
         } catch {
-          setError(
-            "Your reminder changed in another tab, and the latest could not be loaded. Reload the page to see it.",
-          );
+          setError(t("calendarReminders.changedUnloaded"));
         }
-      } else setError(e.message || "Something went wrong. Try again.");
+      } else setError(e.message || t("calendarReminders.failedGeneric"));
     } finally {
       setBusy(false);
     }
@@ -89,30 +90,28 @@ export default function CalendarReminders() {
 
   return (
     <section aria-labelledby={titleId} className="panel calendar-reminders">
-      <h2 id={titleId}>Reminders</h2>
-      <p className="hint">
-        Your calendar app will remind you before each session.
-      </p>
+      <h2 id={titleId}>{t("calendarReminders.title")}</h2>
+      <p className="hint">{t("calendarReminders.hint")}</p>
       {state === "failed" ? (
         <button
           type="button"
           className="secondary"
           onClick={() => location.reload()}
         >
-          Try again
+          {t("calendarReminders.tryAgain")}
         </button>
       ) : (
         <>
-          <label htmlFor={selectId}>Remind me</label>
+          <label htmlFor={selectId}>{t("calendarReminders.label")}</label>
           <select
             id={selectId}
             value={String(minutes)}
             disabled={busy || state === "loading"}
             onChange={(e) => choose(Number(e.target.value))}
           >
-            {REMINDER_CHOICES.map(([value, label]) => (
+            {REMINDER_CHOICES.map((value) => (
               <option key={value} value={String(value)}>
-                {label}
+                {reminderLabel(value)}
               </option>
             ))}
           </select>

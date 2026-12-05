@@ -19,13 +19,15 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { json, modelHeaders, requestJson } from "./api.js";
 import {
-  COPIED,
-  COPY_FAILED,
+  copiedNote,
+  copyFailedNote,
+  copyText,
   EXTENSION_DRAFT,
   mailtoHref,
   REASONS,
-  SEND_NOTE,
+  sendNote,
 } from "./emailDraft.js";
+import { useI18n } from "./i18n/index.js";
 import { useModelKey } from "./modelKey.js";
 
 /**
@@ -43,6 +45,7 @@ export default function ExtensionEmailButton({
   timeZone,
   disabled = false,
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const opener = useRef(null);
   return (
@@ -54,7 +57,7 @@ export default function ExtensionEmailButton({
         disabled={disabled}
         onClick={() => setOpen(true)}
       >
-        Draft an email asking for more time
+        {t("extensionEmail.open")}
       </button>
       {open && (
         <ExtensionEmailDialog
@@ -82,6 +85,7 @@ export default function ExtensionEmailButton({
  * @param {() => void} props.onClose
  */
 export function ExtensionEmailDialog({ request, onClose }) {
+  const { t } = useI18n();
   const titleId = useId();
   const noteId = useId();
   const subjectId = useId();
@@ -126,13 +130,12 @@ export function ExtensionEmailDialog({ request, onClose }) {
         }
         setState({
           phase: "failed",
-          message:
-            error.message || "Couldn’t write the draft. Please try again.",
+          message: error.message || t("extensionEmail.failed"),
         });
       },
     );
     return () => controller.abort();
-  }, [requestJsonBody, modelKey, attempt]);
+  }, [requestJsonBody, modelKey, attempt, t]);
 
   useEffect(() => {
     heading.current?.focus();
@@ -143,24 +146,24 @@ export function ExtensionEmailDialog({ request, onClose }) {
 
   async function copyEmail() {
     try {
-      await navigator.clipboard.writeText(`Subject: ${subject}\n\n${body}`);
-      setCopy(COPIED);
+      await navigator.clipboard.writeText(copyText(subject, body));
+      setCopy(copiedNote());
     } catch {
-      setCopy(COPY_FAILED);
+      setCopy(copyFailedNote());
     }
   }
 
   const draft = state.phase === "ready" ? state.draft : null;
   const source =
     draft?.source === "assistant"
-      ? "Written by your assistant from the facts in your plan."
-      : "A ready-made draft, filled in from the facts in your plan.";
+      ? t("extensionEmail.sourceAssistant")
+      : t("extensionEmail.sourceTemplate");
   return createPortal(
     <>
       <button
         type="button"
         className="drawer-backdrop"
-        aria-label="Close"
+        aria-label={t("common.close")}
         tabIndex={-1}
         onClick={onClose}
       />
@@ -173,20 +176,17 @@ export function ExtensionEmailDialog({ request, onClose }) {
         aria-describedby={noteId}
       >
         <h2 id={titleId} ref={heading} tabIndex={-1}>
-          Ask for more time
+          {t("extensionEmail.title")}
         </h2>
         <p id={noteId} className="hint">
-          {SEND_NOTE} Deadline Rescue never sends email.
+          {sendNote()} {t("extensionEmail.neverSends")}
         </p>
         <div role="status" aria-live="polite">
-          {state.phase === "loading" && <p>Writing your draft…</p>}
+          {state.phase === "loading" && <p>{t("extensionEmail.writing")}</p>}
           {state.phase === "nothing" && (
             <div className="calm-note">
               <p>{state.message}</p>
-              <p className="hint">
-                Good news for this one. If a different assignment is tight,
-                close this and pick that one instead.
-              </p>
+              <p className="hint">{t("extensionEmail.nothingHint")}</p>
             </div>
           )}
         </div>
@@ -201,7 +201,7 @@ export function ExtensionEmailDialog({ request, onClose }) {
                 setAttempt((n) => n + 1);
               }}
             >
-              Try again
+              {t("extensionEmail.tryAgain")}
             </button>
           </div>
         )}
@@ -212,16 +212,16 @@ export function ExtensionEmailDialog({ request, onClose }) {
               {draft.reason && REASONS[draft.reason]
                 ? ` ${REASONS[draft.reason]}`
                 : ""}{" "}
-              Fill in the [bracketed] names, and change anything you like.
+              {t("extensionEmail.fillIn")}
             </p>
-            <label htmlFor={subjectId}>Subject</label>
+            <label htmlFor={subjectId}>{t("extensionEmail.subject")}</label>
             <input
               id={subjectId}
               type="text"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
             />
-            <label htmlFor={bodyId}>Email</label>
+            <label htmlFor={bodyId}>{t("extensionEmail.email")}</label>
             <textarea
               id={bodyId}
               rows={12}
@@ -230,10 +230,10 @@ export function ExtensionEmailDialog({ request, onClose }) {
             />
             <div className="actions">
               <button type="button" onClick={copyEmail}>
-                Copy
+                {t("extensionEmail.copy")}
               </button>
               <a className="button secondary" href={mailtoHref(subject, body)}>
-                Open in email app
+                {t("extensionEmail.openMail")}
               </a>
             </div>
             <p role="status" className="hint">
@@ -243,7 +243,7 @@ export function ExtensionEmailDialog({ request, onClose }) {
         )}
         <div className="actions">
           <button type="button" className="secondary" onClick={onClose}>
-            Close
+            {t("common.close")}
           </button>
         </div>
       </div>

@@ -11,6 +11,7 @@
  */
 import { useId } from "react";
 import { canStartAt, EARLY_START_MS, matchesSession } from "./focusTimer.js";
+import { useI18n } from "./i18n/index.js";
 import {
   checkInKey,
   clock,
@@ -42,6 +43,7 @@ export default function TodaySessions({
   onStart,
   onReturn,
 }) {
+  const { t } = useI18n();
   const headingId = useId();
   const blocks = todayBlocks(sessions, checkIns, timeZone, now);
   if (!blocks.length) return null;
@@ -49,16 +51,12 @@ export default function TodaySessions({
     timer && !blocks.some((block) => matchesSession(timer, version, block));
   return (
     <section className="today" aria-labelledby={headingId}>
-      <h3 id={headingId}>Today</h3>
-      {elsewhere && (
-        <p className="hint">
-          One session at a time: finish the one you started first.
-        </p>
-      )}
+      <h3 id={headingId}>{t("todaySessions.title")}</h3>
+      {elsewhere && <p className="hint">{t("todaySessions.oneAtATime")}</p>}
       <ul className="today__list">
         {blocks.map((block) => {
           const title = shortTitle(
-            titles.get(block.task_id) ?? "Study session",
+            titles.get(block.task_id) ?? t("todaySessions.studySession"),
           );
           const mine = matchesSession(timer, version, block);
           return (
@@ -72,16 +70,17 @@ export default function TodaySessions({
               </div>
               {mine ? (
                 <button type="button" onClick={onReturn}>
-                  Return to your session
+                  {t("todaySessions.return")}
                 </button>
               ) : !canStartAt(block, now.getTime()) ? (
                 // The check-in would be refused before then (server rule).
                 <span className="hint">
-                  You can start from{" "}
-                  {clock(
-                    new Date(Date.parse(block.start) - EARLY_START_MS),
-                    timeZone,
-                  )}
+                  {t("todaySessions.startFrom", {
+                    time: clock(
+                      new Date(Date.parse(block.start) - EARLY_START_MS),
+                      timeZone,
+                    ),
+                  })}
                 </span>
               ) : (
                 <button
@@ -90,7 +89,7 @@ export default function TodaySessions({
                   disabled={Boolean(timer)}
                   onClick={() => onStart(block)}
                 >
-                  Start session
+                  {t("todaySessions.start")}
                   <span className="visually-hidden">, {title}</span>
                 </button>
               )}

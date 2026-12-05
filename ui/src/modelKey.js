@@ -11,6 +11,7 @@
  * (private browsing); helpers then behave as if no key were saved.
  */
 import { useSyncExternalStore } from "react";
+import { t } from "./i18n/index.js";
 
 export const STORAGE_KEY = "deadline-rescue:model-key";
 export const CHANGE_EVENT = "deadline-rescue:model-key-change";
@@ -119,7 +120,7 @@ export function saveModelKey(
   { remember = false } = {},
 ) {
   const entry = { provider, model: model.trim(), key: key.trim() };
-  if (!parse(JSON.stringify(entry))) throw Error("Add a key and a model name.");
+  if (!parse(JSON.stringify(entry))) throw Error(t("modelKey.incomplete"));
   const [keep, drop] = remember
     ? ["localStorage", "sessionStorage"]
     : ["sessionStorage", "localStorage"];

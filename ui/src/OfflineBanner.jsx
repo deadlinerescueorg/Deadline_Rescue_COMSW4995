@@ -6,10 +6,13 @@
  * showing, it offers one action: refresh. It is a polite status, not an
  * alert, because nothing is wrong; the plan is still right there.
  */
+import { useI18n } from "./i18n/index.js";
 import { offlineMessage, useOffline } from "./offline.js";
 import "./offline.css";
 
 export default function OfflineBanner() {
+  // Subscribing keeps the sentence (and its clock) in the chosen language.
+  const { t } = useI18n();
   const current = useOffline();
   const message = offlineMessage(current);
   if (!message) return null;
@@ -22,7 +25,7 @@ export default function OfflineBanner() {
           className="secondary"
           onClick={() => globalThis.location.reload()}
         >
-          Refresh
+          {t("common.refresh")}
         </button>
       )}
     </div>

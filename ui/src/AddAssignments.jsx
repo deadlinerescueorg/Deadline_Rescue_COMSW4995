@@ -8,6 +8,7 @@
  */
 import { useState } from "react";
 import DropZone from "./DropZone.jsx";
+import { useI18n } from "./i18n/index.js";
 import SectionStatus from "./SectionStatus.jsx";
 
 /**
@@ -19,6 +20,7 @@ import SectionStatus from "./SectionStatus.jsx";
  *   focused when extraction fails or the student asks to add work.
  */
 export default function AddAssignments({ onExtract, feedback, fieldRef }) {
+  const { t } = useI18n();
   const [text, setText] = useState("");
   const [pdf, setPdf] = useState(null);
   const ready = Boolean(pdf || text.trim());
@@ -37,35 +39,33 @@ export default function AddAssignments({ onExtract, feedback, fieldRef }) {
       >
         <div className="add-work__ways">
           <label>
-            Paste assignment instructions
+            {t("addAssignments.paste")}
             <textarea
               ref={fieldRef}
               maxLength={80000}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder={
-                "COMS W4111\nProblem Set 3 due November 29, 2026 at 5:00 PM ET.\nExpect about 4 hours."
-              }
+              placeholder={t("addAssignments.placeholder")}
             />
           </label>
           <div className="add-work__or" aria-hidden="true">
-            or
+            {t("addAssignments.or")}
           </div>
           <div className="add-work__file">
             <span className="label-text" aria-hidden="true">
-              Upload a syllabus
+              {t("addAssignments.upload")}
             </span>
             <DropZone
-              label="Syllabus or assignment PDF"
-              prompt="Drop a PDF here"
-              hint="or click to choose one. Text PDFs up to 5 MB."
+              label={t("addAssignments.fileLabel")}
+              prompt={t("addAssignments.dropPrompt")}
+              hint={t("addAssignments.dropHint")}
               accept=".pdf"
               file={pdf}
               onFile={setPdf}
             />
           </div>
         </div>
-        <button disabled={!ready}>Find assignments</button>
+        <button disabled={!ready}>{t("addAssignments.submit")}</button>
       </form>
       <SectionStatus section="extract" feedback={feedback} />
     </div>

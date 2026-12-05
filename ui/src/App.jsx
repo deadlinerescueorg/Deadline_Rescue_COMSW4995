@@ -35,6 +35,7 @@ import {
 import AddAssignments from "./AddAssignments.jsx";
 import AgentChat from "./AgentChat.jsx";
 import AppearanceSettings from "./AppearanceSettings.jsx";
+import LanguageSettings from "./LanguageSettings.jsx";
 import AssistantSettings from "./AssistantSettings.jsx";
 import BusyTimes from "./BusyTimes.jsx";
 import CalendarFeed from "./CalendarFeed.jsx";
@@ -54,6 +55,7 @@ import {
 } from "./drafts.js";
 import ErrorBoundary from "./ErrorBoundary.jsx";
 import Hero from "./Hero.jsx";
+import { t, useI18n } from "./i18n/index.js";
 import { loadModelKey } from "./modelKey.js";
 import { useOffline, writesBlocked } from "./offline.js";
 import { clearOfflineData } from "./serviceWorker.js";
@@ -73,11 +75,8 @@ import { deviceTimeZone, formatInstant, localToday } from "./time.js";
 const EMPTY_WORKSPACE = { tasks: [], busy: [], plans: [] };
 const NO_FEEDBACK = { section: "", status: "", error: "" };
 const NO_PLAN = { phase: "none", sessions: [], excluded: 0 };
-const INPUTS_CHANGED =
-  "Your details changed, so this plan was set aside. Replan to update it.";
-const WINDOW_CHANGED =
-  "The planning dates changed. Make a plan for the new dates.";
-const STEPS = ["Add work", "Check details", "Your plan"];
+/** Catalog keys of the three steps, in order. */
+const STEPS = ["app.steps.add", "app.steps.check", "app.steps.plan"];
 
 /** Keep list fields usable even if the server omits them. */
 function workspaceShape(data) {
@@ -119,6 +118,8 @@ function restorableDraft(plans, approved, start, tz, now = Date.now()) {
 }
 
 export default function App() {
+  // Re-render on a language change; `t` is read at call time.
+  const { tRich, lang } = useI18n();
   const [saved, setSaved] = useState(EMPTY_WORKSPACE);
   // Optional estimate suggestions learned from finished work (may be empty).
   const [paceSuggestions, setPaceSuggestions] = useState([]);
@@ -207,7 +208,7 @@ export default function App() {
     setRestoredPlan(null);
     setAgentDraft(null);
     setWorkspaceRevision((current) => current + 1);
-    if (hasPlanRef.current) setPlanNotice(INPUTS_CHANGED);
+    if (hasPlanRef.current) setPlanNotice(t("app.inputsChanged"));
     setSaved(workspaceShape(await api("/workspace")));
   }, []);
 
@@ -226,7 +227,7 @@ export default function App() {
         } catch (e) {
           // The standalone intake server has no scheduling routes.
           if (active && e.status !== 404) {
-            setLoadError(`Could not restore the approved plan. ${e.message}`);
+            setLoadError(t("app.error.restorePlan", { message: e.message }));
           }
         }
         if (!active) return;
@@ -286,7 +287,7 @@ export default function App() {
    *   Chooses what to focus afterwards; defaults to nothing.
    * @param {string} [waiting] Status shown while the task runs.
    */
-  async function run(section, task, focus, waiting = "Working…") {
+  async function run(section, task, focus, waiting = t("app.working")) {
     setWorking(true);
     setFeedback({ section, status: waiting, error: "" });
     try {
@@ -297,7 +298,7 @@ export default function App() {
       setFeedback({
         section,
         status: "",
-        error: e?.message || "Something went wrong. Try again.",
+        error: e?.message || t("app.error.generic"),
       });
       if (focus) pendingFocus.current = () => focus(e);
     } finally {
@@ -305,8 +306,9 @@ export default function App() {
     }
   }
 
-  // Learn the pace again whenever the saved work changes. It is optional
-  // help, so a failure just hides the suggestions.
+  // Learn the pace again whenever the saved work changes, or the language
+  // does (the suggestions are written by the server in the chosen language).
+  // It is optional help, so a failure just hides the suggestions.
   useEffect(() => {
     let active = true;
     requestJson("/api/scheduling/pace").then(
@@ -316,7 +318,29 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [saved]);
+  }, [saved, lang]);
+
+  // The approved plan's notes are written per request too: after a switch,
+  // read them again, keeping the plan on screen if the server cannot answer.
+  const shownLang = useRef(lang);
+  useEffect(() => {
+    if (shownLang.current === lang) return;
+    shownLang.current = lang;
+    let active = true;
+    requestJson("/api/scheduling/versions/latest-approved").then(
+      ({ plan }) =>
+        active &&
+        setRestoredPlan((current) =>
+          plan?.version_id && current?.version_id === plan.version_id
+            ? plan
+            : current,
+        ),
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [lang]);
 
   // After accepting, replan through the normal path once the page is idle, so
   // the validator checks the result. Without a plan area it only clears.
@@ -344,9 +368,9 @@ export default function App() {
           return e.message;
         }
         await refresh();
-        if (!applied.length) return "Those estimates had already changed.";
+        if (!applied.length) return t("app.pace.unchanged");
         setReplanWanted(true);
-        return `Updated ${applied.length} estimate${applied.length === 1 ? "" : "s"}. Rechecking your plan.`;
+        return t("app.pace.updated", { count: applied.length });
       },
       () => null,
     );
@@ -393,14 +417,17 @@ export default function App() {
         const { body: rows, headers } = parsed;
         const notices = parseNotices(headers);
         const outcome = !rows?.length
-          ? "No assignments found in that. Try pasting the part with the due date, or add one by hand."
+          ? t("app.extract.none")
           : (() => {
               const result = stage(rows);
               setAddOpen(false);
-              return (
-                mergeSummary(result, "found. Check the details below") ||
-                "Nothing new: every assignment found is already in your list."
+              // The ending agrees in number with the count that leads it.
+              const found = t(
+                result.added === 1
+                  ? "app.extract.foundOne"
+                  : "app.extract.foundMany",
               );
+              return mergeSummary(result, found) || t("app.extract.nothingNew");
             })();
         return [outcome, ...notices].join(" ");
       },
@@ -412,9 +439,7 @@ export default function App() {
             : extractField.current,
       // The student's model can take a minute or two; the built-in reader is
       // instant, so only a saved key gets the longer promise.
-      loadModelKey()
-        ? "Reading your syllabus… this can take a minute or two"
-        : undefined,
+      loadModelKey() ? t("app.extract.reading") : undefined,
     );
   }
 
@@ -440,13 +465,14 @@ export default function App() {
         await refresh();
         setDrafts([]);
         const replanning = replan && replanAfterSave();
-        const saved = `${count} assignment${count === 1 ? "" : "s"} saved. ${
-          replanning ? "Rechecking your plan." : "Next, make your plan."
-        }`;
+        const saved = t(
+          replanning ? "app.confirm.savedReplan" : "app.confirm.savedNext",
+          { count },
+        );
         // The assignments are always saved; only the document's full text can
         // be left out (expired upload or a full library).
         return result?.documents_skipped > 0
-          ? `${saved} The assistant will only see short excerpts from ${result.documents_skipped === 1 ? "one document" : `${result.documents_skipped} documents`}: its full text was not kept. You can manage saved documents in Settings.`
+          ? `${saved} ${t("app.confirm.skippedDocuments", { count: result.documents_skipped })}`
           : saved;
       },
       (error) => {
@@ -477,9 +503,13 @@ export default function App() {
         data.append("start", start);
         const result = await api("/calendar", { method: "POST", body: data });
         await refresh();
-        return result.replaced
-          ? `Updated ${result.source}: ${result.count} busy time${result.count === 1 ? "" : "s"} now saved.`
-          : `Added ${result.source}: ${result.count} busy time${result.count === 1 ? "" : "s"}. Plans will work around them.`;
+        return t(
+          result.replaced ? "app.calendar.replaced" : "app.calendar.added",
+          {
+            source: result.source,
+            count: result.count,
+          },
+        );
       },
       () => headings.add.current,
     );
@@ -494,7 +524,7 @@ export default function App() {
           json({ entry_id: entryId, minutes }),
         );
         await refresh();
-        return "Progress saved.";
+        return t("app.work.saved");
       },
       (error) =>
         error && input.isConnected
@@ -522,7 +552,7 @@ export default function App() {
           return e.message;
         }
         await refresh();
-        return "Done early — nice. We’ll remember you’re quicker at these.";
+        return t("app.finishEarly.done");
       },
       () => document.getElementById(taskHeadingId(task)),
     );
@@ -545,11 +575,14 @@ export default function App() {
     if (deletions.current === deletionsBefore) setSaved(workspaceShape(data));
   }, []);
 
-  /** Mark an optional delete route as missing and explain, or rethrow. */
-  function deleteFailure(error, route, what) {
+  /**
+   * Mark an optional delete route (`task`, `calendar` or `workspace`) as
+   * missing and explain, or rethrow.
+   */
+  function deleteFailure(error, route) {
     if (!isMissingRoute(error)) throw error;
     setRemovable((current) => ({ ...current, [route]: false }));
-    throw Error(`${what} is not available on this server.`);
+    throw Error(t(`app.remove.${route}.unavailable`));
   }
 
   function setPriority(task, priority) {
@@ -568,7 +601,7 @@ export default function App() {
           return e.message;
         }
         await refresh();
-        return "Priority saved. Make the plan again to use it.";
+        return t("app.priority.saved");
       },
       () => document.getElementById(`task-${task.id}-priority`),
     );
@@ -591,7 +624,7 @@ export default function App() {
           return e.message;
         }
         await refresh();
-        return "Saved. Make the plan again to spread its review.";
+        return t("app.kind.saved");
       },
       () => document.getElementById(`task-${task.id}-kind`),
     );
@@ -628,11 +661,15 @@ export default function App() {
         await refresh();
         const moved = Number(result?.moved_minutes) || 0;
         const name = cleanTitle(parent.title);
-        if (moved <= 0) return "Step added.";
+        if (moved <= 0) return t("app.stage.added");
         if (moved >= minutes)
-          return `Moved ${durationShort(moved)} from ${name}’s estimate, so your total stays the same.`;
+          return t("app.stage.movedAll", { moved: durationShort(moved), name });
         const kept = Number(result?.parent_minutes) || 0;
-        return `Moved ${durationShort(moved)} from ${name}’s estimate; it keeps ${durationShort(kept)} for its final step.`;
+        return t("app.stage.movedSome", {
+          moved: durationShort(moved),
+          name,
+          kept: durationShort(kept),
+        });
       },
       (e) =>
         document.getElementById(
@@ -658,18 +695,18 @@ export default function App() {
           return e.message;
         }
         await refresh();
-        return "Steps reordered. Make the plan again to use it.";
+        return t("app.stage.reordered");
       },
       () => document.getElementById(taskHeadingId({ id: movedId })),
     );
   }
 
   function removeTask(task) {
-    const hasSteps = saved.tasks.some((t) => t.parent === task.id);
+    const hasSteps = saved.tasks.some((other) => other.parent === task.id);
     const ok = window.confirm(
-      `Remove “${task.title}”?${hasSteps ? " Its steps go with it." : ""} ` +
-        "Minutes already logged still count toward your daily limit. " +
-        "This cannot be undone.",
+      t(hasSteps ? "app.remove.confirmWithSteps" : "app.remove.confirm", {
+        title: task.title,
+      }),
     );
     if (!ok) return;
     return run(
@@ -683,22 +720,19 @@ export default function App() {
         } catch (e) {
           if (e.status === 404 && !isMissingRoute(e)) {
             await refresh();
-            return `“${task.title}” was already removed.`;
+            return t("app.remove.alreadyRemoved", { title: task.title });
           }
-          deleteFailure(e, "task", "Removing assignments");
+          deleteFailure(e, "task");
         }
         await refresh();
-        return `Removed “${task.title}”.`;
+        return t("app.remove.removed", { title: task.title });
       },
       () => headings.checklist.current,
     );
   }
 
   function clearFinished(count) {
-    const ok = window.confirm(
-      `Remove ${count} finished assignment${count === 1 ? "" : "s"}? ` +
-        "Minutes already logged still count toward your daily limit. This cannot be undone.",
-    );
+    const ok = window.confirm(t("app.clearFinished.confirm", { count }));
     if (!ok) return;
     return run(
       "checklist",
@@ -709,24 +743,17 @@ export default function App() {
         } catch (e) {
           if (!isMissingRoute(e)) throw e;
           setClearable(false);
-          throw Error(
-            "Clearing finished assignments is not available on this server.",
-            { cause: e },
-          );
+          throw Error(t("app.clearFinished.unavailable"), { cause: e });
         }
         await refresh();
-        const n = result.removed;
-        return `Removed ${n} finished assignment${n === 1 ? "" : "s"}.`;
+        return t("app.clearFinished.done", { count: result.removed });
       },
       () => headings.checklist.current,
     );
   }
 
   function removeCalendar(source) {
-    const ok = window.confirm(
-      `Remove the busy times imported from ${source}? You can import the ` +
-        "file again later.",
-    );
+    const ok = window.confirm(t("app.removeCalendar.confirm", { source }));
     if (!ok) return;
     return run(
       "busy",
@@ -739,12 +766,12 @@ export default function App() {
         } catch (e) {
           if (e.status === 404 && !isMissingRoute(e)) {
             await refresh();
-            return `The busy times from ${source} were already removed.`;
+            return t("app.removeCalendar.alreadyRemoved", { source });
           }
-          deleteFailure(e, "calendar", "Removing calendars");
+          deleteFailure(e, "calendar");
         }
         await refresh();
-        return `Removed the busy times from ${source}.`;
+        return t("app.removeCalendar.removed", { source });
       },
       () => headings.busy.current,
     );
@@ -759,7 +786,7 @@ export default function App() {
             method: "DELETE",
           });
         } catch (e) {
-          deleteFailure(e, "workspace", "Deleting all data");
+          deleteFailure(e, "workspace");
         }
         // Start over as a brand-new workspace (the server cleared the cookie)
         // and drop the offline copies of the old one. A focus timer belongs
@@ -778,7 +805,7 @@ export default function App() {
         setCheckIns({});
         setWorkspaceRevision((n) => n + 1);
         setSaved(workspaceShape(await api("/workspace")));
-        return "All your data was deleted. You’re starting fresh.";
+        return t("app.deleteAll.done");
       },
       () => headings.data.current,
     );
@@ -823,9 +850,7 @@ export default function App() {
         }),
       );
       if (!preview.version_id)
-        throw new Error(
-          preview.explanation || "This schedule could not be restored.",
-        );
+        throw new Error(preview.explanation || t("app.history.cannotRestore"));
       showAgentPlan(preview);
       setTab("plan");
       closeSettings();
@@ -847,8 +872,8 @@ export default function App() {
     setFeedback({
       section: "review",
       status:
-        mergeSummary(result, "from the assistant to check") ||
-        "The assistant’s assignments are already in your list to check.",
+        mergeSummary(result, t("app.extract.fromAssistant")) ||
+        t("app.extract.assistantDuplicate"),
       error: "",
     });
   }
@@ -860,7 +885,7 @@ export default function App() {
       (p) => p?.start_date === nextStart && p?.timezone === nextTz,
     );
     if (kept) setPlanNotice("");
-    else if (hasPlan) setPlanNotice(WINDOW_CHANGED);
+    else if (hasPlan) setPlanNotice(t("app.windowChanged"));
     setStart(nextStart);
     setTz(nextTz);
   }
@@ -941,7 +966,7 @@ export default function App() {
     <>
       <div inert={settingsOpen || undefined}>
         <header className="page-header">
-          <span className="brand">Deadline Rescue</span>
+          <span className="brand">{t("common.appName")}</span>
           <button
             type="button"
             className="secondary"
@@ -949,7 +974,7 @@ export default function App() {
             aria-haspopup="dialog"
             onClick={() => setSettingsOpen(true)}
           >
-            Settings
+            {t("app.settings")}
           </button>
         </header>
         <main>
@@ -972,17 +997,17 @@ export default function App() {
                 <>
                   {" "}
                   <button type="button" className="link" onClick={retryLoad}>
-                    Try again
+                    {t("app.retry")}
                   </button>
                 </>
               )}
             </div>
           )}
-          <ol className="steps" aria-label="Steps">
-            {STEPS.map((name, i) => {
+          <ol className="steps" aria-label={t("app.steps.label")}>
+            {STEPS.map((nameKey, i) => {
               const done = i < step || (i === 2 && approved);
               return (
-                <li key={name} className={done ? "done" : undefined}>
+                <li key={nameKey} className={done ? "done" : undefined}>
                   <button
                     type="button"
                     aria-current={i === step ? "step" : undefined}
@@ -998,8 +1023,13 @@ export default function App() {
                     <span className="dot" aria-hidden="true">
                       {done ? "✓" : i + 1}
                     </span>
-                    <span className="label">{name}</span>
-                    {done && <span className="visually-hidden"> (done)</span>}
+                    <span className="label">{t(nameKey)}</span>
+                    {done && (
+                      <span className="visually-hidden">
+                        {" "}
+                        {t("app.steps.done")}
+                      </span>
+                    )}
                   </button>
                 </li>
               );
@@ -1007,9 +1037,11 @@ export default function App() {
           </ol>
           <div className="workspace" data-tab={tab}>
             <div className="flow">
-              <ErrorBoundary name="assignment intake">
+              <ErrorBoundary name={t("app.boundary.intake")}>
                 <fieldset disabled={busy || !ready} className="intake">
-                  <legend className="visually-hidden">Assignment intake</legend>
+                  <legend className="visually-hidden">
+                    {t("app.intake.legend")}
+                  </legend>
                   {/* The checklist is gone once it is empty, so its result
                       (e.g. after "Clear finished") shows here, whichever of
                       Add work or its summary is displayed. */}
@@ -1020,7 +1052,7 @@ export default function App() {
                     <section aria-labelledby="add-title" className="panel">
                       <div className="panel-head">
                         <h2 id="add-title" ref={headings.add} tabIndex={-1}>
-                          Add work
+                          {t("app.steps.add")}
                         </h2>
                         {tasks.length > 0 && (
                           <button
@@ -1028,7 +1060,7 @@ export default function App() {
                             className="link"
                             onClick={() => setAddOpen(false)}
                           >
-                            Done adding
+                            {t("app.addWork.doneAdding")}
                           </button>
                         )}
                       </div>
@@ -1038,13 +1070,13 @@ export default function App() {
                         fieldRef={extractField}
                       />
                       <p className="hint by-hand">
-                        No document?{" "}
+                        {t("app.addWork.noDocument")}{" "}
                         <button
                           type="button"
                           className="link"
                           onClick={addByHand}
                         >
-                          Type one in by hand
+                          {t("app.addWork.byHand")}
                         </button>
                       </p>
                       <CalendarImport
@@ -1059,29 +1091,38 @@ export default function App() {
                     ready && (
                       <div className="step-summary">
                         <span>
-                          <strong>Add work</strong>
-                          {", "}
-                          {tasks.length
-                            ? `${tasks.length} assignment${tasks.length === 1 ? "" : "s"} saved`
-                            : `${drafts.length} found so far`}
-                          {calendars
-                            ? `, ${calendars} calendar${calendars === 1 ? "" : "s"}`
-                            : ""}
-                          .
+                          {tRich(
+                            calendars
+                              ? "app.stepSummary.withCalendars"
+                              : "app.stepSummary.base",
+                            {
+                              title: <strong>{t("app.steps.add")}</strong>,
+                              progress: tasks.length
+                                ? t("app.stepSummary.saved", {
+                                    count: tasks.length,
+                                  })
+                                : t("app.stepSummary.found", {
+                                    count: drafts.length,
+                                  }),
+                              calendars: t("app.stepSummary.calendars", {
+                                count: calendars,
+                              }),
+                            },
+                          )}
                         </span>
                         <button
                           type="button"
                           className="secondary"
                           onClick={() => openAdd()}
                         >
-                          Add more
+                          {t("app.addMore")}
                         </button>
                         <button
                           type="button"
                           className="secondary"
                           onClick={() => openAdd(true)}
                         >
-                          Add a calendar
+                          {t("app.addCalendar")}
                         </button>
                       </div>
                     )
@@ -1094,9 +1135,9 @@ export default function App() {
                           ref={headings.review}
                           tabIndex={-1}
                         >
-                          Check details
+                          {t("app.steps.check")}
                         </h2>
-                        <p>Fix anything that looks off, then save.</p>
+                        <p>{t("app.check.hint")}</p>
                       </div>
                       {!showAdd && (
                         <SectionStatus section="extract" feedback={feedback} />
@@ -1128,11 +1169,11 @@ export default function App() {
                 </fieldset>
               </ErrorBoundary>
               {showPlan && (
-                <ErrorBoundary name="the schedule">
+                <ErrorBoundary name={t("app.boundary.schedule")}>
                   <section aria-labelledby="plan-title" className="panel plan">
                     <div className="panel-head">
                       <h2 id="plan-title" ref={headings.plan} tabIndex={-1}>
-                        Your plan
+                        {t("app.steps.plan")}
                       </h2>
                     </div>
                     {!drafts.length && planState.phase === "none" && (
@@ -1174,7 +1215,7 @@ export default function App() {
                 </ErrorBoundary>
               )}
               {ready && tasks.length > 0 && (
-                <ErrorBoundary name="your assignments">
+                <ErrorBoundary name={t("app.boundary.assignments")}>
                   <PaceSuggestions
                     suggestions={paceSuggestions}
                     disabled={busy || !ready}
@@ -1207,7 +1248,7 @@ export default function App() {
             </div>
             <div className="assistant-column">
               {ready && (
-                <ErrorBoundary name="the planning assistant">
+                <ErrorBoundary name={t("app.boundary.assistant")}>
                   <AgentChat
                     key={generation}
                     startDate={start}
@@ -1225,28 +1266,28 @@ export default function App() {
             </div>
           </div>
         </main>
-        <nav className="mobile-tabs" aria-label="Sections">
+        <nav className="mobile-tabs" aria-label={t("app.tabs.label")}>
           <button
             type="button"
             aria-pressed={tab === "plan"}
             onClick={() => setTab("plan")}
           >
-            Plan
+            {t("app.tabs.plan")}
           </button>
           <button
             type="button"
             aria-pressed={tab === "assistant"}
             onClick={() => setTab("assistant")}
           >
-            Assistant
+            {t("app.tabs.assistant")}
           </button>
         </nav>
       </div>
       <SettingsDrawer open={settingsOpen} onClose={closeSettings}>
-        <ErrorBoundary name="settings">
+        <ErrorBoundary name={t("app.boundary.settings")}>
           <section aria-labelledby="window-title" className="panel">
             <h2 id="window-title" className="visually-hidden">
-              Planning dates
+              {t("app.settings.planningDates")}
             </h2>
             <PlanningWindow
               timeZone={tz}
@@ -1257,6 +1298,7 @@ export default function App() {
             />
           </section>
           <AppearanceSettings />
+          <LanguageSettings />
           <AssistantSettings focusNonce={assistantFocus} />
           {ready && (
             <StudyLimits
@@ -1283,19 +1325,27 @@ export default function App() {
           <CalendarReminders key={generation} />
           <CalendarFeed key={generation} />
           <section aria-labelledby="history-title" className="panel">
-            <h2 id="history-title">Plan history</h2>
+            <h2 id="history-title">{t("app.history.title")}</h2>
             <SectionStatus section="history" feedback={feedback} />
             {saved.plans.length ? (
               saved.plans.map((plan, i) => (
                 <details key={plan.version}>
                   <summary>
-                    {i === 0 ? "Latest plan" : `Plan ${saved.plans.length - i}`}
-                    , made {time(plan.recorded)}
+                    {i === 0
+                      ? t("app.history.latest", { time: time(plan.recorded) })
+                      : t("app.history.numbered", {
+                          number: saved.plans.length - i,
+                          time: time(plan.recorded),
+                        })}
                   </summary>
                   <ol>
                     {(plan.sessions ?? []).map((slot, j) => (
                       <li key={j}>
-                        {slot.title}: {time(slot.start)} to {time(slot.end)}
+                        {t("app.history.session", {
+                          title: slot.title,
+                          start: time(slot.start),
+                          end: time(slot.end),
+                        })}
                       </li>
                     ))}
                   </ol>
@@ -1306,13 +1356,13 @@ export default function App() {
                       disabled={busy || !ready}
                       onClick={() => replanFromHistory(plan)}
                     >
-                      Make a new draft from this plan
+                      {t("app.history.remake")}
                     </button>
                   )}
                 </details>
               ))
             ) : (
-              <p className="hint">No plans yet.</p>
+              <p className="hint">{t("app.history.empty")}</p>
             )}
           </section>
           {ready && (

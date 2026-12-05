@@ -9,6 +9,7 @@
  */
 import { useEffect, useId, useRef, useState } from "react";
 import { testModelKey } from "./api.js";
+import { useI18n } from "./i18n/index.js";
 import {
   forgetModelKey,
   isRemembered,
@@ -20,13 +21,19 @@ import {
 export const ASSISTANT_SECTION_ID = "assistant-settings";
 const DEFAULT_PROVIDER = "gemini";
 
-/** Plain-language results for each test outcome the server can report. */
-const TEST_FALLBACK = {
-  ok: "That key works.",
-  rejected: "That key was rejected. Check it and try again.",
-  rate_limited: "That key hit its rate limit. Try again in a minute.",
-  unavailable: "The provider could not be reached. Try again soon.",
-};
+/**
+ * Plain-language result for a test outcome the server can report (`ok`,
+ * `rejected`, `rate_limited`, `unavailable`); empty for any other status.
+ *
+ * @param {(key: string) => string} t
+ * @param {string} status
+ * @returns {string}
+ */
+function testFallback(t, status) {
+  const key = `assistantSettings.result.${status}`;
+  const text = t(key);
+  return text === key ? "" : text;
+}
 
 /**
  * @param {object} props
@@ -34,6 +41,7 @@ const TEST_FALLBACK = {
  *   this section; the heading then takes focus.
  */
 export default function AssistantSettings({ focusNonce = 0 }) {
+  const { t } = useI18n();
   const ids = useId();
   const heading = useRef(null);
   const [saved] = useState(loadModelKey);
@@ -76,14 +84,14 @@ export default function AssistantSettings({ focusNonce = 0 }) {
     setFailed(false);
     setMessage(
       remember
-        ? "Saved. It stays on this device until you forget it."
-        : "Saved for this tab. It clears when you close the tab.",
+        ? t("assistantSettings.savedDevice")
+        : t("assistantSettings.savedTab"),
     );
   }
 
   async function test() {
     setTesting(true);
-    setMessage("Testing your key…");
+    setMessage(t("assistantSettings.testing"));
     setFailed(false);
     try {
       const result = await testModelKey({
@@ -92,10 +100,10 @@ export default function AssistantSettings({ focusNonce = 0 }) {
         key: key.trim(),
       });
       setFailed(result.status !== "ok");
-      setMessage(result.message || TEST_FALLBACK[result.status] || "");
+      setMessage(result.message || testFallback(t, result.status));
     } catch (e) {
       setFailed(true);
-      setMessage(e.message || "The key could not be tested. Try again.");
+      setMessage(e.message || t("assistantSettings.testFailed"));
     } finally {
       setTesting(false);
     }
@@ -106,7 +114,7 @@ export default function AssistantSettings({ focusNonce = 0 }) {
     setKey("");
     setRemember(false);
     setFailed(false);
-    setMessage("Your key was removed from this browser.");
+    setMessage(t("assistantSettings.removed"));
   }
 
   const info = PROVIDERS[provider];
@@ -117,15 +125,12 @@ export default function AssistantSettings({ focusNonce = 0 }) {
       className="panel"
     >
       <h2 id={`${ids}-title`} ref={heading} tabIndex={-1}>
-        Assistant
+        {t("assistantSettings.title")}
       </h2>
-      <p className="hint">
-        The assistant needs your own key from Gemini or OpenRouter. Everything
-        else works without one.
-      </p>
+      <p className="hint">{t("assistantSettings.intro")}</p>
       <form onSubmit={save} className="assistant-settings">
         <label>
-          Provider
+          {t("assistantSettings.provider")}
           <select
             value={provider}
             onChange={(e) => chooseProvider(e.target.value)}
@@ -139,12 +144,14 @@ export default function AssistantSettings({ focusNonce = 0 }) {
         </label>
         <p className="hint">
           <a href={info.keyUrl} target="_blank" rel="noopener noreferrer">
-            Get a {providerName(provider)} key
+            {t("assistantSettings.getKey", {
+              provider: providerName(provider),
+            })}
           </a>
         </p>
         <div className="key-field">
           <label>
-            Key
+            {t("assistantSettings.key")}
             <input
               type={show ? "text" : "password"}
               autoComplete="off"
@@ -159,11 +166,11 @@ export default function AssistantSettings({ focusNonce = 0 }) {
             aria-pressed={show}
             onClick={() => setShow((current) => !current)}
           >
-            {show ? "Hide" : "Show"}
+            {show ? t("assistantSettings.hide") : t("assistantSettings.show")}
           </button>
         </div>
         <label>
-          Model
+          {t("assistantSettings.model")}
           <input
             type="text"
             list={`${ids}-models`}
@@ -184,22 +191,18 @@ export default function AssistantSettings({ focusNonce = 0 }) {
             checked={remember}
             onChange={(e) => setRemember(e.target.checked)}
           />
-          Remember on this device
+          {t("assistantSettings.remember")}
         </label>
-        <p className="hint">
-          Off by default: the key is cleared when the tab closes. Remembering
-          keeps it in this browser’s storage, so don’t use it on a shared
-          computer.
-        </p>
+        <p className="hint">{t("assistantSettings.rememberHint")}</p>
         <div className="row">
-          <button disabled={!ready}>Save</button>
+          <button disabled={!ready}>{t("common.save")}</button>
           <button
             type="button"
             className="secondary"
             disabled={!ready || testing}
             onClick={test}
           >
-            Test key
+            {t("assistantSettings.test")}
           </button>
           <button
             type="button"
@@ -207,7 +210,7 @@ export default function AssistantSettings({ focusNonce = 0 }) {
             disabled={testing}
             onClick={forget}
           >
-            Forget key
+            {t("assistantSettings.forget")}
           </button>
         </div>
         <p
@@ -218,11 +221,7 @@ export default function AssistantSettings({ focusNonce = 0 }) {
           {message}
         </p>
       </form>
-      <p className="hint">
-        Your key stays in this browser and is sent only with your own chat
-        requests; the server never stores it. Google’s unpaid tier may use
-        prompts to improve its products, so don’t paste sensitive personal data.
-      </p>
+      <p className="hint">{t("assistantSettings.privacy")}</p>
     </section>
   );
 }

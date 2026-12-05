@@ -5,9 +5,11 @@
  * Wrapping each major panel (intake, schedule, assistant) and the app itself
  * means a bad server reply in one panel leaves the others usable, and the
  * student sees a plain explanation with a way to recover instead of a white
- * screen.
+ * screen. The text is read at render time, so it follows the language
+ * whenever the parent re-renders.
  */
 import { Component } from "react";
+import { t } from "./i18n/index.js";
 
 /**
  * Catch render errors in `children` and show a friendly fallback.
@@ -31,21 +33,18 @@ export default class ErrorBoundary extends Component {
     if (!this.state.failed) return this.props.children;
     return (
       <section className="crash" role="alert">
-        <h2>Something went wrong in {this.props.name}</h2>
-        <p>
-          The rest of the page still works and your saved work is safe on the
-          server. Reload the page to try this part again.
-        </p>
+        <h2>{t("errorBoundary.title", { name: this.props.name })}</h2>
+        <p>{t("errorBoundary.body")}</p>
         <div className="row">
           <button type="button" onClick={() => window.location.reload()}>
-            Reload page
+            {t("errorBoundary.reload")}
           </button>
           <button
             type="button"
             className="secondary"
             onClick={() => this.setState({ failed: false })}
           >
-            Try again without reloading
+            {t("errorBoundary.retry")}
           </button>
         </div>
       </section>
