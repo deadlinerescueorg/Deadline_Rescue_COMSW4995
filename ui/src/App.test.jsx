@@ -19,6 +19,7 @@ const ZONE = "America/New_York";
 const REVISION_ID = "draft-a";
 const REVISION_PATH = `/api/scheduling/versions/${REVISION_ID}`;
 const LATEST_APPROVAL = "/api/scheduling/versions/latest-approved";
+const LANGUAGE_SAVE = "/api/scheduling/language";
 const PACE = "/api/scheduling/pace";
 const RECAP = "/api/scheduling/recap";
 const AGENT_HISTORY = "/api/agent/history";
@@ -113,6 +114,8 @@ function stubFetch(...responses) {
  */
 function background(path, options, plan, extra = {}) {
   if (path === LATEST_APPROVAL) return reply(200, { plan });
+  // The page tells the server its language once loaded (for the calendar feed).
+  if (path === LANGUAGE_SAVE) return reply(200, { language: "en" });
   if (!options?.method || options.method === "GET") {
     if (path in extra) return extra[path]();
     if (

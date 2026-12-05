@@ -8,8 +8,10 @@ from uuid import NAMESPACE_URL, uuid5
 from icalendar import Alarm, Calendar, Event
 
 from .checkins import session_blocks
+from .language import DEFAULT, Lang
 from .models import ScheduleRequest, Session, as_utc
 from .reminders import DEFAULT_REMINDER_MINUTES, check_reminder_minutes
+from .texts_calendar import CALENDAR
 from .validation import validate_schedule
 
 _SUMMARY_CONTROLS = dict.fromkeys((*range(32), 127), " ")
@@ -44,11 +46,13 @@ def export_plan_ics(
     owner: str,
     version_id: str,
     reminder_minutes: int = DEFAULT_REMINDER_MINUTES,
+    lang: Lang = DEFAULT,
 ) -> bytes:
     """Return every session of the authorized snapshot as calendar events.
 
     Each event gets a display alarm ``reminder_minutes`` before it starts
-    (0 means none); see :mod:`scheduling.reminders`.
+    (0 means none); see :mod:`scheduling.reminders`. The text the server
+    writes is in ``lang``; UIDs are the same in every language.
 
     Back-to-back 30-minute blocks of one task are merged into one event, as
     in the UI. Sessions that have already passed are exported too, so the
@@ -69,7 +73,7 @@ def export_plan_ics(
         raise ValueError("The approved plan failed independent validation.")
     if not plan.sessions:
         raise ValueError("The approved plan has no study sessions.")
-    return _calendar_bytes(plan, owner, reminder_minutes=reminder_minutes)
+    return _calendar_bytes(plan, owner, reminder_minutes=reminder_minutes, lang=lang)
 
 
 def export_feed_ics(
@@ -77,6 +81,7 @@ def export_feed_ics(
     *,
     owner: str,
     reminder_minutes: int = DEFAULT_REMINDER_MINUTES,
+    lang: Lang = DEFAULT,
 ) -> bytes:
     """Return the calendar a subscription serves for ``owner``'s latest approval.
 
@@ -98,11 +103,15 @@ def export_feed_ics(
             raise PermissionError("Only an approved plan of this owner can be served.")
         if validate_schedule(plan.request, plan.sessions, partial=plan.triage):
             raise ValueError("The approved plan failed independent validation.")
-    return _calendar_bytes(plan, owner, feed=True, reminder_minutes=reminder_minutes)
+    return _calendar_bytes(
+        plan, owner, feed=True, reminder_minutes=reminder_minutes, lang=lang
+    )
 
 
-def _alarm(title: str, minutes: int) -> Alarm:
+def _alarm(title: str, minutes: int, lang: Lang = DEFAULT) -> Alarm:
     """A display alarm ``minutes`` before an event, naming only its title.
+
+    The sentence is written in ``lang``.
 
     The text reuses the event's already-sanitized summary title, so a reminder
     never shows more than the event does. Escaping and line folding are done
@@ -110,9 +119,17 @@ def _alarm(title: str, minutes: int) -> Alarm:
     """
     alarm = Alarm()
     alarm.add("action", "DISPLAY")
-    unit = "minute" if minutes == 1 else "minutes"
-    what = f"Study session for {title}" if title else "Your study session"
-    alarm.add("description", f"{what} starts in {minutes} {unit}")
+    unit = CALENDAR.text(lang, "unit_one" if minutes == 1 else "unit_other")
+    alarm.add(
+        "description",
+        CALENDAR.text(
+            lang,
+            "alarm_titled" if title else "alarm_untitled",
+            title=title,
+            minutes=minutes,
+            unit=unit,
+        ),
+    )
     alarm.add("trigger", timedelta(minutes=-minutes))
     return alarm
 
@@ -123,14 +140,19 @@ def _calendar_bytes(
     *,
     feed: bool = False,
     reminder_minutes: int = DEFAULT_REMINDER_MINUTES,
+    lang: Lang = DEFAULT,
 ) -> bytes:
-    """Render ``plan``'s blocks (none when ``plan`` is None) as iCalendar."""
+    """Render ``plan``'s blocks (none when ``plan`` is None) as iCalendar.
+
+    ``lang`` words the text the server writes (calendar name, untitled event,
+    reminder). Event UIDs never depend on it.
+    """
     check_reminder_minutes(reminder_minutes)
     calendar = Calendar()
     calendar.add("prodid", _PRODID)
     calendar.add("version", "2.0")
     if feed:
-        calendar.add("x-wr-calname", "Deadline Rescue study plan")
+        calendar.add("x-wr-calname", CALENDAR.text(lang, "calendar_name"))
         calendar.add("refresh-interval", FEED_REFRESH, parameters={"VALUE": "DURATION"})
         calendar.add("x-published-ttl", "PT1H")
     if plan is None or plan.approved_at is None:
@@ -150,8 +172,8 @@ def _calendar_bytes(
         title = " ".join(
             titles.get(session.task_id, "").translate(_SUMMARY_CONTROLS).split()
         )
-        event.add("summary", title or "Study session")
+        event.add("summary", title or CALENDAR.text(lang, "event_untitled"))
         if reminder_minutes:
-            event.add_component(_alarm(title, reminder_minutes))
+            event.add_component(_alarm(title, reminder_minutes, lang))
         calendar.add_component(event)
     return bytes(calendar.to_ical())

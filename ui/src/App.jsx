@@ -56,6 +56,7 @@ import {
 import ErrorBoundary from "./ErrorBoundary.jsx";
 import Hero from "./Hero.jsx";
 import { t, useI18n } from "./i18n/index.js";
+import { resolveLanguage } from "./i18n/language.js";
 import { loadModelKey } from "./modelKey.js";
 import { useOffline, writesBlocked } from "./offline.js";
 import { clearOfflineData } from "./serviceWorker.js";
@@ -215,10 +216,18 @@ export default function App() {
   // Load the workspace on mount (and on retry); ignore stale replies.
   useEffect(() => {
     let active = true;
-    api("/workspace").then(
-      async (data) => {
-        if (!active) return;
-        // Load approval after intake has established the workspace cookie.
+    // Read the workspace, then the approval (which needs the workspace cookie
+    // intake sets). The server words the plan's notes in the request's
+    // language, so if the student switched while this was in flight, read
+    // both again: the newest language must win over a slower, older answer.
+    async function read() {
+      for (;;) {
+        // Each request reads the language header when it is sent, so sample
+        // the language right before each one: the answer is only kept when
+        // both were asked in the language now on screen.
+        const workspaceLang = resolveLanguage();
+        const data = await api("/workspace");
+        const planLang = resolveLanguage();
         let plan;
         try {
           ({ plan } = await requestJson(
@@ -230,6 +239,14 @@ export default function App() {
             setLoadError(t("app.error.restorePlan", { message: e.message }));
           }
         }
+        const now = resolveLanguage();
+        if (!active || (workspaceLang === now && planLang === now)) {
+          return { data, plan };
+        }
+      }
+    }
+    read().then(
+      ({ data, plan }) => {
         if (!active) return;
         const workspace = workspaceShape(data);
         setSaved(workspace);
@@ -322,10 +339,12 @@ export default function App() {
 
   // The approved plan's notes are written per request too: after a switch,
   // read them again, keeping the plan on screen if the server cannot answer.
+  // (Before the first load finishes, that load itself keeps up with a switch.)
   const shownLang = useRef(lang);
   useEffect(() => {
     if (shownLang.current === lang) return;
     shownLang.current = lang;
+    if (!ready) return;
     let active = true;
     requestJson("/api/scheduling/versions/latest-approved").then(
       ({ plan }) =>
@@ -340,7 +359,40 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [lang]);
+  }, [lang, ready]);
+
+  // Calendar apps fetch the feed with no language header, so tell the server
+  // which language to write its calendar text in. It is a preference, so a
+  // failure (or a server without the route) is ignored. Saves go one at a
+  // time and the newest choice always goes last, so a slow older request can
+  // never land after (and overwrite) a newer one.
+  const languageSave = useRef({ busy: false, last: null, again: false });
+  const saveLanguage = useCallback(async (force = false) => {
+    const state = languageSave.current;
+    if (force) state.again = true;
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      while (state.again || state.last !== resolveLanguage()) {
+        state.again = false;
+        const next = resolveLanguage();
+        try {
+          await requestJson(
+            "/api/scheduling/language",
+            json({ language: next }, "PUT"),
+          );
+        } catch {
+          // A preference: the feed just stays in the last saved language.
+        }
+        state.last = next;
+      }
+    } finally {
+      state.busy = false;
+    }
+  }, []);
+  useEffect(() => {
+    if (ready) saveLanguage();
+  }, [lang, ready, saveLanguage]);
 
   // After accepting, replan through the normal path once the page is idle, so
   // the validator checks the result. Without a plan area it only clears.
@@ -805,6 +857,8 @@ export default function App() {
         setCheckIns({});
         setWorkspaceRevision((n) => n + 1);
         setSaved(workspaceShape(await api("/workspace")));
+        // The new workspace starts with the default language: save ours again.
+        saveLanguage(true);
         return t("app.deleteAll.done");
       },
       () => headings.data.current,

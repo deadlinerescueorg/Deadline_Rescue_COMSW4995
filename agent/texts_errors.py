@@ -35,6 +35,7 @@ _EN: Final[dict[str, str]] = {
     "no_longer_saved": "That assignment is no longer saved.",
     "task_not_found": "Assignment not found.",
     "unknown_proposal": "Unknown proposal type.",
+    "replan_failed": "Replanning failed unexpectedly. Try Replan schedule.",
 }
 
 _ES: Final[dict[str, str]] = {
@@ -64,6 +65,9 @@ _ES: Final[dict[str, str]] = {
     "no_longer_saved": "Esa tarea ya no está guardada.",
     "task_not_found": "No encontramos esa tarea en tu espacio.",
     "unknown_proposal": "No reconocemos ese tipo de propuesta.",
+    "replan_failed": (
+        "No pudimos actualizar el plan. Usa «Replanificar conservando lo que se pueda»."
+    ),
 }
 
 AGENT_ERRORS: Final = Catalog(_EN, _ES)

@@ -7,6 +7,7 @@ ones must keep the numbers and carry no leftover English.
 
 import unittest
 from string import Formatter
+from unittest.mock import patch
 
 from agent.tests.test_agent_api import (
     TASK_ID,
@@ -17,6 +18,11 @@ from agent.tests.test_agent_api import (
 )
 from agent.tests.test_extension import CSRF, ESSAY, HEADERS, QUIZ, ExtensionHarness
 from agent.texts_errors import AGENT_ERRORS
+from agent.tools import _http_failure
+from scheduling.explain import STATUS_TEXT, status_text
+from scheduling.language import LocalizedHTTPException
+from scheduling.solver import SolveResult, SolveStatus
+from scheduling.texts_errors import SCHEDULING_ERRORS
 
 ES = {"X-Chat-Language": "es"}
 NOT_IN_WINDOW = "That assignment is not in this planning window."
@@ -139,6 +145,67 @@ class AttachmentAndProposalErrorTests(AgentHarness):
         self.assertTrue(detail.startswith("No se pudo aplicar este cambio: "), detail)
         self.assertNotIn("Estimate", detail)
         self.assertIn("estimación", detail)
+
+    def pending_limits(self) -> list[str]:
+        """Create two pending proposals (limit, estimate) and return their IDs."""
+        self.confirm()
+        self.script(
+            call("propose_constraints", {"daily_max_minutes": 120}),
+            call("propose_task_update", {"task_id": TASK_ID, "total_minutes": 60}, "d"),
+            say("Ok."),
+        )
+        return [str(p["id"]) for p in self.chat("Limit me")["proposals"]]
+
+    def test_plan_error_after_apply_speaks_the_request_language(self) -> None:
+        """A failed replan after applying reads in Spanish; English is unchanged."""
+        failed = SolveResult(SolveStatus.SOLVER_ERROR, "MODEL_INVALID")
+        spanish = status_text(SolveStatus.SOLVER_ERROR, lang="es")
+        ids = self.pending_limits()
+        for proposal_id, headers, expected in (
+            (ids[0], ES, spanish),
+            (ids[1], {}, STATUS_TEXT[SolveStatus.SOLVER_ERROR]),
+        ):
+            with self.subTest(headers=headers):
+                with patch("scheduling.api.solve_schedule", return_value=failed):
+                    response = self.client.post(
+                        f"/api/agent/proposals/{proposal_id}/apply",
+                        json=WINDOW,
+                        headers=headers,
+                    )
+                self.assertEqual(response.json()["plan_error"], expected)
+
+    def test_a_catalog_rejection_is_worded_for_the_student_in_their_language(
+        self,
+    ) -> None:
+        """The model reads English; the apply response reads the turn's language."""
+        rejection = LocalizedHTTPException(
+            409, SCHEDULING_ERRORS, "reimport", sources="clases.ics"
+        )
+        spanish = _http_failure(rejection, "es")
+        self.assertEqual(
+            spanish.student,
+            SCHEDULING_ERRORS.text("es", "reimport", sources="clases.ics"),
+        )
+        self.assertIn("clases.ics", str(spanish.student))
+        self.assertIn("Reimport these calendars", spanish.detail)
+        english = _http_failure(rejection)
+        self.assertEqual(english.student, rejection.detail)
+
+    def test_unexpected_replan_failure_is_spanish_on_request(self) -> None:
+        """The catch-all replanning message follows the request language."""
+        ids = self.pending_limits()
+        for proposal_id, headers, expected in (
+            (ids[0], ES, "No pudimos actualizar el plan."),
+            (ids[1], {}, "Replanning failed unexpectedly. Try Replan schedule."),
+        ):
+            with self.subTest(headers=headers):
+                with patch("agent.api.refresh_plan", side_effect=RuntimeError("x")):
+                    response = self.client.post(
+                        f"/api/agent/proposals/{proposal_id}/apply",
+                        json=WINDOW,
+                        headers=headers,
+                    )
+                self.assertTrue(response.json()["plan_error"].startswith(expected))
 
 
 class CatalogTests(unittest.TestCase):
