@@ -19,6 +19,12 @@ The year comes from the first signal that applies:
 The suggestion is a datetime (``YYYY-MM-DDTHH:MM``) when the time next to the
 date is clear, otherwise a date (``YYYY-MM-DD``). Numeric dates are read as
 month/day, and the reviewer note says so.
+
+Spanish documents (see :mod:`intake.language`) work the same way: ``otoño
+2026``, ``semestre de otoño de 2026``, ``primavera 2027`` and ``verano 2027``
+name the term, ``29 de noviembre`` is a month and day, and a numeric date such
+as ``7/12`` is read as day/month (and the note says so). The terms are the
+northern-hemisphere ones, like the English ones.
 """
 
 import re
@@ -30,7 +36,17 @@ from zoneinfo import ZoneInfo
 from dateutil.parser import ParserError, parse
 
 from .documents import Candidate
-from .when import DATE, MONTH, MONTHS_PER_YEAR, deadline
+from .language import reads_day_first
+from .when import (
+    DATE,
+    MES,
+    MONTH,
+    MONTH_NUMBERS_ES,
+    MONTHS_PER_YEAR,
+    SPANISH_DAY,
+    deadline,
+    read_day,
+)
 
 #: A full date elsewhere in the document counts as "nearby" this close.
 NEAR_DAYS = 200
@@ -58,10 +74,26 @@ TERM = re.compile(
     r"|(?P<by>20\d\d)\s+(?P<b>fall|autumn|spring|summer))\b",
     re.IGNORECASE,
 )
-#: A month and day with no year: "Nov 29", "Nov. 29th" or "12/3".
+#: Spanish term names ("Otoño 2026", "semestre de otoño de 2026", "2026 otoño")
+#: and the English term each is read as.
+TERM_ES = re.compile(
+    r"\b(?:(?P<a>oto[ñn]o|primavera|verano)[ \t]{1,3}(?:del?[ \t]{1,3})?(?P<ay>20\d\d)"
+    r"|(?P<by>20\d\d)[ \t]{1,3}(?:de[ \t]{1,3})?(?P<b>oto[ñn]o|primavera|verano))\b",
+    re.IGNORECASE,
+)
+SPANISH_TERMS = {
+    "otoño": "fall",
+    "otono": "fall",
+    "primavera": "spring",
+    "verano": "summer",
+}
+#: A month and day with no year: "Nov 29", "Nov. 29th", "12/3" or, in Spanish,
+#: "29 de noviembre".
 YEARLESS = re.compile(
     rf"\b(?:(?P<name>{MONTH})\.?\s+(?P<nday>\d{{1,2}})(?:st|nd|rd|th)?"
-    r"|(?P<nmonth>\d{1,2})/(?P<ndayn>\d{1,2}))(?![\d/]|,?\s+\d{4})",
+    r"|(?P<nmonth>\d{1,2})/(?P<ndayn>\d{1,2})"
+    rf"|(?P<sday>\d{{1,2}})[º°]?[ \t]{{1,3}}de[ \t]{{1,3}}(?P<sname>{MES})\.?)"
+    r"(?![\d/]|,?\s+\d{4}|[ \t]{1,3}del?[ \t]{1,3}\d{4})",
     re.IGNORECASE,
 )
 #: A date that states its own year in a form with a known order.
@@ -70,7 +102,9 @@ NOTE_SUGGESTED = (
     "The source gives no year. We suggest {when}, based on {basis}. "
     "Use it only if it looks right."
 )
-NOTE_NUMERIC = " Numeric dates were read as month/day."
+NOTE_NUMERIC = " Numeric dates were read as {order}."
+ORDER_MONTH_FIRST = "month/day"
+ORDER_DAY_FIRST = "day/month"
 BASIS_NEARBY = "other dates in this document"
 BASIS_UPLOAD = "the date you uploaded this"
 
@@ -94,11 +128,20 @@ def term_of(text: str) -> tuple[str, int] | None:
     Two different terms ("Fall 2026" and "Spring 2027") are ambiguous, so none
     is chosen.
     """
-    found = {
-        ((m["a"] or m["b"]).lower(), int(m["ay"] or m["by"]))
-        for m in TERM.finditer(text)
-    }
-    return found.pop() if len(found) == 1 else None
+    # Keyed by the canonical term, so "Autumn 2026" and "Otoño 2026" are one
+    # term; the name as first written is kept for the note.
+    found: dict[tuple[str, int], str] = {}
+    for m in TERM.finditer(text):
+        name = (m["a"] or m["b"]).lower()
+        key = ("fall" if name == "autumn" else name, int(m["ay"] or m["by"]))
+        found.setdefault(key, name)
+    for m in TERM_ES.finditer(text):
+        name = SPANISH_TERMS[(m["a"] or m["b"]).casefold()]
+        found.setdefault((name, int(m["ay"] or m["by"])), name)
+    if len(found) != 1:
+        return None
+    (_, year), name = next(iter(found.items()))
+    return name, year
 
 
 def valid(year: int, month: int, day: int) -> date | None:
@@ -109,6 +152,17 @@ def valid(year: int, month: int, day: int) -> date | None:
         return None
 
 
+def _is_spanish_date(text: str, month: str) -> bool:
+    """Report whether a date match is Spanish rather than an English ``29 Nov 2026``.
+
+    It is when it has a ``de`` ("29 de nov. de 2026") or a month name that is
+    not an English month ("7 dic 2026").
+    """
+    return re.search(r"\bde\b", text, re.IGNORECASE) is not None or (
+        re.fullmatch(MONTH, month, re.IGNORECASE) is None
+    )
+
+
 def full_dates(text: str) -> list[date]:
     """Return every ISO or month-name date in ``text`` that states its year.
 
@@ -116,6 +170,14 @@ def full_dates(text: str) -> list[date]:
     """
     found: list[date] = []
     for match in DATE.finditer(text):
+        day = SPANISH_DAY.fullmatch(match[0])
+        if day and day["year"] and _is_spanish_date(match[0], day["month"]):
+            # "7 de diciembre de 2026" (dateutil does not know Spanish). This
+            # holds in any document: a Spanish date states its year as well.
+            when = read_day(match[0], day_first=True)
+            if when is not None:
+                found.append(when)
+            continue
         if not FULL_DATE.fullmatch(match[0]):
             continue
         try:
@@ -186,8 +248,12 @@ def suggest(
     if named and re.search(r"\d{4}", named[0][0]):
         return None
     found = yearless[0]
+    day_first = reads_day_first(text)
     if found["nmonth"]:
-        month, day = int(found["nmonth"]), int(found["ndayn"])
+        first, second = int(found["nmonth"]), int(found["ndayn"])
+        month, day = (second, first) if day_first else (first, second)
+    elif found["sname"]:
+        month, day = MONTH_NUMBERS_ES[found["sname"].casefold()], int(found["sday"])
     else:
         month, day = MONTH_NUMBERS[found["name"][:3].lower()], int(found["nday"])
     if not 1 <= month <= MONTHS_PER_YEAR:
@@ -200,7 +266,9 @@ def suggest(
     swapped = f"{excerpt[: found.start()]}{full}{excerpt[found.end() :]}"
     due, _ = deadline(swapped, workspace)
     note = NOTE_SUGGESTED.format(when=long_date(when), basis=guess.basis)
-    return due or when.isoformat(), note + (NOTE_NUMERIC if found["nmonth"] else "")
+    order = ORDER_DAY_FIRST if day_first else ORDER_MONTH_FIRST
+    order_note = NOTE_NUMERIC.format(order=order) if found["nmonth"] else ""
+    return due or when.isoformat(), note + order_note
 
 
 def suggest_draft(
