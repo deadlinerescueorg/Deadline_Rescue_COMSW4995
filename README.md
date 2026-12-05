@@ -332,6 +332,7 @@ python -m evaluation.agent --model --provider gemini --api-key-env GEMINI_API_KE
 | Document | Contents |
 | --- | --- |
 | [docs/design.md](docs/design.md) | System design document (start here) |
+| [docs/architecture.md](docs/architecture.md) | One-page architecture overview with diagrams |
 | [docs/demo.md](docs/demo.md) | Live demo runbook: seed script, three scenarios, fallback and reset |
 | [docs/proposal.md](docs/proposal.md) | Final project proposal ([PDF](docs/proposal.pdf)) |
 | [ui/README.md](ui/README.md) | Web interface: development server, layout, checks |
