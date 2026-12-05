@@ -1757,7 +1757,8 @@ summary {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  margin: 0.25rem 0;
+  /* Two of these share a line (exam box, priority): keep them apart. */
+  margin: 0.25rem 1.5rem 0.25rem 0;
 }
 
 /* ---------- Session check-ins ---------- */

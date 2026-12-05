@@ -20,9 +20,9 @@ Introduction to Designing LLM Agents (Fall 2026).
   proposal mapping, results and limitations
 - [Final project proposal](docs/proposal.md) ([PDF](docs/proposal.pdf))
 
-![The plan view: a one-line summary ("You're on track."), the next session, and the week on a time grid next to the planning assistant](docs/screenshots/desktop-3-on-track.jpg)
+![The plan view: a one-line summary ("You're on track."), the next session and today's sessions next to the planning assistant](docs/screenshots/plan.png)
 
-More screenshots are under [Screenshots](#screenshots).
+More screenshots are in the [visual tour](#visual-tour).
 
 ## Team
 
@@ -497,16 +497,26 @@ requirements.lock    exact Python versions used by CI (generated)
 requirements-dev.txt development tools plus the three runtime requirement files
 ```
 
-## Screenshots
+## Visual tour
+
+All screens come from the offline demo seed at its frozen clock (Dec 7, 2026,
+10 AM, no model key, no personal data). Regenerate them after a UI change with
+`CAPTURE_SCREENSHOTS=1 npx playwright test e2e/capture-screenshots.spec.js` in
+`ui/`, then `../scripts/optimize-screenshots.sh` (the header of
+`ui/e2e/capture-screenshots.spec.js` has the details).
 
 | | |
 | --- | --- |
-| ![Empty workspace: "Let's get you a plan." with one form to paste or drop assignments](docs/screenshots/desktop-1-empty.jpg) | ![Check details: only the unclear deadline and missing estimate are highlighted](docs/screenshots/desktop-2-check-details.jpg) |
-| ![The week on a time grid, with busy times hatched and deadlines marked](docs/screenshots/desktop-4-week.jpg) | ![A plan that does not fit, with one-click ways to make it fit](docs/screenshots/desktop-5-tight.jpg) |
-
-| | | |
-| --- | --- | --- |
-| ![Phone: the summary and the plan](docs/screenshots/mobile-1-plan.jpg) | ![Phone: one day at a time](docs/screenshots/mobile-2-agenda.jpg) | ![Phone: the assistant tab](docs/screenshots/mobile-3-assistant.jpg) |
+| ![The plan view with its one-line summary and today's sessions](docs/screenshots/plan.png) | ![About this plan: one line for every session that was added or moved, above the week grid](docs/screenshots/about-this-plan.png) |
+| **Relief first.** One calm line, the next session and today's list. | **No silent changes.** Every added or moved session is explained. |
+| ![The what-if preview in Settings: what a rest rule would change, with nothing saved yet](docs/screenshots/what-if.png) | ![A plan that does not fit: the best plan, what gets less time, and a ready-made email asking the instructor for more time](docs/screenshots/triage-email.png) |
+| **Try before you save.** Preview a rule; nothing changes until you choose. | **When it cannot all fit.** It says what gets less and drafts the email; you send it. |
+| ![The focus timer: a large calm clock, Pause and I'm done](docs/screenshots/focus-timer.png) | ![The weekly recap: one gentle sentence about the week above the weekly schedule](docs/screenshots/weekly-recap.png) |
+| **Focus timer.** A quiet clock; the real minutes help future plans. | **Weekly recap.** Real progress in one sentence, never a scolding. |
+| ![Settings, Appearance: light, dark or system mode and four colour palettes](docs/screenshots/appearance.png) | ![The interface in Spanish with 24-hour times](docs/screenshots/spanish.png) |
+| **Make it yours.** Light, dark or system, in four palettes. | **Español.** The interface and the plan explanations follow the language you pick (review notes on a new assignment and the extension email stay English). |
+| ![The plan view in dark mode](docs/screenshots/dark.png) | ![Phone: the approved plan at 390 px wide](docs/screenshots/phone.png) |
+| **Dark mode** for late nights. | **On a phone**, with the planner and the assistant on two tabs. |
 
 ## Development
 

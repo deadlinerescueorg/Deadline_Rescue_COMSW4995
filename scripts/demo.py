@@ -702,9 +702,23 @@ class DemoWorkspaces:
         set_cookie = cookie + b"; Path=/; HttpOnly; SameSite=Strict"
 
         async def pin(message: MutableMapping[str, Any]) -> None:
-            """Add the workspace cookie to the response head."""
+            """Add the workspace cookie to the response head.
+
+            The reply must never be cached: the browser would answer a second
+            visit to the same ``?demo=`` URL from its cache, skipping this
+            Set-Cookie, and keep showing the workspace it was last in.
+            """
             if message["type"] == "http.response.start":
-                message["headers"] = [*message["headers"], (b"set-cookie", set_cookie)]
+                others = [
+                    (key, value)
+                    for key, value in message["headers"]
+                    if key.lower() != b"cache-control"
+                ]
+                message["headers"] = [
+                    *others,
+                    (b"set-cookie", set_cookie),
+                    (b"cache-control", b"no-store"),
+                ]
             await send(message)
 
         await self.app(scope, receive, pin)
