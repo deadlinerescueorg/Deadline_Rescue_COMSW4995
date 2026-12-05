@@ -65,6 +65,22 @@ function readPriorityAdvice(draft) {
   };
 }
 
+/**
+ * The exam word the server spotted in a title ("Midterm"), or null when the
+ * field is missing or malformed. Advice only: the draft's own `kind` changes
+ * when the student presses the button, never before.
+ *
+ * @param {object} draft
+ * @returns {{word: string} | null}
+ */
+function readKindAdvice(draft) {
+  const s = draft.kind_suggestion;
+  if (!s || s.kind !== "exam" || typeof s.word !== "string" || !s.word) {
+    return null;
+  }
+  return { word: s.word };
+}
+
 /** Minutes string to an hours value for the input ("" stays empty). */
 function toHours(minutes) {
   const n = Number(minutes);
@@ -123,6 +139,8 @@ export default function ReviewDrafts({
               : null;
             // Likewise for a priority suggested from the grade weights.
             const advice = readPriorityAdvice(d);
+            const kindAdvice = readKindAdvice(d);
+            const isExam = d.kind === "exam";
             return (
               <article
                 key={d.id}
@@ -311,6 +329,34 @@ export default function ReviewDrafts({
                     </p>
                     <p className="hint">{advice.basis}</p>
                   </div>
+                )}
+                <label className="priority-pick">
+                  <input
+                    type="checkbox"
+                    id={draftFieldId(d, "kind")}
+                    checked={isExam}
+                    onChange={(e) =>
+                      onEdit(
+                        d.id,
+                        "kind",
+                        e.target.checked ? "exam" : "assignment",
+                      )
+                    }
+                  />
+                  <span>Exam or quiz</span>
+                </label>
+                {kindAdvice && !isExam && (
+                  <p className="hint">
+                    <span>{`Looks like an exam (“${kindAdvice.word}”)`}</span>{" "}
+                    <button
+                      type="button"
+                      className="link"
+                      aria-label={`Mark assignment ${i + 1} as an exam`}
+                      onClick={() => onEdit(d.id, "kind", "exam")}
+                    >
+                      Mark as exam
+                    </button>
+                  </p>
                 )}
                 {d.note && <p className="hint">{d.note}</p>}
                 {READER_LABELS[d.reader] && (

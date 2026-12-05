@@ -47,6 +47,46 @@ function show(drafts, handlers = {}) {
 
 afterEach(cleanup);
 
+describe("suggested exam kind", () => {
+  const KIND = { kind: "exam", word: "Midterm" };
+
+  it("shows the suggestion and leaves the kind alone until clicked", () => {
+    const props = show([
+      draft({ title: "Midterm", kind: "assignment", kind_suggestion: KIND }),
+    ]);
+    expect(screen.getByText("Looks like an exam (“Midterm”)")).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Exam or quiz" }).checked).toBe(
+      false,
+    );
+    expect(props.onEdit).not.toHaveBeenCalled();
+  });
+
+  it("marks the draft as an exam when the student presses the button", async () => {
+    const props = show([draft({ kind: "assignment", kind_suggestion: KIND })]);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Mark assignment 1 as an exam" }),
+    );
+    expect(props.onEdit).toHaveBeenCalledWith("d1", "kind", "exam");
+  });
+
+  it("lets the student tick the checkbox without a suggestion", async () => {
+    const props = show([draft()]);
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Exam or quiz" }),
+    );
+    expect(props.onEdit).toHaveBeenCalledWith("d1", "kind", "exam");
+  });
+
+  it("offers no button once it is an exam, or for a malformed hint", () => {
+    show([
+      draft({ kind: "exam", kind_suggestion: KIND }),
+      draft({ id: "d2", kind_suggestion: { kind: "exam" } }),
+    ]);
+    expect(screen.queryByRole("button", { name: /as an exam/ })).toBeNull();
+    expect(screen.queryByText(/Looks like an exam/)).toBeNull();
+  });
+});
+
 describe("suggested priority", () => {
   it("shows the suggestion with its source quote and page", () => {
     show([draft({ priority_suggestion: SUGGESTION })]);

@@ -560,6 +560,29 @@ export default function App() {
     );
   }
 
+  /** Mark a task as an exam or quiz (or back to an assignment). */
+  function setKind(task, kind) {
+    return run(
+      `task:${task.id}`,
+      async () => {
+        try {
+          await api(
+            `/tasks/${encodeURIComponent(task.id)}`,
+            json({ kind, revision: task.revision }, "PATCH"),
+          );
+        } catch (e) {
+          if (e?.status !== 409) throw e;
+          // Edited elsewhere since this list loaded: show the latest.
+          await refresh();
+          return e.message;
+        }
+        await refresh();
+        return "Saved. Make the plan again to spread its review.";
+      },
+      () => document.getElementById(`task-${task.id}-kind`),
+    );
+  }
+
   /**
    * Split `parent` into a new step. Resolves to true once it was saved, so
    * the form knows to clear itself.
@@ -1147,6 +1170,7 @@ export default function App() {
                     onRemove={removable.task ? removeTask : null}
                     onClearFinished={clearable ? clearFinished : null}
                     onPriority={setPriority}
+                    onKind={setKind}
                     onAddStage={addStage}
                     onMoveStages={moveStages}
                     shortfalls={planState.shortfalls ?? []}
