@@ -55,3 +55,22 @@ test("exam prep: mark an exam, make the plan, review is spread out", async ({
     expect(reset.ok()).toBeTruthy();
   }
 });
+
+test("the exam box and the priority picker never run together", async ({
+  page,
+}) => {
+  await page.goto("/?demo=loaded");
+  await expect(page.getByText("Your assignments")).toBeVisible();
+
+  // Both options of the first assignment sit on one line; the gap between
+  // them was once zero, so the labels read as a single word.
+  const options = page.locator("label.priority-pick");
+  const exam = await options.nth(0).boundingBox();
+  const priority = await options.nth(1).boundingBox();
+  expect(exam).not.toBeNull();
+  expect(priority).not.toBeNull();
+  const sameLine = Math.abs(exam.y - priority.y) < exam.height;
+  if (sameLine) {
+    expect(priority.x - (exam.x + exam.width)).toBeGreaterThanOrEqual(8);
+  }
+});
