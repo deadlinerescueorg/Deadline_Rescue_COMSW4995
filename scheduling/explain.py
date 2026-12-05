@@ -8,14 +8,23 @@ reuses them through ``agent.explain``.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from .checkins import session_blocks
-from .models import BLOCK, BLOCK_MINUTES, Importance, ScheduleRequest, Session
+from .models import (
+    BLOCK,
+    BLOCK_MINUTES,
+    Importance,
+    MealWindow,
+    RestRule,
+    RestRules,
+    ScheduleRequest,
+    Session,
+)
 from .replan import MovedSession, PlanDiff
-from .solver import SolveStatus
+from .solver import SolveResult, SolveStatus
 from .validation import TaskShortfall, head_start_progress
 
 STATUS_TEXT: dict[SolveStatus, str] = {
@@ -170,27 +179,110 @@ def capacity_shortfalls(request: ScheduleRequest) -> list[Shortfall]:
     return shortfalls
 
 
+def _rest_kept(request: ScheduleRequest) -> bool:
+    """Report whether rest rules are set and hard for this request."""
+    return not request.rest.is_empty and not request.rest_allowed_once
+
+
+def _rest_gain(request: ScheduleRequest, first: Shortfall) -> int:
+    """Minutes more a deadline would have if rest time were allowed once.
+
+    Zero when no rest rule is kept. Counted like ``capacity_shortfalls``
+    (daily limits included), so it is what "allow this once" adds.
+    """
+    if not _rest_kept(request):
+        return 0
+    opened = replace(request, rest_allowed_once=True)
+    available = next(
+        (
+            item.available_minutes
+            for item in capacity_shortfalls(opened)
+            if item.due == first.due
+        ),
+        # No longer short at that deadline: everything it needs is free.
+        first.required_minutes,
+    )
+    return max(0, available - first.available_minutes)
+
+
+def rest_conflict(request: ScheduleRequest, result: SolveResult) -> bool:
+    """Report whether rest rules hold back time that could help an unfit plan.
+
+    True for an infeasible or triage outcome when rest rules are kept and
+    rest time (free of busy time, inside the window and study hours) lies
+    before the latest deadline of work that must fit, so "allow this once"
+    or a change to the rest rules can make room.
+    """
+    if result.status not in (SolveStatus.INFEASIBLE, SolveStatus.TRIAGE):
+        return False
+    if not _rest_kept(request):
+        return False
+    paced = request.head_start_targets()
+    latest = max(
+        (
+            task.due
+            for task in request.tasks
+            if task.required_blocks and task.id not in paced
+        ),
+        default=None,
+    )
+    return latest is not None and any(
+        start + BLOCK <= latest for start, _ in request.rest_block_starts()
+    )
+
+
 def explain_infeasible(request: ScheduleRequest, titles: Mapping[str, str]) -> str:
-    """Explain a proven infeasible request in terms of capacity, when possible."""
+    """Explain a proven infeasible request in terms of capacity, when possible.
+
+    When rest rules are what keeps the time short, the message says so,
+    names the rules, and says how much rest time would make it fit.
+    """
     shortfalls = capacity_shortfalls(request)
+    rest = _rest_kept(request)
     if not shortfalls:
+        rules = (
+            "ordering, daily limits, rest time and busy times"
+            if rest
+            else "ordering, daily limits and busy times"
+        )
+        helps = (
+            "Freeing time, moving a deadline or letting this plan use some rest "
+            "time just this once would help."
+            if rest
+            else "Freeing time or moving a deadline would help."
+        )
         return (
             "Every deadline has enough free time on its own, but the tasks cannot "
-            "all fit together once ordering, daily limits and busy times are "
-            "combined. Freeing time or moving a deadline would help."
+            f"all fit together once {rules} are combined. {helps}"
         )
     first = shortfalls[0]
     names = ", ".join(
         titles.get(task_id, "an assignment") for task_id in first.task_ids
     )
     missing = first.required_minutes - first.available_minutes
-    return (
+    lead = (
         f"Work due by {local_label(first.due, request.timezone)} ({names}) needs "
         f"{duration_words(first.required_minutes)}, but only "
-        f"{duration_words(first.available_minutes)} of study time remain before "
-        f"then. About {duration_words(missing)} more would need to be freed, or "
-        "a deadline, estimate or daily limit changed."
+        f"{duration_words(first.available_minutes)} of study time"
     )
+    gain = _rest_gain(request, first)
+    if gain >= missing:
+        return (
+            f"{lead} is free before then once your rest is kept "
+            f"({rest_summary(request.rest)}). About {duration_words(missing)} of "
+            "rest time would make it fit. You can let this plan use it just this "
+            "once, or change your rest rules in Settings."
+        )
+    text = (
+        f"{lead} remain before then. About {duration_words(missing)} more would "
+        "need to be freed, or a deadline, estimate or daily limit changed."
+    )
+    if gain:
+        text += (
+            f" Letting this plan use rest time just this once would add "
+            f"{duration_words(gain)} of that."
+        )
+    return text
 
 
 def duration_words(minutes: int) -> str:
@@ -271,25 +363,38 @@ def explain_triage(
     ]
     details = _series(parts)
     capacity = capacity_shortfalls(request)
+    rest = _rest_kept(request)
+    helped = False
     if capacity:
         first = capacity[0]
+        helped = _rest_gain(request, first) > 0
+        kept = (
+            f" once your rest is kept ({rest_summary(request.rest)})" if helped else ""
+        )
         reason = (
             f"the work due by {local_label(first.due, request.timezone)} needs "
             f"{duration_words(first.required_minutes)}, but only "
             f"{duration_words(first.available_minutes)} of study time is free before "
-            "then."
+            f"then{kept}."
         )
     else:
         # No capacity certificate: name the binding rules without claiming
         # that no better plan exists (a timed-out search may return a hint).
+        helped = rest and bool(request.rest_block_starts())
+        rules = "busy times, rest time" if rest else "busy times"
         reason = (
             "no single deadline is over capacity, but the deadlines, daily "
-            "limit, busy times and task order together limit this plan."
+            f"limit, {rules} and task order together limit this plan."
         )
+    closing = (
+        "You can change an assignment's priority and make the plan again, or "
+        "let this plan use some rest time just this once."
+        if helped
+        else "You can change an assignment's priority and make the plan again."
+    )
     return (
         f"{_triage_lead(request, shortfalls)} {details[0].upper()}{details[1:]}. "
-        f"Here's why: {reason} You can change an assignment's priority and make "
-        "the plan again."
+        f"Here's why: {reason} {closing}"
     )
 
 
@@ -356,20 +461,152 @@ def _outside_study_hours(session: Session, request: ScheduleRequest) -> bool:
     )
 
 
-_REASON_ORDER = [
-    "its old time now overlaps busy or blocked time",
-    "its old time is now outside your study hours",
-    "other changes needed that time",
-]
+@dataclass(frozen=True, order=True)
+class _MoveReason:
+    """Why a block left its old time; a lower ``rank`` is the stronger reason.
+
+    ``rest`` reasons name a rest rule and read "<rule>, so this moved";
+    the others read "moved ... because <text>".
+    """
+
+    rank: int
+    text: str
+    rest: bool = False
 
 
-def _move_reason(previous: Session, request: ScheduleRequest) -> str:
+def _move_reason(previous: Session, request: ScheduleRequest) -> _MoveReason:
     """Name the input change that displaced a block from its old time."""
     if _overlaps_busy(previous, request):
-        return "its old time now overlaps busy or blocked time"
+        return _MoveReason(0, "its old time now overlaps busy or blocked time")
+    if not request.rest_allowed_once and (
+        rule := request.rest.rule_during(
+            previous.start, previous.end, ZoneInfo(request.timezone)
+        )
+    ):
+        local = previous.start.astimezone(ZoneInfo(request.timezone))
+        return _MoveReason(1, rest_reason(request.rest, rule, local), rest=True)
     if _outside_study_hours(previous, request):
-        return "its old time is now outside your study hours"
-    return "other changes needed that time"
+        return _MoveReason(2, "its old time is now outside your study hours")
+    return _MoveReason(3, "other changes needed that time")
+
+
+_PAIR = 2
+_WEEKDAYS = (
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+)
+
+
+def _wall(value: time) -> str:
+    """Format a wall-clock time as ``8:30 AM``."""
+    return f"{value.hour % HALF_DAY or HALF_DAY}:{value.minute:02d} " + (
+        "AM" if value.hour < HALF_DAY else "PM"
+    )
+
+
+def _wall_range(meal: MealWindow) -> str:
+    """Format a meal window as ``12:00-1:00 PM`` (one AM/PM when shared)."""
+    end = _wall(meal.end)
+    if (meal.start.hour < HALF_DAY) == (meal.end.hour < HALF_DAY):
+        return f"{_wall(meal.start).rsplit(' ', 1)[0]}-{end}"
+    return f"{_wall(meal.start)}-{end}"
+
+
+def _and(parts: Sequence[str]) -> str:
+    """Join items as ``a``, ``a and b`` or ``a, b, and c``."""
+    # A pair needs no serial comma.
+    if len(parts) <= _PAIR:
+        return " and ".join(parts)
+    return ", ".join(parts[:-1]) + ", and " + parts[-1]
+
+
+def rest_summary(rest: RestRules) -> str:
+    """Describe the rest rules in one phrase, as plans and messages quote them.
+
+    For example ``Sundays off, 12:00-1:00 PM kept free for meals, and no
+    study after 10:00 PM``.
+    """
+    parts: list[str] = []
+    if rest.days_off:
+        parts.append(_and([f"{_WEEKDAYS[day]}s" for day in rest.days_off]) + " off")
+    if rest.meals:
+        parts.append(
+            _and([_wall_range(meal) for meal in rest.meals]) + " kept free for meals"
+        )
+    if rest.no_study_before is not None:
+        parts.append(f"no study before {_wall(rest.no_study_before)}")
+    if rest.no_study_after is not None:
+        parts.append(f"no study after {_wall(rest.no_study_after)}")
+    return _and(parts)
+
+
+def rest_reason(rest: RestRules, rule: RestRule, local: datetime) -> str:
+    """Name one rule as the reason a moment is kept free.
+
+    ``local`` is the moment in the plan's time zone, so a day off reads
+    "Sunday is your day off" and a meal names its own window.
+    """
+    if rule is RestRule.DAY_OFF:
+        return f"{_WEEKDAYS[local.weekday()]} is your day off"
+    if rule is RestRule.MEAL:
+        meal = next((m for m in rest.meals if m.covers(local.time())), None)
+        window = _wall_range(meal) if meal else "that time"
+        return f"{window} is kept free for meals"
+    if rule is RestRule.NO_STUDY_AFTER and rest.no_study_after is not None:
+        return f"you don't study after {_wall(rest.no_study_after)}"
+    if rest.no_study_before is not None:
+        return f"you don't study before {_wall(rest.no_study_before)}"
+    return "that time is rest time"
+
+
+def _rest_place(rest: RestRules, rule: RestRule, local: datetime) -> str:
+    """Say where borrowed rest time was: ``Sunday, your day off`` and so on."""
+    if rule is RestRule.DAY_OFF:
+        return f"{_WEEKDAYS[local.weekday()]}, your day off"
+    if rule is RestRule.MEAL:
+        return rest_reason(rest, rule, local).replace(" is kept free for", " for")
+    if rule is RestRule.NO_STUDY_AFTER and rest.no_study_after is not None:
+        return f"after {_wall(rest.no_study_after)}"
+    if rest.no_study_before is not None:
+        return f"before {_wall(rest.no_study_before)}"
+    return "rest time"
+
+
+def explain_rest(request: ScheduleRequest, sessions: Sequence[Session]) -> list[str]:
+    """Say what rest a plan keeps, or what it borrowed when allowed once.
+
+    Empty without rest rules. Otherwise one line: the rules the plan kept,
+    or, for an "allow this once" plan, how much rest time it used and where
+    (it uses rest time only where nothing else was left).
+    """
+    rest = request.rest
+    if rest.is_empty:
+        return []
+    if not request.rest_allowed_once:
+        return [f"Your rest is protected: {rest_summary(rest)}."]
+    zone = ZoneInfo(request.timezone)
+    minutes = 0
+    places: list[str] = []
+    for session in sorted(sessions, key=lambda s: s.start):
+        rule = rest.rule_during(session.start, session.end, zone)
+        if rule is None:
+            continue
+        minutes += (session.end - session.start) // timedelta(minutes=1)
+        place = _rest_place(rest, rule, session.start.astimezone(zone))
+        if place not in places:
+            places.append(place)
+    if not minutes:
+        return ["This plan didn't need any of your rest time after all."]
+    return [
+        f"Just this once, this plan uses {duration_words(minutes)} of your rest "
+        f"time ({'; '.join(places)}). Your rest rules apply again to your next "
+        "plan."
+    ]
 
 
 def local_range(session: Session, timezone: str) -> str:
@@ -425,12 +662,13 @@ def explain_changes(
         previous = session_blocks(m.previous for m in group)[0]
         current = session_blocks(m.current for m in group)[0]
         # Report the strongest reason found on any block of the run.
-        reasons = [_move_reason(m.previous, request) for m in group]
-        reason = min(reasons, key=_REASON_ORDER.index)
-        lines.append(
-            f"{title}: moved from {local_range(previous, zone)} to "
-            f"{local_range(current, zone)} because {reason}."
-        )
+        reason = min(_move_reason(m.previous, request) for m in group)
+        span = f"from {local_range(previous, zone)} to {local_range(current, zone)}"
+        if reason.rest:
+            # Name the rest rule first: "Sunday is your day off, so this moved".
+            lines.append(f"{title}: {reason.text}, so this moved {span}.")
+        else:
+            lines.append(f"{title}: moved {span} because {reason.text}.")
     for session in _merged(changes.added):
         title = titles.get(session.task_id, "Study block")
         lines.append(f"{title}: added {local_range(session, zone)}.")

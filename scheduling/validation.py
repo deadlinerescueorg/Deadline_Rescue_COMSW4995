@@ -8,6 +8,11 @@ A task due after the window (``ScheduleRequest.head_start_targets``) is a
 soft goal in both kinds of plan: any number of blocks up to its target is
 valid, more is an ``EFFORT`` violation, and ``head_start_progress`` reports
 how much of the target a plan covers. Head starts are never shortfalls.
+
+Rest rules (``ScheduleRequest.rest``) are hard in both kinds of plan: a
+session using any minute of rest time is a ``REST`` violation, unless the
+student allowed rest time for this one plan (``rest_allowed_once``).
+Completed sessions are history, not plan, and are never checked against them.
 """
 
 from collections import Counter, defaultdict
@@ -15,10 +20,12 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
+from zoneinfo import ZoneInfo
 
 from .models import (
     BLOCK,
     BLOCK_MINUTES,
+    MINUTE,
     SECOND,
     Importance,
     ScheduleRequest,
@@ -39,6 +46,7 @@ class ViolationCode(StrEnum):
     OVERLAP = "overlap"
     BUSY = "busy"
     OUTSIDE_STUDY_WINDOWS = "outside_study_windows"
+    REST = "rest"
     DAILY_LIMIT = "daily_limit"
     PREREQUISITE = "prerequisite"
     DEADLINE = "deadline"
@@ -236,10 +244,37 @@ def _session_violations(
         for window in windows
     ):
         yield Violation(ViolationCode.OUTSIDE_STUDY_WINDOWS, task_id)
+    if (day := _rest_day(request, session)) is not None:
+        yield Violation(ViolationCode.REST, task_id, day=day)
     if task is None:
         yield Violation(ViolationCode.UNKNOWN_TASK, task_id)
     elif session.end > task.due:
         yield Violation(ViolationCode.DEADLINE, task_id)
+
+
+def _rest_day(request: ScheduleRequest, session: Session) -> date | None:
+    """Return the local date of the first rest-time minute a session uses.
+
+    Unlike the solver, which classifies whole free blocks, this walks every
+    whole minute of the session in the plan's time zone and asks the rules
+    about each one, so a session of any length or alignment is judged by the
+    wall clock alone. Rest allowed once (or no rules) accepts any time. Only
+    the part inside the planning window is walked; time outside it is an
+    ``OUTSIDE_WINDOW`` violation already.
+    """
+    rest = request.rest
+    if request.rest_allowed_once or rest.is_empty:
+        return None
+    zone = ZoneInfo(request.timezone)
+    moment = max(session.start, request.window_start)
+    end = min(session.end, request.window_end)
+    while moment < end:
+        local = moment.astimezone(zone)
+        if rest.rule_at(local) is not None:
+            return local.date()
+        # On to the next whole minute, where the next rule boundary could be.
+        moment = moment.replace(second=0, microsecond=0) + MINUTE
+    return None
 
 
 def _daily_violations(
