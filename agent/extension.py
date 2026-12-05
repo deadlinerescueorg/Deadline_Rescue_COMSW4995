@@ -23,8 +23,10 @@ Design, in order of trust:
    facts. A rejected paragraph is replaced by :func:`template_paragraph`.
 """
 
+import os
 import re
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -44,6 +46,31 @@ MAX_SENTENCES = 6
 MAX_FIELD_CHARS = 120
 # Planning is bounded to 14 days, so a later deadline is never searched past it.
 SEARCH_SECONDS = 3.0
+
+# Total deadline for the one model call that writes the paragraph. Gemini 3 Flash
+# needs about 35 s for it, so chat's 30-second default always fell back to the
+# template. Like grounded extraction, the draft has its own deadline and override.
+DRAFT_TIMEOUT_ENV = "DEADLINE_DRAFT_TIMEOUT"
+DRAFT_TIMEOUT_SECONDS = 90.0
+MAX_DRAFT_TIMEOUT_SECONDS = 240.0
+
+
+def draft_timeout(environ: Mapping[str, str] | None = None) -> float:
+    """Return the total deadline in seconds for the draft's model call.
+
+    ``DEADLINE_DRAFT_TIMEOUT`` overrides the 90-second default; values that are
+    not numbers or fall outside 0 to 240 seconds use the default.
+    """
+    env = os.environ if environ is None else environ
+    try:
+        seconds = float(env.get(DRAFT_TIMEOUT_ENV, DRAFT_TIMEOUT_SECONDS))
+    except ValueError:
+        return DRAFT_TIMEOUT_SECONDS
+    if not 0 < seconds <= MAX_DRAFT_TIMEOUT_SECONDS:
+        return DRAFT_TIMEOUT_SECONDS
+    return seconds
+
+
 INSTRUCTOR = "[Instructor name]"
 STUDENT = "[Your name]"
 
