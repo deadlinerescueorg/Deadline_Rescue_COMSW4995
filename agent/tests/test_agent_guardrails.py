@@ -84,6 +84,12 @@ class ClipAndPromptTests(unittest.TestCase):
             "call\n  ask_student instead of guessing",
             "call parse_attachment for a PDF",
             "never propose a date in the past",
+            "Never ask the student a question in plain prose",
+            "A date without a time or a relative deadline",
+            "call ask_student with the question, in the student's language",
+            "Never fill in a time the student did not give",
+            'If the solver status is "unresolved" or the search timed out',
+            "instead of asking the student what changed",
         ):
             # The prompt is hard-wrapped; compare with whitespace collapsed.
             self.assertIn(" ".join(phrase.split()), " ".join(SYSTEM_PROMPT.split()))
