@@ -54,6 +54,8 @@ import {
 import ErrorBoundary from "./ErrorBoundary.jsx";
 import Hero from "./Hero.jsx";
 import { loadModelKey } from "./modelKey.js";
+import { useOffline, writesBlocked } from "./offline.js";
+import { clearOfflineData } from "./serviceWorker.js";
 import { cleanTitle, durationShort } from "./plan.js";
 import { loadReview, saveReview } from "./persist.js";
 import PaceSuggestions from "./PaceSuggestions.jsx";
@@ -179,7 +181,10 @@ export default function App() {
   const extractField = useRef(null);
   const settingsButton = useRef(null);
   const planControls = useRef(null);
-  const busy = working || assistantBusy || scheduleBusy;
+  // Offline (or showing a stored copy), every write waits for a connection;
+  // the banner says why (see OfflineBanner).
+  const offline = writesBlocked(useOffline());
+  const busy = working || assistantBusy || scheduleBusy || offline;
   const hasPlan = Boolean(previousVersion);
   const hasPlanRef = useRef(hasPlan);
   hasPlanRef.current = hasPlan;
@@ -715,7 +720,9 @@ export default function App() {
         } catch (e) {
           deleteFailure(e, "workspace", "Deleting all data");
         }
-        // Start over as a brand-new workspace (the server cleared the cookie).
+        // Start over as a brand-new workspace (the server cleared the cookie)
+        // and drop the offline copies of the old one.
+        await clearOfflineData();
         setDrafts([]);
         setRestoredPlan(null);
         setAgentDraft(null);
@@ -1084,7 +1091,7 @@ export default function App() {
                       timeZone={tz}
                       tasks={tasks}
                       busy={saved.busy}
-                      disabled={working || assistantBusy}
+                      disabled={working || assistantBusy || offline}
                       previousVersion={previousVersion}
                       initialDraft={
                         agentDraft?.start_date === start &&
@@ -1146,7 +1153,7 @@ export default function App() {
                     key={generation}
                     startDate={start}
                     timeZone={tz}
-                    disabled={working || scheduleBusy}
+                    disabled={working || scheduleBusy || offline}
                     onPlan={showAgentPlan}
                     onCandidates={stageCandidates}
                     onWorkspaceChange={refresh}

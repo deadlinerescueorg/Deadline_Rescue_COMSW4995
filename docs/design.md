@@ -294,6 +294,33 @@ text that leaves the app, so it is the most tightly bounded:
 - Nothing is sent. The student edits, copies or opens `mailto:` and sends it
   themselves.
 
+### Installable app and offline "today"
+
+The UI ships a web app manifest and a hand-rolled service worker
+(`ui/public/sw.js`, no new dependency). Which request gets which treatment is
+one pure function (`ui/public/sw-policy.js`, unit-tested):
+
+- **Shell.** The built files are precached under `dr-shell-<hash>`; the hash
+  covers the bundle's content-hashed names, so a new build installs a new cache
+  and the activate step deletes the old ones. Page loads are network-first with
+  the cached shell as the fallback.
+- **Plan data.** Only four GETs are kept: the workspace, the latest approved
+  plan (with its check-ins), study limits and pace. They are network-first, the
+  last good copy is stored with the time it was saved, and the page shows it
+  under "You're offline, here's your plan as of 9:40 AM".
+- **Never cached.** Any write, the calendar feed and downloads, chat and
+  history, saved document text, search, other origins, and any request with
+  `X-Model-*` or `Authorization`. There is no background sync: nothing is
+  queued or replayed, and every write control is disabled offline.
+- **Shared devices.** The workspace cookie is HTTP-only, so neither the page nor
+  the worker can read it. The page keeps a random scope id in localStorage and
+  tells the worker; a different id purges the stored data. A successful
+  `DELETE /api/intake/workspace` (and "Delete everything") purges it too.
+  Limitation: if only the cookie is cleared while localStorage survives, the
+  old copy can still be shown offline until the next online load replaces it.
+- **Headers.** The server sets no CSP, so the worker and manifest need no
+  exemptions; `/sw.js` is served from the root so its scope is `/`.
+
 ### Tools
 
 | Tool | Proposal role | Effect |

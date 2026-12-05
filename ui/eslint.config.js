@@ -45,7 +45,17 @@ export default defineConfig([
     },
   },
   {
-    files: ["*.config.js", "**/*.test.{js,jsx}", "e2e/**/*.js"],
+    // The service worker and its policy run in a worker, not a page.
+    files: ["public/sw*.js"],
+    languageOptions: { globals: { ...globals.serviceworker } },
+  },
+  {
+    files: [
+      "*.config.js",
+      "scripts/**/*.mjs",
+      "**/*.test.{js,jsx}",
+      "e2e/**/*.js",
+    ],
     languageOptions: { globals: { ...globals.node } },
   },
 ]);

@@ -9,9 +9,17 @@ import ErrorBoundary from "./ErrorBoundary.jsx";
 import "@fontsource-variable/newsreader/opsz.css";
 import "@fontsource-variable/lexend";
 import "./style.css";
+import InstallHint from "./InstallHint.jsx";
+import OfflineBanner from "./OfflineBanner.jsx";
+import { registerServiceWorker } from "./serviceWorker.js";
+
+// Offline support exists in production builds only.
+registerServiceWorker();
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>
+    <OfflineBanner />
+    <InstallHint />
     <ErrorBoundary name="Deadline Rescue">
       <App />
     </ErrorBoundary>
