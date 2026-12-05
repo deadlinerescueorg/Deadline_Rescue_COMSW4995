@@ -740,12 +740,12 @@ def local_range(session: Session, timezone: str) -> str:
     return f"{local_day(start)}, {_clock(start, meridiem=not shared)}-{_clock(end)}"
 
 
-def _merged(sessions: Sequence[Session]) -> list[Session]:
+def merged_sessions(sessions: Sequence[Session]) -> list[Session]:
     """Merge back-to-back blocks, ordering ties on start by task for determinism."""
     return sorted(session_blocks(sessions), key=lambda s: (s.start, s.task_id))
 
 
-def _group_moves(moves: Sequence[MovedSession]) -> list[list[MovedSession]]:
+def grouped_moves(moves: Sequence[MovedSession]) -> list[list[MovedSession]]:
     """Group moves whose old and new blocks both continue the previous move."""
     groups: list[list[MovedSession]] = []
     for move in sorted(
@@ -774,7 +774,7 @@ def explain_changes(
     """
     zone = request.timezone
     lines: list[str] = []
-    for group in _group_moves(changes.moved):
+    for group in grouped_moves(changes.moved):
         title = titles.get(group[0].current.task_id, "Study block")
         previous = session_blocks(m.previous for m in group)[0]
         current = session_blocks(m.current for m in group)[0]
@@ -786,10 +786,10 @@ def explain_changes(
             lines.append(f"{title}: {reason.text}, so this moved {span}.")
         else:
             lines.append(f"{title}: moved {span} because {reason.text}.")
-    for session in _merged(changes.added):
+    for session in merged_sessions(changes.added):
         title = titles.get(session.task_id, "Study block")
         lines.append(f"{title}: added {local_range(session, zone)}.")
-    for session in _merged(changes.removed):
+    for session in merged_sessions(changes.removed):
         title = titles.get(session.task_id, "Study block")
         lines.append(
             f"{title}: removed {local_range(session, zone)}; it is no longer "

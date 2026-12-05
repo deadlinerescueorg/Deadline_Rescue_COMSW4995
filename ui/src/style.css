@@ -2182,6 +2182,55 @@ a.button:hover {
   gap: 0.5rem;
 }
 
+/* ---------- "What if" preview ---------- */
+
+.whatif {
+  margin: 0.75rem 0;
+}
+
+.whatif__result {
+  margin-top: 0.75rem;
+  padding: 0.85rem 1rem;
+  color: var(--ink);
+  background: var(--lichen);
+  border-radius: var(--radius-small);
+}
+
+/* Work that would not all fit is said plainly, in a warm tone, not an alarm. */
+.whatif__result--triage,
+.whatif__result--infeasible,
+.whatif__result--unresolved {
+  color: var(--daybreak-ink);
+  background: var(--daybreak-soft);
+}
+
+.whatif__result h3 {
+  margin: 0 0 0.35rem;
+}
+
+.whatif__summary {
+  margin: 0 0 0.5rem;
+  max-width: 60ch;
+  overflow-wrap: anywhere;
+}
+
+.whatif__lines {
+  margin: 0.4rem 0 0;
+  padding-left: 1.2rem;
+  overflow-wrap: anywhere;
+}
+
+.whatif__result .actions {
+  margin-top: 0.75rem;
+}
+
+@media (max-width: 40rem) {
+  .whatif > button,
+  .whatif__result .actions button {
+    width: 100%;
+  }
+}
+
 /* ---------- Staged subtasks ---------- */
 
 .assignments .stages {
