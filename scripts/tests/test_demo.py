@@ -240,6 +240,7 @@ class PinningTests(unittest.TestCase):
         """Send one request through the wrapper and return its Cookie header."""
         seen: list[Scope] = []
         self.set_cookies: list[bytes] = []
+        self.cache_controls: list[bytes] = []
 
         async def app(scope: Scope, receive: Receive, send: Send) -> None:
             """Record the scope the wrapped app receives."""
@@ -253,9 +254,12 @@ class PinningTests(unittest.TestCase):
             return {"type": "http.request"}
 
         async def send(message: Message) -> None:
-            """Collect any Set-Cookie header the wrapper adds to the response."""
+            """Collect the Set-Cookie and Cache-Control headers of the response."""
             self.set_cookies += [
                 v for k, v in message.get("headers", []) if k == b"set-cookie"
+            ]
+            self.cache_controls += [
+                v for k, v in message.get("headers", []) if k == b"cache-control"
             ]
 
         headers = [(b"host", b"x")] + ([(b"cookie", cookie)] if cookie else [])
@@ -283,6 +287,17 @@ class PinningTests(unittest.TestCase):
         self.assertIn(b"HttpOnly", self.set_cookies[0])
         self.cookie_for()
         self.assertEqual(self.set_cookies, [])
+
+    def test_workspace_pages_are_never_cached(self) -> None:
+        """A cached ``?demo=`` page would skip Set-Cookie when it is reopened.
+
+        The browser would then keep the previous workspace's cookie, so
+        reopening scenario 1 after scenario 3 showed scenario 3.
+        """
+        self.cookie_for(b"demo=fresh")
+        self.assertEqual(self.cache_controls, [b"no-store"])
+        self.cookie_for()
+        self.assertEqual(self.cache_controls, [])
 
     def test_held_demo_cookie_is_kept(self) -> None:
         """API calls without the query stay in the workspace the page opened."""
