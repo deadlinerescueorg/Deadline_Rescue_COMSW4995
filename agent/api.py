@@ -586,7 +586,7 @@ def extension_draft(
         reason = extension.Reason.BUSY
     else:
         try:
-            reply = settings.chat_model(transport, timeout_from_env()).complete(
+            reply = settings.chat_model(transport, extension.draft_timeout()).complete(
                 extension.build_prompt(facts), ()
             )
         except ModelError as error:
