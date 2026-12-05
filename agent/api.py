@@ -713,13 +713,14 @@ def apply(
     try:
         refresh_plan(ctx)
     except ToolError as error:
-        return ApplyResult(settled, plan_error=error.detail)
+        # English keeps the model-facing detail it always showed; Spanish gets
+        # the student's wording when the failure has one.
+        shown = (error.student or error.detail) if lang == "es" else error.detail
+        return ApplyResult(settled, plan_error=shown)
     except Exception:
         # The change is committed; report the replanning failure instead of a 500.
         logger.exception("Replanning after an applied proposal failed")
-        return ApplyResult(
-            settled, plan_error="Replanning failed unexpectedly. Try Replan schedule."
-        )
+        return ApplyResult(settled, plan_error=AGENT_ERRORS.text(lang, "replan_failed"))
     return ApplyResult(settled, ctx.plan, ctx.explanation)
 
 

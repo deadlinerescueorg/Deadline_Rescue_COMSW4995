@@ -56,6 +56,7 @@ from scheduling.api import (
     workspace_revision,
 )
 from scheduling.constraints import BlockedTime, StudentConstraints
+from scheduling.explain import status_text
 from scheduling.export import StoredPlanVersion
 from scheduling.pace_report import build_report
 from scheduling.plan_store import PlanStore
@@ -162,10 +163,16 @@ class ToolError(Exception):
         retryable: bool = True,
         summary: str | None = None,
         refusal: bool = False,
+        student: str | None = None,
     ) -> None:
-        """Keep the model-facing message, a log summary, and how to treat it."""
+        """Keep the model-facing message, a log summary, and how to treat it.
+
+        ``student`` is the same failure worded for the student in their own
+        language, when the caller knows it (the apply response shows it).
+        """
         super().__init__(detail)
         self.detail = detail
+        self.student = student
         self.retryable = retryable
         self.summary = summary or detail
         self.refusal = refusal
@@ -389,6 +396,8 @@ def _http_failure(error: HTTPException) -> ToolError:
         "The request was rejected:\n" + fence(detail, source="server message"),
         retryable=error.status_code >= SERVER_ERROR,
         summary=detail,
+        # The route already wrote its message in the turn's language.
+        student=detail,
     )
 
 
@@ -760,7 +769,10 @@ def _plan_report(ctx: ToolContext, draft: Draft) -> str:
     preview = draft.preview
     status = preview.result.status
     if status in (SolveStatus.SOLVER_ERROR, SolveStatus.INVALID_PLAN):
-        raise ToolError(STATUS_TEXT[status])
+        raise ToolError(
+            STATUS_TEXT[status],
+            student=status_text(status, lang=ctx.language or "en"),
+        )
     ctx.plan = preview
     ctx.planned.append(status)
     if preview.version_id:
