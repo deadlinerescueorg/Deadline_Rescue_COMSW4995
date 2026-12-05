@@ -19,12 +19,15 @@ import httpx2
 from fastapi.testclient import TestClient
 
 from agent.api import app, provider_transport
-from agent.byok import KEY_HEADER, MODEL_HEADER, PROVIDER_HEADER
+from agent.byok import KEY_HEADER, MODEL_HEADER, PROVIDER_HEADER, UserModelSettings
 from agent.extension import (
+    DRAFT_TIMEOUT_ENV,
+    DRAFT_TIMEOUT_SECONDS,
     Facts,
     Reason,
     check_paragraph,
     clean_field,
+    draft_timeout,
     suggest_deadline,
     template_paragraph,
     when_text,
@@ -207,6 +210,35 @@ class ExtensionDraftTests(ExtensionHarness):
         """A typo in the key is a 422, as in chat."""
         bad = {**HEADERS, KEY_HEADER: "short"}
         self.assertEqual(self.draft(headers=bad).status_code, 422)
+
+    def test_the_draft_gets_its_own_longer_deadline(self) -> None:
+        """Gemini 3 Flash needs about 35 s, so the draft is not held to chat's 30."""
+        seen: list[float] = []
+        build = UserModelSettings.chat_model
+
+        def spy(
+            settings: UserModelSettings,
+            transport: httpx2.BaseTransport | None = None,
+            timeout_seconds: float = 0.0,
+            *args: int,
+        ) -> object:
+            seen.append(timeout_seconds)
+            return build(settings, transport, timeout_seconds, *args)
+
+        with patch.object(UserModelSettings, "chat_model", spy):
+            self.assertEqual(self.draft().json()["source"], "assistant")
+        self.assertEqual(seen, [DRAFT_TIMEOUT_SECONDS])
+        self.assertGreater(DRAFT_TIMEOUT_SECONDS, 60)
+
+    def test_the_draft_deadline_can_be_overridden_from_the_environment(self) -> None:
+        """Bad or out-of-range values fall back to the default."""
+        self.assertEqual(draft_timeout({}), DRAFT_TIMEOUT_SECONDS)
+        self.assertEqual(draft_timeout({DRAFT_TIMEOUT_ENV: "45"}), 45.0)
+        for bad in ("soon", "0", "-3", "9999"):
+            with self.subTest(bad=bad):
+                self.assertEqual(
+                    draft_timeout({DRAFT_TIMEOUT_ENV: bad}), DRAFT_TIMEOUT_SECONDS
+                )
 
     def test_model_errors_fall_back_to_the_template(self) -> None:
         """A provider failure still gives the student an email."""

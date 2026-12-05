@@ -229,6 +229,7 @@ The server needs no model key. The first four variables are read only by the eva
 | `GEMINI_API_KEY` | Evaluations only. Google AI Studio credential (see [Using Gemini](#using-gemini)). |
 | `DEADLINE_AGENT_MODEL` | Evaluations only. A tool-capable model ID for the provider. For OpenRouter, a `:free` variant keeps the free-model configuration the proposal requires; the project uses `nvidia/nemotron-3-ultra-550b-a55b:free` (see below). For Gemini it defaults to `gemini-3-flash-preview`. |
 | `DEADLINE_AGENT_TIMEOUT` | Optional per-call timeout in seconds (default 30, at most 120), enforced as the total deadline of one model call. |
+| `DEADLINE_DRAFT_TIMEOUT` | Optional total deadline in seconds for the extension-email draft's model call (default 90, at most 240; other values fall back to 90). Gemini 3 Flash needs about 35 s, longer than chat's default. On timeout the fixed template is returned. |
 | `DEADLINE_AGENT_DB` | Agent memory SQLite path (default `deadline-agent.sqlite3`). It also holds the per-workspace turn counts for rate limiting. Older databases gain the proposal claim-time column in place. |
 | `DEADLINE_AGENT_DAILY_TURNS` | Optional server-wide cap on chat turns per sliding day, counted across every workspace (for example `200`, to bound load on the server). Unset, malformed or non-positive means no shared cap; the per-workspace limits still apply. |
 | `DEADLINE_IDENTITY_HEADER` | Optional trusted header carrying the authenticated identity (see above). |
