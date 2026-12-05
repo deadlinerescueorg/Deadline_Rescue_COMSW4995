@@ -368,7 +368,7 @@ version 4). The session id is `task_id@UTC start`.
   check-ins, so a reload does not re-prompt. `PlanStore.delete_owner`, and so
   **Delete all my data**, removes them.
 - **Replan offer.** After `missed` or `partly`, and after `done` on the plan's
-  last session, the UI offers **Replan the rest of my week**, which calls the
+  last session, the UI offers **Fit the rest into my week**, which calls the
   existing replan and shows its explanations.
 
 ## 6. Guardrails against the proposal

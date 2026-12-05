@@ -3,7 +3,13 @@
 import unittest
 from datetime import UTC, date, datetime, timedelta
 
-from scheduling.explain import capacity_shortfalls, explain_changes
+from scheduling.explain import (
+    capacity_shortfalls,
+    duration_words,
+    explain_changes,
+    local_label,
+    local_range,
+)
 from scheduling.models import (
     BusyInterval,
     ScheduleRequest,
@@ -34,6 +40,38 @@ def request(
         busy=busy,
         study_windows=study_windows,
     )
+
+
+class HumaneFormatTests(unittest.TestCase):
+    """Durations and times read the way the UI shows them."""
+
+    def test_durations_use_words_and_drop_empty_parts(self) -> None:
+        """Hours and minutes in words; minutes alone under an hour."""
+        self.assertEqual(duration_words(1020), "17 hours")
+        self.assertEqual(duration_words(150), "2 hours 30 minutes")
+        self.assertEqual(duration_words(60), "1 hour")
+        self.assertEqual(duration_words(75), "1 hour 15 minutes")
+        self.assertEqual(duration_words(45), "45 minutes")
+        self.assertEqual(duration_words(1), "1 minute")
+
+    def test_times_are_twelve_hour_with_am_pm(self) -> None:
+        """Labels match the UI ("Fri, Dec 11, 9:00 AM") with no zero padding."""
+        zone = "America/New_York"
+        morning = datetime(2026, 12, 11, 14, tzinfo=UTC)
+        self.assertEqual(local_label(morning, zone), "Fri, Dec 11, 9:00 AM")
+        noon = datetime(2026, 12, 4, 17, 5, tzinfo=UTC)
+        self.assertEqual(local_label(noon, zone), "Fri, Dec 4, 12:05 PM")
+        midnight = datetime(2026, 12, 4, 5, tzinfo=UTC)
+        self.assertEqual(local_label(midnight, zone), "Fri, Dec 4, 12:00 AM")
+
+    def test_ranges_share_one_meridiem_when_they_can(self) -> None:
+        """A range inside one half of the day names AM or PM once."""
+        zone = "America/New_York"
+        start = datetime(2026, 12, 11, 15, tzinfo=UTC)
+        across = Session("a", start, start + timedelta(hours=4))
+        self.assertEqual(local_range(across, zone), "Fri, Dec 11, 10:00 AM-2:00 PM")
+        within = Session("a", start, start + timedelta(hours=1))
+        self.assertEqual(local_range(within, zone), "Fri, Dec 11, 10:00-11:00 AM")
 
 
 class MoveReasonTests(unittest.TestCase):
@@ -85,8 +123,8 @@ class GroupedChangeTests(unittest.TestCase):
         (line,) = explain_changes(diff, request(), {"a": "Lab Report 4"})
         self.assertEqual(
             line,
-            "Lab Report 4: moved from Wed Nov 25 15:00-17:00 to "
-            "Wed Nov 25 19:00-21:00 because other changes needed that time.",
+            "Lab Report 4: moved from Wed, Nov 25, 3:00-5:00 PM to "
+            "Wed, Nov 25, 7:00-9:00 PM because other changes needed that time.",
         )
 
     def test_added_and_removed_runs_are_grouped_in_start_order(self) -> None:
@@ -101,9 +139,9 @@ class GroupedChangeTests(unittest.TestCase):
         self.assertEqual(
             lines,
             [
-                "Essay: added Wed Nov 25 15:00-16:00.",
-                "Quiz: added Wed Nov 25 15:00-15:30.",
-                "Essay: removed Wed Nov 25 18:00-19:30; it is no longer needed "
+                "Essay: added Wed, Nov 25, 3:00-4:00 PM.",
+                "Quiz: added Wed, Nov 25, 3:00-3:30 PM.",
+                "Essay: removed Wed, Nov 25, 6:00-7:30 PM; it is no longer needed "
                 "or no longer fits.",
             ],
         )

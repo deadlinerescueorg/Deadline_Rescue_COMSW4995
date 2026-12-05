@@ -104,16 +104,17 @@ refresh.**
    **Done**, **Partly** (15, 30 or 45 minutes, or **Other minutes**) and
    **Missed**.
 2. Say: "I missed yesterday's session, so some of this work is not done."
-   Select **Missed** on the first row. Expected: "No problem, it happens. Want
-   to fit the rest into your week?" and the row disappears. After a reload
-   it does not come back. (**Done** would log the session's minutes instead.)
-3. Select **Replan the rest of my week** right away. The offer is not kept
+   Select **Missed** on the first row. Expected: "No problem, it happens." with
+   one button, **Fit the rest into my week**, and the row disappears. After a
+   reload it does not come back. (**Done** would log the session's minutes
+   instead.)
+3. Select **Fit the rest into my week** right away. The offer is not kept
    across a reload; after one, use **Replan, keeping what I can**, which is
    the same replan and is shown whenever the plan needs a refresh.
 4. Expected: status **Draft ready. Look it over, then approve it.** Most
    upcoming sessions are unchanged; open **About this plan**: one line moves
    the lines are mostly "added" lines for the missed work ("Problem Set 3: added
-   Mon Dec 07 14:30-15:00."); depending on the hour, one line may instead move a
+   Mon, Dec 7, 2:30-3:00 PM."); depending on the hour, one line may instead move a
    session ("... moved from ... because other changes needed that time."). The
    **What changed from the previous version** list under the grid shows the
    same changes.
@@ -160,7 +161,7 @@ saved; **Your assignments** lists four).
 2. Select **Make my plan** (or **Replan**). Expected: hero **This stretch is
    tight, but there are options.**, the notice **The work doesn’t fit in these
    two weeks as things stand.**, and an explanation such as "Work due by ...
-   needs 1020 minutes, but only 960 minutes of study time remain before then."
+   needs 17 hours, but only 16 hours of study time remain before then."
 3. Under **Ways to make it fit**, select **Allow up to 6 h a day** (hint:
    "Your limit is 4 h a day now."). **Study from 7 AM to 11 PM** is also offered.
    The plan is remade automatically: **Here’s your plan**. Say: "One click and
@@ -197,7 +198,7 @@ and the plan still fits at 6 hours.
 
 Everything above runs without the chat model: intake, planning, approval,
 download, replan and the one-click fixes are deterministic. For scenario 2
-without chat, use **Missed** then **Replan the rest of my week**, as written.
+without chat, use **Missed** then **Fit the rest into my week**, as written.
 Scenario 3's **Ask the assistant what to change** button needs the model; skip
 it and say so.
 

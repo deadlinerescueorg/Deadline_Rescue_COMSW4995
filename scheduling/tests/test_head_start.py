@@ -401,13 +401,13 @@ class ExplanationTests(unittest.TestCase):
         self.assertEqual(
             lines,
             [
-                "A head start on Thesis, due Mon Jan 04: 20 h of its 40 h in "
-                "these two weeks, its fair share of the time until then.",
-                "A head start on Essay, due Mon Dec 28: 30 min of its 1 h in "
-                "these two weeks. A fair share is 1 h, but the rest doesn't "
+                "A head start on Thesis, due Mon, Jan 4: 20 hours of its 40 hours "
+                "in these two weeks, its fair share of the time until then.",
+                "A head start on Essay, due Mon, Dec 28: 30 minutes of its 1 hour "
+                "in these two weeks. A fair share is 1 hour, but the rest doesn't "
                 "fit in the free daytime left, since head starts come after "
                 "work due sooner and keep days to six hours.",
-                "No head start on an assignment, due Mon Jan 18, yet: no free "
+                "No head start on an assignment, due Mon, Jan 18, yet: no free "
                 "daytime is left, since head starts come after work due "
                 "sooner and keep days to six hours.",
             ],

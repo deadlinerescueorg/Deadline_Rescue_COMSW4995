@@ -52,9 +52,29 @@ class Shortfall:
     task_ids: tuple[str, ...]
 
 
+HALF_DAY = 12  # Hours on a 12-hour clock face.
+
+
 def local_label(value: datetime, timezone: str) -> str:
-    """Format an instant as a short local label such as ``Wed Nov 25 09:30``."""
-    return value.astimezone(ZoneInfo(timezone)).strftime("%a %b %d %H:%M")
+    """Format an instant as a local label such as ``Wed, Nov 25, 9:30 AM``."""
+    local = value.astimezone(ZoneInfo(timezone))
+    return f"{local_day(local)}, {_clock(local)}"
+
+
+def local_day(value: datetime) -> str:
+    """Format a local date as ``Wed, Nov 25`` (no zero padding, as the UI shows)."""
+    return f"{value:%a}, {value:%b} {value.day}"
+
+
+def _clock(value: datetime, *, meridiem: bool = True) -> str:
+    """Format a local time as ``9:30 AM`` (``9:30`` when ``meridiem`` is off)."""
+    text = f"{value.hour % HALF_DAY or HALF_DAY}:{value.minute:02d}"
+    return f"{text} {'AM' if _is_am(value) else 'PM'}" if meridiem else text
+
+
+def _is_am(value: datetime) -> bool:
+    """Whether a local time falls before noon."""
+    return value.hour < HALF_DAY
 
 
 def _max_blocks(
@@ -166,14 +186,30 @@ def explain_infeasible(request: ScheduleRequest, titles: Mapping[str, str]) -> s
     missing = first.required_minutes - first.available_minutes
     return (
         f"Work due by {local_label(first.due, request.timezone)} ({names}) needs "
-        f"{first.required_minutes} minutes, but only {first.available_minutes} "
-        f"minutes of study time remain before then. About {missing} more minutes "
-        "would need to be freed, or a deadline, estimate or daily limit changed."
+        f"{duration_words(first.required_minutes)}, but only "
+        f"{duration_words(first.available_minutes)} of study time remain before "
+        f"then. About {duration_words(missing)} more would need to be freed, or "
+        "a deadline, estimate or daily limit changed."
     )
 
 
+def duration_words(minutes: int) -> str:
+    """Format minutes in words: ``17 hours``, ``2 hours 30 minutes``, ``45 minutes``."""
+    hours, rest = divmod(minutes, 60)
+    parts = []
+    if hours:
+        parts.append(f"{hours} hour{'s' if hours != 1 else ''}")
+    if rest or not hours:
+        parts.append(f"{rest} minute{'s' if rest != 1 else ''}")
+    return " ".join(parts)
+
+
 def duration(minutes: int) -> str:
-    """Format minutes as a short duration such as ``45 min`` or ``1 h 30 min``."""
+    """Format minutes tersely (``45 min``, ``1 h 30 min``) for email-draft facts.
+
+    The extension-email validator matches these exact forms; student-facing
+    explanations use ``duration_words`` instead.
+    """
     hours, rest = divmod(minutes, 60)
     if not hours:
         return f"{rest} min"
@@ -228,8 +264,8 @@ def explain_triage(
         if not item.planned_minutes
         else (
             f"{titles.get(item.task_id, 'an assignment')} gets "
-            f"{duration(item.planned_minutes)} of its "
-            f"{duration(item.remaining_minutes)}"
+            f"{duration_words(item.planned_minutes)} of its "
+            f"{duration_words(item.remaining_minutes)}"
         )
         for item in shortfalls
     ]
@@ -239,8 +275,8 @@ def explain_triage(
         first = capacity[0]
         reason = (
             f"the work due by {local_label(first.due, request.timezone)} needs "
-            f"{duration(first.required_minutes)}, but only "
-            f"{duration(first.available_minutes)} of study time is free before "
+            f"{duration_words(first.required_minutes)}, but only "
+            f"{duration_words(first.available_minutes)} of study time is free before "
             "then."
         )
     else:
@@ -276,7 +312,7 @@ def explain_head_starts(
         if not item.target_minutes:
             continue
         name = titles.get(item.task_id, "an assignment")
-        due = item.due.astimezone(ZoneInfo(request.timezone)).strftime("%a %b %d")
+        due = local_day(item.due.astimezone(ZoneInfo(request.timezone)))
         # The free daytime can run out for many reasons (busy time, study
         # hours, the daily limit, work due sooner, the six-hour day), so the
         # reason names the rules head starts follow, not one binding limit.
@@ -290,12 +326,13 @@ def explain_head_starts(
             )
             continue
         lead = (
-            f"A head start on {name}, due {due}: {duration(item.planned_minutes)} "
-            f"of its {duration(item.remaining_minutes)} in these two weeks"
+            f"A head start on {name}, due {due}: "
+            f"{duration_words(item.planned_minutes)} of its "
+            f"{duration_words(item.remaining_minutes)} in these two weeks"
         )
         if item.missing_blocks:
             lines.append(
-                f"{lead}. A fair share is {duration(item.target_minutes)}, but "
+                f"{lead}. A fair share is {duration_words(item.target_minutes)}, but "
                 f"the rest doesn't fit in the free daytime left, {rule}"
             )
         else:
@@ -336,13 +373,17 @@ def _move_reason(previous: Session, request: ScheduleRequest) -> str:
 
 
 def local_range(session: Session, timezone: str) -> str:
-    """Format a session as ``Wed Nov 25 14:00-16:00`` (end date added if it differs)."""
+    """Format a session as ``Wed, Nov 25, 2:00-4:00 PM``.
+
+    AM or PM is named once when both ends share it; the end gets its own date
+    when it falls on another day.
+    """
     zone = ZoneInfo(timezone)
     start, end = session.start.astimezone(zone), session.end.astimezone(zone)
-    end_text = (
-        f"{end:%H:%M}" if end.date() == start.date() else local_label(end, timezone)
-    )
-    return f"{local_label(start, timezone)}-{end_text}"
+    if end.date() != start.date():
+        return f"{local_label(start, timezone)}-{local_label(end, timezone)}"
+    shared = _is_am(start) == _is_am(end)
+    return f"{local_day(start)}, {_clock(start, meridiem=not shared)}-{_clock(end)}"
 
 
 def _merged(sessions: Sequence[Session]) -> list[Session]:

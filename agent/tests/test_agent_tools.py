@@ -463,7 +463,7 @@ class ExplainTests(unittest.TestCase):
             (shortfall.required_minutes, shortfall.available_minutes), (240, 120)
         )
         self.assertIn(
-            "only 120 minutes",
+            "only 2 hours",
             explain_infeasible(self.request(daily_max_minutes=120), {"a": "Essay"}),
         )
         self.assertEqual(capacity_shortfalls(self.request()), [])

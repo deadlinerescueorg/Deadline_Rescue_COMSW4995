@@ -17,8 +17,24 @@
     // Blocked storage or a damaged value: use the default.
   }
   const root = document.documentElement;
-  root.dataset.theme = modes.includes(saved?.mode) ? saved.mode : "system";
-  root.dataset.palette = palettes.includes(saved?.palette)
-    ? saved.palette
-    : "green";
+  const mode = modes.includes(saved?.mode) ? saved.mode : "system";
+  const palette = palettes.includes(saved?.palette) ? saved.palette : "green";
+  root.dataset.theme = mode;
+  root.dataset.palette = palette;
+
+  // Browser chrome colour: each palette's page colour (copy of THEME_COLORS
+  // in src/theme.js). "system" keeps each tag on its own media side; a pinned
+  // mode sets both tags to that mode's colour.
+  const colors = {
+    green: { light: "#e9f0ec", dark: "#111c18" },
+    blue: { light: "#e9eff5", dark: "#0f1720" },
+    purple: { light: "#efecf4", dark: "#16121d" },
+    pink: { light: "#f6eef2", dark: "#1c1318" },
+  }[palette];
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+    const side = (meta.getAttribute("media") || "").includes("dark")
+      ? "dark"
+      : "light";
+    meta.setAttribute("content", colors[mode === "system" ? side : mode]);
+  }
 })();
