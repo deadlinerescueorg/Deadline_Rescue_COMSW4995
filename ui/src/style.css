@@ -1086,6 +1086,60 @@ summary {
   font-weight: 500;
 }
 
+/* Settings -> Rest: days off as a row of chips, meals and study times. */
+.rest-settings fieldset fieldset {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  padding: 0.25rem 0.9rem 0.75rem;
+  margin: 0.75rem 0;
+}
+
+.day-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.day-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.65rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--paper);
+  cursor: pointer;
+}
+
+.day-toggle:has(input:checked) {
+  background: var(--pine);
+  border-color: var(--pine);
+  color: var(--on-pine);
+}
+
+.day-toggle:has(input:focus-visible) {
+  outline: 2px solid var(--pine-strong);
+  outline-offset: 2px;
+}
+
+.day-toggle:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.meal-row,
+.time-rule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin: 0.5rem 0;
+}
+
+.rest-once {
+  margin-top: 0.5rem;
+}
+
 /* ---------- Planning assistant ---------- */
 
 .assistant {

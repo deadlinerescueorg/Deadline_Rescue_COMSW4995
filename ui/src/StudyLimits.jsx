@@ -15,9 +15,16 @@
  * time zone, so changing the zone re-displays the same instants instead of
  * silently shifting them. The panel hides itself when the server has no
  * constraints route (404/405).
+ *
+ * The same record carries the rest rules (`rest`), edited by the Rest
+ * section rendered just after this one (see RestSettings). Both save against
+ * one shared revision held here, so saving one never looks like "another tab
+ * changed it" to the other. This form's PUT leaves `rest` out, which keeps
+ * the saved rest rules as they are. `restFocus` opens Rest directly.
  */
 import { useEffect, useId, useState } from "react";
 import { isMissingRoute, json, requestJson } from "./api.js";
+import RestSettings from "./RestSettings.jsx";
 import SectionStatus from "./SectionStatus.jsx";
 import { durationShort, zoneName } from "./plan.js";
 import { isoToZonedLocal, newId, zonedToIso } from "./time.js";
@@ -86,6 +93,7 @@ export default function StudyLimits({
   run,
   onSaved,
   feedback,
+  restFocus = 0,
 }) {
   const titleId = useId();
   const dailyId = useId();
@@ -94,7 +102,20 @@ export default function StudyLimits({
   const [attempt, setAttempt] = useState(0);
   const [form, setForm] = useState(() => toForm(null));
   // Revision of the limits the form was loaded from (undefined: server has none).
+  // The Rest section saves against the same revision, so it lives here.
   const [revision, setRevision] = useState(undefined);
+  // Saved rest rules, or null when the server has none to edit.
+  const [rest, setRest] = useState(null);
+  // Bumped when the rest rules are reloaded from elsewhere, to reset that form.
+  const [restLoads, setRestLoads] = useState(0);
+
+  /** Take in a whole limits record, as loaded after another tab saved. */
+  function reload(latest) {
+    setForm(toForm(latest));
+    setRevision(latest?.revision);
+    setRest(latest?.rest ?? null);
+    setRestLoads((n) => n + 1);
+  }
 
   useEffect(() => {
     let active = true;
@@ -103,6 +124,7 @@ export default function StudyLimits({
         if (!active) return;
         setForm(toForm(data));
         setRevision(data?.revision);
+        setRest(data?.rest ?? null);
         setState("ready");
       },
       (e) => {
@@ -138,9 +160,7 @@ export default function StudyLimits({
         } catch (e) {
           if (e?.status !== 409) throw e;
           // Another tab saved first: show its limits rather than overwrite.
-          const latest = await requestJson(CONSTRAINTS);
-          setForm(toForm(latest));
-          setRevision(latest?.revision);
+          reload(await requestJson(CONSTRAINTS));
           throw new Error(CHANGED_ELSEWHERE, { cause: e });
         }
         setForm(toForm(saved ?? body));
@@ -167,7 +187,7 @@ export default function StudyLimits({
   // Keep an unusual saved value (say 30 minutes) reachable on the slider.
   const sliderMin = Math.min(SLIDER_MIN, daily ?? SLIDER_MIN);
   const sliderMax = Math.max(SLIDER_MAX, daily ?? SLIDER_MAX);
-  return (
+  const limitsPanel = (
     <section aria-labelledby={titleId} className="panel">
       <h2 id={titleId} tabIndex={-1}>
         Study limits
@@ -338,5 +358,31 @@ export default function StudyLimits({
       )}
       <SectionStatus section="limits" feedback={feedback} />
     </section>
+  );
+  return (
+    <>
+      {limitsPanel}
+      {state === "ready" && rest && (
+        <RestSettings
+          key={restLoads}
+          saved={rest}
+          revision={revision}
+          disabled={disabled}
+          run={run}
+          onSaved={async (record) => {
+            setRevision(record?.revision);
+            setRest(record?.rest ?? rest);
+            await onSaved();
+          }}
+          onReloaded={(latest) => {
+            setForm(toForm(latest));
+            setRevision(latest?.revision);
+            setRest(latest?.rest ?? null);
+          }}
+          feedback={feedback}
+          focusNonce={restFocus}
+        />
+      )}
+    </>
   );
 }
