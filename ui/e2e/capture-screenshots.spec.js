@@ -7,11 +7,11 @@
  *
  *     cd ui
  *     CAPTURE_SCREENSHOTS=1 E2E_PORT=8461 npx playwright test e2e/capture-screenshots.spec.js
- *     ../scripts/optimize-screenshots.sh   # raw PNGs -> docs/screenshots/*.png
+ *     ../scripts/optimize-screenshots.sh   # raw files -> docs/screenshots/*.png
  *
  * Only the demo seed's own data appears (no personal data), at the suite's
  * frozen clock and time zone, so every capture shows the same screens. The raw
- * PNGs go to `E2E_SHOTS_DIR` (default `/tmp/deadline-rescue-shots`); the
+ * images go to `E2E_SHOTS_DIR` (default `/tmp/deadline-rescue-shots`); the
  * script above shrinks them into `docs/screenshots/`.
  */
 import { mkdirSync, readFileSync } from "node:fs";

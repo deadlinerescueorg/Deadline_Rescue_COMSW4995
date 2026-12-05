@@ -3,7 +3,7 @@
 #
 # Usage: scripts/optimize-screenshots.sh [RAW_DIR]
 #
-# RAW_DIR (default /tmp/deadline-rescue-shots) holds the PNGs written by
+# RAW_DIR (default /tmp/deadline-rescue-shots) holds the PNG files written by
 # ui/e2e/capture-screenshots.spec.js. Each one is reduced to a 128-colour
 # palette PNG with ffmpeg (the UI is flat colour and text, so nothing visible
 # is lost) and written to docs/screenshots/ under the same name.
