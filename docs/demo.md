@@ -252,6 +252,16 @@ clearing the rules):
    Rechecking your plan." and then a new draft to look over. Clear the rule in
    **Rest** afterwards.
 
+### Optional: the Spanish interface
+
+In any workspace, open **Settings → Language** and select **Español**. Expected:
+the Settings panel, the headline, the weekly schedule and every button switch to
+Spanish at once, times move to a 24-hour clock ("16:00" instead of "4:00 PM"),
+and the notes the server writes (the "About this plan" explanation, what-if
+summaries, the weekly recap) arrive in Spanish after the next refresh. Say: "The
+choice is kept on this device and overrides the browser's language." Select
+**Usar el de mi navegador** (Match my browser) to return to the default.
+
 ## No network / quota fallback
 
 Everything above runs without the chat model: intake, planning, approval,
