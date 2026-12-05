@@ -225,7 +225,12 @@ class ExtensionDraftTests(ExtensionHarness):
             seen.append(timeout_seconds)
             return build(settings, transport, timeout_seconds, *args)
 
-        with patch.object(UserModelSettings, "chat_model", spy):
+        # A runner-level override must not change what the default is tested as.
+        env = {k: v for k, v in os.environ.items() if k != DRAFT_TIMEOUT_ENV}
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch.object(UserModelSettings, "chat_model", spy),
+        ):
             self.assertEqual(self.draft().json()["source"], "assistant")
         self.assertEqual(seen, [DRAFT_TIMEOUT_SECONDS])
         self.assertGreater(DRAFT_TIMEOUT_SECONDS, 60)
