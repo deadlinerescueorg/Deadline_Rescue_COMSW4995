@@ -20,7 +20,7 @@ import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from io import BytesIO
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
@@ -34,6 +34,7 @@ from pydantic import (
     Field,
     StringConstraints,
     ValidationError,
+    model_validator,
 )
 from pydantic_core import PydanticCustomError
 
@@ -65,7 +66,7 @@ from scheduling.validation import head_start_progress, validate_schedule
 from .explain import STATUS_TEXT, explain_infeasible
 from .guardrails import clip, fence, injection_signals
 from .memory import AgentStore, Proposal
-from .messages import Lang
+from .messages import Lang, text
 from .sources import (
     Citation,
     Passage,
@@ -123,6 +124,9 @@ class ToolContext:
     proposals: list[Proposal] = field(default_factory=list)
     candidates: list[Candidate] = field(default_factory=list)
     clarification: str | None = None
+    # The student's message this turn, used only to check that a deadline's
+    # time of day was stated and not copied from the old deadline.
+    message: str = ""
     download_url: str | None = None
     flags: list[str] = field(default_factory=list)
     superseded: list[Proposal] = field(default_factory=list)
@@ -254,15 +258,55 @@ def _with_time(value: object) -> object:
 DateTime = Annotated[datetime, BeforeValidator(_with_time)]
 
 
+_DATE_TEXT = re.compile(r"\d{4}-\d{2}-\d{2}")
+_TIME_TEXT = re.compile(r"\d{1,2}:\d{2}")
+
+
+def _date_text(value: object) -> object:
+    """Accept only a ``YYYY-MM-DD`` string, never a number read as a timestamp."""
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if not isinstance(value, str) or not _DATE_TEXT.fullmatch(value.strip()):
+        raise ValueError("Give the date as a string, YYYY-MM-DD.")
+    return value.strip()
+
+
+def _time_text(value: object) -> object:
+    """Accept only an ``HH:MM`` string, never a number or a date-time."""
+    if isinstance(value, time):
+        return value
+    if not isinstance(value, str) or not _TIME_TEXT.fullmatch(value.strip()):
+        raise ValueError("Give the time as a string, HH:MM (24-hour).")
+    return value.strip()
+
+
 class TaskUpdateArgs(_Args):
-    """A revised estimate and/or deadline for one confirmed task."""
+    """A revised estimate and/or deadline for one confirmed task.
+
+    The deadline is two fields so the server can tell whether the student
+    stated a time: ``due_time`` is omitted when they gave only a date, and the
+    server then asks instead of keeping the old deadline's time of day.
+    """
 
     task_id: UUID
     total_minutes: int | None = Field(default=None, gt=0, le=20_160)
-    due_local: DateTime | None = Field(
+    due_date: Annotated[date, BeforeValidator(_date_text)] | None = Field(
         default=None,
-        description="New deadline as local wall-clock time, YYYY-MM-DDTHH:MM.",
+        description="New deadline date, YYYY-MM-DD, in the task's own time zone.",
     )
+    due_time: Annotated[time, BeforeValidator(_time_text)] | None = Field(
+        default=None,
+        description="Deadline time of day, HH:MM (24-hour). Include it ONLY "
+        "if the student said it; never copy the old deadline's time or guess. "
+        "Omit it when they gave only a date and the server will ask them.",
+    )
+
+    @model_validator(mode="after")
+    def _time_needs_date(self) -> "TaskUpdateArgs":
+        """A time of day without a date does not name a deadline."""
+        if self.due_time is not None and self.due_date is None:
+            raise ValueError("due_time needs due_date as well.")
+        return self
 
 
 class BlockArgs(_Args):
@@ -436,6 +480,8 @@ def get_workspace(ctx: ToolContext, _: NoArgs) -> str:
             "title": task["title"],
             "course": task["course"],
             "due": _local(task["due"], ctx.timezone),
+            # A deadline's date and time are given in this zone.
+            "task_timezone": task["timezone"],
             "remaining_minutes": task["minutes"],
             "completed_minutes": task["completed_minutes"],
             "priority": task["priority"],
@@ -981,11 +1027,53 @@ def propose_progress(ctx: ToolContext, args: ProgressArgs) -> str:
     )
 
 
+# A clock time as a student writes it: "5 pm", "5:30pm", "17:00", "noon", or
+# the Spanish "las 5", "17 h", "mediodía" / "medianoche".
+_CLOCK_TIME = re.compile(
+    r"\d{1,2}:\d{2}|\b\d{1,2}\s*(?:[ap]\.?\s?m\b|h\b|hrs?\b)|\b(?:noon|midnight)\b"
+    r"|\b(?:las?|a\s+la)\s+(?:\d{1,2}|una|dos|tres|cuatro|cinco|seis|siete|ocho"
+    r"|nueve|diez|once|doce)\b|\bmedio\s?d[ií]a\b|\bmedianoche\b"
+    r"|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+    r"\s*(?:[ap]\.?\s?m\b|o'?clock)",
+    re.IGNORECASE,
+)
+
+
+def _copies_old_time(ctx: ToolContext, task: Mapping[str, Any], due_time: time) -> bool:
+    """Whether ``due_time`` is the old deadline's clock time with none stated.
+
+    A model that was told only a date tends to keep the old deadline's time of
+    day (the live evaluation saw "1:00 PM" carried over). The schema asks it to
+    omit ``due_time`` then, but this is the code-level backstop: the old time
+    is accepted only when this turn's student message actually contains a
+    clock time.
+    """
+    old = datetime.fromisoformat(task["due"]).astimezone(ZoneInfo(task["timezone"]))
+    same = (old.hour, old.minute) == (due_time.hour, due_time.minute)
+    return same and _CLOCK_TIME.search(ctx.message) is None
+
+
 def propose_task_update(ctx: ToolContext, args: TaskUpdateArgs) -> str:
     """Propose a revised total estimate and/or deadline for a task."""
     task = _task(ctx, args.task_id)
-    if args.total_minutes is None and args.due_local is None:
+    if args.total_minutes is None and args.due_date is None:
         raise ToolError("Give a new total estimate, a new deadline, or both.")
+    if args.due_date is not None and (
+        args.due_time is None or _copies_old_time(ctx, task, args.due_time)
+    ):
+        # The student gave only a date. Never reuse the old deadline's time of
+        # day: the server asks, in the student's language, and ends the turn.
+        # Nothing is proposed, so the estimate (if any) is re-proposed with the
+        # complete answer on the next turn.
+        _check_year(ctx, datetime.combine(args.due_date, time()))
+        ctx.clarification = text(
+            ctx.language or "en", "ask_due_time", date=args.due_date.isoformat()
+        )
+        return (
+            "No proposal was made: the student gave a date but no time. The "
+            "server is asking them for the time; end the turn without "
+            "guessing one."
+        )
     parts: list[str] = []
     payload: dict[str, Any] = {
         "task_id": str(args.task_id),
@@ -1001,14 +1089,12 @@ def propose_task_update(ctx: ToolContext, args: TaskUpdateArgs) -> str:
             )
         payload["total_minutes"] = args.total_minutes
         parts.append(f"total estimate {args.total_minutes} minutes")
-    if args.due_local is not None:
+    if args.due_date is not None and args.due_time is not None:
         zone = ZoneInfo(task["timezone"])
-        due = args.due_local
+        due = datetime.combine(args.due_date, args.due_time).replace(
+            second=0, microsecond=0
+        )
         _check_year(ctx, due)
-        if due.tzinfo is not None:
-            # An offset-qualified time names an instant; show it in the task's zone.
-            due = due.astimezone(zone)
-        due = due.replace(tzinfo=None, second=0, microsecond=0)
         aware = due.replace(tzinfo=zone)
         if aware.utcoffset() != aware.replace(fold=1).utcoffset():
             raise ToolError(
@@ -1280,7 +1366,10 @@ TOOLS: dict[str, Tool] = {
         ),
         Tool(
             "propose_task_update",
-            "Propose a new total estimate and/or deadline for a confirmed task.",
+            "Propose a new total estimate and/or deadline for a confirmed task. "
+            "Give the deadline as due_date plus due_time. Pass due_time only "
+            "when the student stated it; if they gave just a date, omit it and "
+            "the server asks them for the time (never reuse the old time).",
             TaskUpdateArgs,
             propose_task_update,
         ),

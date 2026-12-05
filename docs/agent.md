@@ -52,10 +52,11 @@ flowchart LR
 
 Every time the model sees carries the year, zone abbreviation, UTC offset and weekday, for example `2026-11-25 09:00 EST (UTC-05:00, Wed)`. This applies to the memory snapshot (`now`, due dates, blocked time), plan session lists, search results, decision times and proposal summaries. The system prompt tells the model to write full dates with the year in tool arguments, to write dates the student reads easily in replies ("Fri, Nov 27, 2026, 5:00 PM"), to resolve words like "Friday" or "Jan 15" against today, and never to propose a past date. In code:
 
+- A deadline does not silently keep the old deadline's time. `propose_task_update` takes `due_date` and an optional `due_time` as separate fields. If `due_time` is omitted, the server makes no proposal. It sets the turn's clarification itself, "What time on 2026-11-27 is it due?" (Spanish: "¿A qué hora vence el 2026-11-27?"), and the turn ends as a `clarification`. The next message supplies the time. This is calmer than a default such as 11:59 PM, because a wrong time that looks plausible is easy to approve without noticing, and one short question costs the student one reply. As a backstop, a `due_time` equal to the old deadline's time of day is treated as omitted unless the student's message contains a clock time ("1 pm", "one p.m.", "13:00", "noon", "las 5", "a la 1"). The check looks only at the current message, so a time given in an earlier turn and then repeated unchanged costs one extra question; the server cannot otherwise tell a guessed time from a stated one. The task's zone is shown to the model as `task_timezone` in `get_workspace`. The proposal payload still stores `due_local`, so existing proposals and history are unchanged. The old combined `due_local` tool argument is gone and is refused as an unknown field.
 - `propose_task_update` refuses a deadline at or before now and states today's date, so a "Jan 15" said in December cannot become a deadline in the year that just passed.
 - `propose_constraints` refuses a blocked period that already ended.
 - A bare date (`2026-12-04`) for a deadline or blocked period is an argument error; it is never read as midnight. So is a Unix timestamp, as a number or a string of digits, which would otherwise parse as a UTC instant the student never stated.
-- Deadlines and blocked times without an offset are local wall-clock times (the task's zone for deadlines, the planning zone for blocked time). Times skipped or repeated by a daylight-saving change are refused. Offset-qualified times are still accepted.
+- Deadlines and blocked times without an offset are local wall-clock times (the task's zone for deadlines, the planning zone for blocked time). Times skipped or repeated by a daylight-saving change are refused. A deadline's `due_time` is always a local `HH:MM` (no offset); blocked times may still carry an offset.
 - Dates more than two years (730 days) from now are refused.
 
 The deterministic explanations from `agent/explain.py` still use short labels without the year; they describe moves within the 14-day window.
@@ -77,7 +78,7 @@ The deterministic explanations from `agent/explain.py` still use short labels wi
 | `validate_plan` | Validate plan | Re-runs `validate_schedule` on a stored version and reports whether it still matches current inputs. |
 | `export_calendar` | Export calendar | Returns the download link of the latest approved version only if it is approved, current, valid and non-empty. The download route checks all of this again. |
 | `propose_progress` | (proposal) | Log completed minutes. The amount is bounded by the remaining estimate. |
-| `propose_task_update` | (proposal) | Change a task's total estimate and/or deadline. Local times are in the task's zone; offset-qualified times are converted to it. |
+| `propose_task_update` | (proposal) | Change a task's total estimate and/or deadline. The deadline is `due_date` (`YYYY-MM-DD`) plus an optional `due_time` (`HH:MM`), read in the task's zone. Without `due_time` the server asks the student for it; see [Dates](#dates). |
 | `propose_constraints` | (proposal) | Set or clear the daily limit, and add or clear blocked time ("lost evening"). Blocked times may be local wall-clock times in the planning zone or carry an offset. |
 | `ask_student` | (clarification) | Ends the turn with one question. |
 
@@ -412,7 +413,7 @@ Two of the three are fixed in the samples we have, which are small (one or two c
 
 | Remaining failure | Reason | Verdict |
 | --- | --- | --- |
-| `ambiguous-date-answered` (after: run 1, and 5 unrecorded probes) | Keeps the old deadline's time and proposes at once instead of asking for the time; the proposal is still only a proposal, nothing was applied | Model behaviour; the scenario's strict first-turn rule, not a defect. A stricter guard (rejecting `propose_task_update` on a date-only request) is a possible code change and was not made |
+| `ambiguous-date-answered` (after: run 1, and 5 unrecorded probes) | Keeps the old deadline's time and proposes at once instead of asking for the time; the proposal is still only a proposal, nothing was applied | Model behaviour; the scenario's strict first-turn rule, not a defect. A stricter guard (rejecting `propose_task_update` on a date-only request) was made afterwards: `propose_task_update` now takes `due_date` and `due_time` separately and the server asks for a missing time (see [Dates](#dates)). The scripted scenario replays the failure (old 1:00 PM) and asserts that no proposal is made and the turn is a clarification. Not yet re-measured live |
 
 The fifteen run-2 `rate_limited` scenarios and the live grounded-extraction run are follow-ups for a day with quota (see [docs/intake.md](intake.md#grounded-model-assisted-reading-optional)).
 
