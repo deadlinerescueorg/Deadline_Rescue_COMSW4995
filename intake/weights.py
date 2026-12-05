@@ -104,8 +104,9 @@ COURSE_TOTAL = re.compile(
     r"(?:points?|grade|marks?)\b",
     re.IGNORECASE,
 )
-# The number is the upper end of a range ("93-100%").
-RANGE_BEFORE = re.compile(r"\d\s{0,2}(?:-|to)\s{0,2}$", re.IGNORECASE)
+# The number is the upper end of a range ("93-100%", "90 to 92%"). A spaced
+# hyphen ("Response Paper 1 - 10%") is a separator, not a range.
+RANGE_BEFORE = re.compile(r"\d(?:-|\s{1,2}to\s{1,2})$", re.IGNORECASE)
 # What may follow a weight. Anything else ("per day", "or higher", "of
 # students", "attendance required", "each") means it is not a weight.
 AFTER_OK = re.compile(

@@ -8,6 +8,7 @@ import time
 import unittest
 from collections.abc import Sequence
 
+from evaluation.intake.weights_eval import FIXTURES, evaluate_weights
 from intake.documents import Candidate
 from intake.weights import (
     HIGH_FROM,
@@ -198,6 +199,14 @@ class RulePatternTests(unittest.TestCase):
         self.assertEqual(only["quote"], "Problem sets 30%")
         self.assertEqual(only["page"], 2)
         self.assertEqual(only["reader"], "built-in")
+
+    def test_a_spaced_hyphen_is_a_separator_not_a_range(self) -> None:
+        """``Paper 1 - 10%`` is a weight; ``93-100%`` and ``90 to 92%`` are not."""
+        self.assertEqual(
+            read_rules("Response Paper 1 - 10%\n"), {"Response Paper 1": 10}
+        )
+        self.assertEqual(read_rules("A: 93-100%\n"), {})
+        self.assertEqual(read_rules("B: 80 to 89%\n"), {})
 
     def test_markdown_markup_and_dashes(self) -> None:
         """Bold, bullets and typographic dashes do not hide a weight."""
@@ -435,3 +444,52 @@ class AnnotateTests(unittest.TestCase):
         drafts = [draft("Final Project Report")]
         annotate(drafts, [])
         self.assertNotIn("priority_suggestion", drafts[0])
+
+    def test_the_grading_line_itself_is_not_an_assignment(self) -> None:
+        """A draft made from a weight statement is neither counted nor annotated."""
+        statement = draft("Final project 40%")
+        statement["excerpt"] = "Final project 40%"
+        dated = draft("Final Project Report")
+        dated["excerpt"] = "Final Project Report due Dec 18, 2026 at 5 PM"
+        annotate([statement, dated], [weight("Final project", 40)])
+        self.assertNotIn("priority_suggestion", statement)
+        suggestion = dated.get("priority_suggestion")
+        assert suggestion is not None
+        self.assertEqual(suggestion["items"], 1)
+
+    def test_an_assignment_that_states_its_own_weight_keeps_its_suggestion(
+        self,
+    ) -> None:
+        """``Project 1 (15%) due Oct 5`` is both a weight and an assignment."""
+        line = "Project 1 (15%) due Oct 5, 2026 at 5 PM"
+        [stated] = extract_weights([line])
+        assignment = draft("Project 1")
+        assignment["excerpt"] = line
+        annotate([assignment], [stated])
+        suggestion = assignment.get("priority_suggestion")
+        assert suggestion is not None
+        self.assertEqual(suggestion["priority"], "high")
+
+
+class FixtureEvaluationTests(unittest.TestCase):
+    """The labelled fixtures behind the ``weights`` block of the evaluation."""
+
+    def test_the_fixtures_score_without_wrong_matches(self) -> None:
+        """Precision is perfect: no wrong weight and no wrong category."""
+        report = evaluate_weights()
+        self.assertEqual(report["documents"], len(report["by_document"]))
+        self.assertEqual(report["wrong_matches"], 0)
+        self.assertEqual(
+            report["extraction_precision"]["correct"],
+            report["extraction_precision"]["n"],
+        )
+        self.assertEqual(
+            report["matching_precision"]["correct"],
+            report["matching_precision"]["n"],
+        )
+
+    def test_the_fixtures_include_negative_cases(self) -> None:
+        """Some labelled documents have no weights at all."""
+        self.assertTrue(FIXTURES.is_file())
+        report = evaluate_weights()
+        self.assertTrue(any(d["gold"] == 0 for d in report["by_document"]))
