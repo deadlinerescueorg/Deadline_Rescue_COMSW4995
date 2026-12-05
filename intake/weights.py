@@ -59,6 +59,8 @@ MAX_WEIGHTS = 40
 MAX_QUOTE = 300
 MAX_CATEGORY_WORDS = 6
 MAX_CATEGORY_CHARS = 60
+# Characters of context kept before a category in a clipped quote.
+EVIDENCE_LEAD = 40
 # Lines after a grading heading in which ``30% Homework`` lists still count.
 SECTION_LINES = 15
 # Longest gap between a category and its number in a model's quote.
@@ -66,6 +68,10 @@ MAX_GAP = 40
 LOOKAHEAD = 60
 RANGE_LOOKBEHIND = 12
 MAX_PERCENT = 100
+# A draft excerpt shorter than this is never taken for a piece of a grading line.
+MIN_EXCERPT = 4
+# A table header is short; longer lines are never decoded as csv.
+MAX_HEADER_CHARS = 500
 MIN_COLUMNS = 2
 # A trailing number in a category ("Response Paper 1") has at most this many digits.
 MAX_NUMBER_DIGITS = 3
@@ -148,6 +154,13 @@ WEIGHT_HEADER = re.compile(
     r"(?:weights?|%|percent(?:age)?|(?:%|percent(?:age)?)\s{1,3}of\s{1,3}"
     r"(?:the\s{1,3})?(?:(?:final|course|total)\s{1,3})?grade"
     r"|grade\s{0,3}(?:%|weights?|percent(?:age)?))",
+    re.IGNORECASE,
+)
+# A table header cell that names the kind of work in each row.
+ASSESSMENT_HEADER = re.compile(
+    r"(?:assessments?|components?|categor(?:y|ies)|items?|assignments?|work"
+    r"|deliverables?|graded\s{1,3}(?:work|items?)|activit(?:y|ies)"
+    r"|(?:course\s{1,3})?work\s{1,3}type|evaluations?)",
     re.IGNORECASE,
 )
 # A table cell that is only a number, with the unit optional under a header.
@@ -304,9 +317,10 @@ def _words_ok(words: list[str]) -> bool:
 def category_name(raw: str) -> str:
     """Return ``raw`` as a category name, or ``""`` when it cannot be one."""
     words = raw.split()
-    while words and words[0].casefold() in LEADING_WORDS:
-        del words[0]
-    name = " ".join(words).strip(TEXT_EDGES)
+    first = 0
+    while first < len(words) and words[first].casefold() in LEADING_WORDS:
+        first += 1
+    name = " ".join(words[first:]).strip(TEXT_EDGES)
     words = name.split()
     if not 1 <= len(words) <= MAX_CATEGORY_WORDS or len(name) > MAX_CATEGORY_CHARS:
         return ""
@@ -337,14 +351,18 @@ def _name_before(left: str, *, later: bool) -> str:
     return category_name(" ".join(words))
 
 
+def _has_policy_word(text: str) -> bool:
+    """Report whether ``text`` has a word that makes a phrase a policy."""
+    return any(w.strip(WORD_EDGES).casefold() in BAD_WORDS for w in text.split())
+
+
 def _name_after(text: str, found: Amount, stop: int, *, in_section: bool) -> str:
     """Read the category from the text after a number that opens a line.
 
     Used for ``30% Homework`` (only inside a grading section) and
-    ``30% of the grade is based on problem sets`` (anywhere).
+    ``30% of the grade is based on problem sets`` (anywhere). The caller has
+    checked that the number opens the line.
     """
-    if LIST_NUMBER.sub("", text[: found.start].strip(" \t•*>#-")).strip():
-        return ""
     right = text[found.end : stop].lstrip(" :-)].|")
     clause = GRADE_CLAUSE.match(right)
     if clause:
@@ -354,9 +372,10 @@ def _name_after(text: str, found: Amount, stop: int, *, in_section: bool) -> str
     preposition = PREPOSITION.match(right)
     if preposition:
         right = right[preposition.end() :]
-    cut = min(
-        (i for i in (right.find(c) for c in ".;,|(") if i >= 0), default=len(right)
-    )
+    end = min((i for i in (right.find(c) for c in ".;|") if i >= 0), default=len(right))
+    if _has_policy_word(right[:end]):
+        return ""
+    cut = min((i for i in (right.find(c) for c in ",(") if 0 <= i < end), default=end)
     return category_name(right[:cut])
 
 
@@ -365,13 +384,18 @@ def _prose(text: str, *, in_section: bool) -> list[tuple[str, float]]:
     numbers = amounts(text)
     pairs: list[tuple[str, float]] = []
     consumed = 0
+    # Only the first number can open the line (``30% Homework``); checked once.
+    opens_line = (
+        bool(numbers)
+        and not LIST_NUMBER.sub("", text[: numbers[0].start].strip(" \t•*>#-")).strip()
+    )
     for index, found in enumerate(numbers):
         name = ""
         if found.plain_after:
             name = _name_before(text[consumed : found.start], later=index > 0)
         stop = numbers[index + 1].start if index + 1 < len(numbers) else len(text)
         after = consumed
-        if not name:
+        if not name and index == 0 and opens_line:
             name = _name_after(text, found, stop, in_section=in_section)
             after = stop if name else after
         consumed = max(after, found.end)
@@ -394,6 +418,8 @@ def _cell_value(cell: str, *, bare: bool) -> float | None:
 
 def _header(line: str) -> _Table | None:
     """Recognise a table header row that has a weight column."""
+    if len(line) > MAX_HEADER_CHARS:
+        return None
     delimiter = "|" if line.count("|") >= MIN_COLUMNS else "\t" if "\t" in line else ","
     cells = _split(line, _Table(delimiter, 0, 0, 0))
     if (
@@ -406,7 +432,11 @@ def _header(line: str) -> _Table | None:
     weight = next((i for i, c in enumerate(heads) if WEIGHT_HEADER.fullmatch(c)), None)
     if weight is None:
         return None
-    category = next((i for i, c in enumerate(heads) if c and i != weight), None)
+    others = [i for i, c in enumerate(heads) if c and i != weight]
+    named = [i for i in others if ASSESSMENT_HEADER.fullmatch(heads[i])]
+    # A recognised assessment header wins; otherwise the category column must
+    # be the only other named column ("Week, Topic, Weight" has no clear one).
+    category = named[0] if named else others[0] if len(others) == 1 else None
     if category is None:
         return None
     return _Table(delimiter, len(cells), category, weight)
@@ -415,7 +445,11 @@ def _header(line: str) -> _Table | None:
 def _split(line: str, table: _Table) -> list[str] | None:
     """Split ``line`` into the cells of a ``table`` row, or ``None``."""
     if table.delimiter == ",":
-        parsed = [c.strip() for c in next(csv.reader([line]), [])]
+        try:
+            parsed = [c.strip() for c in next(csv.reader([line]), [])]
+        except csv.Error:
+            # A field over the csv module's size limit is prose, not a row.
+            return None
         return parsed if table.width in (0, len(parsed)) else None
     return row(line)
 
@@ -443,6 +477,20 @@ def _loose_pair(cells: list[str]) -> tuple[str, float] | None:
     return None
 
 
+def _evidence(quote: str, name: str) -> str:
+    """Cut ``quote`` to :data:`MAX_QUOTE` characters around ``name``.
+
+    A short quote is returned whole. In a longer one the cut starts a little
+    before the category, so the stored evidence still shows the category and
+    its number.
+    """
+    if len(quote) <= MAX_QUOTE:
+        return quote
+    at = max(0, quote.casefold().find(name.casefold()))
+    start = max(0, at - EVIDENCE_LEAD)
+    return quote[start : start + MAX_QUOTE]
+
+
 class _Reader:
     """Walks the lines of a document, keeping the grading-section and table state."""
 
@@ -460,7 +508,7 @@ class _Reader:
                 {
                     "category": name,
                     "percent": percent,
-                    "quote": quote[:MAX_QUOTE],
+                    "quote": _evidence(quote, name),
                     "page": self.page,
                     "reader": BUILT_IN,
                 }
@@ -532,12 +580,12 @@ def settle(weights: Iterable[Weight]) -> list[Weight]:
     return settled[:MAX_WEIGHTS]
 
 
-def extract_weights(pages: Sequence[str]) -> list[Weight]:
-    """Read the grade weights a document states, from its page texts.
+def read_weights(pages: Sequence[str]) -> list[Weight]:
+    """Read every grade weight a document states, without settling conflicts.
 
-    Returns:
-        One weight per category in the order stated, each with its source line
-        and page. Empty when the document states none.
+    A category stated twice is listed twice. Callers that merge these with
+    another reader's weights settle the combined list once (:func:`settle`),
+    so a conflict in the document cannot be hidden by quoting one side.
     """
     reader = _Reader()
     for number, page in enumerate(pages, 1):
@@ -545,7 +593,18 @@ def extract_weights(pages: Sequence[str]) -> list[Weight]:
         reader.table = None
         for raw in page.splitlines():
             reader.line(raw)
-    return settle(reader.found)
+    return reader.found
+
+
+def extract_weights(pages: Sequence[str]) -> list[Weight]:
+    """Read the grade weights a document states, from its page texts.
+
+    Returns:
+        One weight per category in the order stated, each with its source line
+        and page. A category stated with two different numbers is left out.
+        Empty when the document states none.
+    """
+    return settle(read_weights(pages))
 
 
 def _find_whole(text: str, part: str) -> int:
@@ -584,7 +643,11 @@ def percent_for(category: str, quote: str) -> float | None:
     numbers = amounts(text)
     after = next((n for n in numbers if n.start >= end), None)
     before = next((n for n in reversed(numbers) if n.end <= at), None)
-    if after is not None and after.plain_after and _gap_ok(text[end : after.start]):
+    if (
+        after is not None
+        and after.plain_after
+        and _entry_gap_ok(text[end : after.start])
+    ):
         owned = before is not None and _owned_by_earlier(text[before.end : at])
         if before is None or owned or not _gap_ok(text[before.end : at]):
             return after.value
@@ -597,6 +660,17 @@ def percent_for(category: str, quote: str) -> float | None:
 def _gap_ok(gap: str) -> bool:
     """Check that a number is close to its category and in the same sentence."""
     return len(gap) <= MAX_GAP and ". " not in gap
+
+
+def _entry_gap_ok(gap: str) -> bool:
+    """Check that the text between a category and the number after it is one entry.
+
+    One separator may follow the category (``Labs: 30%``, ``Labs, 30%``); any
+    later ``;``, ``,``, ``:`` or ``|`` starts another entry, so the number
+    belongs to that one.
+    """
+    rest = gap.lstrip(" ").removeprefix(":").removeprefix(",")
+    return _gap_ok(gap) and not any(c in rest for c in ",;:|")
 
 
 def _owned_by_earlier(gap: str) -> bool:
@@ -692,11 +766,19 @@ def suggest_priority(per_item: float) -> str:
 def _is_statement(draft: Candidate, statements: set[str]) -> bool:
     """Report whether ``draft`` is a grading statement, not an assignment."""
     excerpt = draft["excerpt"]
-    return (
-        any(statement in excerpt for statement in statements)
-        and DUE.search(excerpt) is None
-        and DATE.search(excerpt) is None
+    shown = excerpt.strip()
+    # The excerpt holds the statement, or is a piece of it (the assistant may
+    # quote only "Final project" of "Final project: 24% of the grade").
+    same_text = any(
+        statement in excerpt
+        or (
+            len(shown) >= MIN_EXCERPT
+            and statement.startswith(shown)
+            and not statement[len(shown) : len(shown) + 1].isalnum()
+        )
+        for statement in statements
     )
+    return same_text and DUE.search(excerpt) is None and DATE.search(excerpt) is None
 
 
 def annotate(drafts: Sequence[Candidate], weights: Sequence[Weight]) -> None:
@@ -727,13 +809,14 @@ def annotate(drafts: Sequence[Candidate], weights: Sequence[Weight]) -> None:
         if found is None:
             continue
         items = counts[key(found["category"])]
-        per_item = round(found["percent"] / items, 2)
+        share = found["percent"] / items
         suggestion: PrioritySuggestion = {
-            "priority": suggest_priority(per_item),
+            # Classified on the exact share; rounding is for display only.
+            "priority": suggest_priority(share),
             "category": found["category"],
             "percent": found["percent"],
             "items": items,
-            "per_item": per_item,
+            "per_item": round(share, 2),
             "quote": found["quote"],
             "page": found["page"],
         }

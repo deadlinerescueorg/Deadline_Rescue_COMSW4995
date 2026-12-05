@@ -89,6 +89,7 @@ from .weights import (
     category_name,
     extract_weights,
     percent_for,
+    read_weights,
     settle,
 )
 
@@ -780,7 +781,12 @@ def ground_weights(
             continue
         quote = normalize(proposal.source_quote)
         name = category_name(" ".join(proposal.category.split()))
-        starts = document.quote_starts(quote) if quote else []
+        # Whole tokens only: "5% Homework" is not the end of "15% Homework".
+        starts = [
+            at
+            for at in (document.quote_starts(quote) if quote else [])
+            if _aligned(document.text, at, at + len(quote))
+        ]
         percent = percent_for(name, quote) if name and starts else None
         if len(quote) > MAX_QUOTE or percent is None:
             dropped += 1
@@ -869,7 +875,9 @@ def _read(
     if not drafts and (tally.ungrounded or tally.invalid):
         return _built_in(request, Fallback.INVALID_OUTPUT, tally)
     proposed, dropped = ground_weights(parse_weights(answer.content), pages)
-    weights = settle([*proposed, *extract_weights(pages)])
+    # Settled once over both readers, so a category the document states with
+    # two numbers is dropped even when the model quoted only one of them.
+    weights = settle([*proposed, *read_weights(pages)])
     annotate(drafts, weights)
     return Reading(
         drafts,

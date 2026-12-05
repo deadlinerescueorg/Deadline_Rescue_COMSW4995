@@ -172,7 +172,31 @@ class GroundedWeightTests(unittest.TestCase):
         self.assertEqual(suggestion["category"], "Final project")
         # The grading line itself was drafted by the rules, but is not counted.
         self.assertEqual(suggestion["items"], 1)
-        statement = [
-            d for d in reading.candidates if d["title"].startswith("Final project:")
+        [statement] = [
+            d
+            for d in reading.candidates
+            if d["excerpt"].startswith("Final project: 40% of the grade")
         ]
-        self.assertTrue(all("priority_suggestion" not in d for d in statement))
+        self.assertNotIn("priority_suggestion", statement)
+
+    def test_a_quote_that_starts_inside_a_number_is_rejected(self) -> None:
+        """``5% Homework`` is the tail of ``15% Homework``, not a 5% weight."""
+        reading, _ = grounded(
+            [proposed("Homework", "5% Homework")], pages=("Grading\n15% Homework\n",)
+        )
+        self.assertNotIn(5.0, [w["percent"] for w in reading.weights])
+        self.assertEqual(reading.dropped_weights, 1)
+
+    def test_conflicting_statements_are_dropped_even_if_one_is_proposed(self) -> None:
+        """The model quoting one of two stated values cannot settle the conflict."""
+        page = "Grading\nHomework 20%\nHomework is now 30% of the grade.\n"
+        reading, _ = grounded(
+            [proposed("Homework", "Homework is now 30% of the grade.")], pages=(page,)
+        )
+        self.assertNotIn("Homework", categories(reading))
+
+    def test_the_same_value_from_both_readers_is_one_row(self) -> None:
+        """Agreement between the model and the rules is not a conflict."""
+        page = "Grading\nHomework 30%\n"
+        reading, _ = grounded([proposed("Homework", "Homework 30%")], pages=(page,))
+        self.assertEqual(categories(reading), ["Homework"])

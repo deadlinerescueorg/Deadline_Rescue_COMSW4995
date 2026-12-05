@@ -200,6 +200,33 @@ class RulePatternTests(unittest.TestCase):
         self.assertEqual(only["page"], 2)
         self.assertEqual(only["reader"], "built-in")
 
+    def test_the_category_column_is_chosen_by_its_header(self) -> None:
+        """``Week`` is not the category when ``Assessment`` is a column."""
+        text = "Week,Assessment,Weight\nWeek 1,Homework,20%\n"
+        self.assertEqual(read_rules(text), {"Homework": 20})
+
+    def test_several_unnamed_columns_give_no_category_column(self) -> None:
+        """With no recognised header the first column is not guessed."""
+        text = "Week,Topic,Weight\nWeek 1,Graphs,20%\n"
+        self.assertEqual(read_rules(text), {})
+
+    def test_a_policy_qualifier_after_a_percent_first_entry(self) -> None:
+        """``100% Attendance (required)`` is a requirement, not a weight."""
+        text = "Grading\n100% Attendance (required)\n30% Homework (weekly)\n"
+        self.assertEqual(read_rules(text), {"Homework": 30})
+
+    def test_a_very_long_line_in_a_csv_table_is_skipped(self) -> None:
+        """Text the csv reader cannot decode is not a row, and never an error."""
+        text = "Assessment,Weight\nHomework,20%\n" + "x" * 140_000 + "\n"
+        self.assertEqual(read_rules(text), {"Homework": 20})
+
+    def test_the_quote_keeps_the_category_and_the_number(self) -> None:
+        """A long preamble does not push the evidence out of the quote."""
+        line = "word " * 120 + ": Homework 30%"
+        [only] = extract_weights([line])
+        self.assertLessEqual(len(only["quote"]), 300)
+        self.assertIn("Homework 30%", only["quote"])
+
     def test_a_spaced_hyphen_is_a_separator_not_a_range(self) -> None:
         """``Paper 1 - 10%`` is a weight; ``93-100%`` and ``90 to 92%`` are not."""
         self.assertEqual(
@@ -259,7 +286,7 @@ class LinearTimeTests(unittest.TestCase):
     def test_percent_for_is_fast_on_hostile_quotes(self) -> None:
         """The grounded number parser is linear too."""
         start = time.perf_counter()
-        percent_for("Homework", "1" * self.SIZE + "%")
+        percent_for("Homework", "Homework " + "1" * self.SIZE + "%")
         self.assertLess(time.perf_counter() - start, self.LIMIT_SECONDS)
 
 
@@ -301,6 +328,14 @@ class PercentForTests(unittest.TestCase):
         """A number far from the category belongs to something else."""
         far = "Homework " + "is something we talk about at length " * 3 + "30%"
         self.assertIsNone(percent_for("Homework", far))
+
+    def test_a_number_after_another_entry_belongs_to_that_entry(self) -> None:
+        """A clause boundary between category and number stops the match."""
+        quote = "Homework is graded weekly; Labs: 30%"
+        self.assertIsNone(percent_for("Homework", quote))
+        self.assertEqual(percent_for("Labs", quote), 30.0)
+        self.assertEqual(percent_for("Final project", "Final project: 40%"), 40.0)
+        self.assertEqual(percent_for("Final", "Final: worth 40% of the grade"), 40.0)
 
 
 class MatchingTests(unittest.TestCase):
@@ -439,6 +474,33 @@ class AnnotateTests(unittest.TestCase):
         annotate(drafts, [weight("Final project", 40)])
         self.assertNotIn("priority_suggestion", drafts[0])
 
+    def test_the_share_is_classified_before_it_is_rounded(self) -> None:
+        """Three drafts sharing 44.99% are under 15% each, however it displays."""
+        drafts = [draft(f"Project {n}") for n in (1, 2, 3)]
+        annotate(drafts, [weight("Project", 44.99)])
+        high = drafts[0].get("priority_suggestion")
+        assert high is not None
+        self.assertEqual((high["per_item"], high["priority"]), (15.0, "normal"))
+        again = [draft(f"Quiz {n}") for n in (1, 2, 3)]
+        annotate(again, [weight("Quiz", 14.99)])
+        low = again[0].get("priority_suggestion")
+        assert low is not None
+        self.assertEqual((low["per_item"], low["priority"]), (5.0, "low"))
+
+    def test_a_shorter_excerpt_of_the_grading_line_is_not_an_assignment(self) -> None:
+        """A draft that quotes only the start of the statement is not counted."""
+        statement = draft("Final project")
+        statement["excerpt"] = "Final project"
+        dated = draft("Final Project Report")
+        dated["excerpt"] = "Final Project Report due Dec 18, 2026 at 5 PM"
+        found = weight("Final project", 24)
+        found["quote"] = "Final project: 24% of the grade"
+        annotate([statement, dated], [found])
+        self.assertNotIn("priority_suggestion", statement)
+        suggestion = dated.get("priority_suggestion")
+        assert suggestion is not None
+        self.assertEqual((suggestion["items"], suggestion["priority"]), (1, "high"))
+
     def test_no_weights_no_suggestions(self) -> None:
         """Documents without weights are untouched."""
         drafts = [draft("Final Project Report")]
@@ -479,14 +541,18 @@ class FixtureEvaluationTests(unittest.TestCase):
         report = evaluate_weights()
         self.assertEqual(report["documents"], len(report["by_document"]))
         self.assertEqual(report["wrong_matches"], 0)
-        self.assertEqual(
-            report["extraction_precision"]["correct"],
-            report["extraction_precision"]["n"],
+        # Precision and recall both fail on an extractor that returns nothing.
+        self.assertGreater(report["gold_weights"], 0)
+        self.assertGreater(report["gold_titles"], 0)
+        rates = (
+            report["extraction_precision"],
+            report["extraction_recall"],
+            report["matching_precision"],
+            report["matching_recall"],
         )
-        self.assertEqual(
-            report["matching_precision"]["correct"],
-            report["matching_precision"]["n"],
-        )
+        for found in rates:
+            self.assertGreater(found["n"], 0)
+            self.assertEqual(found["correct"], found["n"])
 
     def test_the_fixtures_include_negative_cases(self) -> None:
         """Some labelled documents have no weights at all."""
