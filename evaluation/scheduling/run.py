@@ -17,6 +17,9 @@ work due after the window and replays weeks of daily replanning with and
 without head starts (see :mod:`evaluation.scheduling.head_start`), and the
 ``staged`` block (``--split staged``) plans assignments split into ordered
 stages through the intake adapter (see :mod:`evaluation.scheduling.staged`).
+The ``rest`` block (``--split rest``) plans around the student's rest rules
+(days off, meal times, earliest and latest study times), across DST changes
+and with "allow this once" (see :mod:`evaluation.scheduling.rest`).
 """
 
 import argparse
@@ -59,6 +62,7 @@ from .head_start import (
     run_head_start,
     run_rolling,
 )
+from .rest import rest_cases, rest_summary, run_rest
 from .staged import run_staged, staged_cases, staged_summary
 from .triage import run_triage, triage_cases, triage_summary
 
@@ -756,6 +760,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "triage",
             "head_start",
             "staged",
+            "rest",
         ),
         default="all",
     )
@@ -842,6 +847,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         report["staged"] = {
             "summary": staged_summary(staged),
             "cases": [asdict(row) for row in staged],
+        }
+    if args.split in ("all", "rest"):
+        rest = run_rest(
+            rest_cases(),
+            time_limit_seconds=EVALUATION_WALL_LIMIT_SECONDS,
+            deterministic_limit=EVALUATION_DETERMINISTIC_LIMIT,
+        )
+        report["rest"] = {
+            "summary": rest_summary(rest),
+            "cases": [asdict(row) for row in rest],
         }
     data = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:

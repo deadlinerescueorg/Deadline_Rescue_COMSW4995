@@ -2,7 +2,8 @@
 
 Benchmark labels must not come from the code under test, so this module
 shares no logic with ``solver`` or ``validation``. It reads only the request's
-public fields and decides feasibility in one of three sound ways:
+public fields (rest rules included, tested minute by minute by ``in_rest``)
+and decides feasibility in one of three sound ways:
 
 * ``max_flow``: without prerequisites, an exact maximum flow over
   source -> task -> slot group -> local day -> sink. Slots in one group share
@@ -36,6 +37,7 @@ from zoneinfo import ZoneInfo
 from scheduling.models import IMPORTANCE_WEIGHTS, ScheduleRequest, Session
 
 HALF_HOUR = timedelta(minutes=30)
+_MINUTE = timedelta(minutes=1)
 _MINUTES_PER_BLOCK = 30
 
 
@@ -58,8 +60,41 @@ def _local_date(instant: datetime, timezone: str) -> date:
     return instant.astimezone(ZoneInfo(timezone)).date()
 
 
+def in_rest(request: ScheduleRequest, start: datetime, end: datetime) -> bool:
+    """Report whether any minute of ``[start, end)`` is the student's rest time.
+
+    Written apart from ``scheduling.models.RestRules``: it reads the rules'
+    fields and tests every whole minute on the local wall clock (weekday for
+    days off, ``[start, end)`` for meals, at or after the latest time, before
+    the earliest one). Rest allowed once is never rest here.
+    """
+    rest = request.rest
+    no_rules = (
+        not rest.days_off
+        and not rest.meals
+        and rest.no_study_after is None
+        and rest.no_study_before is None
+    )
+    if request.rest_allowed_once or no_rules:
+        return False
+    zone = ZoneInfo(request.timezone)
+    cursor = start
+    while cursor < end:
+        local = cursor.astimezone(zone)
+        wall = local.time()
+        if (
+            local.weekday() in rest.days_off
+            or any(meal.start <= wall < meal.end for meal in rest.meals)
+            or (rest.no_study_after is not None and wall >= rest.no_study_after)
+            or (rest.no_study_before is not None and wall < rest.no_study_before)
+        ):
+            return True
+        cursor += _MINUTE
+    return False
+
+
 def _open_slots(request: ScheduleRequest) -> list[datetime]:
-    """List half-hour starts that are future, free of busy time and in windows."""
+    """List future half-hour starts in study windows, clear of busy and rest."""
     slots: list[datetime] = []
     cursor = request.window_start
     while cursor + HALF_HOUR <= request.window_end:
@@ -69,7 +104,12 @@ def _open_slots(request: ScheduleRequest) -> list[datetime]:
             window.start <= cursor and end <= window.end
             for window in request.study_windows
         )
-        if cursor >= request.now and not busy and inside:
+        if (
+            cursor >= request.now
+            and not busy
+            and inside
+            and not in_rest(request, cursor, end)
+        ):
             slots.append(cursor)
         cursor = end
     return slots
