@@ -20,9 +20,9 @@ export default {
 
   "summary.empty.title": "Vamos a armar tu plan.",
   "summary.empty.detail":
-    "Agrega qué entregas y cuándo. Acomodaremos el trabajo en el resto de tu semana.",
+    "Agrega lo que tienes pendiente y para cuándo es. Acomodaremos el trabajo en el resto de tu semana.",
 
-  "summary.infeasible.title": "Esta etapa está apretada, pero hay opciones.",
+  "summary.infeasible.title": "Estos días están apretados, pero hay opciones.",
   "summary.infeasible.detail":
     "Hay más trabajo que tiempo libre antes de algunas entregas. Un pequeño cambio aquí abajo puede hacer que todo quepa.",
 

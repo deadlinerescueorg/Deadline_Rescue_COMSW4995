@@ -19,7 +19,7 @@ import {
  * panel. Cutting at this phrase, not at full stops, keeps titles like
  * "Ch. 3 reading" whole. It lists the wording of each language.
  */
-const WHY_MARKER = /\s*(?:Here['’]s why|Este es el motivo|El motivo)\b/;
+const WHY_MARKER = /\s*(?:Here['’]s why\b|Te cuento por qué:)/;
 
 const dueDay = (iso, timeZone) =>
   formatDate(iso, {

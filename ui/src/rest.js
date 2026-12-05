@@ -25,12 +25,6 @@ export function allowRestOnceLabel() {
   return t("rest.allowOnce");
 }
 
-/**
- * @deprecated English only; kept so ScheduleDraft and InfeasibleHelp keep
- * working until they call `allowRestOnceLabel()` instead.
- */
-export const ALLOW_REST_ONCE = "Use some rest time, just this once";
-
 /** Weekdays as the API names them, Monday first. */
 export const WEEKDAYS = [
   "monday",

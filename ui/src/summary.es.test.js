@@ -69,6 +69,23 @@ describe("summary in Spanish", () => {
     );
   });
 
+  it("keeps only what happened from the server's Spanish triage note", () => {
+    // The server's Spanish wording: "<lead> <details>. Te cuento por qué: ...".
+    const explanation =
+      "Todo lo importante cabe. Lectura 9 recibe 1 h de sus 2 h. Te cuento por qué: se acabó el tiempo.";
+    const draft = state({
+      planState: {
+        phase: "triage",
+        sessions: SESSIONS,
+        excluded: 0,
+        explanation,
+      },
+    });
+    expect(draft.detail).toBe(
+      "Todo lo importante cabe. Lectura 9 recibe 1 h de sus 2 h. Échale un vistazo y luego apruébalo.",
+    );
+  });
+
   it("describes an approved plan with day plurals", () => {
     const approved = state({
       planState: { phase: "approved", sessions: SESSIONS, excluded: 0 },
