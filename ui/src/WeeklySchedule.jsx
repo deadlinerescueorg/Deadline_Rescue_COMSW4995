@@ -27,7 +27,9 @@ import {
   shortTitle,
   zoneName,
 } from "./plan.js";
-import { zonedToIso } from "./time.js";
+import { dateTimeFormat } from "./i18n/format.js";
+import { t, useI18n } from "./i18n/index.js";
+import { timeOfDay, zonedToIso } from "./time.js";
 import useMediaQuery from "./useMediaQuery.js";
 import "./WeeklySchedule.css";
 
@@ -37,22 +39,24 @@ const MINUTES_PER_DAY = 24 * 60;
 const DEFAULT_FIRST_HOUR = 8;
 const DEFAULT_LAST_HOUR = 21;
 
-const dayHeading = new Intl.DateTimeFormat("en-US", {
-  weekday: "short",
-  month: "short",
-  day: "numeric",
-  timeZone: "UTC",
-});
-const weekdayShort = new Intl.DateTimeFormat("en-US", {
-  weekday: "short",
-  timeZone: "UTC",
-});
-const weekRange = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-  timeZone: "UTC",
-});
+// Formatters follow the current language, so they are looked up at call time
+// (`dateTimeFormat` caches them per language).
+const dayHeading = () =>
+  dateTimeFormat({
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+const weekdayShort = () =>
+  dateTimeFormat({ weekday: "short", timeZone: "UTC" });
+const weekRange = () =>
+  dateTimeFormat({
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
 
 /** The seven calendar dates of week 0 or 1 of the window. */
 function weekDays(startDate, week) {
@@ -88,18 +92,14 @@ function minuteOfDay(ms, bounds) {
 /** "Tue, Dec 1, 1:00 PM" in a zone. */
 function dayAndTime(iso, timeZone) {
   const at = new Date(iso);
-  const day = new Intl.DateTimeFormat("en-US", {
+  const day = dateTimeFormat({
     timeZone,
     weekday: "short",
     month: "short",
     day: "numeric",
   }).format(at);
-  const time = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(at);
-  return `${day}, ${time}`;
+  const time = clock(at, timeZone);
+  return t("weeklySchedule.dayAndTime", { day, time });
 }
 
 /**
@@ -191,6 +191,7 @@ export default function WeeklySchedule({
   awaiting,
   compact,
 }) {
+  const { t } = useI18n();
   const [week, setWeek] = useState(0);
   const titleId = useId();
   const narrow = useMediaQuery("(max-width: 700px)");
@@ -214,24 +215,24 @@ export default function WeeklySchedule({
   return (
     <section aria-labelledby={titleId} className="weekly-schedule">
       <div className="weekly-schedule__head">
-        <h3 id={titleId}>Weekly schedule</h3>
+        <h3 id={titleId}>{t("weeklySchedule.title")}</h3>
         <div className="weekly-schedule__weeks">
           <button
             type="button"
             className="secondary icon"
-            aria-label="Previous week"
+            aria-label={t("weeklySchedule.previousWeek")}
             disabled={week === 0}
             onClick={() => setWeek(0)}
           >
             ‹
           </button>
           <span className="weekly-schedule__range">
-            {weekRange.formatRange(days[0].date, days.at(-1).date)}
+            {weekRange().formatRange(days[0].date, days.at(-1).date)}
           </span>
           <button
             type="button"
             className="secondary icon"
-            aria-label="Next week"
+            aria-label={t("weeklySchedule.nextWeek")}
             disabled={week === 1}
             onClick={() => setWeek(1)}
           >
@@ -239,7 +240,9 @@ export default function WeeklySchedule({
           </button>
         </div>
       </div>
-      <p className="weekly-schedule__zone">Times in {zoneName(timeZone)}.</p>
+      <p className="weekly-schedule__zone">
+        {t("weeklySchedule.zone", { zone: zoneName(timeZone) })}
+      </p>
       {agenda ? (
         <Agenda
           key={week}
@@ -258,20 +261,20 @@ export default function WeeklySchedule({
           colors={colors}
         />
       )}
-      {empty && <p role="status">No study sessions this week.</p>}
+      {empty && <p role="status">{t("weeklySchedule.empty")}</p>}
       <ChangeList changes={changes} byTask={byTask} timeZone={timeZone} />
     </section>
   );
 }
 
+/** Label for an hour row: "9 AM" in English, "9:00" in Spanish. */
 function hourLabel(hour) {
-  if (hour === 0 || hour === 24) return "12 AM";
-  if (hour === 12) return "12 PM";
-  return hour < 12 ? `${hour} AM` : `${hour - 12} PM`;
+  return timeOfDay(`${hour}:00`);
 }
 
 /** Seven day columns on a shared hour scale. */
 function TimeGrid({ columns, firstHour, lastHour, timeZone, byTask, colors }) {
+  const { t } = useI18n();
   const hours = Math.max(1, lastHour - firstHour);
   const span = hours * 60;
   const position = (from, to) => ({
@@ -282,7 +285,7 @@ function TimeGrid({ columns, firstHour, lastHour, timeZone, byTask, colors }) {
     <div
       className="weekly-schedule__scroll"
       role="region"
-      aria-label="Week calendar"
+      aria-label={t("weeklySchedule.calendar")}
       // A scrollable region must be reachable by keyboard to scroll it.
       tabIndex={0}
       style={{ "--hours": hours }}
@@ -299,10 +302,10 @@ function TimeGrid({ columns, firstHour, lastHour, timeZone, byTask, colors }) {
               <h4>
                 <time dateTime={day.key}>
                   <span className="visually-hidden">
-                    {dayHeading.format(day.date)}
+                    {dayHeading().format(day.date)}
                   </span>
                   <span className="weekday" aria-hidden="true">
-                    {weekdayShort.format(day.date)}
+                    {weekdayShort().format(day.date)}
                   </span>
                   <span className="date" aria-hidden="true">
                     {day.date.getUTCDate()}
@@ -331,13 +334,16 @@ function TimeGrid({ columns, firstHour, lastHour, timeZone, byTask, colors }) {
 
 /** One block, busy time or deadline, positioned on the grid. */
 function GridItem({ item, style, timeZone, byTask, colors }) {
+  const { t, tRich } = useI18n();
   if (item.kind === "busy") {
     const { start, end } = item.interval;
     return (
       <li className="grid-busy" style={style}>
-        <span aria-hidden="true">Busy</span>
+        <span aria-hidden="true">{t("weeklySchedule.busy")}</span>
         <span className="visually-hidden">
-          Busy {clockRange(start, end, timeZone)}
+          {t("weeklySchedule.busyAt", {
+            range: clockRange(start, end, timeZone),
+          })}
         </span>
       </li>
     );
@@ -351,15 +357,18 @@ function GridItem({ item, style, timeZone, byTask, colors }) {
         data-color={colors.get(task.id) ?? 0}
       >
         <span className="due-label">
-          {shortTitle(task.title) === task.title ? (
-            task.title
-          ) : (
-            <>
-              <span className="visually-hidden">{task.title}</span>
-              <span aria-hidden="true">{shortTitle(task.title)}</span>
-            </>
-          )}{" "}
-          due {clock(task.due, timeZone)}
+          {tRich("weeklySchedule.dueAt", {
+            title:
+              shortTitle(task.title) === task.title ? (
+                task.title
+              ) : (
+                <>
+                  <span className="visually-hidden">{task.title}</span>
+                  <span aria-hidden="true">{shortTitle(task.title)}</span>
+                </>
+              ),
+            time: clock(task.due, timeZone),
+          })}
         </span>
       </li>
     );
@@ -376,15 +385,19 @@ function GridItem({ item, style, timeZone, byTask, colors }) {
 }
 
 function StudyBlock({ item, style, timeZone, task, color, asRow = false }) {
+  const { t } = useI18n();
   const { block, moved, isNew, waiting } = item;
-  const title = task?.title ?? "Study session";
+  const title = task?.title ?? t("weeklySchedule.studySession");
   const short = shortTitle(title);
   const time = clockRange(block.start, block.end, timeZone, item.shift);
   const minutes = (Date.parse(block.end) - Date.parse(block.start)) / 60000;
-  const movedText = moved.length
-    ? `Moved from ${dayAndTime(moved[0].start, timeZone)}` +
-      (moved.length > 1 ? ` and ${moved.length - 1} more` : "")
-    : "";
+  const when = moved.length ? dayAndTime(moved[0].start, timeZone) : "";
+  const movedText =
+    moved.length > 1
+      ? t("weeklySchedule.movedFromMore", { when, count: moved.length - 1 })
+      : moved.length
+        ? t("weeklySchedule.movedFrom", { when })
+        : "";
   let className = asRow ? "agenda-block" : "grid-block";
   if (minutes <= 30 && !asRow) className += " short";
   if (moved.length) className += " moved";
@@ -410,14 +423,16 @@ function StudyBlock({ item, style, timeZone, task, color, asRow = false }) {
       {task?.course && asRow && <small>{task.course}</small>}
       {waiting && (
         <a className="tag tag--ask" href="#session-checkins">
-          How did it go?
+          {t("weeklySchedule.howDidItGo")}
         </a>
       )}
-      {isNew && !moved.length && <span className="tag">New</span>}
+      {isNew && !moved.length && (
+        <span className="tag">{t("weeklySchedule.new")}</span>
+      )}
       {moved.length > 0 && (
         <>
           <span className="tag" aria-hidden="true">
-            Moved
+            {t("weeklySchedule.moved")}
           </span>
           <span className="visually-hidden">{movedText}</span>
         </>
@@ -428,6 +443,7 @@ function StudyBlock({ item, style, timeZone, task, color, asRow = false }) {
 
 /** One day at a time, for small screens. */
 function Agenda({ columns, timeZone, byTask, colors }) {
+  const { t, tRich } = useI18n();
   const firstBusy = columns.findIndex((d) =>
     d.items.some((i) => i.kind === "study"),
   );
@@ -450,7 +466,11 @@ function Agenda({ columns, timeZone, byTask, colors }) {
         move(end < start ? 1 : -1);
       }}
     >
-      <div className="agenda__days" role="group" aria-label="Choose a day">
+      <div
+        className="agenda__days"
+        role="group"
+        aria-label={t("weeklySchedule.chooseDay")}
+      >
         {columns.map((d, i) => (
           <button
             type="button"
@@ -461,16 +481,16 @@ function Agenda({ columns, timeZone, byTask, colors }) {
             }
             onClick={() => setIndex(i)}
           >
-            <span>{weekdayShort.format(d.date)}</span>
+            <span>{weekdayShort().format(d.date)}</span>
             <strong>{d.date.getUTCDate()}</strong>
           </button>
         ))}
       </div>
       <h4 className="agenda__title">
-        <time dateTime={day.key}>{dayHeading.format(day.date)}</time>
+        <time dateTime={day.key}>{dayHeading().format(day.date)}</time>
       </h4>
       {day.items.length === 0 ? (
-        <p className="hint">Nothing planned. A free day.</p>
+        <p className="hint">{t("weeklySchedule.freeDay")}</p>
       ) : (
         <ol className="agenda__list">
           {day.items.map((item, i) =>
@@ -488,7 +508,7 @@ function Agenda({ columns, timeZone, byTask, colors }) {
                 <span className="block-time">
                   {clockRange(item.interval.start, item.interval.end, timeZone)}
                 </span>
-                <span>Busy</span>
+                <span>{t("weeklySchedule.busy")}</span>
               </li>
             ) : (
               <li
@@ -499,7 +519,11 @@ function Agenda({ columns, timeZone, byTask, colors }) {
                 <span className="block-time">
                   {clock(item.task.due, timeZone)}
                 </span>
-                <span>{shortTitle(item.task.title)} due</span>
+                <span>
+                  {tRich("weeklySchedule.due", {
+                    title: shortTitle(item.task.title),
+                  })}
+                </span>
               </li>
             ),
           )}
@@ -512,7 +536,7 @@ function Agenda({ columns, timeZone, byTask, colors }) {
           disabled={index === 0}
           onClick={() => move(-1)}
         >
-          Previous day
+          {t("weeklySchedule.previousDay")}
         </button>
         <button
           type="button"
@@ -520,7 +544,7 @@ function Agenda({ columns, timeZone, byTask, colors }) {
           disabled={index === columns.length - 1}
           onClick={() => move(1)}
         >
-          Next day
+          {t("weeklySchedule.nextDay")}
         </button>
       </div>
     </div>
@@ -534,19 +558,23 @@ function Agenda({ columns, timeZone, byTask, colors }) {
  * student can see what was taken out. Moved blocks are marked on the block.
  */
 function ChangeList({ changes, byTask, timeZone }) {
+  const { t } = useI18n();
+  // Each row is [kind, session]; `kind` is also the catalog key suffix.
   const rows = [
-    ...(changes?.removed ?? []).map((session) => ["Removed", session]),
-    ...(changes?.added ?? []).map((session) => ["Added", session]),
+    ...(changes?.removed ?? []).map((session) => ["removed", session]),
+    ...(changes?.added ?? []).map((session) => ["added", session]),
   ];
   if (!rows.length) return null;
   return (
     <details className="weekly-schedule__changes">
-      <summary>What changed from the previous version</summary>
+      <summary>{t("weeklySchedule.changes")}</summary>
       <ul>
         {rows.map(([kind, session]) => (
           <li key={`${kind}:${sessionKey(session)}`}>
-            <strong>{kind}:</strong>{" "}
-            {byTask.get(session.task_id)?.title ?? "Study session"},{" "}
+            <strong>{t(`weeklySchedule.${kind}`)}</strong>{" "}
+            {byTask.get(session.task_id)?.title ??
+              t("weeklySchedule.studySession")}
+            ,{" "}
             <time dateTime={session.start}>
               {dayAndTime(session.start, timeZone)}
             </time>

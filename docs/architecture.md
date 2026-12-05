@@ -95,7 +95,8 @@ flowchart LR
 The browser has light and dark modes with four palettes. The calendar feed is a
 polled subscription, not a push stream; `ui/public/sw.js` caches the app shell
 and today's plan so both open offline. Chat and the built-in syllabus reader
-work in English and Spanish (`agent/messages.py`, `intake/language.py`). The
+work in English and Spanish (`agent/messages.py`, `intake/language.py`), as
+does the UI and the server's own text (see the last section). The
 `real-model` folder and `evaluation/agent/live` hold dated records of runs
 against real models; CI compares only the scripted `results.json`.
 
@@ -208,3 +209,22 @@ sequenceDiagram
 | `evaluation/agent/live.py` | Live Gemini run through the full app | `agent/tests/test_live_evaluation.py` |
 | `ui/src` | React UI, themes, focus timer, recap, what-if, key handling | `ui/src/*.test.jsx`, `ui/e2e` |
 | `ui/public/sw.js`, `ui/public/manifest.webmanifest` | Installable PWA, offline today | `ui/src/serviceWorker.test.js`, `ui/src/offline.test.js`, `ui/e2e/offline.spec.js` |
+| `scheduling/language.py`, `scheduling/texts_*.py` | Request language, English/Spanish catalogs | `scheduling/tests/test_language.py`, `scheduling/tests/test_language_api.py` |
+
+## Server text in English and Spanish
+
+The UI sends `X-Chat-Language` (`en`, `es`, or the browser's tag such as
+`es-MX`) on every `/api` request. `scheduling/language.py` reads it, then
+`Accept-Language`, and falls back to English; endpoints receive the result
+through the `RequestLanguage` dependency (or `PlanningContext.lang`). Every
+sentence the server writes for the student comes from a small catalog with an
+English and a Spanish template per key (`scheduling/texts_explain.py`,
+`texts_whatif.py`, `texts_recap.py`, `texts_pace.py`, `texts_errors.py`,
+`intake/texts_errors.py`, `agent/texts_errors.py`, `agent/messages.py`); a
+test checks that both languages have the same keys and placeholders. The
+English templates are the original wording, so English output is unchanged.
+Explanations are never stored: they are derived from the stored plan on each
+read, so a saved plan reads in either language. Errors raised as
+`LocalizedHTTPException` keep their English `detail` in code, and a handler
+installed on each app answers in the request's language. The model's tools,
+the evaluations and the calendar files stay in English.

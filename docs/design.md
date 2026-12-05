@@ -321,6 +321,39 @@ one pure function (`ui/public/sw-policy.js`, unit-tested):
 - **Headers.** The server sets no CSP, so the worker and manifest need no
   exemptions; `/sw.js` is served from the root so its scope is `/`.
 
+### Spanish interface
+
+The interface speaks English or Spanish. Both the client and the server keep
+small catalogs instead of a heavy i18n dependency.
+
+- **Catalogs.** `ui/src/i18n/{en,es}/<domain>.js` hold flat `key: message`
+  maps, one file per screen or helper. `t(key, params)` fills `{placeholders}`;
+  a value written as `{one, other}` is a plural chosen with `Intl.PluralRules`.
+  `i18n.test.js` fails when a key is missing from either language, when the
+  placeholders differ, or when a key sits in the wrong domain file. An ESLint
+  rule (`no-restricted-syntax` over `src/**/*.jsx`) rejects letters written
+  straight into JSX, so a new string cannot skip the catalog.
+- **Choosing the language.** Settings offers English, Español and Match my
+  browser. The pick is one string under `deadline-rescue:language` in
+  localStorage; "Match my browser" takes the first English or Spanish entry in
+  `navigator.languages`. `public/theme-init.js` reads the same key before first
+  paint to set `<html lang>`, the page title and the manifest link
+  (`manifest.es.webmanifest` carries the Spanish description).
+- **Dates and clocks.** English uses `en-US` with a 12-hour clock, Spanish uses
+  `es-419` (Latin American Spanish) with an explicit 24-hour clock, set through
+  `hourCycle` in `i18n/format.js` rather than left to the browser. Durations
+  come from plural catalog entries ("2 horas y 30 minutos").
+- **Server-built text.** The UI sends the choice as `X-Chat-Language` on every
+  request (`"en"`, `"es"`, or the browser tag such as `es-MX` when matching the
+  browser). The server reads it (falling back to `Accept-Language`) and builds
+  plan explanations, what-if summaries, recap and pace copy and error details in
+  that language from catalogs next to the code; English output is byte-identical
+  to before, so the committed evaluation results did not change. Plain-language
+  chat still prefers an explicit header over guessing from the message.
+- **Offline copy.** The service worker keeps one stored plan per URL, so a plan
+  saved in one language can show in that language offline until the next online
+  load replaces it.
+
 ### Tools
 
 | Tool | Proposal role | Effect |
@@ -615,6 +648,11 @@ Caveats:
   every student an empty workspace.
 - Calendar imports cover the window selected at import time. A new planning
   window or time zone needs a reimport.
+- The Spanish interface leaves a few server texts in English: Pydantic 422
+  validation messages, `.ics` and subscription-feed text (calendar apps send no
+  language header), tool results passed to the model, and the extension email's
+  own wording (the draft goes to an instructor whose language is unknown, and
+  the student edits it). Spanish syllabus parsing is separate (`intake/`).
 
 ## Appendices
 

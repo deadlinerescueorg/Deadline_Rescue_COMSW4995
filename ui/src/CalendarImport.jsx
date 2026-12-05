@@ -9,6 +9,7 @@
  */
 import { useId, useState } from "react";
 import DropZone from "./DropZone.jsx";
+import { useI18n } from "./i18n/index.js";
 import { zoneName } from "./plan.js";
 import SectionStatus from "./SectionStatus.jsx";
 import { windowRange } from "./time.js";
@@ -28,6 +29,7 @@ export default function CalendarImport({
   feedback,
   calendars = 0,
 }) {
+  const { t } = useI18n();
   const windowId = useId();
   const [file, setFile] = useState(null);
   const range = windowRange(startDate);
@@ -40,24 +42,30 @@ export default function CalendarImport({
         setFile(null);
       }}
     >
-      <h3>Plan around your calendar</h3>
+      <h3>{t("calendarImport.title")}</h3>
       <p className="hint" id={windowId}>
-        {calendars
-          ? `${calendars} calendar${calendars === 1 ? "" : "s"} added. Add another, or manage them in Settings.`
-          : "Optional. Add your class or work calendar so study time lands in your free hours."}
-        {range ? ` Covers ${range} (${zoneName(timeZone)}).` : ""}
+        {[
+          calendars
+            ? t("calendarImport.added", { count: calendars })
+            : t("calendarImport.optional"),
+          range
+            ? t("calendarImport.covers", { range, zone: zoneName(timeZone) })
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
       </p>
       <DropZone
-        label="Calendar file (.ics)"
-        prompt="Drop an .ics calendar here"
-        hint="Export it from Google Calendar, Outlook or Apple Calendar."
+        label={t("calendarImport.fileLabel")}
+        prompt={t("calendarImport.dropPrompt")}
+        hint={t("calendarImport.dropHint")}
         accept=".ics"
         file={file}
         onFile={setFile}
         describedBy={windowId}
       />
       <button className="secondary" disabled={!range || !file}>
-        Add calendar
+        {t("calendarImport.submit")}
       </button>
       <SectionStatus section="calendar" feedback={feedback} />
     </form>

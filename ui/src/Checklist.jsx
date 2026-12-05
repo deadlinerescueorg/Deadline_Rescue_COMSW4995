@@ -18,22 +18,23 @@
 import { useId, useState } from "react";
 import { taskHeadingId } from "./drafts.js";
 import ExtensionEmailButton from "./ExtensionEmail.jsx";
+import { t, useI18n } from "./i18n/index.js";
 import { cleanTitle, colorSlots, durationShort } from "./plan.js";
 import SectionStatus from "./SectionStatus.jsx";
 import { formatInstant, newId } from "./time.js";
 
 const QUICK = [30, 60, 120];
-const PRIORITIES = [
-  ["low", "Low"],
-  ["normal", "Normal"],
-  ["high", "High"],
-];
+/** Priority values, lowest first; the catalog has a label for each. */
+const PRIORITIES = ["low", "normal", "high"];
 
 /** How the current plan treats a task it cuts short, or null if it fits. */
 function shortfallNote(shortfall) {
   if (!shortfall) return null;
-  if (!shortfall.planned_minutes) return "Not in this plan";
-  return `Gets ${durationShort(shortfall.planned_minutes)} of ${durationShort(shortfall.remaining_minutes)} in this plan`;
+  if (!shortfall.planned_minutes) return t("checklist.shortfall.none");
+  return t("checklist.shortfall.some", {
+    planned: durationShort(shortfall.planned_minutes),
+    remaining: durationShort(shortfall.remaining_minutes),
+  });
 }
 
 /**
@@ -82,27 +83,30 @@ export default function Checklist({
   feedback,
   headingRef,
 }) {
+  const { t } = useI18n();
   const titleId = useId();
   const colors = colorSlots(tasks);
-  const ids = new Set(tasks.map((t) => t.id));
+  const ids = new Set(tasks.map((task) => task.id));
   // Steps nest under their assignment; a step whose assignment is missing is
   // listed like any other task.
-  const isStep = (t) => t.parent != null && ids.has(t.parent);
+  const isStep = (task) => task.parent != null && ids.has(task.parent);
   const ordered = tasks
-    .filter((t) => !isStep(t))
+    .filter((task) => !isStep(task))
     .sort((a, b) => (Date.parse(a.due) || 0) - (Date.parse(b.due) || 0));
   const stagesOf = (id) =>
     tasks
-      .filter((t) => t.parent === id)
+      .filter((task) => task.parent === id)
       .sort((a, b) => (a.stage ?? 0) - (b.stage ?? 0));
-  const finished = tasks.filter((t) => !(Number(t.minutes) > 0)).length;
+  const finished = tasks.filter((task) => !(Number(task.minutes) > 0)).length;
   return (
     <section aria-labelledby={titleId} className="panel">
       <div className="panel-head">
         <h2 id={titleId} ref={headingRef} tabIndex={-1}>
-          Your assignments
+          {t("checklist.title")}
         </h2>
-        <span className="hint">{tasks.length} saved</span>
+        <span className="hint">
+          {t("checklist.saved", { count: tasks.length })}
+        </span>
         {onClearFinished && finished > 0 && (
           <button
             type="button"
@@ -110,17 +114,17 @@ export default function Checklist({
             disabled={disabled}
             onClick={() => onClearFinished(finished)}
           >
-            Clear finished ({finished})
+            {t("checklist.clearFinished", { count: finished })}
           </button>
         )}
       </div>
       <SectionStatus section="checklist" feedback={feedback} />
       {tasks.length === 0 ? (
-        <p>No assignments saved yet.</p>
+        <p>{t("checklist.empty")}</p>
       ) : (
         <ul className="assignments">
-          {ordered.map((t) => {
-            const stages = stagesOf(t.id);
+          {ordered.map((task) => {
+            const stages = stagesOf(task.id);
             const shared = {
               timeZone,
               disabled,
@@ -131,33 +135,35 @@ export default function Checklist({
               versionId,
               feedback,
             };
-            const view = (task, extra = {}) => (
+            const view = (item, extra = {}) => (
               <Assignment
-                key={task.id}
-                task={task}
-                color={colors.get(task.id) ?? 0}
-                shortfall={shortfalls.find((s) => s.task_id === task.id)}
+                key={item.id}
+                task={item}
+                color={colors.get(item.id) ?? 0}
+                shortfall={shortfalls.find((s) => s.task_id === item.id)}
                 {...shared}
                 {...extra}
               />
             );
-            return view(t, {
+            return view(task, {
               onPriority,
               onKind,
               // The assignment's own step comes after its steps, so it can
               // only be done early once they are all done.
               openSteps: stages.some((st) => Number(st.minutes) > 0),
-              onAddStage: t.stage == null ? onAddStage : null,
+              onAddStage: task.stage == null ? onAddStage : null,
               stages: stages.map((st, i) =>
                 view(st, {
                   stepNumber: st.stage ?? i + 1,
                   onMoveUp:
                     onMoveStages && i > 0
-                      ? () => onMoveStages(t, swapped(stages, i, i - 1), st.id)
+                      ? () =>
+                          onMoveStages(task, swapped(stages, i, i - 1), st.id)
                       : null,
                   onMoveDown:
                     onMoveStages && i < stages.length - 1
-                      ? () => onMoveStages(t, swapped(stages, i, i + 1), st.id)
+                      ? () =>
+                          onMoveStages(task, swapped(stages, i, i + 1), st.id)
                       : null,
                   showMove: Boolean(onMoveStages),
                 }),
@@ -177,8 +183,22 @@ function swapped(stages, a, b) {
   return order;
 }
 
+/** The "course, due ..." line, with the high-priority and exam notes. */
+function metaLine(task, timeZone, onPriority, onKind) {
+  const high = !onPriority && task.priority === "high";
+  const exam = !onKind && task.kind === "exam";
+  let variant = "plain";
+  if (high && exam) variant = "both";
+  else if (high) variant = "high";
+  else if (exam) variant = "exam";
+  return t(`checklist.meta.${variant}`, {
+    course: task.course,
+    when: formatInstant(task.due, timeZone),
+  });
+}
+
 function Assignment({
-  task: t,
+  task,
   color,
   timeZone,
   disabled,
@@ -199,23 +219,27 @@ function Assignment({
   versionId,
   feedback,
 }) {
+  const { t } = useI18n();
   const [logging, setLogging] = useState(false);
   const formId = useId();
-  const total = Number(t.estimated_minutes ?? t.minutes) || 0;
-  const done = Number(t.completed_minutes ?? 0);
-  const left = Number(t.minutes) || 0;
+  const total = Number(task.estimated_minutes ?? task.minutes) || 0;
+  const done = Number(task.completed_minutes ?? 0);
+  const left = Number(task.minutes) || 0;
   const percent = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
   const canFinish = onFinishEarly && left > 0 && done > 0 && !openSteps;
   return (
-    <li className="assignment" aria-labelledby={taskHeadingId(t)}>
+    <li className="assignment" aria-labelledby={taskHeadingId(task)}>
       <div className="assignment-head">
         {stepNumber == null ? (
-          <h3 id={taskHeadingId(t)} tabIndex={-1}>
-            {cleanTitle(t.title)}
+          <h3 id={taskHeadingId(task)} tabIndex={-1}>
+            {cleanTitle(task.title)}
           </h3>
         ) : (
-          <h4 id={taskHeadingId(t)} tabIndex={-1}>
-            Step {stepNumber}: {cleanTitle(t.title)}
+          <h4 id={taskHeadingId(task)} tabIndex={-1}>
+            {t("checklist.step", {
+              number: stepNumber,
+              title: cleanTitle(task.title),
+            })}
           </h4>
         )}
         <div className="actions">
@@ -225,19 +249,21 @@ function Assignment({
                 type="button"
                 className="link"
                 disabled={disabled || !onMoveUp}
-                aria-label={`Move up ${t.title}`}
+                aria-label={t("checklist.moveUpLabel", { title: task.title })}
                 onClick={onMoveUp}
               >
-                Move up
+                {t("checklist.moveUp")}
               </button>
               <button
                 type="button"
                 className="link"
                 disabled={disabled || !onMoveDown}
-                aria-label={`Move down ${t.title}`}
+                aria-label={t("checklist.moveDownLabel", {
+                  title: task.title,
+                })}
                 onClick={onMoveDown}
               >
-                Move down
+                {t("checklist.moveDown")}
               </button>
             </>
           )}
@@ -250,7 +276,7 @@ function Assignment({
               disabled={disabled}
               onClick={() => setLogging((v) => !v)}
             >
-              Log time
+              {t("checklist.logTime")}
             </button>
           )}
           {canFinish && (
@@ -258,10 +284,10 @@ function Assignment({
               type="button"
               className="link"
               disabled={disabled}
-              aria-label={`Mark ${t.title} done early`}
-              onClick={() => onFinishEarly(t)}
+              aria-label={t("checklist.doneEarlyLabel", { title: task.title })}
+              onClick={() => onFinishEarly(task)}
             >
-              Done early
+              {t("checklist.doneEarly")}
             </button>
           )}
           {onRemove && (
@@ -269,51 +295,45 @@ function Assignment({
               type="button"
               className="link"
               disabled={disabled}
-              aria-label={`Remove ${t.title}`}
-              onClick={() => onRemove(t)}
+              aria-label={t("checklist.removeLabel", { title: task.title })}
+              onClick={() => onRemove(task)}
             >
-              Remove
+              {t("common.remove")}
             </button>
           )}
         </div>
       </div>
-      <p className="meta">
-        {t.course}, due {formatInstant(t.due, timeZone)}
-        {!onPriority && t.priority === "high" ? ", high priority" : ""}
-        {!onKind && t.kind === "exam" ? ", exam" : ""}
-      </p>
+      <p className="meta">{metaLine(task, timeZone, onPriority, onKind)}</p>
       {onKind && stepNumber == null && (
         <label className="priority-pick">
           <input
             type="checkbox"
-            id={`task-${t.id}-kind`}
-            checked={t.kind === "exam"}
+            id={`task-${task.id}-kind`}
+            checked={task.kind === "exam"}
             disabled={disabled}
             onChange={(e) =>
-              onKind(t, e.target.checked ? "exam" : "assignment")
+              onKind(task, e.target.checked ? "exam" : "assignment")
             }
           />
-          <span>Exam or quiz</span>
+          <span>{t("checklist.examOrQuiz")}</span>
         </label>
       )}
-      {t.kind === "exam" && stepNumber == null && (
-        <p className="hint">
-          The plan spreads its review over several days when time allows.
-        </p>
+      {task.kind === "exam" && stepNumber == null && (
+        <p className="hint">{t("checklist.examHint")}</p>
       )}
       {onPriority && stepNumber == null && (
         <label className="priority-pick">
-          <span>Priority</span>
+          <span>{t("checklist.priority")}</span>
           <select
-            id={`task-${t.id}-priority`}
-            aria-label={`Priority for ${t.title}`}
-            value={t.priority ?? "normal"}
+            id={`task-${task.id}-priority`}
+            aria-label={t("checklist.priorityFor", { title: task.title })}
+            value={task.priority ?? "normal"}
             disabled={disabled}
-            onChange={(e) => onPriority(t, e.target.value)}
+            onChange={(e) => onPriority(task, e.target.value)}
           >
-            {PRIORITIES.map(([value, label]) => (
+            {PRIORITIES.map((value) => (
               <option key={value} value={value}>
-                {label}
+                {t(`checklist.priority.${value}`)}
               </option>
             ))}
           </select>
@@ -323,7 +343,7 @@ function Assignment({
         <div className="shortfall-row">
           <p className="hint shortfall">{shortfallNote(shortfall)}</p>
           <ExtensionEmailButton
-            taskId={t.id}
+            taskId={task.id}
             versionId={versionId}
             startDate={startDate}
             timeZone={timeZone}
@@ -335,22 +355,27 @@ function Assignment({
         className="progress"
         data-color={color}
         role="progressbar"
-        aria-label={`Progress on ${t.title}`}
+        aria-label={t("checklist.progressLabel", { title: task.title })}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}
-        aria-valuetext={`${durationShort(done)} of ${durationShort(total)} done`}
+        aria-valuetext={t("checklist.progressText", {
+          done: durationShort(done),
+          total: durationShort(total),
+        })}
       >
         <span style={{ width: `${percent}%`, background: "var(--c0-edge)" }} />
       </div>
       <p className="hint">
         {left === 0 ? (
-          <strong className="complete">Done</strong>
+          <strong className="complete">{t("checklist.done")}</strong>
+        ) : done > 0 ? (
+          t("checklist.doneAndLeft", {
+            done: durationShort(done),
+            left: durationShort(left),
+          })
         ) : (
-          <>
-            {done > 0 ? `${durationShort(done)} done, ` : ""}
-            {durationShort(left)} to go
-          </>
+          t("checklist.left", { left: durationShort(left) })
         )}
       </p>
       {left > 0 && logging && (
@@ -359,37 +384,41 @@ function Assignment({
           // fresh retry id for the next one.
           key={left}
           id={formId}
-          task={t}
+          task={task}
           disabled={disabled}
           onLog={onLog}
           max={left}
         />
       )}
       {stages.length > 0 && (
-        <ul className="stages" aria-label={`Steps for ${t.title}`}>
+        <ul
+          className="stages"
+          aria-label={t("checklist.stepsFor", { title: task.title })}
+        >
           {stages}
         </ul>
       )}
       {onAddStage && (
         <StepForm
-          task={t}
+          task={task}
           stepCount={stages.length}
           disabled={disabled}
           onAdd={onAddStage}
         />
       )}
-      <SectionStatus section={`task:${t.id}`} feedback={feedback} />
-      {t.excerpt && (
+      <SectionStatus section={`task:${task.id}`} feedback={feedback} />
+      {task.excerpt && (
         <details>
-          <summary>See where this came from</summary>
-          <blockquote>{t.excerpt}</blockquote>
+          <summary>{t("checklist.whereFrom")}</summary>
+          <blockquote>{task.excerpt}</blockquote>
         </details>
       )}
     </li>
   );
 }
 
-function LogForm({ id, task: t, disabled, onLog, max }) {
+function LogForm({ id, task, disabled, onLog, max }) {
+  const { t } = useI18n();
   const [minutes, setMinutes] = useState(String(Math.min(30, max)));
   return (
     <form
@@ -405,12 +434,18 @@ function LogForm({ id, task: t, disabled, onLog, max }) {
           form.dataset.entry = newId();
           form.dataset.amount = key;
         }
-        onLog(t, form.dataset.entry, amount, input);
+        onLog(task, form.dataset.entry, amount, input);
       }}
     >
       <fieldset disabled={disabled}>
-        <legend className="visually-hidden">Log progress on {t.title}</legend>
-        <div className="chips" role="group" aria-label="Quick amounts">
+        <legend className="visually-hidden">
+          {t("checklist.logProgress", { title: task.title })}
+        </legend>
+        <div
+          className="chips"
+          role="group"
+          aria-label={t("checklist.quickAmounts")}
+        >
           {QUICK.filter((q) => q <= max).map((q) => (
             <button
               type="button"
@@ -425,8 +460,10 @@ function LogForm({ id, task: t, disabled, onLog, max }) {
         <div className="log-form__row">
           <label>
             <span>
-              Minutes
-              <span className="visually-hidden"> worked on {t.title}</span>
+              {t("checklist.minutes")}
+              <span className="visually-hidden">
+                {t("checklist.workedOn", { title: task.title })}
+              </span>
             </span>
             <input
               name="minutes"
@@ -438,7 +475,7 @@ function LogForm({ id, task: t, disabled, onLog, max }) {
               onChange={(e) => setMinutes(e.target.value)}
             />
           </label>
-          <button>Log completed work</button>
+          <button>{t("checklist.logCompleted")}</button>
         </div>
       </fieldset>
     </form>
@@ -450,7 +487,8 @@ function LogForm({ id, task: t, disabled, onLog, max }) {
  * assignment. Time is entered in hours (like the review form) and sent as
  * minutes; an empty due date means the step shares the assignment's deadline.
  */
-function StepForm({ task: t, stepCount, disabled, onAdd }) {
+function StepForm({ task, stepCount, disabled, onAdd }) {
+  const { t } = useI18n();
   const [title, setTitle] = useState("");
   const [hours, setHours] = useState("");
   const [due, setDue] = useState("");
@@ -462,18 +500,16 @@ function StepForm({ task: t, stepCount, disabled, onAdd }) {
       open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary>Break into steps</summary>
+      <summary>{t("checklist.breakIntoSteps")}</summary>
       {/* Rendered only while open, so a closed form adds no fields. */}
       {open && (
         <>
-          <p className="hint">
-            Steps are planned in order, before the assignment’s final step.
-          </p>
+          <p className="hint">{t("checklist.stepsHint")}</p>
           <form
             onSubmit={async (e) => {
               e.preventDefault();
               const minutes = Math.round(Number(hours) * 60);
-              if (await onAdd(t, { title: title.trim(), minutes, due })) {
+              if (await onAdd(task, { title: title.trim(), minutes, due })) {
                 setTitle("");
                 setHours("");
                 setDue("");
@@ -482,13 +518,19 @@ function StepForm({ task: t, stepCount, disabled, onAdd }) {
           >
             <fieldset disabled={disabled}>
               <legend className="visually-hidden">
-                Add a step to {t.title}
-                {stepCount ? ` (after ${stepCount})` : ""}
+                {stepCount
+                  ? t("checklist.addStepLegendAfter", {
+                      title: task.title,
+                      count: stepCount,
+                    })
+                  : t("checklist.addStepLegend", { title: task.title })}
               </legend>
               <div className="field">
-                <label htmlFor={`task-${t.id}-step-name`}>Step name</label>
+                <label htmlFor={`task-${task.id}-step-name`}>
+                  {t("checklist.stepName")}
+                </label>
                 <input
-                  id={`task-${t.id}-step-name`}
+                  id={`task-${task.id}-step-name`}
                   required
                   maxLength={200}
                   value={title}
@@ -496,7 +538,9 @@ function StepForm({ task: t, stepCount, disabled, onAdd }) {
                 />
               </div>
               <div className="field">
-                <label htmlFor={`${id}-hours`}>Time needed (hours)</label>
+                <label htmlFor={`${id}-hours`}>
+                  {t("checklist.timeNeeded")}
+                </label>
                 <input
                   id={`${id}-hours`}
                   type="number"
@@ -510,7 +554,7 @@ function StepForm({ task: t, stepCount, disabled, onAdd }) {
                 />
               </div>
               <div className="field">
-                <label htmlFor={`${id}-due`}>Finish by (optional)</label>
+                <label htmlFor={`${id}-due`}>{t("checklist.finishBy")}</label>
                 <input
                   id={`${id}-due`}
                   type="datetime-local"
@@ -519,10 +563,10 @@ function StepForm({ task: t, stepCount, disabled, onAdd }) {
                   onChange={(e) => setDue(e.target.value)}
                 />
                 <span className="field-note" id={`${id}-due-note`}>
-                  Leave empty to share the assignment’s deadline.
+                  {t("checklist.finishNote")}
                 </span>
               </div>
-              <button>Add step</button>
+              <button>{t("checklist.addStep")}</button>
             </fieldset>
           </form>
         </>

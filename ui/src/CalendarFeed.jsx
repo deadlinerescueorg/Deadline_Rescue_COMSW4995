@@ -15,6 +15,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { isMissingRoute, requestJson, requestNoContent } from "./api.js";
 import { FEED, webcalUrl } from "./calendarFeed.js";
+import { useI18n } from "./i18n/index.js";
 
 /** True when calendar services on the internet could not reach this address. */
 function isLocalAddress(hostname) {
@@ -28,6 +29,7 @@ function isLocalAddress(hostname) {
 }
 
 export default function CalendarFeed() {
+  const { t } = useI18n();
   const titleId = useId();
   const linkId = useId();
   const [state, setState] = useState("loading"); // loading | off | on | hidden | failed
@@ -67,12 +69,12 @@ export default function CalendarFeed() {
   async function act(task) {
     setBusy(true);
     setError("");
-    setStatus("Working…");
+    setStatus(t("calendarFeed.working"));
     try {
       await task();
     } catch (e) {
       setStatus("");
-      setError(e.message || "Something went wrong. Try again.");
+      setError(e.message || t("calendarFeed.failedGeneric"));
     } finally {
       setBusy(false);
     }
@@ -92,9 +94,7 @@ export default function CalendarFeed() {
       await requestNoContent(FEED, { method: "DELETE" });
       setLink("");
       setState("off");
-      setStatus(
-        "Calendar link turned off. Calendar apps that had it will stop updating.",
-      );
+      setStatus(t("calendarFeed.turnedOff"));
       focusNext.current = "subscribe";
     });
 
@@ -102,11 +102,11 @@ export default function CalendarFeed() {
     try {
       await navigator.clipboard.writeText(link);
       setError("");
-      setStatus("Link copied. Keep it private.");
+      setStatus(t("calendarFeed.copied"));
     } catch {
       linkInput.current?.select();
       setStatus("");
-      setError("Copying was blocked. The link is selected: copy it by hand.");
+      setError(t("calendarFeed.copyBlocked"));
     }
   }
 
@@ -116,24 +116,20 @@ export default function CalendarFeed() {
   const local = isLocalAddress(window.location.hostname);
   return (
     <section aria-labelledby={titleId} className="panel calendar-feed">
-      <h2 id={titleId}>Calendar</h2>
-      <p className="hint">
-        Subscribe once and every plan you approve shows up in your calendar app
-        by itself. Updates can take a few hours to appear.
-      </p>
-      <p className="attention">
-        Anyone with this link can see your study-session titles and times. Keep
-        it private. If it leaks, get a new link: the old one stops working.
-      </p>
+      <h2 id={titleId}>{t("calendarFeed.title")}</h2>
+      <p className="hint">{t("calendarFeed.hint")}</p>
+      <p className="attention">{t("calendarFeed.attention")}</p>
 
-      {state === "loading" && <p className="hint">Checking…</p>}
+      {state === "loading" && (
+        <p className="hint">{t("calendarFeed.checking")}</p>
+      )}
       {state === "failed" && (
         <button
           type="button"
           className="secondary"
           onClick={() => location.reload()}
         >
-          Try again
+          {t("calendarFeed.tryAgain")}
         </button>
       )}
 
@@ -142,11 +138,9 @@ export default function CalendarFeed() {
           type="button"
           ref={subscribe}
           disabled={busy}
-          onClick={() =>
-            create("Your calendar link is ready. Add it in your calendar app.")
-          }
+          onClick={() => create(t("calendarFeed.ready"))}
         >
-          Subscribe in your calendar app
+          {t("calendarFeed.subscribe")}
         </button>
       )}
 
@@ -154,7 +148,7 @@ export default function CalendarFeed() {
         <>
           {link ? (
             <>
-              <label htmlFor={linkId}>Your calendar link</label>
+              <label htmlFor={linkId}>{t("calendarFeed.linkLabel")}</label>
               <input
                 id={linkId}
                 ref={linkInput}
@@ -164,16 +158,13 @@ export default function CalendarFeed() {
               />
             </>
           ) : (
-            <p>
-              Your calendar link is on. For your safety it is only shown when it
-              is made, so use Get a new link if you need to see one again.
-            </p>
+            <p>{t("calendarFeed.linkOn")}</p>
           )}
           <div className="button-row">
             {link && (
               <>
                 <a className="button-link" href={webcal}>
-                  Subscribe in your calendar app
+                  {t("calendarFeed.subscribe")}
                 </a>
                 <button
                   type="button"
@@ -181,7 +172,7 @@ export default function CalendarFeed() {
                   disabled={busy}
                   onClick={copy}
                 >
-                  Copy link
+                  {t("calendarFeed.copy")}
                 </button>
               </>
             )}
@@ -189,11 +180,9 @@ export default function CalendarFeed() {
               type="button"
               className="secondary"
               disabled={busy}
-              onClick={() =>
-                create("New link ready. The old link no longer works.")
-              }
+              onClick={() => create(t("calendarFeed.newReady"))}
             >
-              Get a new link
+              {t("calendarFeed.newLink")}
             </button>
             <button
               type="button"
@@ -201,18 +190,12 @@ export default function CalendarFeed() {
               disabled={busy}
               onClick={turnOff}
             >
-              Turn off
+              {t("calendarFeed.turnOff")}
             </button>
           </div>
           {link && (
             <>
-              {local && (
-                <p className="hint">
-                  This copy of Deadline Rescue is on your own computer. Google
-                  Calendar and Outlook on the web fetch the link from their
-                  servers, so they can only follow it once the app is online.
-                </p>
-              )}
+              {local && <p className="hint">{t("calendarFeed.local")}</p>}
               <Instructions link={link} />
             </>
           )}
@@ -233,47 +216,42 @@ export default function CalendarFeed() {
 
 /** Short, per-app steps for adding the link. */
 function Instructions({ link }) {
+  const { t, tRich } = useI18n();
   const google = `https://calendar.google.com/calendar/render?cid=${encodeURIComponent(link)}`;
   return (
     <div className="feed-steps">
       <details>
-        <summary>Google Calendar</summary>
+        <summary>{t("calendarFeed.google")}</summary>
         <ol>
           <li>
-            <a href={google} target="_blank" rel="noopener noreferrer">
-              Open Google Calendar with this link
-            </a>
-            , or on the web choose Other calendars, then From URL.
+            {tRich("calendarFeed.googleStep1", {
+              link: (
+                <a href={google} target="_blank" rel="noopener noreferrer">
+                  {t("calendarFeed.googleOpen")}
+                </a>
+              ),
+            })}
           </li>
-          <li>Paste your link and choose Add calendar.</li>
-          <li>Google checks for changes on its own schedule.</li>
+          <li>{t("calendarFeed.googleStep2")}</li>
+          <li>{t("calendarFeed.googleStep3")}</li>
         </ol>
       </details>
       <details>
-        <summary>Apple Calendar</summary>
+        <summary>{t("calendarFeed.apple")}</summary>
         <ol>
           <li>
-            Choose the Subscribe in your calendar app link above and confirm in
-            Calendar.
+            {t("calendarFeed.appleStep1", {
+              subscribe: t("calendarFeed.subscribe"),
+            })}
           </li>
-          <li>
-            Or on a Mac use File, New Calendar Subscription, and on iPhone use
-            Settings, Calendar, Accounts, Add Account, Other, Add Subscribed
-            Calendar. Paste your link.
-          </li>
+          <li>{t("calendarFeed.appleStep2")}</li>
         </ol>
       </details>
       <details>
-        <summary>Outlook</summary>
+        <summary>{t("calendarFeed.outlook")}</summary>
         <ol>
-          <li>
-            On the web, choose Add calendar, then Subscribe from web, and paste
-            your link.
-          </li>
-          <li>
-            In the desktop app, use Add Calendar, then From Internet, and paste
-            your link.
-          </li>
+          <li>{t("calendarFeed.outlookStep1")}</li>
+          <li>{t("calendarFeed.outlookStep2")}</li>
         </ol>
       </details>
     </div>

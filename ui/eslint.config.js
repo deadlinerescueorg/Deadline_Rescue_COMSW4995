@@ -45,6 +45,43 @@ export default defineConfig([
     },
   },
   {
+    // Every word a student reads comes from the i18n catalogs
+    // (src/i18n/{en,es}/*.js) through `t()`, so Spanish cannot be missed.
+    // These selectors flag letters written straight into JSX: text between
+    // tags, a string literal in braces, and a literal in an attribute a
+    // screen reader or tooltip shows. Tests may use literal text.
+    files: ["src/**/*.jsx"],
+    ignores: ["src/**/*.test.jsx"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "JSXText[value=/\\p{L}{2}/u]",
+          message: "Move visible text into the i18n catalogs and use t().",
+        },
+        {
+          selector: "JSXExpressionContainer > Literal[value=/\\p{L}{2}/u]",
+          message: "Move visible text into the i18n catalogs and use t().",
+        },
+        {
+          selector:
+            "JSXAttribute[name.name=/^(aria-label|aria-description|aria-placeholder|aria-roledescription|aria-valuetext|title|alt|placeholder|label)$/] > Literal[value=/\\p{L}{2}/u]",
+          message: "Move this label into the i18n catalogs and use t().",
+        },
+        {
+          selector:
+            "JSXAttribute[name.name=/^(aria-label|aria-description|aria-placeholder|aria-roledescription|aria-valuetext|title|alt|placeholder|label)$/] > JSXExpressionContainer > Literal[value=/\\p{L}{2}/u]",
+          message: "Move this label into the i18n catalogs and use t().",
+        },
+        {
+          selector:
+            "JSXAttribute[name.name=/^(aria-label|aria-description|aria-placeholder|aria-roledescription|aria-valuetext|title|alt|placeholder|label)$/] > JSXExpressionContainer > TemplateLiteral > TemplateElement[value.raw=/\\p{L}{2}/u]",
+          message: "Move this label into the i18n catalogs and use t().",
+        },
+      ],
+    },
+  },
+  {
     // The service worker and its policy run in a worker, not a page.
     files: ["public/sw*.js"],
     languageOptions: { globals: { ...globals.serviceworker } },

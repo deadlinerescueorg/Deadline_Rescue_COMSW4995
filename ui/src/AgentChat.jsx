@@ -28,74 +28,36 @@ import {
   saveCalendar,
 } from "./api.js";
 import { groupActions } from "./chatLog.js";
+import { useI18n } from "./i18n/index.js";
 import { useModelKey } from "./modelKey.js";
 import MessageBody from "./MessageBody.jsx";
 
-/**
- * Add the browser language to a request's headers, so the server writes its
- * own fixed text (not-found replies, blockers, stale-proposal errors) in the
- * student's language.
- *
- * @param {RequestInit} [options]
- * @returns {RequestInit}
- */
-function withLanguage(options = {}) {
-  if (!navigator.language) return options;
-  return {
-    ...options,
-    headers: { ...options.headers, "X-Chat-Language": navigator.language },
-  };
-}
+// The `X-Chat-Language` header that lets the server write its own text in
+// the student's language is added centrally by `api.js` to every request.
 
 export const AGENT = "/api/agent";
-const OUTCOME_LABELS = {
-  clarification: "Needs your answer",
-  blocker: "Couldn’t finish",
-};
-const STATUS_LABELS = {
-  ok: "Done",
-  error: "Failed",
-  flagged: "Flagged",
-  applied: "Applied",
-  dismissed: "Dismissed",
-  rejected: "Rejected",
-};
-// Student-facing names for tool and log entries.
-const ACTION_NAMES = {
-  get_workspace: "Read your workspace",
-  search_memory: "Searched saved assignments",
-  parse_instructions: "Read pasted instructions",
-  parse_attachment: "Read attached PDF",
-  import_calendar_attachment: "Imported attached calendar",
-  generate_plan: "Drafted a plan",
-  replan: "Replanned",
-  validate_plan: "Checked a plan",
-  export_calendar: "Prepared calendar download",
-  propose_progress: "Proposed logging progress",
-  propose_task_update: "Proposed an assignment change",
-  propose_constraints: "Proposed new limits",
-  ask_student: "Asked you a question",
-  log_progress: "Log progress",
-  update_task: "Assignment change",
-  set_constraints: "Limit change",
-  untrusted_data: "Document instructions ignored",
-  model: "Assistant",
-};
-/** Log entries whose name is a model id are shown under this label. */
-const MODEL_LABEL = "Assistant";
+/** Outcomes that earn a badge on a reply (`agentChat.outcome.<outcome>`). */
+const BADGED_OUTCOMES = new Set(["clarification", "blocker"]);
 /** `blocked_step` of a turn whose model key the provider refused. */
 const KEY_REJECTED = "model:key_rejected";
-const STATUS_NAMES = {
-  feasible: "ready",
-  optimal: "ready",
-  triage: "ready, with some work getting less time",
-};
+/** Plan statuses with a friendly name (`agentChat.planStatus.<status>`). */
+const PLAN_STATUSES = new Set(["feasible", "optimal", "triage"]);
 /** Starters shown in an empty conversation; a tap puts one in the box. */
-const STARTERS = [
-  "Plan my week around what’s due.",
-  "I finished an hour of my lab report.",
-  "I lost Thursday evening to a club event.",
-];
+const STARTERS = ["week", "progress", "lost"];
+
+/**
+ * Translate `key`, or return `fallback` when no catalog has it (a tool name
+ * or status the server added after this interface was written).
+ *
+ * @param {(key: string) => string} t
+ * @param {string} key
+ * @param {string} fallback
+ * @returns {string}
+ */
+function translateOr(t, key, fallback) {
+  const text = t(key);
+  return text === key ? fallback : text;
+}
 
 /** Keep only well-formed history entries so one bad item cannot crash the page. */
 function messageList(items) {
@@ -132,9 +94,10 @@ function safeDownload(url) {
   return typeof url === "string" && url.startsWith("/api/") ? url : null;
 }
 
-function actionName(entry) {
-  if (entry.kind === "model") return MODEL_LABEL;
-  return ACTION_NAMES[entry.name] ?? entry.name;
+/** Student-facing name of one action-log entry (a model id reads "Assistant"). */
+function actionName(entry, t) {
+  if (entry.kind === "model") return t("agentChat.assistant");
+  return translateOr(t, `agentChat.action.${entry.name}`, entry.name);
 }
 
 function sentence(text) {
@@ -168,6 +131,7 @@ export default function AgentChat({
   prefill = null,
   onOpenAssistantSettings = () => {},
 }) {
+  const { t } = useI18n();
   const titleId = useId();
   const [available, setAvailable] = useState(null);
   const modelKey = useModelKey();
@@ -201,13 +165,13 @@ export default function AgentChat({
         // Servers without the agent (intake or scheduling alone) answer 404.
         if (e.status === 404) return setAvailable(false);
         setAvailable(true);
-        setError(`Could not load the conversation. ${e.message}`);
+        setError(t("agentChat.loadFailed", { message: e.message }));
       },
     );
     return () => {
       active = false;
     };
-  }, []);
+  }, [t]);
 
   // Keep the newest message in view by scrolling the transcript list itself.
   // scrollIntoView would also scroll the window and yank the page down to the
@@ -240,7 +204,7 @@ export default function AgentChat({
     try {
       await task();
     } catch (e) {
-      setError(e.message || "The assistant request failed. Try again.");
+      setError(e.message || t("agentChat.requestFailed"));
     } finally {
       setPending(false);
       onBusy(false);
@@ -260,9 +224,7 @@ export default function AgentChat({
     try {
       await reloadHistory();
     } catch {
-      setError(
-        "The proposal list could not refresh. Reload the page to see which proposals are still pending.",
-      );
+      setError(t("agentChat.proposalsRefreshFailed"));
     }
   }
 
@@ -272,9 +234,7 @@ export default function AgentChat({
       await onWorkspaceChange();
       return true;
     } catch {
-      setError(
-        "The change was saved, but the page could not reload. Refresh to see it.",
-      );
+      setError(t("agentChat.reloadFailed"));
       return false;
     }
   }
@@ -307,14 +267,7 @@ export default function AgentChat({
         turn = await requestJson(`${AGENT}/chat`, {
           method: "POST",
           body,
-          // The browser language lets the server write its own fixed text
-          // (not-found replies, blockers) in the student's language.
-          headers: {
-            ...modelHeaders(modelKey),
-            ...(navigator.language && {
-              "X-Chat-Language": navigator.language,
-            }),
-          },
+          headers: modelHeaders(modelKey),
         });
       } catch (e) {
         setMessages((current) => current.filter((m) => m !== sent));
@@ -364,16 +317,9 @@ export default function AgentChat({
           decision === "apply"
             ? await requestJson(
                 `${path}/apply`,
-                withLanguage(
-                  json({ start_date: startDate, timezone: timeZone }),
-                ),
+                json({ start_date: startDate, timezone: timeZone }),
               )
-            : {
-                proposal: await requestJson(
-                  `${path}/dismiss`,
-                  withLanguage(json({})),
-                ),
-              };
+            : { proposal: await requestJson(`${path}/dismiss`, json({})) };
       } catch (e) {
         // Settled elsewhere or no longer applicable: show the server's state.
         if (e.status === 404 || e.status === 409) await reloadHistory();
@@ -383,11 +329,20 @@ export default function AgentChat({
       if (decision !== "apply") return;
       if (!(await refreshWorkspace())) return;
       const status = result.plan?.result?.status;
-      let note = `Applied: ${sentence(proposal.summary)}`;
+      const summary = sentence(proposal.summary);
+      let note = t("agentChat.applied", { summary });
       if (result.plan_error)
-        note += ` The plan was not updated: ${sentence(result.plan_error)}`;
+        note = t("agentChat.appliedPlanError", {
+          summary,
+          error: sentence(result.plan_error),
+        });
       else if (status)
-        note += ` The plan is ${STATUS_NAMES[status] ?? status}.`;
+        note = t("agentChat.appliedPlanStatus", {
+          summary,
+          status: PLAN_STATUSES.has(status)
+            ? t(`agentChat.planStatus.${status}`)
+            : status,
+        });
       addAssistant({ content: note, explanation: result.explanation });
       if (result.plan?.version_id) onPlan(result.plan);
     });
@@ -398,11 +353,7 @@ export default function AgentChat({
   }
 
   function forget() {
-    const confirmed = window.confirm(
-      "Clear the conversation? This deletes the chat, the action log, pending " +
-        "proposals and what the assistant remembers. Your assignments and " +
-        "plans are not affected.",
-    );
+    const confirmed = window.confirm(t("agentChat.confirmClear"));
     if (!confirmed) return;
     return guarded(async () => {
       await requestNoContent(`${AGENT}/history`, { method: "DELETE" });
@@ -419,52 +370,58 @@ export default function AgentChat({
   const attention = actions.some((a) => a.status === "flagged");
   return (
     <section aria-labelledby={titleId} className="assistant panel">
-      <h2 id={titleId}>Planning assistant</h2>
-      <p className="hint">
-        Tell it what changed, like “I lost Thursday evening” or “I finished an
-        hour of the lab report.” It suggests changes; nothing happens until you
-        apply or approve it.
-      </p>
+      <h2 id={titleId}>{t("agentChat.title")}</h2>
+      <p className="hint">{t("agentChat.intro")}</p>
       {!modelKey && available === true && (
         <div className="key-prompt">
-          <p>Add your own Gemini or OpenRouter key to use the assistant.</p>
-          <p className="hint">Everything else on the page works without one.</p>
+          <p>{t("agentChat.keyPrompt")}</p>
+          <p className="hint">{t("agentChat.keyPromptHint")}</p>
           <button type="button" onClick={onOpenAssistantSettings}>
-            Add a key
+            {t("agentChat.addKey")}
           </button>
         </div>
       )}
       {messages.length === 0 && modelKey && available === true && (
         <div className="starters">
-          <p className="hint">Try one of these:</p>
+          <p className="hint">{t("agentChat.tryOne")}</p>
           <div className="chips">
-            {STARTERS.map((starter) => (
+            {STARTERS.map((id) => (
               <button
                 type="button"
-                key={starter}
+                key={id}
                 disabled={locked}
                 onClick={() => {
-                  setText(starter);
+                  setText(t(`agentChat.starter.${id}`));
                   messageBox.current?.focus();
                 }}
               >
-                {starter}
+                {t(`agentChat.starter.${id}`)}
               </button>
             ))}
           </div>
         </div>
       )}
-      <ol className="transcript" aria-label="Conversation" ref={transcript}>
+      <ol
+        className="transcript"
+        aria-label={t("agentChat.conversation")}
+        ref={transcript}
+      >
         {messages.map((m, i) => (
           <li
             key={i}
             className={`message ${m.role}${m.pending ? " pending" : ""}`}
           >
-            <strong>{m.role === "user" ? "You" : "Assistant"}</strong>
-            {m.pending && <small className="sending"> · Sending…</small>}
-            {OUTCOME_LABELS[m.outcome] && (
+            <strong>
+              {m.role === "user"
+                ? t("agentChat.you")
+                : t("agentChat.assistant")}
+            </strong>
+            {m.pending && (
+              <small className="sending"> · {t("agentChat.sending")}</small>
+            )}
+            {BADGED_OUTCOMES.has(m.outcome) && (
               <span className={`badge ${m.outcome}`}>
-                {OUTCOME_LABELS[m.outcome]}
+                {t(`agentChat.outcome.${m.outcome}`)}
               </span>
             )}
             {m.role === "assistant" ? (
@@ -480,7 +437,7 @@ export default function AgentChat({
                 className="link"
                 onClick={onOpenAssistantSettings}
               >
-                Open Settings
+                {t("agentChat.openSettings")}
               </button>
             )}
             {m.download && (
@@ -490,7 +447,7 @@ export default function AgentChat({
                 disabled={locked}
                 onClick={() => download(m.download)}
               >
-                Download your calendar
+                {t("agentChat.downloadCalendar")}
               </button>
             )}
           </li>
@@ -501,7 +458,7 @@ export default function AgentChat({
         {announcement}
       </p>
       {proposals.length > 0 && (
-        <ul className="proposals" aria-label="Proposed changes">
+        <ul className="proposals" aria-label={t("agentChat.proposedChanges")}>
           {proposals.map((p) => (
             <li key={p.id}>
               <span>{p.summary}</span>
@@ -511,7 +468,7 @@ export default function AgentChat({
                   disabled={locked}
                   onClick={() => settle(p, "apply")}
                 >
-                  Apply
+                  {t("agentChat.apply")}
                 </button>
                 <button
                   type="button"
@@ -519,7 +476,7 @@ export default function AgentChat({
                   disabled={locked}
                   onClick={() => settle(p, "dismiss")}
                 >
-                  Dismiss
+                  {t("common.dismiss")}
                 </button>
               </div>
             </li>
@@ -531,7 +488,7 @@ export default function AgentChat({
           <span className="thinking">
             <i aria-hidden="true" />
             <i aria-hidden="true" />
-            <i aria-hidden="true" /> Assistant is working…
+            <i aria-hidden="true" /> {t("agentChat.working")}
           </span>
         )}
       </p>
@@ -543,7 +500,7 @@ export default function AgentChat({
       {modelKey && (
         <form onSubmit={send} className="composer">
           <label>
-            Message
+            {t("agentChat.message")}
             <textarea
               ref={messageBox}
               required
@@ -558,15 +515,17 @@ export default function AgentChat({
               onKeyDown={(e) => {
                 if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(e);
               }}
-              placeholder="I lost Thursday evening to a club event. Replan my week."
+              placeholder={t("agentChat.placeholder")}
             />
           </label>
           <div className="attach">
             <label>
-              {file ? `Attached: ${file.name}` : "Attach a PDF or .ics"}
+              {file
+                ? t("agentChat.attached", { name: file.name })
+                : t("agentChat.attach")}
               <span className="visually-hidden">
                 {" "}
-                (optional syllabus PDF or calendar)
+                {t("agentChat.attachHint")}
               </span>
               <input
                 ref={fileInput}
@@ -576,18 +535,22 @@ export default function AgentChat({
                 onChange={(e) => setFile(e.target.files[0] ?? null)}
               />
             </label>
-            <button disabled={locked || !text.trim()}>Send</button>
+            <button disabled={locked || !text.trim()}>
+              {t("agentChat.send")}
+            </button>
           </div>
           <p id={hintId} className="hint">
-            Ctrl+Enter (⌘+Enter on a Mac) sends.
+            {t("agentChat.sendHint")}
           </p>
         </form>
       )}
       <div className="chat-footer">
         <details className="action-log" open={attention || undefined}>
-          <summary>Action log ({actions.length})</summary>
+          <summary>
+            {t("agentChat.actionLog", { count: actions.length })}
+          </summary>
           {actions.length === 0 ? (
-            <p>No assistant actions yet.</p>
+            <p>{t("agentChat.noActions")}</p>
           ) : (
             <ol>
               {groupActions(actions).map(({ entry: a, count }, i) => (
@@ -595,8 +558,10 @@ export default function AgentChat({
                   key={i}
                   className={`action kind-${a.kind} status-${a.status}`}
                 >
-                  <strong>{STATUS_LABELS[a.status] ?? a.status}</strong>:{" "}
-                  {actionName(a)}. {a.summary}
+                  <strong>
+                    {translateOr(t, `agentChat.status.${a.status}`, a.status)}
+                  </strong>
+                  : {actionName(a, t)}. {a.summary}
                   {count > 1 && <span className="hint"> (×{count})</span>}
                 </li>
               ))}
@@ -610,7 +575,7 @@ export default function AgentChat({
             disabled={locked}
             onClick={forget}
           >
-            Clear conversation
+            {t("agentChat.clear")}
           </button>
         )}
       </div>

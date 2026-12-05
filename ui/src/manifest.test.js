@@ -47,3 +47,21 @@ describe("web app manifest", () => {
     ).toBe(true);
   });
 });
+
+describe("Spanish web app manifest", () => {
+  const spanish = JSON.parse(
+    readFileSync(join(root, "public", "manifest.es.webmanifest"), "utf8"),
+  );
+
+  it("differs from the English one only in its language and description", () => {
+    expect(spanish.lang).toBe("es");
+    expect(spanish.description).toBeTruthy();
+    expect(spanish.description).not.toBe(manifest.description);
+    const withoutText = (value) => ({
+      ...value,
+      description: undefined,
+      lang: undefined,
+    });
+    expect(withoutText(spanish)).toEqual(withoutText(manifest));
+  });
+});

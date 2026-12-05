@@ -8,6 +8,14 @@
  * The other helpers feed the summary at the top of the page.
  */
 
+import {
+  dateTimeFormat,
+  formatDuration,
+  uses24HourClock,
+} from "./i18n/format.js";
+import { t } from "./i18n/index.js";
+import { resolveLanguage } from "./i18n/language.js";
+
 /**
  * A title without a trailing full stop, as extracted from prose
  * ("Final project report." becomes "Final project report").
@@ -35,23 +43,20 @@ export function shortTitle(title) {
   return short || clean;
 }
 
-/** Minutes in an hour, for readability. */
-const HOUR = 60;
-
 /**
- * "2 hours 30 minutes", "1 hour", "45 minutes".
+ * "2 hours 30 minutes", "1 hour", "45 minutes" ("2 horas y 30 minutos" in
+ * Spanish).
  *
  * @param {number} minutes Non-negative whole minutes.
  * @returns {string}
  */
 export function durationWords(minutes) {
-  const total = Math.max(0, Math.round(Number(minutes) || 0));
-  const hours = Math.floor(total / HOUR);
-  const rest = total % HOUR;
-  const h = hours === 1 ? "1 hour" : `${hours} hours`;
-  const m = rest === 1 ? "1 minute" : `${rest} minutes`;
-  if (!hours) return m;
-  return rest ? `${h} ${m}` : h;
+  return formatDuration(clampMinutes(minutes));
+}
+
+/** Whole, non-negative minutes from any input. */
+function clampMinutes(minutes) {
+  return Math.max(0, Math.round(Number(minutes) || 0));
 }
 
 /**
@@ -61,11 +66,7 @@ export function durationWords(minutes) {
  * @returns {string}
  */
 export function durationShort(minutes) {
-  const total = Math.max(0, Math.round(Number(minutes) || 0));
-  const hours = Math.floor(total / HOUR);
-  const rest = total % HOUR;
-  if (!hours) return `${rest} min`;
-  return rest ? `${hours} h ${rest} min` : `${hours} h`;
+  return formatDuration(clampMinutes(minutes), { compact: true });
 }
 
 /**
@@ -269,9 +270,9 @@ export function relativeDay(instant, timeZone, now = new Date()) {
   const day = localDay(instant, timeZone);
   const today = localDay(now, timeZone);
   const tomorrow = localDay(new Date(now.getTime() + 864e5), timeZone);
-  if (day === today) return "today";
-  if (day === tomorrow) return "tomorrow";
-  return new Intl.DateTimeFormat("en-US", {
+  if (day === today) return t("common.today");
+  if (day === tomorrow) return t("common.tomorrow");
+  return dateTimeFormat({
     timeZone,
     weekday: "short",
     month: "short",
@@ -287,7 +288,7 @@ export function relativeDay(instant, timeZone, now = new Date()) {
  * @returns {string}
  */
 export function clock(instant, timeZone) {
-  return new Intl.DateTimeFormat("en-US", {
+  return dateTimeFormat({
     timeZone,
     hour: "numeric",
     minute: "2-digit",
@@ -310,11 +311,15 @@ export function clock(instant, timeZone) {
 export function clockRange(start, end, timeZone, withZone = false) {
   const a = clock(start, timeZone);
   const b = clock(end, timeZone);
+  // Only the 12-hour clock has an AM/PM half to share; "16:00–17:30" never
+  // does. Splitting on a space is safe for en-US, which separates the half.
   const [aTime, aHalf] = a.split(" ");
   const [, bHalf] = b.split(" ");
-  const range = aHalf && aHalf === bHalf ? `${aTime}–${b}` : `${a}–${b}`;
+  const shareHalf =
+    !uses24HourClock(resolveLanguage()) && aHalf && aHalf === bHalf;
+  const range = shareHalf ? `${aTime}–${b}` : `${a}–${b}`;
   if (!withZone) return range;
-  const zone = new Intl.DateTimeFormat("en-US", {
+  const zone = dateTimeFormat({
     timeZone,
     timeZoneName: "short",
   })
@@ -331,7 +336,7 @@ export function clockRange(start, end, timeZone, withZone = false) {
  */
 export function zoneName(timeZone) {
   try {
-    const part = new Intl.DateTimeFormat("en-US", {
+    const part = dateTimeFormat({
       timeZone,
       timeZoneName: "longGeneric",
     })

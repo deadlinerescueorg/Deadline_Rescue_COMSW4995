@@ -51,7 +51,6 @@ from intake.api import (
 from intake.api import app as intake_app
 from intake.calendars import CalendarError, zone
 from scheduling.api import (
-    DELETE_FAILED,
     PlanningTime,
     PlanStorage,
     PreviewRequest,
@@ -62,9 +61,11 @@ from scheduling.api import (
     workspace_request,
 )
 from scheduling.api import app as scheduling_app
+from scheduling.language import LocalizedHTTPException, install_localized_errors
 from scheduling.models import ScheduleRequest
 from scheduling.plan_store import PlanStore
 from scheduling.solver import SolveStatus
+from scheduling.texts_errors import SCHEDULING_ERRORS
 from scheduling.validation import TaskShortfall, task_shortfalls
 
 from . import extension, identity
@@ -92,6 +93,7 @@ from .messages import (
     text,
 )
 from .proposals import apply_proposal
+from .texts_errors import AGENT_ERRORS
 from .tools import Attachment, ToolContext, ToolError, refresh_plan
 
 logger = logging.getLogger(__name__)
@@ -128,13 +130,9 @@ def same_origin(request: Request) -> None:
         raise _cross_site()
 
 
-def _cross_site() -> HTTPException:
+def _cross_site() -> LocalizedHTTPException:
     """The 403 for a write that may come from another site."""
-    return HTTPException(
-        403,
-        "This request did not come from the Deadline Rescue page on the same site. "
-        "Reload the page and try again.",
-    )
+    return LocalizedHTTPException(403, AGENT_ERRORS, "cross_site")
 
 
 router = APIRouter(prefix="/api/agent", dependencies=[Depends(same_origin)])
@@ -296,7 +294,7 @@ def _attachment(file: UploadFile | None) -> Attachment | None:
     elif name.endswith(".ics"):
         data = upload_bytes(file, ".ics", MAX_ICS_BYTES)
     else:
-        raise HTTPException(422, "Attach a .pdf or .ics file.")
+        raise LocalizedHTTPException(422, AGENT_ERRORS, "attach_file")
     return Attachment(filename(file), data)
 
 
@@ -432,15 +430,12 @@ def check_student_key(
         owner, clock, KEY_CHECK_LIMITS, global_limits=SHARED_KEY_CHECK_LIMITS
     )
     if refused is not None:
-        reason = (
-            "Key testing is busy right now."
-            if refused.shared
-            else "That's a lot of key tests."
-        )
-        raise HTTPException(
+        raise LocalizedHTTPException(
             TOO_MANY_REQUESTS,
-            f"{reason} Please wait {refused.wait} seconds and try again.",
+            AGENT_ERRORS,
+            "key_check_busy" if refused.shared else "key_check_fast",
             headers={"Retry-After": str(refused.wait)},
+            wait=refused.wait,
         )
     return check_key(settings, transport)
 
@@ -516,26 +511,17 @@ def _cut_short(
             SolveStatus.OPTIMAL,
             SolveStatus.TRIAGE,
         ):
-            raise HTTPException(
-                409, "The plan could not be worked out just now. Try again."
-            )
+            raise LocalizedHTTPException(409, AGENT_ERRORS, "plan_unavailable")
         shortfalls = result.shortfalls
     if all(task.id != body.task_id for task in request.tasks):
-        raise HTTPException(404, "That assignment is not in this planning window.")
+        raise LocalizedHTTPException(404, AGENT_ERRORS, "not_in_window")
     short = next((s for s in shortfalls if s.task_id == body.task_id), None)
     if body.task_id in request.head_start_targets():
         # Due after the window: only a soft head start is planned, never a
         # shortfall, so the student is not at risk and has nothing to ask for.
-        raise HTTPException(
-            409,
-            "That assignment is due after your two-week plan, so it only has a "
-            "head start planned. It is not at risk yet, so there is nothing to "
-            "ask for.",
-        )
+        raise LocalizedHTTPException(409, AGENT_ERRORS, "due_after_window")
     if short is None:
-        raise HTTPException(
-            409, "That assignment fits in your plan, so there is nothing to ask for."
-        )
+        raise LocalizedHTTPException(409, AGENT_ERRORS, "fits_plan")
     return request, short
 
 
@@ -547,7 +533,7 @@ def extension_facts(ws: Services, body: ExtensionRequest) -> extension.Facts:
         (t for t in planning_inputs(ws.owner)["tasks"] if t["id"] == task.id), None
     )
     if saved is None:
-        raise HTTPException(404, "That assignment is no longer saved.")
+        raise LocalizedHTTPException(404, AGENT_ERRORS, "no_longer_saved")
     return extension.Facts(
         title=extension.clean_field(saved["title"]) or "this assignment",
         course=extension.clean_field(saved["course"]),
@@ -698,7 +684,12 @@ def apply(
         memory.release_proposal(owner, proposal.id)
         detail = error.detail if isinstance(error, HTTPException) else str(error)
         _log_proposal(ws, proposal, "error", f"Could not apply: {detail}")
-        raise HTTPException(409, text(lang, "apply_failed", detail=detail)) from error
+        # The action log stays English; the student sees the reason in their
+        # own language when it comes from a localized error.
+        shown = (
+            error.render(lang) if isinstance(error, LocalizedHTTPException) else detail
+        )
+        raise HTTPException(409, text(lang, "apply_failed", detail=shown)) from error
     except Exception:
         memory.release_proposal(owner, proposal.id)
         raise
@@ -716,6 +707,8 @@ def apply(
         memory=memory,
         start_date=window.start_date,
         timezone=window.timezone,
+        # The replanned draft and its explanation read in the student's language.
+        language=lang,
     )
     try:
         refresh_plan(ctx)
@@ -746,6 +739,7 @@ def dismiss(proposal_id: str, ws: Workspace, request: Request) -> Proposal:
 
 
 app = FastAPI(title="Deadline Rescue")
+install_localized_errors(app)
 app.include_router(router)
 
 
@@ -773,7 +767,7 @@ def delete_workspace(
         memory.clear(owner)
         delete_workspace_data(owner, plans)
     except sqlite3.Error as error:
-        raise HTTPException(503, DELETE_FAILED) from error
+        raise LocalizedHTTPException(503, SCHEDULING_ERRORS, "delete_failed") from error
     expire_workspace_cookie(response)
 
 

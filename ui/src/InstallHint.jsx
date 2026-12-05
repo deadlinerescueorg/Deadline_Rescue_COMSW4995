@@ -6,6 +6,7 @@
  * way "Not now" is remembered and the hint never returns.
  */
 import { useEffect, useState } from "react";
+import { useI18n } from "./i18n/index.js";
 import {
   hintKind,
   isDismissed,
@@ -17,6 +18,7 @@ import useMediaQuery from "./useMediaQuery.js";
 import "./offline.css";
 
 export default function InstallHint() {
+  const { t } = useI18n();
   const mobile = useMediaQuery("(max-width: 700px) and (pointer: coarse)");
   const [dismissed, setDismissed] = useState(() => isDismissed());
   const [prompt, setPrompt] = useState(null);
@@ -60,20 +62,16 @@ export default function InstallHint() {
   }
 
   return (
-    <aside className="install-hint" aria-label="Add to home screen">
-      <p>
-        {kind === "ios"
-          ? "Keep your plan one tap away, even offline: tap Share, then “Add to Home Screen”."
-          : "Keep your plan one tap away, even offline. Add Deadline Rescue to your home screen."}
-      </p>
+    <aside className="install-hint" aria-label={t("installHint.label")}>
+      <p>{kind === "ios" ? t("installHint.ios") : t("installHint.prompt")}</p>
       <div className="actions">
         {kind === "prompt" && (
           <button type="button" onClick={install}>
-            Add to home screen
+            {t("installHint.add")}
           </button>
         )}
         <button type="button" className="secondary" onClick={close}>
-          Not now
+          {t("common.notNow")}
         </button>
       </div>
     </aside>

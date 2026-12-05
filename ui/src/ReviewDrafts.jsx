@@ -17,23 +17,21 @@ import {
   readSuggestion,
   withoutReader,
 } from "./drafts.js";
+import { formatNumber } from "./i18n/format.js";
+import { t, useI18n } from "./i18n/index.js";
+import { timeOfDay } from "./time.js";
 import WhatIfPreview from "./WhatIfPreview.jsx";
 
 /** A draft still missing a due date or a time estimate. */
 const isIncomplete = (d) => !d.due || d.minutes === "" || d.minutes == null;
 
-const PRIORITIES = [
-  ["low", "Low"],
-  ["normal", "Normal"],
-  ["high", "High"],
-];
+/** Priority values, lowest first; the catalog has text for each. */
+const PRIORITIES = ["low", "normal", "high"];
 // Quiet provenance labels; drafts without a `reader` (older ones) get none.
-const READER_LABELS = {
-  assistant: "Read by the assistant",
-  "built-in": "Read by the built-in reader",
-};
+const READERS = ["assistant", "built-in"];
 const QUICK_HOURS = [1, 2, 3, 5];
-const PRIORITY_LABELS = Object.fromEntries(PRIORITIES);
+/** Time a suggested date starts at when the source gave none (see drafts.js). */
+const END_OF_DAY = "23:59";
 
 /**
  * A priority the server suggested from the syllabus's grade weights, or
@@ -50,7 +48,7 @@ function readPriorityAdvice(draft) {
   const perItem = Number(s?.per_item);
   if (
     !s ||
-    !PRIORITY_LABELS[s.priority] ||
+    !PRIORITIES.includes(s.priority) ||
     typeof s.quote !== "string" ||
     !s.quote ||
     !Number.isFinite(percent) ||
@@ -60,17 +58,27 @@ function readPriorityAdvice(draft) {
   }
   const source = String(draft.source ?? "");
   const where = /\.pdf$/i.test(source)
-    ? `${source}, page ${s.page}`
-    : "pasted text";
+    ? t("reviewDrafts.whereFile", { source, page: s.page })
+    : t("reviewDrafts.wherePasted");
   const items = Number(s.items);
-  const share =
-    items > 1 ? `, split across ${items} assignments (${perItem}% each)` : "";
+  const basis =
+    items > 1
+      ? t("reviewDrafts.basisShared", {
+          category: s.category,
+          percent: formatNumber(percent),
+          items,
+          each: formatNumber(perItem),
+        })
+      : t("reviewDrafts.basis", {
+          category: s.category,
+          percent: formatNumber(percent),
+        });
   return {
     priority: s.priority,
-    label: PRIORITY_LABELS[s.priority],
+    label: t(`reviewDrafts.priorityName.${s.priority}`),
     quote: s.quote,
     where,
-    basis: `${s.category}: ${percent}% of the grade${share}.`,
+    basis,
   };
 }
 
@@ -124,14 +132,12 @@ export default function ReviewDrafts({
   onConfirm,
   whatIf,
 }) {
+  const { t } = useI18n();
   const full = drafts.length >= MAX_REVIEW;
   return (
     <div className="review">
       {full && (
-        <p className="hint">
-          Review holds at most {MAX_REVIEW} assignments at a time. Save these
-          before adding more.
-        </p>
+        <p className="hint">{t("reviewDrafts.full", { max: MAX_REVIEW })}</p>
       )}
       <form
         onSubmit={(e) => {
@@ -162,40 +168,50 @@ export default function ReviewDrafts({
               >
                 <div className="row">
                   <div className="candidate-head">
-                    <h3 id={draftFieldId(d, "heading")}>Assignment {i + 1}</h3>
+                    <h3 id={draftFieldId(d, "heading")}>
+                      {t("reviewDrafts.heading", { number: i + 1 })}
+                    </h3>
                     {/\.(pdf|ics)$/i.test(from) && (
                       <span className="from hint">
-                        from {from}
                         {from.toLowerCase().endsWith(".pdf")
-                          ? `, page ${d.page}`
-                          : ""}
+                          ? t("reviewDrafts.fromPage", {
+                              source: from,
+                              page: d.page,
+                            })
+                          : t("reviewDrafts.fromFile", { source: from })}
                       </span>
                     )}
                   </div>
                   <button
                     type="button"
                     className="link"
-                    aria-label={`Discard assignment ${i + 1}`}
+                    aria-label={t("reviewDrafts.discardLabel", {
+                      number: i + 1,
+                    })}
                     onClick={() => onDiscard(d.id)}
                   >
-                    Discard
+                    {t("reviewDrafts.discard")}
                   </button>
                 </div>
                 <label>
-                  <span className="visually-hidden">Assignment title</span>
+                  <span className="visually-hidden">
+                    {t("reviewDrafts.titleLabel")}
+                  </span>
                   <input
                     id={draftFieldId(d, "title")}
                     className="title-input"
                     required
                     maxLength={200}
-                    placeholder="Assignment title"
+                    placeholder={t("reviewDrafts.titleLabel")}
                     value={d.title ?? ""}
                     onChange={(e) => onEdit(d.id, "title", e.target.value)}
                   />
                 </label>
                 <div className="fields">
                   <div className="field">
-                    <label htmlFor={draftFieldId(d, "course")}>Course</label>
+                    <label htmlFor={draftFieldId(d, "course")}>
+                      {t("reviewDrafts.course")}
+                    </label>
                     <input
                       id={draftFieldId(d, "course")}
                       required
@@ -207,7 +223,9 @@ export default function ReviewDrafts({
                   <div
                     className={`field${needsDate ? " field-attention" : ""}`}
                   >
-                    <label htmlFor={draftFieldId(d, "due")}>Due</label>
+                    <label htmlFor={draftFieldId(d, "due")}>
+                      {t("reviewDrafts.due")}
+                    </label>
                     <input
                       id={draftFieldId(d, "due")}
                       type="datetime-local"
@@ -223,7 +241,7 @@ export default function ReviewDrafts({
                         className="field-note"
                         id={draftFieldId(d, "due-note")}
                       >
-                        The text didn’t say clearly. When is it due?
+                        {t("reviewDrafts.dueUnclear")}
                       </span>
                     )}
                     {suggestion && (
@@ -233,12 +251,16 @@ export default function ReviewDrafts({
                           className="link"
                           onClick={() => onEdit(d.id, "due", suggestion.value)}
                         >
-                          Use this date ({suggestion.label})
+                          {t("reviewDrafts.useDate", {
+                            date: suggestion.label,
+                          })}
                         </button>
                         {!suggestion.hasTime && (
                           <span className="hint">
                             {" "}
-                            The time wasn’t stated, so this starts at 11:59 PM.
+                            {t("reviewDrafts.noTime", {
+                              time: timeOfDay(END_OF_DAY),
+                            })}
                           </span>
                         )}
                       </span>
@@ -248,7 +270,7 @@ export default function ReviewDrafts({
                     className={`field${needsTime ? " field-attention" : ""}`}
                   >
                     <label htmlFor={draftFieldId(d, "minutes")}>
-                      Time needed (hours)
+                      {t("reviewDrafts.timeNeeded")}
                     </label>
                     <input
                       id={draftFieldId(d, "minutes")}
@@ -271,7 +293,7 @@ export default function ReviewDrafts({
                         className="field-note"
                         id={draftFieldId(d, "minutes-note")}
                       >
-                        A rough guess is fine.
+                        {t("reviewDrafts.roughGuess")}
                       </span>
                     )}
                   </div>
@@ -280,10 +302,12 @@ export default function ReviewDrafts({
                   <div
                     className="chips quick-guess"
                     role="group"
-                    aria-label={`Quick estimates for assignment ${i + 1}`}
+                    aria-label={t("reviewDrafts.quickLabel", {
+                      number: i + 1,
+                    })}
                   >
                     <span className="hint" aria-hidden="true">
-                      Quick guess:
+                      {t("reviewDrafts.quickGuess")}
                     </span>
                     {QUICK_HOURS.map((h) => (
                       <button
@@ -291,15 +315,15 @@ export default function ReviewDrafts({
                         key={h}
                         onClick={() => onEdit(d.id, "minutes", String(h * 60))}
                       >
-                        {h} {h === 1 ? "hour" : "hours"}
+                        {t("reviewDrafts.hours", { count: h })}
                       </button>
                     ))}
                   </div>
                 )}
                 <fieldset className="priority">
-                  <legend>Priority</legend>
+                  <legend>{t("reviewDrafts.priority")}</legend>
                   <div className="segmented">
-                    {PRIORITIES.map(([value, label]) => (
+                    {PRIORITIES.map((value) => (
                       <label key={value}>
                         <input
                           type="radio"
@@ -313,7 +337,7 @@ export default function ReviewDrafts({
                           checked={(d.priority ?? "normal") === value}
                           onChange={() => onEdit(d.id, "priority", value)}
                         />
-                        <span>{label}</span>
+                        <span>{t(`reviewDrafts.priority.${value}`)}</span>
                       </label>
                     ))}
                   </div>
@@ -322,7 +346,11 @@ export default function ReviewDrafts({
                   <div className="priority-suggestion">
                     <p className="hint">
                       <span>
-                        {`Suggested: ${advice.label} priority — “${advice.quote}” (${advice.where})`}
+                        {t("reviewDrafts.suggested", {
+                          priority: advice.label,
+                          quote: advice.quote,
+                          where: advice.where,
+                        })}
                       </span>
                       {(d.priority ?? "normal") !== advice.priority && (
                         <>
@@ -330,12 +358,17 @@ export default function ReviewDrafts({
                           <button
                             type="button"
                             className="link"
-                            aria-label={`Use ${advice.label} priority for assignment ${i + 1}`}
+                            aria-label={t("reviewDrafts.usePriorityLabel", {
+                              priority: advice.label,
+                              number: i + 1,
+                            })}
                             onClick={() =>
                               onEdit(d.id, "priority", advice.priority)
                             }
                           >
-                            Use {advice.label} priority
+                            {t("reviewDrafts.usePriority", {
+                              priority: advice.label,
+                            })}
                           </button>
                         </>
                       )}
@@ -356,29 +389,37 @@ export default function ReviewDrafts({
                       )
                     }
                   />
-                  <span>Exam or quiz</span>
+                  <span>{t("reviewDrafts.examOrQuiz")}</span>
                 </label>
                 {kindAdvice && !isExam && (
                   <p className="hint">
-                    <span>{`Looks like an exam (“${kindAdvice.word}”)`}</span>{" "}
+                    <span>
+                      {t("reviewDrafts.looksLikeExam", {
+                        word: kindAdvice.word,
+                      })}
+                    </span>{" "}
                     <button
                       type="button"
                       className="link"
-                      aria-label={`Mark assignment ${i + 1} as an exam`}
+                      aria-label={t("reviewDrafts.markExamLabel", {
+                        number: i + 1,
+                      })}
                       onClick={() => onEdit(d.id, "kind", "exam")}
                     >
-                      Mark as exam
+                      {t("reviewDrafts.markExam")}
                     </button>
                   </p>
                 )}
                 {d.note && <p className="hint">{d.note}</p>}
-                {READER_LABELS[d.reader] && (
-                  <p className="hint reader-label">{READER_LABELS[d.reader]}</p>
+                {READERS.includes(d.reader) && (
+                  <p className="hint reader-label">
+                    {t(`reviewDrafts.reader.${d.reader}`)}
+                  </p>
                 )}
                 {d.excerpt && (
                   <details open={needsDate || undefined}>
-                    <summary>See where this came from</summary>
-                    <p className="hint">From the document</p>
+                    <summary>{t("reviewDrafts.whereFrom")}</summary>
+                    <p className="hint">{t("reviewDrafts.fromDocument")}</p>
                     <blockquote>{d.excerpt}</blockquote>
                   </details>
                 )}
@@ -388,9 +429,7 @@ export default function ReviewDrafts({
         </div>
         <div className="actions review-actions">
           {drafts.length > 0 && (
-            <button>
-              Save {drafts.length} assignment{drafts.length === 1 ? "" : "s"}
-            </button>
+            <button>{t("reviewDrafts.save", { count: drafts.length })}</button>
           )}
           <button
             type="button"
@@ -398,23 +437,21 @@ export default function ReviewDrafts({
             disabled={full}
             onClick={onAdd}
           >
-            Add one by hand
+            {t("reviewDrafts.addByHand")}
           </button>
         </div>
         {whatIf && drafts.length > 0 && (
           <WhatIfPreview
             build={() => {
               if (drafts.some(isIncomplete))
-                throw new Error(
-                  "Fill in each due date and time needed first, then preview.",
-                );
+                throw new Error(t("reviewDrafts.incomplete"));
               return { tasks: drafts.map(withoutReader) };
             }}
             resetKey={JSON.stringify(drafts.map(withoutReader))}
             startDate={whatIf.startDate}
             timeZone={whatIf.timeZone}
             disabled={whatIf.disabled}
-            context="new assignments"
+            context={t("reviewDrafts.previewContext")}
             onSave={whatIf.onSave}
           />
         )}

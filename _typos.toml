@@ -28,6 +28,41 @@ Minimun = "Minimun"
 mis = "mis"
 clase = "clase"
 Regresion = "Regresion"
+# Spanish words in the server's student-facing catalogs (scheduling/texts_*.py,
+# intake/texts_errors.py, agent/texts_errors.py, agent/messages.py) and their
+# tests, which typos mistakes for English misspellings: "momento" (moment),
+# "posible" (possible), "importante" (important), "calcular" (to work out),
+# "varios" (several), "ser" (to be), "termine" (finishes), "completaste" (you
+# completed) and "avance" (progress). ("hace" and "informe" are listed below.)
+momento = "momento"
+posible = "posible"
+importante = "importante"
+calcular = "calcular"
+varios = "varios"
+ser = "ser"
+termine = "termine"
+completaste = "completaste"
+avance = "avance"
+# Spanish words in the interface catalogs (ui/src/i18n/es/*.js) and their tests:
+# "historial" (history), "programa" (program, as in "programa del curso"),
+# "recordarme" (remind me), "vas" (you go), "administrar" (to manage),
+# "cliente" (client), "controles" (controls), "frase" (phrase), "periodos"
+# (periods), "productos" (products) and "registres" (you log). ("clases",
+# "curso" and "profesor" are listed below.)
+Historial = "Historial"
+historial = "historial"
+Programa = "Programa"
+programa = "programa"
+Recordarme = "Recordarme"
+Vas = "Vas"
+vas = "vas"
+administrar = "administrar"
+cliente = "cliente"
+controles = "controles"
+frase = "frase"
+periodos = "periodos"
+productos = "productos"
+registres = "registres"
 # Spanish words in the Spanish-syllabus reader (intake/language.py, when.py,
 # documents.py, weights.py) and its tests and evaluation documents
 # (evaluation/intake/bundles.json, split "spanish"). Each is correct Spanish

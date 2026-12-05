@@ -8,6 +8,7 @@
  * checks the content anyway.
  */
 import { useId, useState } from "react";
+import { useI18n } from "./i18n/index.js";
 
 /**
  * @param {object} props
@@ -32,17 +33,19 @@ export default function DropZone({
   inputRef,
   describedBy,
 }) {
+  const { t } = useI18n();
   const [dragging, setDragging] = useState(false);
   const hintId = useId();
-  const types = accept.split(",").map((t) => t.trim().toLowerCase());
-  const accepts = (f) => types.some((t) => f.name.toLowerCase().endsWith(t));
+  const types = accept.split(",").map((type) => type.trim().toLowerCase());
+  const accepts = (f) =>
+    types.some((type) => f.name.toLowerCase().endsWith(type));
   return (
     <div className={`drop-zone${dragging ? " dragging" : ""}`}>
       <strong aria-hidden="true">
         {file ? <span className="file-name">{file.name}</span> : prompt}
       </strong>
       <span className="hint" id={hintId}>
-        {file ? "Choose a different file" : hint}
+        {file ? t("dropZone.change") : hint}
       </span>
       <input
         ref={inputRef}

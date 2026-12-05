@@ -231,7 +231,10 @@ describe("App workspace loading", () => {
       expect(
         screen.getByRole("heading", { name: "Assignment 1" }),
       ).toBeTruthy();
-      expect(fetchMock).toHaveBeenCalledWith(LATEST_APPROVAL, undefined);
+      // Every request names the interface language (api.js).
+      expect(fetchMock).toHaveBeenCalledWith(LATEST_APPROVAL, {
+        headers: { "X-Chat-Language": "en-US" },
+      });
       expect(screen.queryByRole("alert")?.textContent ?? null).toBe(alert);
     },
   );

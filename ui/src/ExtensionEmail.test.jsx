@@ -3,7 +3,7 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EXTENSION_DRAFT, mailtoHref, SEND_NOTE } from "./emailDraft.js";
+import { EXTENSION_DRAFT, mailtoHref, sendNote } from "./emailDraft.js";
 import Checklist from "./Checklist.jsx";
 import ExtensionEmailButton from "./ExtensionEmail.jsx";
 import InfeasibleHelp from "./InfeasibleHelp.jsx";
@@ -99,7 +99,7 @@ describe("ExtensionEmailButton", () => {
     const user = userEvent.setup();
     const dialog = await open(user);
     expect(dialog.getAttribute("aria-modal")).toBe("true");
-    expect(dialog.textContent).toContain(SEND_NOTE);
+    expect(dialog.textContent).toContain(sendNote());
     const subject = await screen.findByRole("textbox", { name: "Subject" });
     const email = screen.getByRole("textbox", { name: "Email" });
     expect(subject.value).toBe(DRAFT.subject);

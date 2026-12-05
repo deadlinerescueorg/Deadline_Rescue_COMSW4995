@@ -38,14 +38,12 @@ import {
   durationWords,
   relativeDay,
 } from "./plan.js";
+import { useI18n } from "./i18n/index.js";
 import { primeChime } from "./useFocusTimer.js";
 import useNow from "./useNow.js";
 
 const ONE_SECOND = 1000;
 const MS_PER_MINUTE = 60_000;
-const FAILED = "Could not save that. Try again.";
-const NOT_STARTED =
-  "This session hasn’t started yet. Your time is kept here; check in once it begins.";
 
 /** A whole number from an input, or NaN. */
 const whole = (text) => (/^\d+$/.test(text.trim()) ? Number(text) : NaN);
@@ -71,6 +69,7 @@ export default function FocusSession({
   onDiscard,
   onSaved,
 }) {
+  const { t } = useI18n();
   const titleId = useId();
   const root = useRef(null);
   const heading = useRef(null);
@@ -155,7 +154,7 @@ export default function FocusSession({
     const value = whole(actual);
     if (!(value >= 1 && value <= MAX_ACTUAL_MINUTES)) {
       return {
-        error: `Enter real minutes between 1 and ${MAX_ACTUAL_MINUTES}.`,
+        error: t("focusSession.realMinutesRange", { max: MAX_ACTUAL_MINUTES }),
       };
     }
     return { value };
@@ -183,8 +182,8 @@ export default function FocusSession({
     } catch (e) {
       setProblem(
         e?.status === 409 && /not started/i.test(e.message ?? "")
-          ? NOT_STARTED
-          : e?.message || FAILED,
+          ? t("focusSession.notStarted")
+          : e?.message || t("focusSession.failed"),
       );
       setSaving(false);
     }
@@ -194,22 +193,27 @@ export default function FocusSession({
     event.preventDefault();
     const minutes = whole(partly);
     if (!(minutes >= 1 && minutes <= fill.length)) {
-      setProblem(`Enter a number between 1 and ${fill.length}.`);
+      setProblem(t("focusSession.partlyRange", { max: fill.length }));
       return;
     }
     submit("partly", minutes);
   }
 
-  const plannedText = `Planned ${relativeDay(timer.start, timeZone, new Date(now))}, ${clockRange(timer.start, timer.end, timeZone)}`;
-  let lead = `${durationShort(Math.ceil(left / MS_PER_MINUTE))} left of ${durationWords(Math.round(planned / MS_PER_MINUTE))}`;
-  if (left <= 0)
-    lead = "That’s the planned time. Finish whenever you’re ready.";
-  if (paused) lead = "Paused. Take the time you need.";
+  const plannedText = t("focusSession.planned", {
+    day: relativeDay(timer.start, timeZone, new Date(now)),
+    range: clockRange(timer.start, timer.end, timeZone),
+  });
+  let lead = t("focusSession.left", {
+    left: durationShort(Math.ceil(left / MS_PER_MINUTE)),
+    total: durationWords(Math.round(planned / MS_PER_MINUTE)),
+  });
+  if (left <= 0) lead = t("focusSession.timeUp");
+  if (paused) lead = t("focusSession.paused");
   const share = planned ? Math.min(1, elapsed / planned) : 1;
   const longRun = finished && isLongRun(timer, now);
   const realInput = (
     <label>
-      Minutes you really spent
+      {t("focusSession.realMinutes")}
       <input
         type="number"
         inputMode="numeric"
@@ -232,9 +236,9 @@ export default function FocusSession({
       ref={root}
     >
       <div className="focus__top">
-        <span className="focus__label">Focus session</span>
+        <span className="focus__label">{t("focusSession.label")}</span>
         <button type="button" className="secondary" onClick={onHide}>
-          Back to my plan
+          {t("focusSession.back")}
         </button>
       </div>
       {!finished ? (
@@ -247,7 +251,9 @@ export default function FocusSession({
             className={`focus__clock${paused ? " is-paused" : ""}`}
             role="timer"
             aria-live="off"
-            aria-label={`Time focused: ${durationWords(Math.floor(elapsed / MS_PER_MINUTE))}`}
+            aria-label={t("focusSession.timeFocused", {
+              time: durationWords(Math.floor(elapsed / MS_PER_MINUTE)),
+            })}
           >
             {clockText(elapsed)}
           </p>
@@ -262,7 +268,7 @@ export default function FocusSession({
                 className="secondary"
                 onClick={() => onChange(resumeTimer(timer, Date.now()))}
               >
-                Resume
+                {t("focusSession.resume")}
               </button>
             ) : (
               <button
@@ -270,11 +276,11 @@ export default function FocusSession({
                 className="secondary"
                 onClick={() => onChange(pauseTimer(timer, Date.now()))}
               >
-                Pause
+                {t("focusSession.pause")}
               </button>
             )}
             <button type="button" className="primary-large" onClick={done}>
-              I’m done
+              {t("focusSession.finish")}
             </button>
           </div>
           <label className="focus__chime">
@@ -283,27 +289,29 @@ export default function FocusSession({
               checked={chime}
               onChange={(event) => onChime(event.target.checked)}
             />
-            Soft chime when the planned time is up
+            {t("focusSession.chime")}
           </label>
         </div>
       ) : (
         <div className="focus__body">
           <h2 id={titleId} ref={heading} tabIndex={-1} className="focus__title">
             {fill.actual
-              ? `You focused for ${durationWords(fill.actual)}.`
-              : "Ready when you are."}
+              ? t("focusSession.focusedFor", {
+                  time: durationWords(fill.actual),
+                })
+              : t("focusSession.readyWhenYouAre")}
           </h2>
           <p className="focus__planned">
             {timer.title} · {plannedText}
           </p>
-          <p className="focus__lead">How did it go?</p>
+          <p className="focus__lead">{t("focusSession.howDidItGo")}</p>
           <div className="focus__actions">
             <button
               type="button"
               disabled={saving}
               onClick={() => submit("done")}
             >
-              Done
+              {t("focusSession.outcomeDone")}
             </button>
             <button
               type="button"
@@ -315,7 +323,7 @@ export default function FocusSession({
                 setPartly(partly || String(fill.partly));
               }}
             >
-              Partly
+              {t("focusSession.outcomePartly")}
             </button>
             <button
               type="button"
@@ -323,13 +331,13 @@ export default function FocusSession({
               disabled={saving}
               onClick={() => submit("missed")}
             >
-              Missed
+              {t("focusSession.outcomeMissed")}
             </button>
           </div>
           {partlyOpen && (
             <form className="focus__form" noValidate onSubmit={submitPartly}>
               <label>
-                Minutes of the plan you got done
+                {t("focusSession.partlyMinutes")}
                 <input
                   type="number"
                   inputMode="numeric"
@@ -340,7 +348,7 @@ export default function FocusSession({
                 />
               </label>
               <button type="submit" className="secondary" disabled={saving}>
-                Log minutes
+                {t("focusSession.logMinutes")}
               </button>
             </form>
           )}
@@ -348,15 +356,12 @@ export default function FocusSession({
             // Far past the plan: likely a timer that kept running, so the
             // correction is in view rather than folded away.
             <div className="focus__fix">
-              <p>
-                That’s much longer than planned. If the timer kept running, put
-                the minutes you really spent here.
-              </p>
+              <p>{t("focusSession.longRun")}</p>
               {realInput}
             </div>
           ) : (
             <details className="focus__fix">
-              <summary>Timer not quite right?</summary>
+              <summary>{t("focusSession.notRight")}</summary>
               {realInput}
             </details>
           )}
@@ -375,7 +380,7 @@ export default function FocusSession({
                 onChange(reopenTimer(timer, Date.now()));
               }}
             >
-              Back to the timer
+              {t("focusSession.backToTimer")}
             </button>
             <button
               type="button"
@@ -383,7 +388,7 @@ export default function FocusSession({
               disabled={saving}
               onClick={onDiscard}
             >
-              Discard this timer
+              {t("focusSession.discard")}
             </button>
           </div>
         </div>

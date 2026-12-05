@@ -109,6 +109,18 @@ or push notifications. Under **Settings → Reminders** choose Off, 5, 10
 (default), 15 or 30 minutes. The feed picks the change up on the next calendar
 refresh. Details: [calendar reminders](docs/scheduling.md#calendar-reminders).
 
+**English and Spanish.** Under **Settings → Language** choose **English**,
+**Español** or **Match my browser** (the default). The whole interface follows
+it: buttons, notes, errors, the offline banner, the install hint, the email
+dialog and the installable app's description. Dates and durations follow the
+language too: English keeps a 12-hour clock ("4:00 PM"), Spanish uses a 24-hour
+clock ("16:00"). The choice is kept on the device and applied before the page
+paints, and the app sends it to the server as `X-Chat-Language` on every
+request, so the notes on your plan, the what-if summaries, the weekly recap,
+pace suggestions and the assistant's fixed replies arrive in the same language
+(an explicit choice beats the browser's). Details:
+[Spanish interface](docs/design.md#spanish-interface).
+
 The server needs no model key to run. The chat assistant is bring-your-own-key:
 each student pastes their own Gemini or OpenRouter key under **Settings →
 Assistant**, and the browser sends it with each chat request. Without a key
@@ -298,8 +310,8 @@ The assistant turns plain-language updates into tool calls against the same
 workspace. Changes to confirmed records are proposals that you apply, and the
 assistant cannot approve a plan or export without your approval. See the
 [agent handoff](docs/agent.md) for the decision flow, tools, guardrails and
-routes. Replies come in English or Spanish: your browser's language decides
-the fixed replies, and the model follows the language you write in. Under
+routes. Replies come in English or Spanish: your language setting decides the
+fixed replies, and the model follows the language you write in. Under
 **Settings → Appearance** you choose light or dark and one of four colour
 palettes.
 

@@ -20,6 +20,10 @@ from typing import Literal
 # response schemas from TypedDict return annotations.
 from typing_extensions import TypedDict
 
+from .language import Lang
+from .texts_recap import RECAP
+from .wording import weekday_name
+
 Comparison = Literal["more", "similar"]
 
 # Up to this many slipped sessions read as "a couple", beyond it as "some".
@@ -60,79 +64,118 @@ class RecapText(TypedDict):
     suggestion: str | None
 
 
-def plural(count: int, noun: str) -> str:
-    """Return ``count`` and ``noun``, pluralised with an ``s`` unless it is 1."""
-    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+def plural(count: int, noun: str, lang: Lang = "en") -> str:
+    """Return ``count`` and ``noun`` in the singular for 1, else the plural.
+
+    ``noun`` is the English singular ("minute", "planned session"); it names
+    the catalog's ``<noun>_one`` / ``<noun>_many`` templates, so Spanish gets
+    its own words and agreement ("1 hora", "2 horas").
+    """
+    key = noun.replace(" ", "_") + ("_one" if count == 1 else "_many")
+    return RECAP.text(lang, key, count=count)
 
 
-def duration(minutes: int) -> str:
-    """Say a length of time: "45 minutes", "9 hours" or "1 hour 30 minutes"."""
+def duration(minutes: int, lang: Lang = "en") -> str:
+    """Say a length of time: "45 minutes", "9 hours" or "1 hour 30 minutes".
+
+    In Spanish: "45 minutos", "9 horas" or "1 hora y 30 minutos".
+    """
     hours, rest = divmod(minutes, 60)
     if hours == 0:
-        return plural(rest, "minute")
+        return plural(rest, "minute", lang)
     if rest == 0:
-        return plural(hours, "hour")
-    return f"{plural(hours, 'hour')} {plural(rest, 'minute')}"
+        return plural(hours, "hour", lang)
+    return RECAP.text(
+        lang,
+        "hours_and_minutes",
+        hours=plural(hours, "hour", lang),
+        minutes=plural(rest, "minute", lang),
+    )
 
 
-def slipped_note(missed: int) -> str | None:
+def slipped_note(missed: int, lang: Lang = "en") -> str | None:
     """A kind line for sessions that slipped, or None when none did."""
     if missed <= 0:
         return None
     if missed == 1:
-        subject = "A session"
+        key = "slipped_one"
     elif missed <= FEW_SLIPPED:
-        subject = "A couple of sessions"
+        key = "slipped_few"
     else:
-        subject = "Some sessions"
-    return f"{subject} slipped — that's normal; your plan already adjusted."
+        key = "slipped_many"
+    return RECAP.text(lang, key)
 
 
 def compose(
     stats: WeekStats,
     comparison: Comparison | None,
     light_day: date | None,
-    label: str = "This week",
+    label: str | None = None,
+    lang: Lang = "en",
 ) -> RecapText:
-    """Write the recap sentences from the week's counts.
+    """Write the recap sentences from the week's counts, in ``lang``.
 
-    ``label`` names the week in the first sentence ("This week", "Last week").
+    ``label`` names the week in the first sentence ("This week", "Last
+    week"); it defaults to "this week" in ``lang``.
     """
+    if label is None:
+        label = RECAP.text(lang, "label_this")
     minutes, days, finished = stats.minutes, stats.days, stats.finished
     kept, partly, planned = stats.done, stats.partly, stats.planned
     deadlines_met, missed = stats.deadlines_met, stats.missed
     if minutes <= 0:
         # Nothing else is said: no counts, no comparison, no missed sessions.
         return {
-            "message": QUIET_WEEK,
+            "message": RECAP.text(lang, "quiet_week"),
             "details": [],
             "note": None,
-            "suggestion": _suggestion(light_day),
+            "suggestion": _suggestion(light_day, lang),
         }
-    message = f"{label} you studied {duration(minutes)} across {plural(days, 'day')}"
+    message = RECAP.text(
+        lang,
+        "studied",
+        label=label,
+        time=duration(minutes, lang),
+        days=plural(days, "day", lang),
+    )
     if finished:
-        message += f" and finished {plural(finished, 'assignment')}"
-    message += ". That's real progress."
+        message += RECAP.text(
+            lang, "finished", assignments=plural(finished, "assignment", lang)
+        )
+    message += RECAP.text(lang, "progress")
     details: list[str] = []
     if kept or partly:
-        line = f"You kept {kept} of your {plural(planned, 'planned session')}"
-        details.append(line + (f", with {partly} partly kept." if partly else "."))
+        details.append(
+            RECAP.text(
+                lang,
+                "kept_partly" if partly else "kept",
+                kept=kept,
+                planned=plural(planned, "planned session", lang),
+                partly=partly,
+            )
+        )
     if deadlines_met:
-        details.append(f"{plural(deadlines_met, 'deadline')} met.")
+        details.append(
+            RECAP.text(
+                lang,
+                "deadlines_met_one" if deadlines_met == 1 else "deadlines_met_many",
+                deadlines=plural(deadlines_met, "deadline", lang),
+            )
+        )
     if comparison == "more":
-        details.append("That's more than last week.")
+        details.append(RECAP.text(lang, "more"))
     elif comparison == "similar":
-        details.append("About the same as last week, which is steady.")
+        details.append(RECAP.text(lang, "similar"))
     return {
         "message": message,
         "details": details,
-        "note": slipped_note(missed),
-        "suggestion": _suggestion(light_day),
+        "note": slipped_note(missed, lang),
+        "suggestion": _suggestion(light_day, lang),
     }
 
 
-def _suggestion(light_day: date | None) -> str | None:
+def _suggestion(light_day: date | None, lang: Lang = "en") -> str | None:
     """One gentle suggestion about a lighter day next week, if there is one."""
     if light_day is None:
         return None
-    return f"Next week looks lighter on {WEEKDAYS[light_day.weekday()]}."
+    return RECAP.text(lang, "lighter_day", day=weekday_name(lang, light_day.weekday()))

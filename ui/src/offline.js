@@ -13,12 +13,16 @@
  * for later: a change is only ever sent while the student is online.
  */
 import { useSyncExternalStore } from "react";
+import { dateTimeFormat } from "./i18n/format.js";
+import { t } from "./i18n/index.js";
 
 /** Response header the service worker adds to a copy it stored (epoch ms). */
 export const CACHED_AT_HEADER = "X-DR-Cached-At";
 
 /** Why a write is disabled, for tooltips and descriptions. */
-export const OFFLINE_REASON = "You're offline. Changes need a connection.";
+export function offlineReason() {
+  return t("offline.reason");
+}
 
 const initialOnline = globalThis.navigator?.onLine !== false;
 let state = { offline: !initialOnline, stale: false, asOf: null };
@@ -83,26 +87,20 @@ export function writesBlocked(current) {
  * The banner sentence for the current state.
  *
  * @param {{offline: boolean, stale: boolean, asOf: number|null}} current
- * @param {string} [locale] Locale for the time; the browser's by default.
- * @returns {string} Empty when there is nothing to say.
+ * @returns {string} Empty when there is nothing to say, in the current
+ *   language; the time is on a 12-hour clock in English and a 24-hour clock
+ *   in Spanish.
  */
-export function offlineMessage(current, locale) {
+export function offlineMessage(current) {
   if (current.offline) {
-    const when =
-      current.asOf === null
-        ? null
-        : new Intl.DateTimeFormat(locale, {
-            hour: "numeric",
-            minute: "2-digit",
-          }).format(current.asOf);
-    const plan = when
-      ? `here's your plan as of ${when}`
-      : "here's your last saved plan";
-    return `You're offline — ${plan}. Changes will need a connection.`;
+    if (current.asOf === null) return t("offline.noTime");
+    const time = dateTimeFormat({
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(current.asOf);
+    return t("offline.withTime", { time });
   }
-  if (current.stale) {
-    return "You're back online. Refresh to see your latest plan.";
-  }
+  if (current.stale) return t("offline.backOnline");
   return "";
 }
 

@@ -13,9 +13,9 @@ import { useEffect, useId, useState } from "react";
 import { json, requestJson } from "./api.js";
 import ExtensionEmailButton from "./ExtensionEmail.jsx";
 import { cleanTitle, durationShort } from "./plan.js";
+import { useI18n } from "./i18n/index.js";
 import { timeOfDay } from "./time.js";
 import { CONSTRAINTS } from "./StudyLimits.jsx";
-import { ALLOW_REST_ONCE } from "./rest.js";
 
 /** A day's worth of minutes, the server's ceiling for the daily limit. */
 const DAY = 24 * 60;
@@ -24,9 +24,6 @@ const RAISE = 2 * 60;
 /** Wide study hours offered as an alternative to narrow ones. */
 const WIDE_START = "07:00";
 const WIDE_END = "23:00";
-
-export const ASK_FOR_HELP =
-  "My plan doesn’t fit. Which deadline or estimate should I change to make it work?";
 
 /**
  * @param {object} props
@@ -61,6 +58,7 @@ export default function InfeasibleHelp({
   onAllowRest,
   onOpenRest,
 }) {
+  const { t } = useI18n();
   const pickId = useId();
   const [picked, setPicked] = useState("");
   const byDue = [...tasks].sort(
@@ -69,9 +67,9 @@ export default function InfeasibleHelp({
   // Start on the assignment the plan can't fit, so the student need not work
   // out which one is in trouble; otherwise on the earliest deadline.
   const worst = atRisk
-    .map((id) => byDue.find((t) => t.id === id))
+    .map((id) => byDue.find((task) => task.id === id))
     .find(Boolean);
-  const chosen = byDue.find((t) => t.id === picked) ?? worst ?? byDue[0];
+  const chosen = byDue.find((task) => task.id === picked) ?? worst ?? byDue[0];
   const [limits, setLimits] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -94,8 +92,8 @@ export default function InfeasibleHelp({
     const next = Math.min(DAY, daily + RAISE);
     options.push({
       key: "daily",
-      label: `Allow up to ${durationShort(next)} a day`,
-      detail: `Your limit is ${durationShort(daily)} a day now.`,
+      label: t("infeasibleHelp.dailyLabel", { limit: durationShort(next) }),
+      detail: t("infeasibleHelp.dailyDetail", { limit: durationShort(daily) }),
       change: { daily_max_minutes: next },
     });
   }
@@ -104,8 +102,14 @@ export default function InfeasibleHelp({
   if (start && end && (start > WIDE_START || end < WIDE_END)) {
     options.push({
       key: "hours",
-      label: "Study from 7 AM to 11 PM",
-      detail: `Your study hours are ${timeOfDay(start)} to ${timeOfDay(end)} now.`,
+      label: t("infeasibleHelp.hoursLabel", {
+        start: timeOfDay(WIDE_START),
+        end: timeOfDay(WIDE_END),
+      }),
+      detail: t("infeasibleHelp.hoursDetail", {
+        start: timeOfDay(start),
+        end: timeOfDay(end),
+      }),
       change: { study_start: WIDE_START, study_end: WIDE_END },
     });
   }
@@ -127,14 +131,14 @@ export default function InfeasibleHelp({
       onFixed();
     } catch (e) {
       setSaving(false);
-      setError(e.message || "Could not save that change. Try again.");
+      setError(e.message || t("infeasibleHelp.saveFailed"));
     }
   }
 
   if (limits === null) return null;
   return (
     <div className="fix-options">
-      <h4>Ways to make it fit</h4>
+      <h4>{t("infeasibleHelp.title")}</h4>
       <ul>
         {restConflict && onAllowRest && (
           <li>
@@ -143,15 +147,12 @@ export default function InfeasibleHelp({
               disabled={disabled || saving}
               onClick={onAllowRest}
             >
-              {ALLOW_REST_ONCE}
+              {t("rest.allowOnce")}
             </button>
-            <span className="hint">
-              Only the rest time this plan needs, and only for this plan. Your
-              rest rules stay as they are.
-            </span>
+            <span className="hint">{t("infeasibleHelp.restOnceHint")}</span>
             {onOpenRest && (
               <button type="button" className="link" onClick={onOpenRest}>
-                Change my rest rules
+                {t("infeasibleHelp.changeRest")}
               </button>
             )}
           </li>
@@ -163,12 +164,9 @@ export default function InfeasibleHelp({
             disabled={disabled || saving}
             onClick={onTriage}
           >
-            Make the best plan anyway
+            {t("infeasibleHelp.triage")}
           </button>
-          <span className="hint">
-            Plan what fits, most important first. You’ll see exactly what gets
-            less time.
-          </span>
+          <span className="hint">{t("infeasibleHelp.triageHint")}</span>
         </li>
         {options.map((option) => (
           <li key={option.key}>
@@ -187,15 +185,15 @@ export default function InfeasibleHelp({
           <li>
             {byDue.length > 1 && (
               <p>
-                <label htmlFor={pickId}>Which assignment?</label>
+                <label htmlFor={pickId}>{t("infeasibleHelp.which")}</label>
                 <select
                   id={pickId}
                   value={chosen.id}
                   onChange={(e) => setPicked(e.target.value)}
                 >
-                  {byDue.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {cleanTitle(t.title)}
+                  {byDue.map((task) => (
+                    <option key={task.id} value={task.id}>
+                      {cleanTitle(task.title)}
                     </option>
                   ))}
                 </select>
@@ -207,9 +205,7 @@ export default function InfeasibleHelp({
               timeZone={timeZone}
               disabled={disabled || saving}
             />
-            <span className="hint">
-              A polite note to your instructor, for you to review and send.
-            </span>
+            <span className="hint">{t("infeasibleHelp.emailHint")}</span>
           </li>
         )}
         {onAsk && (
@@ -218,14 +214,11 @@ export default function InfeasibleHelp({
               type="button"
               className="secondary"
               disabled={disabled || saving}
-              onClick={() => onAsk(ASK_FOR_HELP)}
+              onClick={() => onAsk(t("infeasibleHelp.askForHelp"))}
             >
-              Ask the assistant what to change
+              {t("infeasibleHelp.ask")}
             </button>
-            <span className="hint">
-              It can suggest a later deadline or a smaller estimate for you to
-              apply.
-            </span>
+            <span className="hint">{t("infeasibleHelp.askHint")}</span>
           </li>
         )}
       </ul>

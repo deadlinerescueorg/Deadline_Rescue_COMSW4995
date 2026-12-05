@@ -203,7 +203,7 @@ class ToolContextTests(unittest.TestCase):
             generate_plan(bad, NoArgs())
         with (
             patch(
-                "agent.tools.replan_version",
+                "agent.tools.draft_replan",
                 side_effect=HTTPException(409, "Inputs conflict."),
             ),
             self.assertRaises(ToolError) as caught,

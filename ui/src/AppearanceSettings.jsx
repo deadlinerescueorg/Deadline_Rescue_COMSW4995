@@ -7,9 +7,11 @@
  * this device; see theme.js for how it is stored and applied.
  */
 import { useId, useState } from "react";
+import { useI18n } from "./i18n/index.js";
 import { applyTheme, MODES, PALETTES, readTheme, saveTheme } from "./theme.js";
 
 export default function AppearanceSettings() {
+  const { t } = useI18n();
   const titleId = useId();
   const name = useId();
   const [theme, setTheme] = useState(readTheme);
@@ -24,9 +26,9 @@ export default function AppearanceSettings() {
 
   return (
     <section aria-labelledby={titleId} className="panel appearance">
-      <h2 id={titleId}>Appearance</h2>
+      <h2 id={titleId}>{t("appearance.title")}</h2>
       <fieldset>
-        <legend>Mode</legend>
+        <legend>{t("appearance.mode")}</legend>
         <div className="segmented">
           {MODES.map((mode) => (
             <label key={mode.id}>
@@ -43,7 +45,7 @@ export default function AppearanceSettings() {
         </div>
       </fieldset>
       <fieldset>
-        <legend>Colour</legend>
+        <legend>{t("appearance.colour")}</legend>
         <div className="swatches">
           {PALETTES.map((palette) => (
             <label key={palette.id}>

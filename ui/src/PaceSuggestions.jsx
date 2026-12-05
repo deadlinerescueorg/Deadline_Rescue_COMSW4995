@@ -19,6 +19,7 @@
  * server and replans through the normal path.
  */
 import { useEffect, useId, useRef, useState } from "react";
+import { useI18n } from "./i18n/index.js";
 import { cleanTitle, durationShort } from "./plan.js";
 import SectionStatus from "./SectionStatus.jsx";
 import WhatIfPreview from "./WhatIfPreview.jsx";
@@ -77,6 +78,7 @@ export default function PaceSuggestions({
   timeZone,
   onStale,
 }) {
+  const { t } = useI18n();
   const headingId = useId();
   const [dismissed, setDismissed] = useState(loadDismissed);
   const shown = (suggestions ?? []).filter(
@@ -133,7 +135,7 @@ export default function PaceSuggestions({
       <>
         {settled && (
           <p className="notice" tabIndex={-1} ref={doneRef}>
-            Okay, your estimates stay as they are.
+            {t("paceSuggestions.settled")}
           </p>
         )}
         <SectionStatus section="pace" feedback={feedback} />
@@ -141,13 +143,11 @@ export default function PaceSuggestions({
     );
   const messages = new Set(shown.map((s) => s.message));
   const lead =
-    messages.size === 1
-      ? shown[0].message
-      : "Your pace in some courses suggests giving a few estimates a little more room. Plan with that?";
+    messages.size === 1 ? shown[0].message : t("paceSuggestions.leadMany");
   return (
     <section className="pace" aria-labelledby={headingId}>
       <h3 id={headingId} tabIndex={-1} ref={headingRef}>
-        Plan with a little more room?
+        {t("paceSuggestions.heading")}
       </h3>
       <p>{lead}</p>
       <ul className="pace__list">
@@ -156,7 +156,10 @@ export default function PaceSuggestions({
             <div className="pace__what">
               <strong>{cleanTitle(s.title)}</strong>
               <span>
-                {durationShort(s.from_minutes)} to {durationShort(s.to_minutes)}
+                {t("paceSuggestions.range", {
+                  from: durationShort(s.from_minutes),
+                  to: durationShort(s.to_minutes),
+                })}
               </span>
             </div>
             <div className="pace__actions">
@@ -164,19 +167,23 @@ export default function PaceSuggestions({
                 type="button"
                 disabled={disabled}
                 data-pace-use={keyOf(s)}
-                aria-label={`Use for ${cleanTitle(s.title)}`}
+                aria-label={t("paceSuggestions.useFor", {
+                  title: cleanTitle(s.title),
+                })}
                 onClick={() => apply([s])}
               >
-                Use this
+                {t("paceSuggestions.use")}
               </button>
               <button
                 type="button"
                 className="secondary"
                 disabled={disabled}
-                aria-label={`Not now for ${cleanTitle(s.title)}`}
+                aria-label={t("paceSuggestions.notNowFor", {
+                  title: cleanTitle(s.title),
+                })}
                 onClick={() => dismiss([s])}
               >
-                Not now
+                {t("common.notNow")}
               </button>
             </div>
           </li>
@@ -184,7 +191,7 @@ export default function PaceSuggestions({
       </ul>
       <p className="pace__all">
         <button type="button" disabled={disabled} onClick={() => apply(shown)}>
-          Use for all ({shown.length})
+          {t("paceSuggestions.useAll", { count: shown.length })}
         </button>{" "}
         <button
           type="button"
@@ -192,7 +199,7 @@ export default function PaceSuggestions({
           disabled={disabled}
           onClick={() => dismiss(shown)}
         >
-          Not now
+          {t("common.notNow")}
         </button>
       </p>
       {startDate && (
@@ -208,14 +215,12 @@ export default function PaceSuggestions({
           startDate={startDate}
           timeZone={timeZone}
           disabled={disabled}
-          context="new estimates"
+          context={t("paceSuggestions.previewContext")}
           onConflict={onStale}
           onSave={() => apply(shown)}
         />
       )}
-      <p className="hint">
-        Nothing changes unless you say so, and your plan is rechecked after.
-      </p>
+      <p className="hint">{t("paceSuggestions.hint")}</p>
       <SectionStatus section="pace" feedback={feedback} />
     </section>
   );

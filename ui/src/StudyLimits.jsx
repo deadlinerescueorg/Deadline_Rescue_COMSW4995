@@ -24,6 +24,7 @@
  */
 import { useEffect, useId, useState } from "react";
 import { isMissingRoute, json, requestJson } from "./api.js";
+import { useI18n } from "./i18n/index.js";
 import RestSettings from "./RestSettings.jsx";
 import SectionStatus from "./SectionStatus.jsx";
 import WhatIfPreview from "./WhatIfPreview.jsx";
@@ -56,10 +57,6 @@ function toForm(data) {
     studyEnd: data?.study_end ?? "",
   };
 }
-
-/** Shown after a save lost a race with another tab; the editor is reloaded. */
-const CHANGED_ELSEWHERE =
-  "Your limits changed in another tab — here’s the latest. Check them and save again if you still want to.";
 
 /** Build the PUT body from form state; `revision` is the one last loaded. */
 function toBody(form, revision) {
@@ -101,6 +98,7 @@ export default function StudyLimits({
   startDate,
   onReplan,
 }) {
+  const { t } = useI18n();
   const titleId = useId();
   const dailyId = useId();
   const [state, setState] = useState("loading");
@@ -168,15 +166,16 @@ export default function StudyLimits({
           if (e?.status !== 409) throw e;
           // Another tab saved first: show its limits rather than overwrite.
           reload(await requestJson(CONSTRAINTS));
-          throw new Error(CHANGED_ELSEWHERE, { cause: e });
+          // Shown after the save lost a race; the editor is reloaded.
+          throw new Error(t("studyLimits.changedElsewhere"), { cause: e });
         }
         setForm(toForm(saved ?? body));
         setRevision(saved?.revision);
         await onSaved();
         if (replan && onReplan?.()) {
-          return "Limits saved. Rechecking your plan.";
+          return t("studyLimits.savedReplan");
         }
-        return "Limits saved. Your next plan will follow them.";
+        return t("studyLimits.saved");
       },
       (error) => {
         const problem = error?.fields?.[0]?.loc ?? [];
@@ -197,18 +196,22 @@ export default function StudyLimits({
   // Keep an unusual saved value (say 30 minutes) reachable on the slider.
   const sliderMin = Math.min(SLIDER_MIN, daily ?? SLIDER_MIN);
   const sliderMax = Math.max(SLIDER_MAX, daily ?? SLIDER_MAX);
+  const perDay =
+    daily === null
+      ? ""
+      : t("studyLimits.perDay", { time: durationShort(daily) });
   const limitsPanel = (
     <section aria-labelledby={titleId} className="panel">
       <h2 id={titleId} tabIndex={-1}>
-        Study limits
+        {t("studyLimits.title")}
       </h2>
       <p className="hint">
-        Every new plan follows these. Times are in {zoneName(timeZone)}.
+        {t("studyLimits.hint", { zone: zoneName(timeZone) })}
       </p>
-      {state === "loading" && <p>Loading your limits…</p>}
+      {state === "loading" && <p>{t("studyLimits.loading")}</p>}
       {state === "failed" && (
         <p className="error" role="alert">
-          Could not load your study limits. {loadError}{" "}
+          {t("studyLimits.loadFailed", { error: loadError })}{" "}
           <button
             type="button"
             className="link"
@@ -217,7 +220,7 @@ export default function StudyLimits({
               setAttempt((n) => n + 1);
             }}
           >
-            Try again
+            {t("studyLimits.tryAgain")}
           </button>
         </p>
       )}
@@ -229,7 +232,9 @@ export default function StudyLimits({
           }}
         >
           <fieldset disabled={disabled}>
-            <legend className="visually-hidden">Study limits</legend>
+            <legend className="visually-hidden">
+              {t("studyLimits.title")}
+            </legend>
             <label className="check">
               <input
                 type="checkbox"
@@ -240,12 +245,12 @@ export default function StudyLimits({
                   })
                 }
               />
-              Limit how much I study each day
+              {t("studyLimits.limitDaily")}
             </label>
             {daily !== null && (
               <div className="slider-row">
                 <label htmlFor={dailyId} className="visually-hidden">
-                  Most study time per day
+                  {t("studyLimits.mostPerDay")}
                 </label>
                 <input
                   id={dailyId}
@@ -254,16 +259,16 @@ export default function StudyLimits({
                   max={sliderMax}
                   step={STEP}
                   value={daily}
-                  aria-valuetext={`${durationShort(daily)} a day`}
+                  aria-valuetext={perDay}
                   onChange={(e) => update({ daily: e.target.value })}
                 />
-                <output htmlFor={dailyId}>{durationShort(daily)} a day</output>
+                <output htmlFor={dailyId}>{perDay}</output>
               </div>
             )}
             {form.studyHours && (
               <div className="fields">
                 <label>
-                  Study hours start
+                  {t("studyLimits.hoursStart")}
                   <input
                     type="time"
                     step={1800}
@@ -272,7 +277,7 @@ export default function StudyLimits({
                   />
                 </label>
                 <label>
-                  Study hours end
+                  {t("studyLimits.hoursEnd")}
                   <input
                     type="time"
                     step={1800}
@@ -282,18 +287,16 @@ export default function StudyLimits({
                 </label>
               </div>
             )}
-            <h3>Times you can’t study</h3>
+            <h3>{t("studyLimits.blockedHeading")}</h3>
             {form.blocked.length === 0 && (
-              <p className="hint">
-                None yet. Add a trip, a shift or anything else to keep free.
-              </p>
+              <p className="hint">{t("studyLimits.blockedNone")}</p>
             )}
             {form.blocked.map((b, i) => (
               <fieldset key={b.key} className="blocked">
-                <legend>Blocked period {i + 1}</legend>
+                <legend>{t("studyLimits.blockedPeriod", { n: i + 1 })}</legend>
                 <div className="fields">
                   <label>
-                    Starts
+                    {t("studyLimits.starts")}
                     <input
                       id={fieldId(b, "start")}
                       type="datetime-local"
@@ -307,7 +310,7 @@ export default function StudyLimits({
                     />
                   </label>
                   <label>
-                    Ends
+                    {t("studyLimits.ends")}
                     <input
                       id={fieldId(b, "end")}
                       type="datetime-local"
@@ -321,7 +324,7 @@ export default function StudyLimits({
                     />
                   </label>
                   <label>
-                    Label (optional)
+                    {t("studyLimits.label")}
                     <input
                       maxLength={200}
                       value={b.label}
@@ -341,7 +344,7 @@ export default function StudyLimits({
                     }))
                   }
                 >
-                  Remove blocked period {i + 1}
+                  {t("studyLimits.removeBlocked", { n: i + 1 })}
                 </button>
               </fieldset>
             ))}
@@ -359,9 +362,9 @@ export default function StudyLimits({
                   })
                 }
               >
-                Add a time I can’t study
+                {t("studyLimits.addBlocked")}
               </button>
-              <button>Save limits</button>
+              <button>{t("studyLimits.save")}</button>
             </div>
             <WhatIfPreview
               build={() => ({ limits: toBody(form, revision) })}
@@ -369,7 +372,7 @@ export default function StudyLimits({
               startDate={startDate}
               timeZone={timeZone}
               disabled={disabled}
-              context="study limits"
+              context={t("studyLimits.previewContext")}
               onConflict={async () => reload(await requestJson(CONSTRAINTS))}
               onSave={() => save({ replan: true })}
             />

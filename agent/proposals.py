@@ -19,7 +19,6 @@ from datetime import datetime
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from intake.api import (
@@ -31,9 +30,11 @@ from intake.api import (
     record_work,
 )
 from scheduling.constraints import BlockedTime, StudentConstraints
+from scheduling.language import LocalizedHTTPException
 from scheduling.plan_store import PlanStore
 
 from .memory import Proposal
+from .texts_errors import AGENT_ERRORS
 
 
 class _Payload(BaseModel):
@@ -84,7 +85,7 @@ def _update_task(owner: str, proposal: Proposal) -> None:
         None,
     )
     if saved is None:
-        raise HTTPException(404, "Assignment not found.")
+        raise LocalizedHTTPException(404, AGENT_ERRORS, "task_not_found")
     zone = ZoneInfo(saved["timezone"])
     due = payload.due_local or datetime.fromisoformat(saved["due"]).astimezone(
         zone
@@ -150,4 +151,4 @@ def apply_proposal(owner: str, proposal: Proposal, plans: PlanStore) -> None:
     elif proposal.kind == "set_constraints":
         _set_constraints(owner, proposal, plans)
     else:
-        raise HTTPException(422, "Unknown proposal type.")
+        raise LocalizedHTTPException(422, AGENT_ERRORS, "unknown_proposal")

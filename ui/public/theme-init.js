@@ -22,6 +22,43 @@
   root.dataset.theme = mode;
   root.dataset.palette = palette;
 
+  // Interface language: the saved "en" / "es", else the first English or
+  // Spanish entry of the browser's language list (same rule as
+  // resolveLanguage in src/i18n/language.js; src/i18n/i18n.test.js runs this
+  // file to check they agree). Setting it now gives screen readers and the
+  // browser the right <html lang> from the first paint.
+  const titles = {
+    en: "Deadline Rescue: your study plan",
+    es: "Deadline Rescue: tu plan de estudio",
+  };
+  let language = null;
+  try {
+    language = localStorage.getItem("deadline-rescue:language");
+  } catch {
+    // Blocked storage: match the browser.
+  }
+  if (language !== "en" && language !== "es") {
+    const tags = navigator.languages?.length
+      ? navigator.languages
+      : [navigator.language];
+    language = "en";
+    for (const tag of tags) {
+      const primary = String(tag).toLowerCase().split(/[-_]/, 1)[0];
+      if (primary === "en" || primary === "es") {
+        language = primary;
+        break;
+      }
+    }
+  }
+  root.lang = language;
+  document.title = titles[language];
+  // Installing the app uses the manifest in the student's language.
+  const manifest = document.querySelector('link[rel="manifest"]');
+  manifest?.setAttribute(
+    "href",
+    language === "es" ? "/manifest.es.webmanifest" : "/manifest.webmanifest",
+  );
+
   // Browser chrome colour: each palette's page colour (copy of THEME_COLORS
   // in src/theme.js). "system" keeps each tag on its own media side; a pinned
   // mode sets both tags to that mode's colour.

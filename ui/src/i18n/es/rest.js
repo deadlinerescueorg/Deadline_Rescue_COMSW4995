@@ -1,0 +1,61 @@
+/** Texto en español de los ajustes de descanso (RestSettings.jsx, rest.js). */
+export default {
+  "rest.allowOnce": "Usar algo de tiempo de descanso, solo esta vez",
+  "rest.title": "Descanso",
+  "rest.previewContext": "descanso",
+  "rest.hint":
+    "Tiempo que tus planes siempre dejan libre, para que descanses sin atrasarte. Las horas son de tu hora local.",
+  "rest.daysOff": "Días libres",
+  "rest.mealTimes": "Horarios de comida",
+  "rest.mealsNone":
+    "Aún no hay ninguno. Agrega el almuerzo o la cena y los planes lo dejarán libre.",
+  "rest.meal": "Comida {n}",
+  "rest.mealStartsAt": "empieza a las",
+  "rest.mealTo": "a",
+  "rest.mealEndsAt": "La comida {n} termina a las",
+  "rest.removeMeal": "Quitar comida {n}",
+  "rest.addMeal": "Agregar un horario de comida",
+  "rest.studyTimes": "Horarios de estudio",
+  "rest.noStudyAfter": "No estudiar después de",
+  "rest.latestStudy": "Última hora de estudio",
+  "rest.noStudyBefore": "No estudiar antes de",
+  "rest.earliestStudy": "Primera hora de estudio",
+  "rest.noRules":
+    "Aún no hay reglas de descanso. Los planes pueden usar cualquier hora libre.",
+  "rest.save": "Guardar descanso",
+  "rest.changedElsewhere":
+    "Tus ajustes de descanso cambiaron en otra pestaña. Aquí están los más recientes. Revísalos y guarda de nuevo si aún quieres hacerlo.",
+  "rest.savedReplan": "Descanso guardado. Revisando tu plan de nuevo.",
+  "rest.saved": "Descanso guardado. Tu próximo plan dejará libre este tiempo.",
+
+  // Nombres de los días: corto (lo que se ve), completo (lo que se lee en voz alta) y plural.
+  "rest.weekday.monday.short": "Lun",
+  "rest.weekday.monday.name": "Lunes",
+  "rest.weekday.monday.plural": "lunes",
+  "rest.weekday.tuesday.short": "Mar",
+  "rest.weekday.tuesday.name": "Martes",
+  "rest.weekday.tuesday.plural": "martes",
+  "rest.weekday.wednesday.short": "Mié",
+  "rest.weekday.wednesday.name": "Miércoles",
+  "rest.weekday.wednesday.plural": "miércoles",
+  "rest.weekday.thursday.short": "Jue",
+  "rest.weekday.thursday.name": "Jueves",
+  "rest.weekday.thursday.plural": "jueves",
+  "rest.weekday.friday.short": "Vie",
+  "rest.weekday.friday.name": "Viernes",
+  "rest.weekday.friday.plural": "viernes",
+  "rest.weekday.saturday.short": "Sáb",
+  "rest.weekday.saturday.name": "Sábado",
+  "rest.weekday.saturday.plural": "sábados",
+  "rest.weekday.sunday.short": "Dom",
+  "rest.weekday.sunday.name": "Domingo",
+  "rest.weekday.sunday.plural": "domingos",
+
+  // Piezas del resumen de una línea; se unen en una sola oración.
+  "rest.summary.daysOff": "{days} libres",
+  "rest.summary.mealRange": "{start}–{end}",
+  "rest.summary.meals": "comidas de {times}",
+  "rest.summary.before": "nada antes de las {time}",
+  "rest.summary.after": "nada después de las {time}",
+  "rest.summary.sentence": "{parts}.",
+};
