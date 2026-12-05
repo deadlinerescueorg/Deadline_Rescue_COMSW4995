@@ -221,9 +221,13 @@ export default function App() {
     // language, so if the student switched while this was in flight, read
     // both again: the newest language must win over a slower, older answer.
     async function read() {
-      let asked = resolveLanguage();
-      let data = await api("/workspace");
       for (;;) {
+        // Each request reads the language header when it is sent, so sample
+        // the language right before each one: the answer is only kept when
+        // both were asked in the language now on screen.
+        const workspaceLang = resolveLanguage();
+        const data = await api("/workspace");
+        const planLang = resolveLanguage();
         let plan;
         try {
           ({ plan } = await requestJson(
@@ -235,9 +239,10 @@ export default function App() {
             setLoadError(t("app.error.restorePlan", { message: e.message }));
           }
         }
-        if (!active || resolveLanguage() === asked) return { data, plan };
-        asked = resolveLanguage();
-        data = await api("/workspace");
+        const now = resolveLanguage();
+        if (!active || (workspaceLang === now && planLang === now)) {
+          return { data, plan };
+        }
       }
     }
     read().then(
@@ -358,14 +363,36 @@ export default function App() {
 
   // Calendar apps fetch the feed with no language header, so tell the server
   // which language to write its calendar text in. It is a preference, so a
-  // failure (or a server without the route) is ignored.
+  // failure (or a server without the route) is ignored. Saves go one at a
+  // time and the newest choice always goes last, so a slow older request can
+  // never land after (and overwrite) a newer one.
+  const languageSave = useRef({ busy: false, last: null, again: false });
+  const saveLanguage = useCallback(async (force = false) => {
+    const state = languageSave.current;
+    if (force) state.again = true;
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      while (state.again || state.last !== resolveLanguage()) {
+        state.again = false;
+        const next = resolveLanguage();
+        try {
+          await requestJson(
+            "/api/scheduling/language",
+            json({ language: next }, "PUT"),
+          );
+        } catch {
+          // A preference: the feed just stays in the last saved language.
+        }
+        state.last = next;
+      }
+    } finally {
+      state.busy = false;
+    }
+  }, []);
   useEffect(() => {
-    if (!ready) return;
-    requestJson(
-      "/api/scheduling/language",
-      json({ language: lang }, "PUT"),
-    ).catch(() => {});
-  }, [lang, ready]);
+    if (ready) saveLanguage();
+  }, [lang, ready, saveLanguage]);
 
   // After accepting, replan through the normal path once the page is idle, so
   // the validator checks the result. Without a plan area it only clears.
@@ -830,6 +857,8 @@ export default function App() {
         setCheckIns({});
         setWorkspaceRevision((n) => n + 1);
         setSaved(workspaceShape(await api("/workspace")));
+        // The new workspace starts with the default language: save ours again.
+        saveLanguage(true);
         return t("app.deleteAll.done");
       },
       () => headings.data.current,

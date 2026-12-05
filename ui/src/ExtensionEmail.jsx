@@ -145,7 +145,10 @@ export function ExtensionEmailDialog({ request, onClose }) {
       },
     );
     return () => controller.abort();
-  }, [requestJsonBody, chosenLanguage, modelKey, attempt, t]);
+    // `lang` matters too: with no choice made, the server writes the email in
+    // the interface's language (the request header), which can change while
+    // the dialog is open (another tab), and the picker follows it.
+  }, [requestJsonBody, chosenLanguage, lang, modelKey, attempt, t]);
 
   useEffect(() => {
     heading.current?.focus();

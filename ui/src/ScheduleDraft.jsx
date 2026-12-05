@@ -210,9 +210,10 @@ export default function ScheduleDraft({
   const shownLang = useRef(lang);
   const draftVersion = draft?.version_id;
   useEffect(() => {
-    if (shownLang.current === lang) return;
+    // Only note the language once a draft is on screen, so a draft that
+    // arrives after a switch (from a request made before it) is still read.
+    if (!draftVersion || shownLang.current === lang) return;
     shownLang.current = lang;
-    if (!draftVersion) return;
     let active = true;
     api("/workspace").then(
       (data) => {

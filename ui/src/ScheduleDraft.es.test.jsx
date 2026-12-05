@@ -141,6 +141,33 @@ describe("ScheduleDraft in Spanish", () => {
     expect(api).toHaveBeenCalledWith("/workspace");
   });
 
+  it("re-reads a draft that arrives after the language was switched", async () => {
+    saveLanguagePreference("en");
+    let arrive;
+    const late = new Promise((resolve) => (arrive = resolve));
+    requestJson.mockImplementation(async () => late);
+    api.mockResolvedValue({
+      plans: [{ version: "t2", explanation: "No todo cabe." }],
+    });
+    show();
+    await userEvent.click(screen.getByRole("button", { name: "Make my plan" }));
+    // The student switches while the plan is still being made, then it lands
+    // with the explanation written for the earlier language.
+    act(() => saveLanguagePreference("es"));
+    arrive({
+      ...preview,
+      version_id: "t2",
+      explanation: "Not everything fits.",
+      result: {
+        ...preview.result,
+        status: "triage",
+        shortfalls: [{ task_id: "lab", missing_minutes: 30 }],
+      },
+    });
+    expect(await screen.findByText("No todo cabe.")).toBeTruthy();
+    expect(screen.queryByText("Not everything fits.")).toBeNull();
+  });
+
   it("explains a plan that does not fit and offers ways to fix it", async () => {
     answer({
       preview: { ...preview, result: { status: "infeasible", sessions: [] } },

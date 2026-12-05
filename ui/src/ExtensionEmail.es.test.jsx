@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /** The extension-email dialog and its draft helpers, in Spanish. */
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -117,6 +118,22 @@ describe("ExtensionEmailButton in Spanish", () => {
     expect(JSON.parse(fetchMock.mock.calls.at(-1)[1].body).language).toBe("en");
     // The chrome stays in the interface language.
     expect(screen.getByRole("button", { name: "Copiar" })).toBeTruthy();
+  });
+
+  it("writes a new draft when the interface language changes while it is open", async () => {
+    const fetchMock = stub(200, DRAFT);
+    const user = userEvent.setup();
+    await open(user);
+    const choice = await screen.findByRole("combobox", {
+      name: "Escribirlo en",
+    });
+    expect(choice.value).toBe("es");
+    act(() => saveLanguagePreference("en"));
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBe(2));
+    expect(fetchMock.mock.calls[1][1].headers["X-Chat-Language"]).toBe("en");
+    expect(
+      (await screen.findByRole("combobox", { name: "Write it in" })).value,
+    ).toBe("en");
   });
 
   it("answers a Spanish 'nothing to ask for' calmly, without a retry", async () => {
