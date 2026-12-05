@@ -81,7 +81,7 @@ from .documents import (
     workspace_zone,
 )
 from .kinds import annotate_kinds
-from .language import is_spanish
+from .language import reads_day_first
 from .layout import row
 from .suggest import add_suggestions, suggest_draft, upload_date
 from .weights import (
@@ -368,7 +368,7 @@ class _Document:
             offset += len(text) + 1
         self.text = " ".join(normalized)
         # A Spanish document reads numeric dates day-first (intake.language).
-        self.day_first = is_spanish(self.text)
+        self.day_first = reads_day_first(self.text)
         # Each physical line, normalized and raw (tabs kept for table rows).
         self.lines = [
             (normalize(line), line) for page in pages for line in page.splitlines()

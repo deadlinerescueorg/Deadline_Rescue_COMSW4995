@@ -203,11 +203,12 @@ BAD_WORDS = _words(
     " student not will should may can if when than about approximately only best"
     " lowest highest dropped drop every any all at less more over under below"
     " above"
-    # Spanish policy words ("obligatorio", "penalización", "cada", "no", "se").
+    # Spanish policy words ("obligatorio", "penalización", "cada"). Words that
+    # are also English ("no", "si", "se") are left out so English is unchanged.
     " obligatorio obligatoria obligatorios obligatorias requerido requerida"
     " penalización penalizacion penalizaciones descuento descuentos pierde"
-    " pierden cada mínimo minimo máximo maximo estudiante estudiantes no se"
-    " podrá podrán deberá deberán debe deben si cuando menos sobre"
+    " pierden cada mínimo minimo máximo maximo estudiante estudiantes"
+    " podrá podrán deberá deberán debe deben cuando menos sobre"
 )
 STOP_WORDS = _words("so and or the a an it this that is are was were of y o el la los")
 NOT_CATEGORIES = frozenset(
@@ -244,9 +245,18 @@ TRAILING_WORDS = _words(
     " del de un una al"
 )
 LEADING_WORDS = _words(
-    "and plus also the a an then with & our your y e el la los las un una"
+    "and plus also the a an then with & our your el la los las un una"
 )
-JOINERS = frozenset({"and", "plus", "&", "y", "e"})
+JOINERS = frozenset({"and", "plus", "&"})
+# The Spanish "and". Only the lower-case word counts, so an English label such
+# as "Part Y" is not read as a joiner.
+SPANISH_AND = "y"
+
+
+def _joiner(word: str) -> bool:
+    """Report whether ``word`` joins two categories ("and", "plus", "y")."""
+    return word.casefold() in JOINERS or word == SPANISH_AND
+
 
 # Words that name a kind of coursework: a category with one of them matches any
 # title that contains the category's words.
@@ -261,13 +271,16 @@ HEADS = _words(
 GENERIC = frozenset({"assignment", "exercise", "task", "work", "component", "item"})
 MATCH_STOP_WORDS = frozenset(
     {"the", "a", "an", "of", "and", "for", "on", "in"}
-    | {"el", "la", "los", "las", "de", "del", "y", "en", "un", "una", "al", "para"}
+    | {"el", "los", "las", "de", "del", "una", "para"}
 )
-# Spanish plurals that no suffix rule gets right.
-IRREGULAR_PLURALS = {"talleres": "taller"}
-# Shortest word whose Spanish "-ales" / "-enes" plural is stemmed ("parciales",
-# "examenes"), so "sales" and "genes" keep their English forms.
-MIN_SPANISH_PLURAL = 7
+# Spanish plurals of course nouns, listed one by one because a suffix rule for
+# "-ales" or "-enes" would also change English words ("rationales", "genes").
+SPANISH_PLURALS = {
+    "examenes": "examen",
+    "parciales": "parcial",
+    "finales": "final",
+    "talleres": "taller",
+}
 
 
 class Weight(TypedDict):
@@ -360,7 +373,9 @@ def category_name(raw: str) -> str:
     """Return ``raw`` as a category name, or ``""`` when it cannot be one."""
     words = raw.split()
     first = 0
-    while first < len(words) and words[first].casefold() in LEADING_WORDS:
+    while first < len(words) and (
+        words[first].casefold() in LEADING_WORDS or words[first] == SPANISH_AND
+    ):
         first += 1
     name = " ".join(words[first:]).strip(TEXT_EDGES)
     words = name.split()
@@ -384,9 +399,7 @@ def _name_before(left: str, *, later: bool) -> str:
         text = text[prefix.end() :]
     words = text.split()
     if later:
-        cut = max(
-            (i for i, w in enumerate(words) if w.casefold() in JOINERS), default=-1
-        )
+        cut = max((i for i, w in enumerate(words) if _joiner(w)), default=-1)
         words = words[cut + 1 :]
     while words and words[-1].casefold().strip(WORD_EDGES) in TRAILING_WORDS:
         words.pop()
@@ -726,11 +739,9 @@ def spanish_singular(word: str) -> str | None:
     ``examenes`` -> ``examen``, ``presentaciones`` -> ``presentacion``,
     ``parciales`` -> ``parcial``, ``talleres`` -> ``taller``.
     """
-    if word in IRREGULAR_PLURALS:
-        return IRREGULAR_PLURALS[word]
+    if word in SPANISH_PLURALS:
+        return SPANISH_PLURALS[word]
     if word.endswith(("ciones", "siones")):
-        return word[:-2]
-    if word.endswith(("ales", "enes")) and len(word) >= MIN_SPANISH_PLURAL:
         return word[:-2]
     return None
 

@@ -10,7 +10,9 @@ ambiguous. The ``NOTE_*`` strings are the reviewer notes shown beside a draft.
 
 Spanish is read by the same patterns: ``29 de noviembre de 2026``, ``lunes 7 de
 diciembre``, ``a las 23:59``, ``11:59 p. m.``, ``antes de las 9 de la mañana``,
-``medianoche``, ``mediodía`` and ``(hora del este)``. A numeric date such as
+``medianoche`` and ``mediodía``. A Spanish zone name (``hora del este``,
+``hora de Madrid``) marks a time as zoned but is never converted, because such
+names differ between countries; the student converts it. A numeric date such as
 ``07/12/2026`` is month-first unless the caller says the document is Spanish
 (``day_first=True``; see :mod:`intake.language`), in which case it is day-first
 and the reviewer note says so. Every new quantifier is bounded, so the patterns
@@ -103,14 +105,24 @@ CLOCK = re.compile(
 )
 # Abbreviations are case-sensitive, so "et al." is not Eastern Time; only the
 # spelled-out names ignore case. ``(?-i:...)`` and ``(?i:...)`` scope the flag
-# whatever the enclosing pattern uses. Spanish: "(hora del este)", "hora de la
-# montaña", "hora del Pacífico" and "hora del centro".
+# whatever the enclosing pattern uses. Spanish names ("(hora del este)", "hora
+# central", "horario estándar del Pacífico", "hora de la Ciudad de México",
+# "hora peninsular") mark a zoned time. They are never converted: "hora del
+# centro" is US Central in Texas and a zone with no daylight saving in Mexico,
+# so the student converts them (see source_zone).
 ZONE = (
     r"\(?\s*(?:(?-i:(?:UTC|GMT)(?:\s*[+-]\d{1,2}(?::?\d{2})?)?|Z|[ECMP][DS]?T)"
     r"|(?i:(?:Eastern|Central|Mountain|Pacific)(?:\s+(?:Standard|Daylight))?"
     r"(?:\s+Time)?)"
-    r"|(?i:hora[ \t]{1,3}(?:de(?:l|[ \t]{1,3}la)?[ \t]{1,3})?"
-    r"(?:este|centro|monta[ñn]a|pac[ií]fico)))\b\)?|[+-]\d{2}:?\d{2}"
+    r"|(?i:(?:hora|horario|tiempo)[ \t]{1,3}(?:est[aá]ndar[ \t]{1,3})?"
+    r"(?:de(?:l|[ \t]{1,3}la)?[ \t]{1,3})?"
+    r"(?:este|oriental|centro|central|monta[ñn]a|pac[ií]fico"
+    r"|costa[ \t]{1,3}(?:este|oeste)))"
+    r"|(?i:hora[ \t]{1,3}(?:peninsular|(?:de[ \t]{1,3}(?:la[ \t]{1,3})?)?"
+    r"(?:madrid|m[eé]xico|ciudad[ \t]{1,3}de[ \t]{1,3}m[eé]xico|bogot[aá]"
+    r"|colombia|lima|per[uú]|santiago|chile|buenos[ \t]{1,3}aires|argentina"
+    r"|espa[ñn]a|venezuela|nueva[ \t]{1,3}york)))"
+    r")\b\)?|[+-]\d{2}:?\d{2}"
 )
 # "5 PM ET" and "5 PM, Eastern" both name a zone.
 ZONE_SUFFIX = re.compile(rf"[\s,]*(?:{ZONE})")
@@ -147,10 +159,8 @@ REGIONS = {
     "M": "America/Denver",
     "P": "America/Los_Angeles",
 }
-# The upper-cased Spanish zone names matched by ZONE.
-SPANISH_ZONE = re.compile(
-    r"HORA (?:DE(?:L| LA)? )?(ESTE|CENTRO|MONTA[ÑN]A|PAC[IÍ]FICO)"
-)
+# Upper-cased starts of the Spanish zone names matched by ZONE.
+SPANISH_ZONE_STARTS = ("HORA ", "HORARIO ", "TIEMPO ")
 OFFSET = re.compile(r"(?:UTC|GMT)? ?([+-])(\d{1,2})(?::?(\d{2}))?")
 # Real UTC offsets run from -12:00 to +14:00.
 MAX_OFFSET_HOURS = 14
@@ -215,30 +225,36 @@ def clock(match: re.Match[str], iso: bool) -> tuple[int, int] | str:
     half = "n" if match["noon"] else (match["meridiem"] or "").lower()
     if half:
         return twelve_hour(hour, minute, half)
-    # After "a las" a bare hour is a time ("a las 17"), not a stray number.
-    minutes = match["minute"] or ("00" if match["es"] else None)
-    return twenty_four_hour(match["hour"], minutes, iso)
+    if match["es"] and match["minute"] is None:
+        # After "a las" a bare hour is a time ("a las 17"), not a stray number,
+        # but never an AM/PM guess, even after an ISO date: "a las 5" is blank.
+        return twenty_four_hour(match["hour"], "00", iso=False)
+    return twenty_four_hour(match["hour"], match["minute"], iso)
 
 
 def day_period(hour: int, minute: int, period: str) -> tuple[int, int] | str:
     """Convert ``9 de la mañana`` style times, where the period gives AM or PM.
 
     ``mañana`` and ``madrugada`` are AM and ``tarde`` is PM. ``noche`` is PM
-    from 6 to 11 and AM from 1 to 5 ("1 de la noche" is 1 AM); ``12 de la
-    noche`` is midnight, which could start or end the day, so it is left for
-    review like "midnight".
+    from 6 to 11. Around midnight it names the night of the stated date, which
+    ends the next calendar day, so ``12 de la noche`` (any minute) is left
+    for review like "midnight" and ``1`` to ``5 de la noche`` has no clear AM
+    or PM.
 
     Returns:
-        ``(hour, minute)``, :data:`NOTE_MIDNIGHT` or :data:`NOTE_MISSING`.
+        ``(hour, minute)``, :data:`NOTE_MIDNIGHT`, :data:`NOTE_MERIDIEM` or
+        :data:`NOTE_MISSING`.
     """
     if period == "tarde":
         half = "p"
     elif period != "noche":
         half = "a"
-    elif (hour, minute) == (HOURS_PER_HALF_DAY, 0):
+    elif hour == HOURS_PER_HALF_DAY:
         return NOTE_MIDNIGHT
+    elif hour < EVENING_FROM:
+        return NOTE_MERIDIEM
     else:
-        half = "p" if EVENING_FROM <= hour < HOURS_PER_HALF_DAY else "a"
+        half = "p"
     return twelve_hour(hour, minute, half)
 
 
@@ -298,10 +314,10 @@ def source_zone(text: str, wall: datetime) -> tzinfo | None:
     name = " ".join(text.strip(" ,()").upper().split())
     if name in {"UTC", "GMT", "Z"}:
         return UTC
-    spanish = SPANISH_ZONE.fullmatch(name)
-    if spanish:
-        # "hora del este" is general Eastern time, like "ET".
-        return ZoneInfo(REGIONS[spanish[1][0]])
+    if name.startswith(SPANISH_ZONE_STARTS):
+        # "hora del centro" differs between countries (and daylight saving), so
+        # a Spanish zone name is never converted.
+        return None
     offset = OFFSET.fullmatch(name)
     if offset:
         hours, minutes = int(offset[2]), int(offset[3] or 0)
@@ -417,7 +433,7 @@ def deadline(
         workspace: The student's zone. A deadline in a named source zone is
             converted to it; without it, such deadlines are left for review.
         day_first: Read ``07/12/2026`` as 7 December. Pass ``True`` only for a
-            Spanish document (see :func:`intake.language.is_spanish`); the
+            Spanish document (see :func:`intake.language.reads_day_first`); the
             default keeps the month-first reading and its "ambiguous" note.
 
     Returns:

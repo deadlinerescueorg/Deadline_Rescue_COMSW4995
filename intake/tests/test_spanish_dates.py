@@ -279,48 +279,95 @@ class DayFirstTests(unittest.TestCase):
     def test_a_named_zone_converts_after_a_day_first_reading(self) -> None:
         """The order note is kept beside the conversion note."""
         result, note = deadline(
-            "07/12/2026 a las 22:00 (hora del este)",
+            "07/12/2026 a las 22:00 ET",
             ZoneInfo("America/Chicago"),
             day_first=True,
         )
         self.assertEqual(result, "2026-12-07T21:00")
         self.assertTrue(note.startswith(DAY_FIRST_NOTE))
-        self.assertIn("Converted from hora del este", note)
+        self.assertIn("Converted from ET", note)
 
 
 class ZoneTests(unittest.TestCase):
-    """Spanish names for the US zones."""
+    """Spanish zone names mark a zoned time and are never converted."""
+
+    NAMES = (
+        "hora del este",
+        "hora del centro",
+        "hora de la montaña",
+        "hora del Pacífico",
+        "hora central",
+        "hora estándar del este",
+        "horario estándar del Pacífico",
+        "tiempo del este",
+        "hora de la costa este",
+        "hora de Madrid",
+        "hora de la Ciudad de México",
+        "hora peninsular",
+    )
 
     def test_a_spanish_zone_is_left_for_review_without_a_workspace(self) -> None:
         """``(hora del este)`` is a zone, so the time is not local."""
-        self.assertEqual(
-            deadline("21 de diciembre de 2026 a las 22:00 (hora del este)"),
-            ("", NOTE_ZONED),
-        )
-
-    def test_a_spanish_zone_converts_to_the_workspace_zone(self) -> None:
-        """22:00 Eastern is 21:00 Central."""
-        result, note = deadline(
-            "21 de diciembre de 2026 a las 22:00 (hora del este)",
-            ZoneInfo("America/Chicago"),
-        )
-        self.assertEqual(result, "2026-12-21T21:00")
-        self.assertIn("Converted from hora del este", note)
-
-    def test_every_us_region_name(self) -> None:
-        """Este, centro, montaña and Pacífico."""
-        for name, expected in (
-            ("hora del este", "2026-12-21T19:00"),
-            ("hora del centro", "2026-12-21T20:00"),
-            ("hora de la montaña", "2026-12-21T21:00"),
-            ("hora del Pacífico", "2026-12-21T22:00"),
-        ):
+        for name in self.NAMES:
             with self.subTest(name=name):
-                result, _ = deadline(
-                    f"21 de diciembre de 2026 a las 22:00 ({name})",
-                    ZoneInfo("America/Los_Angeles"),
+                self.assertEqual(
+                    deadline(f"21 de diciembre de 2026 a las 22:00 ({name})"),
+                    ("", NOTE_ZONED),
                 )
-                self.assertEqual(result, expected)
+                self.assertEqual(
+                    deadline(f"21 de diciembre de 2026 a las 22:00 {name}"),
+                    ("", NOTE_ZONED),
+                )
+
+    def test_a_spanish_zone_is_not_converted_even_with_a_workspace(self) -> None:
+        """``hora del centro`` is US Central in Texas and Mexico's no-DST zone."""
+        for name in self.NAMES:
+            with self.subTest(name=name):
+                self.assertEqual(
+                    deadline(
+                        f"21 de diciembre de 2026 a las 22:00 ({name})",
+                        ZoneInfo("America/Mexico_City"),
+                    ),
+                    ("", NOTE_ZONED),
+                )
+
+    def test_hora_de_entrega_is_not_a_zone(self) -> None:
+        """``hora de entrega`` and ``hora local`` name no zone."""
+        self.assertEqual(
+            due("21 de diciembre de 2026 a las 22:00 (hora de entrega)"),
+            "2026-12-21T22:00",
+        )
+        self.assertEqual(
+            due("21 de diciembre de 2026 a las 22:00 hora local"), "2026-12-21T22:00"
+        )
+
+    def test_an_hour_after_las_is_never_a_morning_guess(self) -> None:
+        """``a las 5`` is blank even after an ISO date; ``a las 17`` is read."""
+        self.assertEqual(
+            deadline("2026-12-07 a las 5", day_first=True), ("", NOTE_MERIDIEM)
+        )
+        self.assertEqual(due("2026-12-07 a las 17", day_first=True), "2026-12-07T17:00")
+
+    def test_a_night_hour_near_midnight_is_left_for_review(self) -> None:
+        """``de la noche`` is PM from 6; around midnight the date is unclear."""
+        for text, expected in (
+            ("7 de diciembre de 2026 a las 9 de la noche", "2026-12-07T21:00"),
+            ("7 de diciembre de 2026 a las 6 de la noche", "2026-12-07T18:00"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(due(text), expected)
+        for text in (
+            "7 de diciembre de 2026 a las 5 de la noche",
+            "7 de diciembre de 2026 a las 2 de la noche",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(deadline(text), ("", NOTE_MERIDIEM))
+        for text in (
+            "7 de diciembre de 2026 a las 12 de la noche",
+            "7 de diciembre de 2026 a las 12:30 de la noche",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(deadline(text), ("", NOTE_MIDNIGHT))
 
 
 class LinearTimeTests(unittest.TestCase):

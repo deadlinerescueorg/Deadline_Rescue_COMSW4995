@@ -34,7 +34,7 @@ límite``, ``entrega``, ``se entrega``, ``vence``), assignment nouns (``tarea``,
 ``examen``, ``parcial``, ``proyecto``, ``laboratorio``, ``prueba``), course
 headings (``Curso:``) and table headers, with the dates and times of
 :mod:`intake.when`. :func:`extract` decides the document's language once
-(:func:`intake.language.is_spanish`); in a Spanish document a numeric date such
+(:func:`intake.language.reads_day_first`); in a Spanish document a numeric date such
 as ``07/12/2026`` is read day-first and the note says so, and in any other
 document it is read exactly as before.
 """
@@ -50,7 +50,7 @@ from zoneinfo import ZoneInfo
 from typing_extensions import TypedDict
 
 from .calendars import CalendarError, zone
-from .language import is_spanish
+from .language import reads_day_first
 from .layout import Table, cells, header, is_separator, plain, row
 from .pdf import (
     MAX_CONTENT,
@@ -127,7 +127,7 @@ NOT_A_DEPARTMENT = (
     "|SEPT|OCT|NOV|DEC|JUNE|JULY|MARCH|APRIL|AUGUST|TOTAL|ROOM|PAGE|WEEK|UNIT"
     "|DAY|GRADE|SCORE|POINTS|CLASS|LEVEL|TABLE|FIGURE|ITEM|STEP|PART"
     # Spanish layout words ("CURSO 2026", "AULA 1012", "TEMA 1234").
-    "|CURSO|AULA|SALA|TEMA|GRUPO|CLASE|SEMANA|SESION|PAGINA|NOTA|TOTAL|ENE|ABR|AGO|DIC"
+    "|CURSO|AULA|SALA|TEMA|GRUPO|CLASE|SEMANA|SESION|PAGINA|NOTA"
 )
 COURSE = re.compile(
     rf"\b(?!(?:{NOT_A_DEPARTMENT})(?![A-Z]))[A-Z]{{2,6}}\s{{0,3}}[A-Z]{{0,2}}\d{{3,4}}[A-Z]?\b"
@@ -817,7 +817,7 @@ def extract(
     """
     if sum(map(len, pages)) > MAX_TEXT:
         raise DocumentError(TOO_LONG)
-    day_first = is_spanish("\n".join(pages))
+    day_first = reads_day_first("\n".join(pages))
     scanner = Scanner(source, Context(workspace_zone(timezone), day_first))
     for number, page in enumerate(pages, 1):
         scanner.page = number

@@ -436,5 +436,57 @@ class SuggestTests(unittest.TestCase):
         self.assertTrue(rows[0]["needs_date_review"])
 
 
+class EnglishUnchangedTests(unittest.TestCase):
+    """Spanish word lists must not change how English text is read."""
+
+    def read(self, text: str) -> dict[str, float]:
+        """Return ``{category: percent}`` read from ``text``."""
+        return {w["category"]: w["percent"] for w in extract_weights([text])}
+
+    def test_single_letter_part_labels_are_categories(self) -> None:
+        """``Part Y`` and ``E portfolio`` are English names, not Spanish words."""
+        self.assertEqual(
+            self.read("Part A 10%\nPart Y 20%\n"), {"Part A": 10, "Part Y": 20}
+        )
+        self.assertEqual(self.read("E portfolio 15%\n"), {"E portfolio": 15})
+
+    def test_english_policy_words_still_read_as_before(self) -> None:
+        """``no`` and ``si`` inside a category are not Spanish policy words."""
+        self.assertEqual(self.read("Quizzes, no makeups: 10%\n"), {"no makeups": 10})
+        self.assertEqual(self.read("Si 10%\n"), {"Si": 10})
+
+    def test_english_plurals_ending_in_ales_and_enes_are_not_stemmed(self) -> None:
+        """``rationales`` stays a plural of ``rationale``; ``genes`` of ``gene``."""
+        weights = extract_weights(["Design rationales: 10%\n"])
+        found = match_category("Design rationale 2", weights)
+        self.assertIsNotNone(found)
+        self.assertEqual(tokens("genes"), ["gene"])
+        self.assertEqual(tokens("locales"), ["locale"])
+
+    def test_spanish_month_abbreviations_are_still_department_codes(self) -> None:
+        """``ENE 101`` and ``DIC 205`` set the course in an English document."""
+        rows = extract(
+            ["ENE 101 Intro to Energy\nHomework 1 due Nov 29, 2026 at 5 PM\n"], "x"
+        )
+        self.assertEqual(rows[0]["course"], "ENE 101")
+
+    def test_an_english_schedule_for_a_spanish_course_stays_month_first(self) -> None:
+        """Spanish chapter titles do not make ``10/6/2026`` day-first."""
+        document = (
+            "Spanish 101 schedule\n"
+            "1 | 9/8/2026 | Capítulo 1: La familia y los amigos | Tarea 1\n"
+            "2 | 9/15/2026 | Capítulo 2: La casa y el barrio | Tarea 2\n"
+            "3 | 9/22/2026 | Capítulo 3: La comida y las bebidas | Tarea 3\n"
+            "Composición 1 due 10/6/2026 at 11:59 PM.\n"
+            "Composición 2 is due on the last day of the unit and late work is "
+            "not accepted for this course.\n"
+        )
+        rows = extract([document], "Paste")
+        found = [r for r in rows if r["title"].startswith("Composición 1")]
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["due"], "")
+        self.assertIn("Numeric date order is ambiguous", found[0]["note"])
+
+
 if __name__ == "__main__":
     unittest.main()

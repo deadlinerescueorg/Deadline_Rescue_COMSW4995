@@ -16,8 +16,11 @@ lists, and lives in a package this one does not import):
 
 Mixed or unclear text is *not* Spanish. That is the safe side: it keeps the
 month-first reading (and the "order is ambiguous" review note) that English
-documents always had. Only the first :data:`SAMPLE_CHARS` characters are
-scored, so the cost is bounded however long the input is.
+documents always had. :func:`reads_day_first` adds one more veto: a document
+that contains a date such as ``12/16/2026``, which only month-first can
+explain, is month-first however Spanish its words are. Only the first
+:data:`SAMPLE_CHARS` characters are scored, so the cost is bounded however long
+the input is.
 """
 
 import re
@@ -62,8 +65,14 @@ _WORD = re.compile(r"[^\W\d_]+")
 _ACCENTED = re.compile(r"[áéíóúüñ¿¡]")
 #: Spanish hits needed before the text can be called Spanish.
 MIN_SPANISH: Final = 3
-#: Spanish hits must be at least this many times the English hits.
-MARGIN: Final = 2
+#: Spanish hits must be at least this many times the English hits. A schedule
+#: written in English for a Spanish course (Spanish titles, English "due" and
+#: "PM") is more than a quarter English and so is not Spanish.
+MARGIN: Final = 4
+# A slash date only month-first can explain: "12/16/2026" has no month 16.
+_MONTH_FIRST_DATE = re.compile(
+    r"(?<![\d/])(?:0?[1-9]|1[0-2])/(?:1[3-9]|2\d|3[01])/\d{2,4}(?!\d)"
+)
 #: How much of a document is scored.
 SAMPLE_CHARS: Final = 20_000
 
@@ -96,3 +105,14 @@ def is_spanish(text: str) -> bool:
     """
     spanish, english = evidence(text)
     return spanish >= MIN_SPANISH and spanish >= MARGIN * english
+
+
+@lru_cache(maxsize=16)
+def reads_day_first(text: str) -> bool:
+    """Return whether numeric dates in ``text`` should be read day-first.
+
+    The text must be Spanish (:func:`is_spanish`) and must not hold a slash date
+    that only month-first can explain (``12/16/2026``): such a date shows the
+    author writes month first, whatever the language of the words around it.
+    """
+    return is_spanish(text) and _MONTH_FIRST_DATE.search(text) is None

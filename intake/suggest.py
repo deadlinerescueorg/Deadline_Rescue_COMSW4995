@@ -36,7 +36,7 @@ from zoneinfo import ZoneInfo
 from dateutil.parser import ParserError, parse
 
 from .documents import Candidate
-from .language import is_spanish
+from .language import is_spanish, reads_day_first
 from .when import (
     DATE,
     MES,
@@ -230,7 +230,7 @@ def suggest(
     if named and re.search(r"\d{4}", named[0][0]):
         return None
     found = yearless[0]
-    day_first = is_spanish(text)
+    day_first = reads_day_first(text)
     if found["nmonth"]:
         first, second = int(found["nmonth"]), int(found["ndayn"])
         month, day = (second, first) if day_first else (first, second)

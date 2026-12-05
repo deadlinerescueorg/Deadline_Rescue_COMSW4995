@@ -8,7 +8,7 @@ Spanish", which keeps the month-first reading English documents always had.
 import time
 import unittest
 
-from intake.language import evidence, is_spanish
+from intake.language import evidence, is_spanish, reads_day_first
 
 SPANISH = (
     "Curso: Estadística Aplicada\n"
@@ -74,6 +74,31 @@ class DetectionTests(unittest.TestCase):
         spanish, english = evidence(SPANISH)
         self.assertGreater(spanish, english)
         self.assertEqual(evidence(SPANISH), (spanish, english))
+
+    def test_an_english_schedule_for_a_spanish_course_is_not_spanish(self) -> None:
+        """Spanish chapter titles in an English table do not flip the document."""
+        text = (
+            "Spanish 101 schedule\n"
+            "1 | 9/8/2026 | Capítulo 1: La familia y los amigos | Tarea 1\n"
+            "2 | 9/15/2026 | Capítulo 2: La casa y el barrio | Tarea 2\n"
+            "3 | 9/22/2026 | Capítulo 3: La comida y las bebidas | Tarea 3\n"
+            "Composición 1 due 10/6/2026 at 11:59 PM.\n"
+            "Composición 2 is due on the last day of the unit and late work is "
+            "not accepted for this course.\n"
+        )
+        self.assertFalse(reads_day_first(text))
+
+    def test_a_month_first_only_date_vetoes_day_first(self) -> None:
+        """``9/15/2026`` has no month 15, so the author writes month first."""
+        text = SPANISH + "Tarea 9 – fecha de entrega: 9/15/2026 a las 18:30\n"
+        self.assertTrue(is_spanish(text))
+        self.assertFalse(reads_day_first(text))
+        self.assertTrue(reads_day_first(SPANISH))
+
+    def test_day_first_dates_do_not_veto(self) -> None:
+        """``15/09/2026`` and ``07/12/2026`` fit day-first."""
+        text = SPANISH + "Tarea 9 – fecha de entrega: 15/09/2026 a las 18:30\n"
+        self.assertTrue(reads_day_first(text))
 
     def test_only_the_start_of_a_huge_document_is_scored_and_fast(self) -> None:
         """A multi-megabyte input is scored in bounded, linear time."""
