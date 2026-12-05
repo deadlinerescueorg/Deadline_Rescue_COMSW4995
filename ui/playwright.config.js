@@ -41,6 +41,16 @@ const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined;
 
 export default defineConfig({
   testDir: "./e2e",
+  // The silent demo video and the README screenshots are made on request
+  // (RECORD_DEMO=1, CAPTURE_SCREENSHOTS=1), never in the regular run, so CI
+  // time does not grow. See e2e/record-demo.spec.js and
+  // e2e/capture-screenshots.spec.js.
+  testIgnore: [
+    ...(process.env.RECORD_DEMO ? [] : ["**/record-demo.spec.js"]),
+    ...(process.env.CAPTURE_SCREENSHOTS
+      ? []
+      : ["**/capture-screenshots.spec.js"]),
+  ],
   outputDir: "./test-results",
   // Each scenario has its own seeded workspace, but the cookie-pinned demo
   // server is a single process; run one at a time for stable timing.
