@@ -418,7 +418,18 @@ export default function App() {
     );
   }
 
-  function confirm() {
+  /**
+   * After a change the student previewed and saved, replan through the normal
+   * path when there is a plan to update. Returns whether it will.
+   */
+  function replanAfterSave() {
+    if (!hasPlanRef.current) return false;
+    setReplanWanted(true);
+    return true;
+  }
+
+  /** Save every draft; `replan` (after a "what if" preview) then rechecks the plan. */
+  function confirm({ replan = false } = {}) {
     const count = drafts.length;
     return run(
       "review",
@@ -428,7 +439,10 @@ export default function App() {
         const result = await api("/confirm", json({ timezone: tz, tasks }));
         await refresh();
         setDrafts([]);
-        const saved = `${count} assignment${count === 1 ? "" : "s"} saved. Next, make your plan.`;
+        const replanning = replan && replanAfterSave();
+        const saved = `${count} assignment${count === 1 ? "" : "s"} saved. ${
+          replanning ? "Rechecking your plan." : "Next, make your plan."
+        }`;
         // The assignments are always saved; only the document's full text can
         // be left out (expired upload or a full library).
         return result?.documents_skipped > 0
@@ -1102,6 +1116,12 @@ export default function App() {
                           )
                         }
                         onConfirm={confirm}
+                        whatIf={{
+                          startDate: start,
+                          timeZone: tz,
+                          disabled: busy || !ready,
+                          onSave: () => confirm({ replan: true }),
+                        }}
                       />
                     </section>
                   )}
@@ -1159,6 +1179,8 @@ export default function App() {
                     suggestions={paceSuggestions}
                     disabled={busy || !ready}
                     onApply={applyPace}
+                    startDate={start}
+                    timeZone={tz}
                     feedback={feedback}
                   />
                   <Checklist
@@ -1244,6 +1266,8 @@ export default function App() {
               onSaved={refresh}
               feedback={feedback}
               restFocus={restFocus}
+              startDate={start}
+              onReplan={replanAfterSave}
             />
           )}
           <BusyTimes

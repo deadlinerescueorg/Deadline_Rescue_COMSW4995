@@ -11,7 +11,16 @@
  * Time needed is entered in hours (the way people estimate work) and
  * stored in minutes, which is what the server expects.
  */
-import { draftFieldId, MAX_REVIEW, readSuggestion } from "./drafts.js";
+import {
+  draftFieldId,
+  MAX_REVIEW,
+  readSuggestion,
+  withoutReader,
+} from "./drafts.js";
+import WhatIfPreview from "./WhatIfPreview.jsx";
+
+/** A draft still missing a due date or a time estimate. */
+const isIncomplete = (d) => !d.due || d.minutes === "" || d.minutes == null;
 
 const PRIORITIES = [
   ["low", "Low"],
@@ -103,6 +112,9 @@ function toMinutes(hours) {
  * @param {(id: string) => void} props.onDiscard
  * @param {() => void} props.onAdd Add a blank manual draft.
  * @param {() => void} props.onConfirm Save every draft.
+ * @param {{startDate: string, timeZone: string, disabled: boolean, onSave: () => void}} [props.whatIf]
+ *   Offers "Preview how this changes my week" before saving; `onSave` is the
+ *   real save that follows a preview.
  */
 export default function ReviewDrafts({
   drafts,
@@ -110,6 +122,7 @@ export default function ReviewDrafts({
   onDiscard,
   onAdd,
   onConfirm,
+  whatIf,
 }) {
   const full = drafts.length >= MAX_REVIEW;
   return (
@@ -388,6 +401,23 @@ export default function ReviewDrafts({
             Add one by hand
           </button>
         </div>
+        {whatIf && drafts.length > 0 && (
+          <WhatIfPreview
+            build={() => {
+              if (drafts.some(isIncomplete))
+                throw new Error(
+                  "Fill in each due date and time needed first, then preview.",
+                );
+              return { tasks: drafts.map(withoutReader) };
+            }}
+            resetKey={JSON.stringify(drafts.map(withoutReader))}
+            startDate={whatIf.startDate}
+            timeZone={whatIf.timeZone}
+            disabled={whatIf.disabled}
+            context="new assignments"
+            onSave={whatIf.onSave}
+          />
+        )}
       </form>
     </div>
   );

@@ -237,6 +237,21 @@ plan; the end-to-end suite runs it last and clears the rules afterwards).
    plan**, how much it borrowed and where. The rules stay saved for the next
    plan. Clear them in **Rest** afterwards.
 
+### Optional: preview before you save (what if)
+
+In the same `?demo=missed` workspace, before the Rest steps above (or after
+clearing the rules):
+
+1. Open **Settings → Rest** and tick **Sunday**, but do not save. Select
+   **Preview how this changes my week (rest)**. Expected: **What this would do**
+   with a sentence such as "This would move ... Everything is still on time.",
+   and "Nothing is saved until you choose." Say: "Nothing has changed yet."
+2. Select **Never mind**. The preview closes; Sunday stays ticked in the form,
+   but nothing is stored (the approved plan is unchanged until you save).
+3. Preview again and select **Save this change**. Expected: "Rest saved.
+   Rechecking your plan." and then a new draft to look over. Clear the rule in
+   **Rest** afterwards.
+
 ## No network / quota fallback
 
 Everything above runs without the chat model: intake, planning, approval,

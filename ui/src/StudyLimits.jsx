@@ -26,6 +26,7 @@ import { useEffect, useId, useState } from "react";
 import { isMissingRoute, json, requestJson } from "./api.js";
 import RestSettings from "./RestSettings.jsx";
 import SectionStatus from "./SectionStatus.jsx";
+import WhatIfPreview from "./WhatIfPreview.jsx";
 import { durationShort, zoneName } from "./plan.js";
 import { isoToZonedLocal, newId, zonedToIso } from "./time.js";
 
@@ -86,6 +87,9 @@ function toBody(form, revision) {
  *   Run an action with page locking and per-section feedback.
  * @param {() => Promise<void>} props.onSaved Called after a successful save.
  * @param {object} props.feedback Latest action feedback (see SectionStatus).
+ * @param {string} [props.startDate] First planning day, for "what if" previews.
+ * @param {() => boolean} [props.onReplan] After a previewed save, asks the page
+ *   to replan; returns whether it will (there is a plan to update).
  */
 export default function StudyLimits({
   timeZone,
@@ -94,6 +98,8 @@ export default function StudyLimits({
   onSaved,
   feedback,
   restFocus = 0,
+  startDate,
+  onReplan,
 }) {
   const titleId = useId();
   const dailyId = useId();
@@ -149,7 +155,8 @@ export default function StudyLimits({
     }));
   const fieldId = (b, field) => `limits-${b.key}-${field}`;
 
-  function save() {
+  /** Save the limits; after a previewed save, replan through the usual path. */
+  function save({ replan = false } = {}) {
     const body = toBody(form, revision);
     return run(
       "limits",
@@ -166,6 +173,9 @@ export default function StudyLimits({
         setForm(toForm(saved ?? body));
         setRevision(saved?.revision);
         await onSaved();
+        if (replan && onReplan?.()) {
+          return "Limits saved. Rechecking your plan.";
+        }
         return "Limits saved. Your next plan will follow them.";
       },
       (error) => {
@@ -353,6 +363,15 @@ export default function StudyLimits({
               </button>
               <button>Save limits</button>
             </div>
+            <WhatIfPreview
+              build={() => ({ limits: toBody(form, revision) })}
+              resetKey={JSON.stringify(toBody(form, revision))}
+              startDate={startDate}
+              timeZone={timeZone}
+              disabled={disabled}
+              context="study limits"
+              onSave={() => save({ replan: true })}
+            />
           </fieldset>
         </form>
       )}
@@ -381,6 +400,9 @@ export default function StudyLimits({
           }}
           feedback={feedback}
           focusNonce={restFocus}
+          startDate={startDate}
+          timeZone={timeZone}
+          onReplan={onReplan}
         />
       )}
     </>
