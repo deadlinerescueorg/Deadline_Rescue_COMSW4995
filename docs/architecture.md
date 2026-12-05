@@ -172,11 +172,14 @@ sequenceDiagram
   check. Guards against a preview changing real data.
 - **Timer minutes never inflate progress.** The focus timer's `actual_minutes`
   is stored with the check-in, apart from `logged_minutes`, which is capped at
-  the estimate (`log_work_capped` in `intake/api.py`). The real time only feeds pace suggestions.
+  the estimate (`log_work_capped` in `intake/api.py`). The real time feeds pace suggestions (`pace.py`) and the weekly
+  recap (`recap.py`) only.
   Guards against a long session hiding unfinished work.
 - **A date alone is an error, not midnight.** The `DateTime` type in
   `agent/tools.py` rejects `YYYY-MM-DD` and tells the model to ask for the
-  time. Guards against a silently wrong deadline from a proposal.
+  time. Deadline edits use separate `due_date` and `due_time` fields, and
+  `_copies_old_time` rejects a time that only repeats the old one, so the model
+  must ask. Guards against a silently wrong deadline from a proposal.
 - **Citations are verified.** `cite_quotes` drops any quote not found verbatim in
   the stored document, and a turn that searched documents but verified no quote
   gets a fixed "couldn't find it" reply. Guards against made-up syllabus answers.
