@@ -37,6 +37,7 @@ import AppearanceSettings from "./AppearanceSettings.jsx";
 import AssistantSettings from "./AssistantSettings.jsx";
 import BusyTimes from "./BusyTimes.jsx";
 import CalendarFeed from "./CalendarFeed.jsx";
+import CalendarReminders from "./CalendarReminders.jsx";
 import CalendarImport from "./CalendarImport.jsx";
 import Checklist from "./Checklist.jsx";
 import DeleteAllData from "./DeleteAllData.jsx";
@@ -1204,6 +1205,7 @@ export default function App() {
             headingRef={headings.busy}
           />
           <SavedDocuments key={generation} disabled={busy} />
+          <CalendarReminders key={generation} />
           <CalendarFeed key={generation} />
           <section aria-labelledby="history-title" className="panel">
             <h2 id="history-title">Plan history</h2>
