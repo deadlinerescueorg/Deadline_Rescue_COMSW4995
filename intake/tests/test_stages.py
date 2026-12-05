@@ -113,7 +113,8 @@ class PrerequisitePatchTests(LinkCase):
         seen = self.tasks()[second["id"]]["revision"]
         res = self.link(second, first, priority="high", revision=seen)
         self.assertEqual(
-            res.json(), {"priority": "high", "prerequisites": [first["id"]]}
+            res.json(),
+            {"priority": "high", "kind": "assignment", "prerequisites": [first["id"]]},
         )
         self.assertGreater(self.tasks()[second["id"]]["revision"], seen)
 

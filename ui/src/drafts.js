@@ -118,6 +118,7 @@ export function blankDraft() {
     due: "",
     minutes: "",
     priority: "normal",
+    kind: "assignment",
     source: "Manual entry",
     page: 1,
     excerpt: "",
@@ -168,6 +169,9 @@ export function withoutReader(draft) {
   // A suggestion is only a hint for the review screen; the student's own
   // due date is what gets saved.
   delete task.suggested_due;
+  // Likewise `kind_suggestion`: only the student's own `kind` is saved.
+  delete task.kind_suggestion;
+  task.kind = task.kind === "exam" ? "exam" : "assignment";
   return task;
 }
 

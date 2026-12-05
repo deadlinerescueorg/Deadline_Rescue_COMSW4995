@@ -51,6 +51,28 @@ due inside the window comes first. The flow gives these tasks the same
 task -> sink bypass arc as triage, CP-SAT bounds them from above, and the
 validator accepts any count up to the target.
 
+Exams and quizzes (``Task.kind``) get spaced review (``scheduling.spacing``):
+before planning, each exam gets a review pattern over its free days, and
+each local day's count of its blocks adds a convex spacing cost at the
+quality level. An exam block's own slot cost leaves out the waiting before
+its local day starts (``_Slots.day_bases``), so only its hour of the day is
+left and the pattern, not "as early as possible", decides its days; within
+one day it costs exactly what any task's block costs there. Its hour plus
+spacing is under ``SPACING_SPAN < _WAIT_SPAN``, so spacing ranks with
+waiting. One exchange of blocks through several tasks can add such gains
+up: each exam it passes can gain its own hour and spacing change and break
+the telescoping of other tasks' waiting once, under ``_EXAM_PAD`` in all.
+So with exams the waiting tier's span grows by ``_EXAM_PAD`` per exam and
+every tier above it (load, head start, night, rest) is derived from that
+span exactly as without exams (``_Tiers``): spacing never buys a heavier
+day, a missed head-start block, a night block or rest time. It may still
+move other work later within its deadline, as waiting allows.
+Spacing never changes which plans are valid and lies below retention
+and every triage shortfall (``max_quality`` covers it). A head-start exam
+spreads its target the same way, without a light last day; prerequisites
+stay hard; and the contiguity pass keeps each task's blocks per day, so it
+never merges spaced review into one day.
+
 Rest rules (days off, meal times, earliest and latest study times) are hard:
 rest time is never a free block (``ScheduleRequest.free_block_starts``), so
 the flow, the hints and CP-SAT alike cannot use it, and the validator checks
@@ -93,6 +115,7 @@ from .models import (
     Task,
     normalize_future_sessions,
 )
+from .spacing import OFF_PATTERN_COST, OVER_CAP_COST, SpacingPlan, plan_spacing
 from .validation import TaskShortfall, Violation, task_shortfalls, validate_schedule
 
 DEFAULT_TIME_LIMIT_SECONDS = 5.0
@@ -134,6 +157,13 @@ _HEAD_START_COST = _WAIT_SPAN + _TIER_COST + 1
 # block costs more than any other block, and far more than a head start is
 # worth: rest time goes to deadline work that has nowhere else to go.
 _REST_COST = 2 * _NIGHT_COST
+# With exams the waiting tier's span grows by this much per exam, and every
+# tier above is derived from the grown span as above (see _Tiers). In one
+# exchange of blocks through several tasks each exam can add at most its own
+# hour and spacing change (under SPACING_SPAN < _WAIT_SPAN) and break the
+# telescoping of other tasks' waiting once (under _WAIT_SPAN), so the grown
+# span covers everything waiting and spacing can gain in any exchange.
+_EXAM_PAD = 2 * _WAIT_SPAN
 _FLOW_STATUS = "OPTIMAL"
 # OR-Tools saturates a min-cost flow's total cost at this value on overflow.
 _INT64_MAX = 2**63 - 1
@@ -173,6 +203,48 @@ class SolveResult:
 
 
 @dataclass(frozen=True)
+class _Tiers:
+    """One request's quality tier costs, derived from its waiting span.
+
+    Without exams ``span`` is ``_WAIT_SPAN`` and every cost equals the module
+    constant of the same name; with exams the span grows by ``_EXAM_PAD`` per
+    exam and each tier keeps exactly the same relation to it.
+    """
+
+    span: int = _WAIT_SPAN
+
+    @property
+    def tier(self) -> int:
+        """Return the cost per block past each load tier (``_TIER_COST``)."""
+        return self.span + 1
+
+    @property
+    def night(self) -> int:
+        """Return the cost of a night block (``_NIGHT_COST``)."""
+        return self.span + len(LOAD_TIERS) * self.tier + 1
+
+    @property
+    def head_start(self) -> int:
+        """Return a missed high-priority head-start block (``_HEAD_START_COST``)."""
+        return self.span + self.tier + 1
+
+    @property
+    def rest(self) -> int:
+        """Return the extra cost of a rest block allowed once (``_REST_COST``)."""
+        return 2 * self.night
+
+    def load_cost(self, blocks: int) -> int:
+        """Return the convex soft cost of placing this many blocks on one day."""
+        return self.tier * sum(max(0, blocks - tier) for tier in LOAD_TIERS)
+
+
+def _tiers(request: ScheduleRequest) -> _Tiers:
+    """Return the request's tiers: the waiting span grows per exam with work."""
+    exams = sum(1 for task in request.tasks if task.is_exam and task.required_blocks)
+    return _Tiers(_WAIT_SPAN + exams * _EXAM_PAD)
+
+
+@dataclass(frozen=True)
 class _Slots:
     """Free block starts in chronological order and their per-slot facts.
 
@@ -183,6 +255,9 @@ class _Slots:
     work to the number of leading slots it may use: those ending by its
     deadline, tightened so every dependent task still fits afterwards (not
     tightened for triage, where a dependent may be cut short).
+    ``day_bases[d]`` is the waiting cost of local day ``d``'s first instant,
+    which an exam's block leaves out (see the module docstring), and
+    ``tiers`` the request's tier costs.
     """
 
     starts: tuple[datetime, ...]
@@ -192,11 +267,8 @@ class _Slots:
     day_caps: Mapping[int, int]
     day_count: int
     limits: Mapping[str, int]
-
-
-def load_cost(blocks: int) -> int:
-    """Return the convex soft cost of placing this many blocks on one day."""
-    return _TIER_COST * sum(max(0, blocks - tier) for tier in LOAD_TIERS)
+    day_bases: tuple[int, ...] = ()
+    tiers: _Tiers = field(default_factory=_Tiers)
 
 
 def is_night(start: datetime, timezone: str) -> bool:
@@ -205,14 +277,15 @@ def is_night(start: datetime, timezone: str) -> bool:
     return hour >= NIGHT_START_HOUR or hour < NIGHT_END_HOUR
 
 
-def _head_start_cost(importance: Importance) -> int:
+def _head_start_cost(importance: Importance, tiers: _Tiers) -> int:
     """Return the cost of leaving one head-start block of this priority unplanned.
 
-    A high-priority head start costs ``_HEAD_START_COST``; each lower level of
-    triage weight (9, 3, 1) costs a few units less, only enough to break ties.
+    A high-priority head start costs ``tiers.head_start`` (``_HEAD_START_COST``
+    without exams); each lower level of triage weight (9, 3, 1) costs a few
+    units less, only enough to break ties.
     """
     top = max(IMPORTANCE_WEIGHTS.values())
-    return _HEAD_START_COST - (top - IMPORTANCE_WEIGHTS[importance])
+    return tiers.head_start - (top - IMPORTANCE_WEIGHTS[importance])
 
 
 def solve_schedule(
@@ -590,7 +663,9 @@ def _contiguous(
     """Regroup each local day's unretained blocks into one run per task.
 
     The objective depends only on which slots are used (their soft costs and
-    each day's load), how many blocks each task gets (the triage shortfall)
+    each day's load), how many blocks each task gets (the triage shortfall),
+    how many each task gets on each local day (a task's own costs, such as an
+    exam's spacing, depend only on the day; see ``_Objective.task_cost``)
     and which (task, slot) pairs keep a previous block. So within one local
     day the blocks that keep nothing can change hands at no cost, as long as
     each task keeps as many of them on that day: per-task, per-day counts and
@@ -719,6 +794,8 @@ def _slots(request: ScheduleRequest, *, triage: bool = False) -> _Slots:
     night: list[bool] = []
     costs: list[int] = []
     day_index: list[int] = []
+    # Exams grow every tier so spacing never buys a heavier tier (_Tiers).
+    tiers = _tiers(request)
     for start in starts:
         dark = is_night(start, request.timezone)
         rest = start in rested
@@ -726,8 +803,8 @@ def _slots(request: ScheduleRequest, *, triage: bool = False) -> _Slots:
         night.append(dark or rest)
         costs.append(
             (start - request.window_start) // _HOUR
-            + dark * _NIGHT_COST
-            + rest * _REST_COST
+            + dark * tiers.night
+            + rest * tiers.rest
         )
         day_index.append(
             next(
@@ -758,6 +835,8 @@ def _slots(request: ScheduleRequest, *, triage: bool = False) -> _Slots:
         day_caps,
         len(days),
         deadline_limits if triage else _tightened_limits(request, deadline_limits),
+        tuple((day_start - request.window_start) // _HOUR for day_start, _ in days),
+        tiers,
     )
 
 
@@ -822,6 +901,12 @@ class _Objective:
     instead of swapping them, and the best attainable quality is unchanged.
     ``max_quality`` covers the scaled quality plus the bonus. With nothing
     to keep ``scale`` is 1 and every weight is exactly as before.
+
+    ``spacing`` holds each exam's review pattern (``scheduling.spacing``).
+    An exam's blocks leave out their day's starting wait (``task_cost``),
+    and each local day's count of them adds its ``DayRule`` cost, scaled
+    like all quality; ``max_quality`` covers each block's largest marginal
+    spacing cost. Without exams every weight is exactly as before.
     """
 
     slots: _Slots
@@ -835,6 +920,7 @@ class _Objective:
     paced: frozenset[str] = frozenset()
     kept: frozenset[tuple[str, datetime]] = frozenset()
     scale: int = 1
+    spacing: Mapping[str, SpacingPlan] = field(default_factory=dict)
 
     @classmethod
     def build(
@@ -892,17 +978,26 @@ class _Objective:
             # At most one block per slot is planned, however much is needed.
             blocks = min(blocks, len(slots.starts))
         # Each block adds at most the dearest slot plus the top tier's cost.
-        top_tier = len(LOAD_TIERS) * _TIER_COST
+        top_tier = len(LOAD_TIERS) * slots.tiers.tier
         head_starts = {
-            task.id: _head_start_cost(task.importance)
+            task.id: _head_start_cost(task.importance, slots.tiers)
             for task in request.tasks
             if task.id in targets
         }
+        spacing = _spacing_plans(request, slots, caps, targets, triage=triage)
         # A paced block also adds its earlier-day tie-break when planned, or
-        # its head-start cost when not.
-        max_quality = blocks * (max(slots.costs, default=0) + top_tier) + sum(
-            caps[task_id] * (WINDOW_DAYS - 1 + cost)
-            for task_id, cost in head_starts.items()
+        # its head-start cost when not; an exam block at most its largest
+        # marginal spacing cost (leaving out its day's wait only lowers it).
+        max_quality = (
+            blocks * (max(slots.costs, default=0) + top_tier)
+            + sum(
+                caps[task_id] * (WINDOW_DAYS - 1 + cost)
+                for task_id, cost in head_starts.items()
+            )
+            + sum(
+                caps[task_id] * (OFF_PATTERN_COST + OVER_CAP_COST)
+                for task_id in spacing
+            )
         )
         kept = frozenset(
             (session.task_id, session.start)
@@ -947,6 +1042,7 @@ class _Objective:
             frozenset(head_starts),
             kept,
             scale,
+            spacing,
         )
 
     def complete(self, request: ScheduleRequest, assignment: Assignment) -> bool:
@@ -985,12 +1081,41 @@ class _Objective:
             return 0
         return WINDOW_DAYS - 1 - day
 
+    def task_cost(self, task_id: str, index: int) -> int:
+        """Return a task's own unscaled adjustment to a slot's cost.
+
+        A paced task adds its earlier-day tie-break. An exam leaves out the
+        wait before the slot's local day starts, so only its hour of the
+        day is left and its review days come from its spacing pattern. Both
+        depend only on the slot's day, so blocks of one day still swap
+        between tasks at no cost. Other tasks add nothing.
+        """
+        cost = self.earlier_day_cost(task_id, index)
+        day = self.slots.days[index]
+        # A block across local midnight (day -1, only in zones with odd
+        # offsets) belongs to no day, so it keeps its full wait and is avoided.
+        if task_id in self.spacing and day >= 0:
+            cost -= self.slots.day_bases[day]
+        return cost
+
     def arc_cost(self, task_id: str, index: int) -> int:
         """Return the per-block cost of placing a task in a slot."""
         bonus = self.weight if self.retained(task_id, index) else 0
         bonus += 1 if self.keeps_head_start(task_id, index) else 0
-        quality = self.slots.costs[index] + self.earlier_day_cost(task_id, index)
+        quality = self.slots.costs[index] + self.task_cost(task_id, index)
         return self.scale * quality - bonus
+
+    def spacing_cost(self, assignment: Assignment) -> int:
+        """Return the unscaled spacing cost of every exam's blocks per local day."""
+        total = 0
+        for task_id, plan in self.spacing.items():
+            per_day = Counter(
+                day
+                for index in assignment.get(task_id, ())
+                if (day := self.slots.days[index]) >= 0
+            )
+            total += sum(plan.rule(day).cost(count) for day, count in per_day.items())
+        return total
 
     def value(self, assignment: Assignment) -> int:
         """Evaluate an assignment exactly as the flow and CP-SAT do."""
@@ -1009,8 +1134,61 @@ class _Objective:
             total
             + unplanned
             + self.scale
-            * sum(load_cost(count) for day, count in load.items() if day >= 0)
+            * (
+                sum(
+                    slots.tiers.load_cost(count)
+                    for day, count in load.items()
+                    if day >= 0
+                )
+                + self.spacing_cost(assignment)
+            )
         )
+
+
+def _spacing_plans(
+    request: ScheduleRequest,
+    slots: _Slots,
+    caps: Mapping[str, int],
+    targets: Mapping[str, int],
+    *,
+    triage: bool,
+) -> dict[str, SpacingPlan]:
+    """Pick each exam's review pattern from its free days (``plan_spacing``).
+
+    An exam's free days are the local days holding a daytime slot within its
+    horizon, on a day whose daily limit leaves room. It reviews its cap: its
+    remaining blocks, or a head start's target (which has no light last day,
+    since the exam itself is after the window). Outside triage every earlier
+    step (each prerequisite, transitively) is planned in full before the
+    exam, so its first possible slot comes after that many slots, and days
+    before it are not free days for review.
+    """
+    plans: dict[str, SpacingPlan] = {}
+    tasks = {task.id: task for task in request.tasks}
+    for task in request.tasks:
+        if not task.is_exam or task.id not in caps:
+            continue
+        earlier: set[str] = set()
+        pending = [p for p in task.prerequisite_ids if p in caps]
+        while pending and not triage:
+            step = pending.pop()
+            if step not in earlier:
+                earlier.add(step)
+                pending.extend(p for p in tasks[step].prerequisite_ids if p in caps)
+        first = sum(caps[step] for step in earlier) if not triage else 0
+        available = sorted(
+            {
+                day
+                for index in range(first, slots.limits[task.id])
+                if (day := slots.days[index]) >= 0
+                and not slots.night[index]
+                and slots.day_caps.get(day, 1) > 0
+            }
+        )
+        plan = plan_spacing(caps[task.id], available, light_last=task.id not in targets)
+        if plan is not None:
+            plans[task.id] = plan
+    return plans
 
 
 def _flow_assignment(
@@ -1033,6 +1211,9 @@ def _flow_assignment(
     source, sink = 0, 1
     slot_base = 2 + len(tasks)
     day_base = slot_base + len(slots.starts)
+    # An exam reaches its slots through one node per local day, whose
+    # parallel arcs from the task carry its convex spacing cost there.
+    next_node = day_base + slots.day_count
     arcs: list[tuple[str, int, int]] = []
     for offset, task in enumerate(tasks):
         cap = objective.caps[task.id]
@@ -1041,9 +1222,14 @@ def _flow_assignment(
             flow.add_arc_with_capacity_and_unit_cost(
                 2 + offset, sink, cap, objective.skip[task.id]
             )
+        exam_days = _exam_day_nodes(flow, objective, task.id, 2 + offset, next_node)
+        next_node += len(exam_days)
         for index in range(slots.limits[task.id]):
             arc = flow.add_arc_with_capacity_and_unit_cost(
-                2 + offset, slot_base + index, 1, objective.arc_cost(task.id, index)
+                exam_days.get(slots.days[index], 2 + offset),
+                slot_base + index,
+                1,
+                objective.arc_cost(task.id, index),
             )
             arcs.append((task.id, index, int(arc)))
     for index, day in enumerate(slots.days):
@@ -1062,7 +1248,7 @@ def _flow_assignment(
                     day_base + day,
                     sink,
                     min(high, cap) - low,
-                    objective.scale * tier * _TIER_COST,
+                    objective.scale * tier * slots.tiers.tier,
                 )
     total = sum(objective.caps[task.id] for task in tasks)
     flow.set_node_supply(source, total)
@@ -1084,6 +1270,34 @@ def _flow_assignment(
     return assignment, int(flow.optimal_cost())
 
 
+def _exam_day_nodes(
+    flow: min_cost_flow.SimpleMinCostFlow,
+    objective: _Objective,
+    task_id: str,
+    task_node: int,
+    first_node: int,
+) -> dict[int, int]:
+    """Add an exam's per-day nodes to the flow and return them by day.
+
+    Each local day in the exam's horizon gets the next node from
+    ``first_node`` on, joined to the task by one arc per run of its spacing
+    rule's marginal cost (``DayRule.segments``), cheapest first. Other tasks
+    get no nodes.
+    """
+    plan = objective.spacing.get(task_id)
+    if plan is None:
+        return {}
+    slots = objective.slots
+    nodes: dict[int, int] = {}
+    for day, available in sorted(Counter(slots.days[: slots.limits[task_id]]).items()):
+        nodes[day] = first_node + len(nodes)
+        for capacity, marginal in plan.rule(day).segments(available):
+            flow.add_arc_with_capacity_and_unit_cost(
+                task_node, nodes[day], capacity, objective.scale * marginal
+            )
+    return nodes
+
+
 def _relabel(
     request: ScheduleRequest,
     slots: _Slots,
@@ -1093,8 +1307,10 @@ def _relabel(
 ) -> Assignment | None:
     """Reassign tasks within the relaxation's slots so prerequisites come first.
 
-    Quality depends only on which slots are used, so a relabelling that keeps
-    every horizon and prerequisite has the relaxation's quality. Each slot, in
+    Without exams or head starts, quality depends only on which slots are
+    used, so a relabelling that keeps every horizon and prerequisite has the
+    relaxation's quality (with them it may differ, and the caller compares
+    values before trusting it as optimal). Each slot, in
     time order, keeps its relaxed task when that task is ready (all
     prerequisites placed), which preserves retained blocks; otherwise it goes
     to the ready task with the earliest tightened horizon. Each task gets as
@@ -1326,7 +1542,8 @@ class _Encoding:
     ``choices[task][i]`` selects slot ``i`` for the task; each row covers the
     slots within the task's horizon. ``overloads[(day, tier)]`` measures the
     day's blocks above that load tier and ``chains`` hold prerequisite prefix
-    chains.
+    chains. ``spreads[(task, day, threshold)]`` measures an exam's blocks on
+    a local day above one step of its spacing rule.
     """
 
     model: cp_model.CpModel
@@ -1334,10 +1551,12 @@ class _Encoding:
     choices: dict[str, list[cp_model.IntVar]]
     overloads: dict[tuple[int, int], cp_model.IntVar] = field(default_factory=dict)
     chains: dict[str, list[cp_model.IntVar]] = field(default_factory=dict)
+    spreads: dict[tuple[str, int, int], cp_model.IntVar] = field(default_factory=dict)
 
     def add_hint(self, hint: Assignment) -> None:
         """Hint every variable, including auxiliaries, from a slot assignment."""
         load: dict[int, int] = {}
+        per_task: dict[tuple[str, int], int] = {}
         for task_id, row in self.choices.items():
             chosen = hint.get(task_id, set())
             for index, selected in enumerate(row):
@@ -1345,8 +1564,12 @@ class _Encoding:
             for index in chosen:
                 day = self.slots.days[index]
                 load[day] = load.get(day, 0) + 1
+                per_task[(task_id, day)] = per_task.get((task_id, day), 0) + 1
         for (day, tier), overload in self.overloads.items():
             self.model.add_hint(overload, max(0, load.get(day, 0) - tier))
+        for (task_id, day, threshold), spread in self.spreads.items():
+            count = per_task.get((task_id, day), 0)
+            self.model.add_hint(spread, max(0, count - threshold))
         for task_id, active in self.chains.items():
             last = max(hint.get(task_id, set()), default=-1)
             for index, variable in enumerate(active):
@@ -1411,18 +1634,53 @@ def _encode(
                 for _ in encoding.choices[task.id]
             ],
         )
-    paced = [
-        (selected, objective.scale * objective.earlier_day_cost(task_id, index))
+    # Every paced slot is listed, as before exams existed, so models without
+    # exams are built exactly as they were.
+    own = [
+        (selected, objective.scale * extra)
         for task_id, row in encoding.choices.items()
-        if task_id in objective.paced
+        if task_id in objective.paced or task_id in objective.spacing
         for index, selected in enumerate(row)
+        if (extra := objective.task_cost(task_id, index)) or task_id in objective.paced
     ]
-    if paced:
+    if own:
         cost += cp_model.LinearExpr.weighted_sum(
-            [selected for selected, _ in paced], [extra for _, extra in paced]
+            [selected for selected, _ in own], [extra for _, extra in own]
         )
+    spread = _spacing(encoding, objective)
+    if spread is not None:
+        cost += objective.scale * spread
     model.minimize(cost)
     return encoding
+
+
+def _spacing(encoding: _Encoding, objective: _Objective) -> cp_model.LinearExpr | None:
+    """Build every exam's per-day spacing cost (see ``DayRule``), or None.
+
+    Blocks straddling local midnight belong to no day and add nothing.
+    """
+    slots = encoding.slots
+    terms: list[cp_model.LinearExprT] = []
+    for task_id, plan in objective.spacing.items():
+        per_day: dict[int, list[cp_model.IntVar]] = {}
+        for index, selected in enumerate(encoding.choices[task_id]):
+            if slots.days[index] >= 0:
+                per_day.setdefault(slots.days[index], []).append(selected)
+        for day, chosen in per_day.items():
+            rule = plan.rule(day)
+            count = cp_model.LinearExpr.sum(chosen)
+            if rule.base:
+                terms.append(rule.base * count)
+            for threshold, step in rule.steps:
+                if len(chosen) <= threshold:
+                    continue
+                over = encoding.model.new_int_var(
+                    0, len(chosen) - threshold, f"spread:{task_id}:{day}:{threshold}"
+                )
+                encoding.model.add(over >= count - threshold)
+                encoding.spreads[(task_id, day, threshold)] = over
+                terms.append(step * over)
+    return cp_model.LinearExpr.sum(terms) if terms else None
 
 
 def _quality(encoding: _Encoding) -> cp_model.LinearExpr:
@@ -1444,7 +1702,7 @@ def _quality(encoding: _Encoding) -> cp_model.LinearExpr:
             )
             encoding.model.add(overload >= cp_model.LinearExpr.sum(chosen) - tier)
             encoding.overloads[(day, tier)] = overload
-            terms.append(_TIER_COST * overload)
+            terms.append(slots.tiers.tier * overload)
     return cp_model.LinearExpr.sum(terms)
 
 

@@ -266,7 +266,9 @@ class Candidate(TypedDict):
     document the draft came from (see :mod:`intake.library`).
     ``priority_suggestion`` is present only when the document states a grade
     weight for the draft's category (see :class:`PrioritySuggestion`); it never
-    changes ``priority``.
+    changes ``priority``. ``kind`` is ``"assignment"``; ``kind_suggestion``
+    is present only when the title names an exam or quiz (see
+    :mod:`intake.kinds`), and it never changes ``kind``.
     """
 
     id: str
@@ -284,6 +286,15 @@ class Candidate(TypedDict):
     reader: str
     document: NotRequired[str]
     priority_suggestion: NotRequired[PrioritySuggestion]
+    kind: NotRequired[str]
+    kind_suggestion: NotRequired["KindAdvice"]
+
+
+class KindAdvice(TypedDict):
+    """An exam suggested from a draft's title (see :mod:`intake.kinds`)."""
+
+    kind: str
+    word: str
 
 
 def effort(text: str) -> int | None:
@@ -395,6 +406,7 @@ def build(
         "suggested_due": "",
         "minutes": minutes,
         "priority": "normal",
+        "kind": "assignment",
         "source": origin.source,
         "page": origin.page,
         "excerpt": excerpt,

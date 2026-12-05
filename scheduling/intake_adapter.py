@@ -13,6 +13,7 @@ from .models import (
     LoggedWork,
     ScheduleRequest,
     Task,
+    TaskKind,
     as_utc,
 )
 
@@ -74,7 +75,8 @@ def request_from_intake(
     Use the confirmed effort in minutes and let the scheduler round to
     blocks. ``logged`` work entries (recorded instant, minutes) count against
     their local day's daily limit.
-    A task's ``priority`` (low, normal or high) becomes its importance, and
+    A task's ``priority`` (low, normal or high) becomes its importance, its
+    ``kind`` (assignment or exam; absent means assignment) its kind, and
     its saved ``prerequisites`` become ``prerequisite_ids`` (see
     :func:`linked_tasks` for links to work due after the window).
     """
@@ -88,6 +90,7 @@ def request_from_intake(
                 datetime.fromisoformat(task["due"]),
                 task["minutes"],
                 importance=Importance(task["priority"]),
+                kind=TaskKind(task.get("kind", TaskKind.ASSIGNMENT)),
             )
             for task in inputs["tasks"]
         ),

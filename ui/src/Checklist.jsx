@@ -49,6 +49,9 @@ function shortfallNote(shortfall) {
  *   finished assignment at once; null hides "Clear finished".
  * @param {((task: object, priority: string) => void)|null} [props.onPriority]
  *   Save a new priority; null shows it as text only.
+ * @param {((task: object, kind: "assignment"|"exam") => void)|null} [props.onKind]
+ *   Save whether a task is an exam or quiz (its study is spread over several
+ *   days); null shows it as text only.
  * @param {((task: object, step: {title: string, minutes: number, due: string}) => Promise<boolean>)|null} [props.onAddStage]
  *   Split an assignment into a new step; resolves true when saved. Null hides
  *   "Break into steps".
@@ -70,6 +73,7 @@ export default function Checklist({
   onFinishEarly = null,
   onClearFinished = null,
   onPriority = null,
+  onKind = null,
   onAddStage = null,
   onMoveStages = null,
   shortfalls = [],
@@ -139,6 +143,7 @@ export default function Checklist({
             );
             return view(t, {
               onPriority,
+              onKind,
               // The assignment's own step comes after its steps, so it can
               // only be done early once they are all done.
               openSteps: stages.some((st) => Number(st.minutes) > 0),
@@ -181,6 +186,7 @@ function Assignment({
   onRemove,
   onFinishEarly = null,
   onPriority,
+  onKind = null,
   onAddStage = null,
   stages = [],
   openSteps = false,
@@ -274,7 +280,27 @@ function Assignment({
       <p className="meta">
         {t.course}, due {formatInstant(t.due, timeZone)}
         {!onPriority && t.priority === "high" ? ", high priority" : ""}
+        {!onKind && t.kind === "exam" ? ", exam" : ""}
       </p>
+      {onKind && stepNumber == null && (
+        <label className="priority-pick">
+          <input
+            type="checkbox"
+            id={`task-${t.id}-kind`}
+            checked={t.kind === "exam"}
+            disabled={disabled}
+            onChange={(e) =>
+              onKind(t, e.target.checked ? "exam" : "assignment")
+            }
+          />
+          <span>Exam or quiz</span>
+        </label>
+      )}
+      {t.kind === "exam" && stepNumber == null && (
+        <p className="hint">
+          The plan spreads its review over several days when time allows.
+        </p>
+      )}
       {onPriority && stepNumber == null && (
         <label className="priority-pick">
           <span>Priority</span>

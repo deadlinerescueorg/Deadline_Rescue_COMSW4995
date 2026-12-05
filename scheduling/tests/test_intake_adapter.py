@@ -5,13 +5,15 @@ import tempfile
 import unittest
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import cast
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from intake.api import COOKIE_NAME, PlanningInputs, SavedTask, app, planning_inputs
+from scheduling.api import _input_revision
 from scheduling.intake_adapter import request_from_intake
-from scheduling.models import BusyInterval, Session
+from scheduling.models import BusyInterval, Session, TaskKind
 from scheduling.solver import SolveStatus, solve_schedule
 from scheduling.validation import validate_schedule
 
@@ -40,6 +42,7 @@ def saved_task(task_id: str, due: str, minutes: int = 30) -> SavedTask:
         "completed_minutes": 0,
         "revision": 1,
         "priority": "normal",
+        "kind": "assignment",
         "source": "instructions.pdf",
         "page": 1,
         "excerpt": "source passage",
@@ -84,6 +87,26 @@ class IntakeAdapterTests(unittest.TestCase):
         self.assertEqual(last_task.remaining_minutes, 31)
         self.assertEqual(last_task.required_blocks, 2)
         self.assertEqual(len(inputs["tasks"]), 4)
+
+    def test_exam_kind_reaches_the_request_and_the_fingerprint(self) -> None:
+        """An exam is planned as one and changes the planning fingerprint."""
+        plain = saved_task("midterm", "2026-12-01T14:00:00+00:00")
+        exam: SavedTask = {**plain, "kind": "exam"}
+
+        def inputs(task: SavedTask) -> PlanningInputs:
+            return {"tasks": [task], "busy": [], "plans": [], "calendars": []}
+
+        adapted = request_from_intake(
+            inputs(exam), start_date=date(2026, 11, 25), timezone=ZONE, now=NOW
+        )
+        self.assertEqual(adapted.request.tasks[0].kind, TaskKind.EXAM)
+        self.assertNotEqual(
+            _input_revision(inputs(plain)), _input_revision(inputs(exam))
+        )
+        # Workspaces without exams keep the fingerprint they had before kinds.
+        legacy = {key: value for key, value in plain.items() if key != "kind"}
+        old = cast("PlanningInputs", {**inputs(plain), "tasks": [legacy]})
+        self.assertEqual(_input_revision(inputs(plain)), _input_revision(old))
 
     def test_overdue_task_inside_the_window_remains_in_the_request(self) -> None:
         """Keep work that is already overdue on an in-scope date."""
