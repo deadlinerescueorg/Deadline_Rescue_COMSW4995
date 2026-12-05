@@ -65,6 +65,7 @@ from scheduling.validation import head_start_progress, validate_schedule
 from .explain import STATUS_TEXT, explain_infeasible
 from .guardrails import clip, fence, injection_signals
 from .memory import AgentStore, Proposal
+from .messages import Lang
 from .sources import (
     Citation,
     Passage,
@@ -130,6 +131,9 @@ class ToolContext:
     passages: dict[str, Passage] = field(default_factory=dict)
     citations: list[Citation] = field(default_factory=list)
     searched_documents: bool = False
+    # Language of the server-written text this turn; None lets ``run_turn``
+    # choose from the student's message (see :mod:`agent.messages`).
+    language: Lang | None = None
 
     @property
     def window(self) -> PreviewRequest:

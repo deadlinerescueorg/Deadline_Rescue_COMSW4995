@@ -100,6 +100,12 @@ Explanations are deterministic. They come from `scheduling/explain.py` (re-expor
 - **Moved session:** each move says whether the block's old time now overlaps busy or blocked time or falls outside the study hours.
 - **Unresolved result:** the text says the solver did not prove the work cannot fit, and that nothing was changed.
 
+## Spanish
+
+The system prompt tells the model to reply in the language the student writes in and to quote documents exactly as written; quote verification still compares against the stored document text, so it is language-independent. Text the server writes itself comes from the en/es catalog in `agent/messages.py`: the not-found reply and "Meanwhile, this turn" summary, the removed-quote marker, blocker messages (timeouts, step limit, failed tool, truncated or failed model reply, memory read), 429 limits, BYOK key-header errors and stale-proposal 409s.
+
+The language is chosen by `choose_language`: an explicit `X-Chat-Language` header (the UI sends `navigator.language`; `es-*` is Spanish, any other tag English) wins; otherwise a deterministic score on the latest message (Spanish stopwords, accented letters, `¿`/`¡`) must reach 2 points and beat the English evidence. Short, mixed or unclear messages get English. Follow-ups: plan explanations, head-start lines, tool error summaries and action-log entries still pass through in English, and a Spanish-language browser forces Spanish fixed text even for an English message.
+
 ## Guardrails
 
 The protections below are of two kinds, and the evaluation measures them separately:

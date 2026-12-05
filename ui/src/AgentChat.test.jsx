@@ -289,6 +289,7 @@ describe("AgentChat", () => {
       "X-Model-Provider": "gemini",
       "X-Model-Name": "gemini-3-flash-preview",
       "X-Model-Key": "SENTINEL-ui-key-0000",
+      "X-Chat-Language": navigator.language,
     });
     expect(handlers.onPlan).toHaveBeenCalledWith(PLAN);
     expect(handlers.onWorkspaceChange).not.toHaveBeenCalled();
@@ -453,6 +454,7 @@ describe("AgentChat", () => {
     });
     expect(options.headers).toEqual({
       "Content-Type": "application/json",
+      "X-Chat-Language": navigator.language,
       ...CSRF,
     });
     expect(handlers.onWorkspaceChange).toHaveBeenCalledTimes(1);

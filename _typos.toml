@@ -23,6 +23,10 @@ Confidance = "Confidance"
 Capaciters = "Capaciters"
 Equilibruim = "Equilibruim"
 Minimun = "Minimun"
+# Spanish words in the language heuristic and tests (agent/messages.py):
+# "mis" (my, plural) and "clase" (class).
+mis = "mis"
+clase = "clase"
 Regresion = "Regresion"
 
 [files]
