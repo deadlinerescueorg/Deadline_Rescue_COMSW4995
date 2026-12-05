@@ -178,6 +178,11 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " quote TEXT, page INTEGER, reader TEXT,"
         " PRIMARY KEY(owner,document,seq))",
     ),
+    (
+        # Exam or ordinary work (see Kind). NULL, as every older row has,
+        # reads as "assignment".
+        "ALTER TABLE intake_tasks ADD COLUMN kind TEXT",
+    ),
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 # bm25 weights for the search table's columns (id, title, course, excerpt):
@@ -384,6 +389,9 @@ class Instructions(BaseModel):
 
 
 Priority = Literal["low", "normal", "high"]
+# What a task is: ordinary work, or an exam or quiz whose review the planner
+# spreads over several days (see scheduling.spacing).
+Kind = Literal["assignment", "exam"]
 
 
 def require_time(value: object) -> object:
@@ -413,7 +421,7 @@ class StaleTask(HTTPException):
 
 
 class TaskUpdate(BaseModel):
-    """A new priority and/or prerequisites for one task (``PATCH /tasks/{id}``).
+    """A new priority, kind and/or prerequisites for one task (``PATCH /tasks/{id}``).
 
     ``prerequisites`` replaces the task's whole list (``[]`` clears it); each
     must be another task in this workspace, and the links must stay acyclic.
@@ -421,6 +429,7 @@ class TaskUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     priority: Priority | None = None
+    kind: Kind | None = None
     prerequisites: list[UUID] | None = Field(
         default=None, max_length=stages.MAX_PREREQUISITES
     )
@@ -432,10 +441,10 @@ class TaskUpdate(BaseModel):
         """Require at least one field to change and no repeated prerequisite.
 
         Raises:
-            ValueError: If neither field is given or an id repeats.
+            ValueError: If no field is given or an id repeats.
         """
-        if self.priority is None and self.prerequisites is None:
-            raise ValueError("Send a priority or prerequisites to change.")
+        if self.priority is None and self.kind is None and self.prerequisites is None:
+            raise ValueError("Send a priority, kind or prerequisites to change.")
         if self.prerequisites and len(set(self.prerequisites)) != len(
             self.prerequisites
         ):
@@ -488,6 +497,7 @@ class TaskLinks(TypedDict):
     """Result of ``PATCH /tasks/{id}``."""
 
     priority: Priority
+    kind: Kind
     prerequisites: list[str]
 
 
@@ -505,6 +515,9 @@ class Task(BaseModel):
     excerpt: str = Field(max_length=80_000)
     # Id of the staged document this draft was read from (see intake.library).
     document: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    # Exam or ordinary work. Omit it to keep a saved task's kind (a new task
+    # is an assignment), so clients that predate it never clear an exam.
+    kind: Kind | None = None
     # Revision of the saved task this edit was based on. Omit it to save a new
     # task or to deliberately replace the saved one (last write wins); when
     # given, the save is refused with 409 if the task has changed since.
@@ -534,6 +547,7 @@ class SavedTask(TypedDict):
     timezone: str
     minutes: int
     priority: Priority
+    kind: Kind
     source: str
     page: int
     excerpt: str
@@ -804,7 +818,8 @@ def planning_inputs(owner: str) -> PlanningInputs:
         tasks = db.execute(
             "SELECT id,title,course,due,timezone,t.minutes AS estimated_minutes,"
             " COALESCE(w.done,0) AS completed_minutes, t.revision AS revision,"
-            " MAX(0,t.minutes-COALESCE(w.done,0)) AS minutes,priority,source,"
+            " MAX(0,t.minutes-COALESCE(w.done,0)) AS minutes,priority,"
+            " COALESCE(kind,'assignment') AS kind,source,"
             " page,excerpt,document,parent FROM intake_tasks t LEFT JOIN"
             " (SELECT task,SUM(minutes) AS done FROM intake_work WHERE owner=?"
             " GROUP BY task) w ON t.id=w.task WHERE t.owner=? ORDER BY due,title",
@@ -1124,6 +1139,7 @@ def save_tasks(owner: str, items: Sequence[tuple[Task, str]]) -> Confirmed:
                 task.page,
                 task.excerpt,
                 task.document,
+                task.kind,
             )
         )
     with database() as db:
@@ -1155,13 +1171,14 @@ def save_tasks(owner: str, items: Sequence[tuple[Task, str]]) -> Confirmed:
         ]
         db.executemany(
             "INSERT INTO intake_tasks(owner,id,title,course,due,"
-            "timezone,minutes,priority,source,page,excerpt,document,revision)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
+            "timezone,minutes,priority,source,page,excerpt,document,kind,revision)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
             " ON CONFLICT(owner,id) DO UPDATE SET title=excluded.title,"
             "course=excluded.course,due=excluded.due,timezone=excluded.timezone,"
             "minutes=excluded.minutes,priority=excluded.priority,"
             "source=excluded.source,page=excluded.page,excerpt=excluded.excerpt,"
             "document=COALESCE(excluded.document,intake_tasks.document),"
+            "kind=COALESCE(excluded.kind,intake_tasks.kind),"
             "revision=excluded.revision",
             records,
         )
@@ -1337,9 +1354,9 @@ def import_calendar(
 
 @router.patch("/tasks/{task_id}")
 def update_task(task_id: UUID, body: TaskUpdate, owner: Owner) -> TaskLinks:
-    """Change one task's priority and/or the tasks it comes after.
+    """Change one task's priority, kind and/or the tasks it comes after.
 
-    Both are part of the planning fingerprint, so drafts made before the
+    All are part of the planning fingerprint, so drafts made before the
     change can no longer be approved until the student replans. The task's
     revision changes once however much changed.
 
@@ -1352,7 +1369,8 @@ def update_task(task_id: UUID, body: TaskUpdate, owner: Owner) -> TaskLinks:
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
-            "SELECT revision,priority FROM intake_tasks WHERE owner=? AND id=?",
+            "SELECT revision,priority,COALESCE(kind,'assignment') FROM intake_tasks"
+            " WHERE owner=? AND id=?",
             (owner, task),
         ).fetchone()
         if row is None:
@@ -1367,12 +1385,18 @@ def update_task(task_id: UUID, body: TaskUpdate, owner: Owner) -> TaskLinks:
             relink(db, owner, graph, after)
             graph = after
         priority: Priority = body.priority or row[1]
+        kind: Kind = body.kind or row[2]
         (revision,) = next_revisions(db, owner, 1)
         db.execute(
-            "UPDATE intake_tasks SET priority=?,revision=? WHERE owner=? AND id=?",
-            (priority, revision, owner, task),
+            "UPDATE intake_tasks SET priority=?,kind=?,revision=?"
+            " WHERE owner=? AND id=?",
+            (priority, kind, revision, owner, task),
         )
-    return {"priority": priority, "prerequisites": sorted(graph.get(task, ()))}
+    return {
+        "priority": priority,
+        "kind": kind,
+        "prerequisites": sorted(graph.get(task, ())),
+    }
 
 
 def relink(
@@ -1463,7 +1487,7 @@ def stage_parent(
 def add_stage(task_id: UUID, body: StageDraft, owner: Owner) -> AddedStage:
     """Add a stage after an assignment's last one, before its own final step.
 
-    The stage copies the assignment's course, priority, zone and source, and
+    The stage copies the assignment's course, priority, kind, zone and source, and
     its deadline unless ``due`` gives an earlier one. Its minutes move out of
     the assignment's estimate as far as the assignment can spare them (see
     :class:`AddedStage`).
@@ -1500,9 +1524,9 @@ def add_stage(task_id: UUID, body: StageDraft, owner: Owner) -> AddedStage:
         (first,) = next_revisions(db, owner, 1)
         db.execute(
             "INSERT INTO intake_tasks(owner,id,title,course,due,timezone,minutes,"
-            "priority,source,page,excerpt,document,parent,revision)"
-            " SELECT owner,?,?,course,?,timezone,?,priority,source,page,excerpt,"
-            "document,id,? FROM intake_tasks WHERE owner=? AND id=?",
+            "priority,kind,source,page,excerpt,document,parent,revision)"
+            " SELECT owner,?,?,course,?,timezone,?,priority,kind,source,page,"
+            "excerpt,document,id,? FROM intake_tasks WHERE owner=? AND id=?",
             (stage, body.title, due, body.minutes, first, owner, parent),
         )
         db.execute(

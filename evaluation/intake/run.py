@@ -558,6 +558,8 @@ def replay(
             timezone=ZONE,
             estimated_minutes=90,
             completed_minutes=0,
+            # A confirmation without a kind saves ordinary work.
+            kind=task.get("kind", "assignment"),
             # Revisions are unique per write; only their presence is checked.
             revision=saved.get(task["id"], {}).get("revision"),
             document=task.get("document"),
