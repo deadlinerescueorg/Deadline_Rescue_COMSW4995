@@ -208,6 +208,172 @@ class LoggedWork:
             raise ValueError("Logged minutes must be a nonnegative integer.")
 
 
+class RestRule(StrEnum):
+    """Which rest rule keeps a moment free of study (see ``RestRules``)."""
+
+    DAY_OFF = "day_off"
+    MEAL = "meal"
+    NO_STUDY_AFTER = "no_study_after"
+    NO_STUDY_BEFORE = "no_study_before"
+
+
+MAX_MEALS = 3
+DAYS_PER_WEEK = 7
+MINUTE = timedelta(minutes=1)
+
+
+def _on_the_half_hour(value: time) -> bool:
+    """Report whether a naive wall-clock time falls on :00 or :30 exactly."""
+    return value.tzinfo is None and not (
+        value.minute % BLOCK_MINUTES or value.second or value.microsecond
+    )
+
+
+@dataclass(frozen=True)
+class MealWindow:
+    """A protected local wall-clock window, ``[start, end)`` on every day.
+
+    Both ends fall on the hour or half hour and the window stays within one
+    day (it cannot wrap past midnight).
+    """
+
+    start: time
+    end: time
+
+    def __post_init__(self) -> None:
+        """Require tidy, ordered, naive wall-clock times."""
+        if not (_on_the_half_hour(self.start) and _on_the_half_hour(self.end)):
+            raise ValueError("Meal times start and end on the hour or half hour.")
+        if self.end <= self.start:
+            raise ValueError("A meal time must end after it starts, on the same day.")
+
+    def covers(self, wall: time) -> bool:
+        """Report whether a local wall-clock time falls inside the window."""
+        return self.start <= wall < self.end
+
+
+@dataclass(frozen=True)
+class RestRules:
+    """Rest the student protects: hard rules every plan keeps.
+
+    * ``days_off``: local weekdays (``date.weekday()``, Monday is 0) with no
+      study at all. At least one day a week stays open.
+    * ``meals``: up to three protected local windows, kept free every day.
+    * ``no_study_after``: the latest a block may end, on every local day.
+    * ``no_study_before``: the earliest a block may start, on every local day.
+
+    All times are naive local wall-clock times on the hour or half hour and
+    are read in the plan's time zone, moment by moment, so they keep their
+    meaning across daylight-saving changes: a 1-2 AM meal covers both 1 AM
+    hours on a fall-back night and nothing on a spring-forward one. The
+    latest time cannot be midnight and must follow the earliest. Days and
+    meals are stored sorted, so equal rules compare equal.
+    """
+
+    days_off: tuple[int, ...] = ()
+    meals: tuple[MealWindow, ...] = ()
+    no_study_after: time | None = None
+    no_study_before: time | None = None
+
+    def __post_init__(self) -> None:
+        """Validate and normalize the rules."""
+        if any(
+            not isinstance(day, int)
+            or isinstance(day, bool)
+            or not 0 <= day < DAYS_PER_WEEK
+            for day in self.days_off
+        ):
+            raise ValueError("Days off are weekdays from Monday (0) to Sunday (6).")
+        days = tuple(sorted(set(self.days_off)))
+        if len(days) == DAYS_PER_WEEK:
+            raise ValueError("Keep at least one day a week open for study.")
+        if len(self.meals) > MAX_MEALS:
+            raise ValueError(f"Protect at most {MAX_MEALS} meal times.")
+        meals = tuple(sorted(self.meals, key=lambda meal: meal.start))
+        if any(later.start < earlier.end for earlier, later in pairwise(meals)):
+            raise ValueError("Meal times cannot overlap.")
+        for value in (self.no_study_after, self.no_study_before):
+            if value is not None and not _on_the_half_hour(value):
+                raise ValueError("Study times start on the hour or half hour.")
+        if self.no_study_after == time.min:
+            raise ValueError("The latest study time must be after midnight.")
+        if self.no_study_before == time.min:
+            raise ValueError("The earliest study time must be after midnight.")
+        if (
+            self.no_study_after is not None
+            and self.no_study_before is not None
+            and self.no_study_before >= self.no_study_after
+        ):
+            raise ValueError("The earliest study time must come before the latest.")
+        object.__setattr__(self, "days_off", days)
+        object.__setattr__(self, "meals", meals)
+
+    @property
+    def is_empty(self) -> bool:
+        """Report whether no rest rule is set."""
+        return (
+            not self.days_off
+            and not self.meals
+            and self.no_study_after is None
+            and self.no_study_before is None
+        )
+
+    def rule_at(self, moment: datetime) -> RestRule | None:
+        """Name the rule that keeps this local moment free, or None.
+
+        ``moment`` is an aware datetime already in the plan's time zone. When
+        several rules apply, the day off wins, then meals, then the latest
+        and the earliest study times.
+        """
+        if moment.weekday() in self.days_off:
+            return RestRule.DAY_OFF
+        wall = moment.time()
+        if any(meal.covers(wall) for meal in self.meals):
+            return RestRule.MEAL
+        if self.no_study_after is not None and wall >= self.no_study_after:
+            return RestRule.NO_STUDY_AFTER
+        if self.no_study_before is not None and wall < self.no_study_before:
+            return RestRule.NO_STUDY_BEFORE
+        return None
+
+    def rule_during(
+        self, start: datetime, end: datetime, zone: ZoneInfo
+    ) -> RestRule | None:
+        """Name the first rule any moment of the UTC interval falls under."""
+        found = self.first_rest(start, end, zone)
+        return None if found is None else found[0]
+
+    def first_rest(
+        self, start: datetime, end: datetime, zone: ZoneInfo
+    ) -> tuple[RestRule, datetime] | None:
+        """Return the first rest moment of a UTC interval (local) and its rule.
+
+        Every rule boundary is on a whole local minute and modern UTC offsets
+        are whole minutes, so checking ``start`` and each whole minute after
+        it is exact. A half-hour block that starts on a local half hour with one
+        UTC offset throughout spans a single rule-free or rule-bound stretch
+        of wall time, so its first minute decides it.
+        """
+        if self.is_empty:
+            return None
+        first = start.astimezone(zone)
+        last = (end - MINUTE).astimezone(zone)
+        if (
+            end - start == BLOCK
+            and first.utcoffset() == last.utcoffset()
+            and _on_the_half_hour(first.time())
+        ):
+            rule = self.rule_at(first)
+            return None if rule is None else (rule, first)
+        moment = start
+        while moment < end:
+            local = moment.astimezone(zone)
+            if (rule := self.rule_at(local)) is not None:
+                return rule, local
+            moment = moment.replace(second=0, microsecond=0) + MINUTE
+        return None
+
+
 @dataclass(frozen=True)
 class ScheduleRequest:
     """Confirmed hard inputs for the 14 local days beginning on start_date.
@@ -220,6 +386,13 @@ class ScheduleRequest:
     work that is already complete. Completed sessions and logged work count
     against the daily budget of their local day. Tasks carry remaining effort
     after recorded progress.
+
+    ``rest`` holds the student's rest rules (days off, meal times, earliest
+    and latest study times), hard rules like busy time: no free block falls
+    in rest time and the validator rejects a plan that uses it. With
+    ``rest_allowed_once`` (the student's "allow this once") rest blocks are
+    free again for this one plan, but the solver makes each one cost more
+    than any other block, and the validator accepts them.
     """
 
     start_date: date
@@ -231,6 +404,8 @@ class ScheduleRequest:
     daily_max_minutes: int | None = None
     completed_sessions: tuple[Session, ...] = ()
     logged_work: tuple[LoggedWork, ...] = ()
+    rest: RestRules = field(default_factory=RestRules)
+    rest_allowed_once: bool = False
     window_start: datetime = field(init=False)
     window_end: datetime = field(init=False)
     _day_boundaries: tuple[datetime, ...] = field(init=False, repr=False)
@@ -274,10 +449,36 @@ class ScheduleRequest:
         """Return the starts of every whole free 30-minute block, in order.
 
         A free block starts no earlier than ``now``, lies inside the planning
-        window and a study window (when there are any), and overlaps no busy
-        interval. The solver plans in exactly these blocks and the
-        infeasibility explanation counts them.
+        window and a study window (when there are any), overlaps no busy
+        interval and, unless rest is allowed once, no rest time. The solver
+        plans in exactly these blocks and the infeasibility explanation
+        counts them.
         """
+        open_starts = self._open_block_starts()
+        if self.rest_allowed_once or self.rest.is_empty:
+            return open_starts
+        return tuple(start for start in open_starts if not self.rest_rule_for(start))
+
+    def rest_block_starts(self) -> tuple[tuple[datetime, RestRule], ...]:
+        """Return the blocks only rest keeps free, each with the rule, in order.
+
+        These are the blocks "allow this once" would open up: future, inside
+        the window and study windows, clear of busy time, but in rest time.
+        """
+        if self.rest.is_empty:
+            return ()
+        return tuple(
+            (start, rule)
+            for start in self._open_block_starts()
+            if (rule := self.rest_rule_for(start)) is not None
+        )
+
+    def rest_rule_for(self, start: datetime) -> RestRule | None:
+        """Name the rest rule covering the block starting at ``start``, if any."""
+        return self.rest.rule_during(start, start + BLOCK, ZoneInfo(self.timezone))
+
+    def _open_block_starts(self) -> tuple[datetime, ...]:
+        """Return free block starts before rest rules are applied."""
         windows = self.study_windows
         free: list[datetime] = []
         start = self.window_start

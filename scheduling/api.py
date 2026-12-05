@@ -47,15 +47,17 @@ from .checkins import (
     session_id_for,
     split_by_local_day,
 )
-from .constraints import StudentConstraints, apply_constraints
+from .constraints import RestSettings, StudentConstraints, apply_constraints
 from .explain import (
     STATUS_TEXT,
     explain_changes,
     explain_head_starts,
     explain_infeasible,
     explain_order,
+    explain_rest,
     explain_triage,
     explain_waiting,
+    rest_conflict,
 )
 from .export import StoredPlanVersion, export_feed_ics, export_plan_ics
 from .feed import (
@@ -103,12 +105,18 @@ class PreviewRequest(BaseModel):
     the result is then ``triage`` with per-task shortfalls instead of
     ``infeasible`` (see ``solver.solve_schedule``). Work that fits still gets
     an ordinary complete plan.
+
+    ``allow_rest_once`` is the student's "allow this once": this one draft
+    may use rest time (days off, meal times, before or after study times),
+    but only where nothing else is left. The saved rest rules are unchanged
+    and apply again to the next plan.
     """
 
     model_config = ConfigDict(extra="forbid")
     start_date: date
     timezone: Short
     triage: bool = False
+    allow_rest_once: bool = False
 
 
 @dataclass(frozen=True)
@@ -137,6 +145,12 @@ class SchedulePreview:
     the task ids the best triage plan would cut short (the same shortfalls
     a triage draft reports), largest missing time first, then earliest
     deadline, so the UI can start the extension email on the worst one.
+
+    ``rest_conflict`` is true when the work does not all fit (``infeasible``
+    or ``triage``) and allowing rest time once would help, by the capacity
+    count (see ``explain.rest_conflict``), so the UI can offer "allow this
+    once" and a way to the Rest settings. Plans with rest rules also say
+    what rest they kept, or what rest time an allowed-once plan used.
     """
 
     start_date: date
@@ -148,6 +162,7 @@ class SchedulePreview:
     history_entry: PlanVersion | None = None
     explanation: str | None = None
     at_risk: tuple[str, ...] = ()
+    rest_conflict: bool = False
 
 
 @dataclass(frozen=True)
@@ -373,6 +388,7 @@ def _adapt_workspace(
     """Apply the requested planning window and student limits to saved inputs.
 
     Work logged today (in the request's time zone) uses up today's daily limit.
+    ``allow_rest_once`` opens the saved rest rules for this request only.
     """
     covered = {
         c["source"]
@@ -397,9 +413,12 @@ def _adapt_workspace(
             now=now,
             logged=logged or (),
         )
-        if constraints is None:
-            return adapted
-        return replace(adapted, request=apply_constraints(adapted.request, constraints))
+        request = adapted.request
+        if constraints is not None:
+            request = apply_constraints(request, constraints)
+        if body.allow_rest_once:
+            request = replace(request, rest_allowed_once=True)
+        return replace(adapted, request=request)
     except (OverflowError, ValueError) as error:
         raise HTTPException(422, str(error)) from error
 
@@ -514,7 +533,8 @@ def _explanation(
     if status == SolveStatus.INFEASIBLE:
         return explain_infeasible(request, titles)
     if status in (SolveStatus.FEASIBLE, SolveStatus.OPTIMAL, SolveStatus.TRIAGE):
-        lines = explain_head_starts(request, result.sessions, titles)
+        lines = explain_rest(request, result.sessions)
+        lines.extend(explain_head_starts(request, result.sessions, titles))
         lines.extend(explain_order(request, result.sessions, titles))
         lines.extend(explain_waiting(waiting, titles))
         if changes:
@@ -581,6 +601,7 @@ def _draft_response(
         entry,
         _explanation(adapted.request, result, changes, names, waiting),
         _at_risk(adapted.request, result),
+        rest_conflict(adapted.request, result),
     )
 
 
@@ -620,9 +641,12 @@ def replan_request(
     prerequisite links (stage order), and keeps the baseline's completed
     sessions. Declared constraints replace the baseline's daily limit and
     study windows once a workspace has saved them; otherwise the baseline's
-    apply. Raises HTTPException 404 for an unknown version, 409 for calendars
-    that need a reimport or a baseline that no longer fits the request, and
-    422 for bad input.
+    apply. Rest rules only ever come from saved constraints, so they are
+    always the current ones, and a baseline that was allowed rest time once
+    does not pass that on: only this request's ``allow_rest_once`` does. Raises
+    HTTPException 404 for an unknown version, 409 for calendars that need a
+    reimport or a baseline that no longer fits the request, and 422 for bad
+    input.
     """
     previous = _owned_version(owner, version_id, store)
     inputs = planning_inputs(owner)
@@ -1137,19 +1161,65 @@ def save_constraints(
     """Replace this workspace's declared limits for future drafts and replans.
 
     Changing them alters the input fingerprint, so earlier drafts can no longer
-    be approved or downloaded until the student replans.
+    be approved or downloaded until the student replans. A body without
+    ``rest`` keeps the saved rest rules, so an editor (or an older client)
+    that only knows the limits never wipes them; ``/constraints/rest``
+    changes them on their own.
 
     Raises:
         HTTPException: 409 when ``revision`` is given and the limits changed
             since, so a stale tab cannot silently drop the newer change.
     """
     limits = StudentConstraints.model_validate(body.model_dump(exclude={"revision"}))
+    keep_rest = "rest" not in body.model_fields_set
+
+    def change(current: StudentConstraints) -> StudentConstraints:
+        """Replace the limits, keeping the saved rest rules unless given."""
+        return limits.model_copy(update={"rest": current.rest}) if keep_rest else limits
+
     try:
         saved, revision = store.update_constraints(
-            owner, lambda _: limits, expected_revision=body.revision
+            owner, change, expected_revision=body.revision
         )
     except StaleConstraintsError:
         raise HTTPException(409, STALE_LIMITS) from None
+    return ConstraintsRecord(**saved.model_dump(), revision=revision)
+
+
+class RestRecord(RestSettings):
+    """New rest rules and the limits revision they were edited from.
+
+    ``revision`` works as for ``ConstraintsRecord``: given and stale, the
+    save is refused with 409; omitted, the rules are replaced regardless.
+    """
+
+    revision: int | None = Field(default=None, ge=0)
+
+
+STALE_REST = "Your rest settings changed in another tab. Here are the latest."
+
+
+@router.put("/constraints/rest")
+def save_rest(body: RestRecord, owner: Owner, store: PlanStorage) -> ConstraintsRecord:
+    """Replace only the rest rules (days off, meals, study times).
+
+    The daily limit, blocked time and study hours stay as saved, read and
+    written in one transaction. Returns every limit with the new revision.
+    Like any limit change, this makes earlier drafts stale.
+
+    Raises:
+        HTTPException: 409 when ``revision`` is given and the limits changed
+            since.
+    """
+    rest = RestSettings.model_validate(body.model_dump(exclude={"revision"}))
+    try:
+        saved, revision = store.update_constraints(
+            owner,
+            lambda current: current.model_copy(update={"rest": rest}),
+            expected_revision=body.revision,
+        )
+    except StaleConstraintsError:
+        raise HTTPException(409, STALE_REST) from None
     return ConstraintsRecord(**saved.model_dump(), revision=revision)
 
 

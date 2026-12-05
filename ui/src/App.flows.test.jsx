@@ -1853,6 +1853,77 @@ describe("calm defaults", () => {
     expect(calls(fetchMock, "POST /api/scheduling/preview")).toHaveLength(2);
   });
 
+  it("offers rest time just this once when rest is why it doesn't fit", async () => {
+    const infeasible = {
+      ...DRAFT,
+      version_id: null,
+      rest_conflict: true,
+      explanation:
+        "Work due by Fri, Nov 27, 1:00 PM (Lab report) needs 2 hours, but only 1 hour of study time is free before then once your rest is kept (Sundays off). About 1 hour of rest time would make it fit.",
+      result: { status: "infeasible", sessions: [], violations: [] },
+    };
+    const fetchMock = serve({
+      [WORKSPACE]: ok({ tasks: [TASK], busy: [] }),
+      "GET /api/agent/history": ok({
+        messages: [],
+        actions: [],
+        proposals: [],
+      }),
+      [`GET ${CONSTRAINTS}`]: ok({
+        daily_max_minutes: null,
+        blocked: [],
+        study_start: null,
+        study_end: null,
+        rest: {
+          days_off: ["sunday"],
+          meals: [],
+          no_study_after: null,
+          no_study_before: null,
+        },
+        revision: 1,
+      }),
+      "POST /api/scheduling/preview": [ok(infeasible), ok(DRAFT), ok(DRAFT)],
+    });
+    await open();
+    await selectPlanningWindow();
+    await makePlan();
+    expect(await screen.findByText(/once your rest is kept/)).toBeTruthy();
+
+    // The pointer opens Settings right at Rest.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Change my rest rules" }),
+    );
+    const rest = await screen.findByRole("heading", { name: "Rest" });
+    await waitFor(() => expect(document.activeElement).toBe(rest));
+    expect(screen.getByRole("checkbox", { name: "Sunday" }).checked).toBe(true);
+    await userEvent.keyboard("{Escape}");
+
+    // One tap plans with rest allowed once, and says so.
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Use some rest time, just this once",
+      }),
+    );
+    await screen.findByRole("region", { name: "Weekly schedule" });
+    const plans = calls(fetchMock, "POST /api/scheduling/preview");
+    expect(JSON.parse(plans[1][1].body)).toMatchObject({
+      allow_rest_once: true,
+    });
+    expect(
+      screen.getByText(/This plan uses some of your rest time, just this once/),
+    ).toBeTruthy();
+
+    // The next plan keeps the rules again.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Make a new draft" }),
+    );
+    await waitFor(() =>
+      expect(calls(fetchMock, "POST /api/scheduling/preview")).toHaveLength(3),
+    );
+    const [, , third] = calls(fetchMock, "POST /api/scheduling/preview");
+    expect(JSON.parse(third[1].body).allow_rest_once).toBeUndefined();
+  });
+
   it("makes the best plan anyway and never claims full coverage", async () => {
     const infeasible = {
       ...DRAFT,

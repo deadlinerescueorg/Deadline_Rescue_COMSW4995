@@ -8,7 +8,8 @@
  * 3. The flow: only the steps that matter right now are open. Finished
  *    steps shrink to one line. Beside it on wide screens (behind a tab on
  *    phones) sits the planning assistant.
- * 4. Settings, in a drawer: time zone and first day, study limits, imported
+ * 4. Settings, in a drawer: time zone and first day, study limits, rest
+ *    (days off, meal times, earliest and latest study times), imported
  *    calendars, plan history, and deleting everything.
  *
  * One `busy` flag (an intake action, an assistant turn or a schedule request
@@ -152,6 +153,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Bumped to open Settings straight at the Assistant section.
   const [assistantFocus, setAssistantFocus] = useState(0);
+  // Bumped to open Settings straight at the Rest section.
+  const [restFocus, setRestFocus] = useState(0);
   const [addOpen, setAddOpen] = useState(false);
   const [tab, setTab] = useState("plan");
   const [prefill, setPrefill] = useState(null);
@@ -874,6 +877,11 @@ export default function App() {
     setAssistantFocus((n) => n + 1);
   }
 
+  function openRestSettings() {
+    setSettingsOpen(true);
+    setRestFocus((n) => n + 1);
+  }
+
   function closeSettings() {
     setSettingsOpen(false);
     // Return focus to the opener only if nothing else took it meanwhile;
@@ -1117,6 +1125,7 @@ export default function App() {
                       onAsk={ask}
                       checkIns={checkIns}
                       onCheckedIn={recordCheckIn}
+                      onOpenRest={openRestSettings}
                     />
                   </section>
                 </ErrorBoundary>
@@ -1210,6 +1219,7 @@ export default function App() {
               run={run}
               onSaved={refresh}
               feedback={feedback}
+              restFocus={restFocus}
             />
           )}
           <BusyTimes

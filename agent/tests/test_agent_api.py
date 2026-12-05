@@ -13,7 +13,7 @@ import unittest
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -1790,10 +1790,17 @@ class ThirdReviewTests(AgentHarness):
 
 
 class StudyHoursTests(AgentHarness):
-    """Agent limit changes respect study hours saved through scheduling."""
+    """Agent limit changes respect study hours and rest saved through scheduling."""
+
+    REST: ClassVar[dict[str, Any]] = {
+        "days_off": ["sunday"],
+        "meals": [{"start": "12:00", "end": "13:00"}],
+        "no_study_after": "22:00",
+        "no_study_before": None,
+    }
 
     def setUp(self) -> None:
-        """Save a daily limit and study hours before any agent turn."""
+        """Save a daily limit, study hours and rest rules before any agent turn."""
         super().setUp()
         self.confirm()
         saved = self.client.put(
@@ -1805,6 +1812,8 @@ class StudyHoursTests(AgentHarness):
             },
         )
         self.assertEqual(saved.status_code, 200, saved.text)
+        rest = self.client.put("/api/scheduling/constraints/rest", json=self.REST)
+        self.assertEqual(rest.status_code, 200, rest.text)
 
     def apply_only_proposal(self, result: dict[str, Any]) -> dict[str, Any]:
         """Apply the turn's single proposal and return the saved limits."""
@@ -1835,6 +1844,8 @@ class StudyHoursTests(AgentHarness):
                     (after["study_start"], after["study_end"]),
                     ("09:00:00", "21:00:00"),
                 )
+                # Applied in one transaction on top of the saved rest rules.
+                self.assertEqual(after["rest"], self.REST)
         self.assertEqual(after["daily_max_minutes"], 120)
         self.assertEqual(len(after["blocked"]), 1)
 
