@@ -5,6 +5,26 @@ optional fourth on rest rules. The seed
 script writes inputs dated from the day it runs, so the demo never goes stale.
 Run it on the day of the demo (deadlines land 3 to 9 days out).
 
+## Core path (about 8 minutes)
+
+Everything marked **Optional** below can be skipped. For a 10 minute slot, do
+these seven steps and keep the rest for questions:
+
+1. **Scenario 1, steps 1-3:** drop the calendar and the syllabus, check the
+   four assignments.
+2. **Scenario 1, steps 4-5:** make the plan, approve it.
+3. **Scenario 2, steps 1-5** (`?demo=missed`): mark a session **Missed**, fit
+   the rest, read **About this plan**, approve.
+4. **Scenario 3, part B, steps 1-4** (`?demo=loaded`): the overload that does
+   not fit, the email asking for more time, then **Allow up to 6 h a day**.
+5. **Preview before you save** (`?demo=missed`): **Settings → Rest**, **Sunday**,
+   **Preview how this changes my week**, **Never mind**.
+6. **Relief touches:** the **This week** recap, then **Settings → Appearance**
+   (Dark, a palette).
+7. **Spanish:** **Settings → Language → Español**, then back.
+
+`ui/e2e/record-demo.spec.js` films exactly this path (see [Video](#video)).
+
 ```sh
 python -m scripts.demo --serve              # seed and serve on :8000
 python -m scripts.demo --rehearse           # headless check of all three, no server
@@ -30,6 +50,9 @@ opening another switches every tab of that browser to it. (Use a separate
 browser profile or a private window if you want two side by side.) The demo
 cookies are fixed and public, so the server only listens on `127.0.0.1`, and
 `--db-dir` files named `intake`, `plans` and `agent` `.sqlite3` are wiped on every run.
+Scenario URLs are never cached, so going back to an earlier one works. After
+switching, let the page finish loading; if it still shows the wrong workspace,
+reload once.
 
 ## Pre-demo checklist
 
@@ -120,13 +143,11 @@ refresh.**
    across a reload; after one, use **Replan, keeping what I can**, which is
    the same replan and is shown whenever the plan needs a refresh.
 4. Expected: status **Draft ready. Look it over, then approve it.** Most
-   upcoming sessions are unchanged; open **About this plan**: one line moves
-   the lines are mostly "added" lines for the missed work ("Problem Set 3: added
-   Mon, Dec 7, 2:30-3:00 PM."); depending on the hour, one line may instead move a
-   session ("... moved from ... because other changes needed that time."). The
-   **What changed from the previous version** list under the grid shows the
-   same changes.
-   The grid highlights the changes.
+   upcoming sessions are unchanged; open **About this plan**: the lines are
+   mostly "added" lines for the missed work ("Problem Set 3: added Mon, Dec 7,
+   2:30-3:00 PM."); depending on the hour, one line may instead move a session
+   ("... moved from ... because other changes needed that time."). The grid
+   marks the new sessions **New**.
 5. Select **Approve this plan** to finish.
 
 The rehearsal asserts this: nearly all upcoming sessions kept, missed work moved
@@ -186,8 +207,9 @@ saved; **Your assignments** lists four).
    "Your limit is 4 h a day now."). **Study from 7 AM to 11 PM** is also offered.
    The plan is remade automatically: **Here’s your plan**. Say: "One click and
    the limit is saved in Settings under **Study limits**."
-4. Instead, before step 3, note that **Which assignment?** already shows
-   **Take-Home Exam**, the one at risk (it can be changed), and select **Draft
+4. Instead, before step 3, note that **Which assignment?** starts on the one
+   the plan leaves shortest (here usually **Problem Set 3**, which shares the
+   Take-Home Exam's deadline); choose **Take-Home Exam**, then select **Draft
    an email asking for more time**. A
    dialog opens with an editable **Subject** and **Email** (a short, polite note
    with `[Instructor name]` and `[Your name]` to fill in, the real due date and
@@ -237,22 +259,33 @@ plan; the end-to-end suite runs it last and clears the rules afterwards).
    plan**, how much it borrowed and where. The rules stay saved for the next
    plan. Clear them in **Rest** afterwards.
 
-### Optional: preview before you save (what if)
+### Preview before you save, "what if" (core step 5)
 
 In the same `?demo=missed` workspace, before the Rest steps above (or after
 clearing the rules):
 
 1. Open **Settings → Rest** and tick **Sunday**, but do not save. Select
    **Preview how this changes my week (rest)**. Expected: **What this would do**
-   with a sentence such as "This would move ... Everything is still on time.",
-   and "Nothing is saved until you choose." Say: "Nothing has changed yet."
+   with a sentence such as "This would add 6 sessions on Mon, Thu, and Fri.
+   Everything is still on time." (or "This would not change your plan."), and
+   "Nothing is saved until you choose." Say: "Nothing has changed yet."
 2. Select **Never mind**. The preview closes; Sunday stays ticked in the form,
    but nothing is stored (the approved plan is unchanged until you save).
 3. Preview again and select **Save this change**. Expected: "Rest saved.
    Rechecking your plan." and then a new draft to look over. Clear the rule in
    **Rest** afterwards.
 
-### Optional: the Spanish interface
+### The weekly recap and appearance (core step 6)
+
+In `?demo=missed`, select **This week** (under **Your plan**): one calm
+sentence such as "This week you studied 30 minutes across 1 day. That's real
+progress.", never a scolding; **Dismiss** closes it. Then **Settings →
+Appearance**: pick **Dark** and a colour (**Green**, **Blue**, **Purple**,
+**Pink**); it applies at once and is kept on this device. Say: "The page is
+meant to feel like relief, so even the colours are yours to choose." Put it back
+with **Match system** and **Green**.
+
+### The Spanish interface (core step 7)
 
 In any workspace, open **Settings → Language** and select **Español**. Expected:
 the Settings panel, the headline, the weekly schedule and every button switch to
@@ -261,6 +294,33 @@ and the notes the server writes (the "About this plan" explanation, what-if
 summaries, the weekly recap) arrive in Spanish after the next refresh. Say: "The
 choice is kept on this device and overrides the browser's language." Select
 **Usar el de mi navegador** (Match my browser) to return to the default.
+
+Known limits, so they do not surprise you: the small review notes under each
+assignment in **Check details** ("Converted from ET ...") and the extension
+email stay in English, and so do the assignment titles, which come from the
+English syllabus.
+
+### Optional: offline and install
+
+After one visit the app keeps the plan on the device. With the network off
+(browser dev tools, **Offline**), reload: the plan still shows with a calm
+offline note and every write disabled. The browser's **Install** option adds it
+as an app (`ui/e2e/offline.spec.js` checks the offline part).
+
+## Video
+
+A silent screen recording of the core path (about 3 minutes, 1280x800) is
+made by `ui/e2e/record-demo.spec.js`. It is skipped by the normal E2E run and
+needs no model key. From `ui/`, with the virtual environment active:
+
+```sh
+RECORD_DEMO=1 E2E_PORT=8461 npx playwright test e2e/record-demo.spec.js
+ffmpeg -i /tmp/deadline-rescue-demo.webm -c:v libx264 -crf 26 -pix_fmt yuv420p \
+  -movflags +faststart /tmp/deadline-rescue-demo.mp4   # optional mp4
+```
+
+The `.webm` lands in `/tmp` (set `DEMO_VIDEO` to move it); it is not committed.
+The README screenshots come from `e2e/capture-screenshots.spec.js` the same way.
 
 ## No network / quota fallback
 

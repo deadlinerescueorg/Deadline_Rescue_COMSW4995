@@ -97,7 +97,9 @@ test("missed workspace: focus timer, recap, what-if, appearance, Spanish", async
 
   // What-if: preview a rest rule in Settings without saving it.
   await recapPage.getByRole("button", { name: "Settings" }).click();
-  await recapPage.getByRole("heading", { name: "Rest" }).scrollIntoViewIfNeeded();
+  await recapPage
+    .getByRole("heading", { name: "Rest" })
+    .scrollIntoViewIfNeeded();
   await recapPage.getByRole("checkbox", { name: "Sunday" }).check();
   await recapPage
     .getByRole("button", { name: "Preview how this changes my week (rest)" })
