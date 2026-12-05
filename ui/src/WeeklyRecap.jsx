@@ -17,6 +17,7 @@
  */
 import { useEffect, useId, useRef, useState } from "react";
 import { requestJson } from "./api.js";
+import { useI18n } from "./i18n/index.js";
 
 export const DISMISSED_KEY = "deadline-rescue:recap-dismissed-week";
 const ONE_WEEK_DAYS = 7;
@@ -60,6 +61,7 @@ function recapUrl(week) {
  * @param {(url: string) => Promise<object>} [props.load] Fetch JSON (tests).
  */
 export default function WeeklyRecap({ load = requestJson }) {
+  const { t } = useI18n();
   const headingId = useId();
   const headingRef = useRef(null);
   const linkRef = useRef(null);
@@ -141,14 +143,14 @@ export default function WeeklyRecap({ load = requestJson }) {
     return (
       <p className="recap-link">
         <button type="button" className="link" ref={linkRef} onClick={open}>
-          This week
+          {t("weeklyRecap.thisWeek")}
         </button>
       </p>
     );
   return (
     <section className="recap" aria-labelledby={headingId}>
       <h3 id={headingId} tabIndex={-1} ref={headingRef}>
-        {automatic ? "Your last week" : "Your week"}
+        {automatic ? t("weeklyRecap.lastWeek") : t("weeklyRecap.week")}
       </h3>
       <p className="recap__message">{shown.message}</p>
       {shown.details.length > 0 && (
@@ -164,7 +166,7 @@ export default function WeeklyRecap({ load = requestJson }) {
       )}
       <p className="recap__actions">
         <button type="button" className="secondary" onClick={close}>
-          Dismiss
+          {t("common.dismiss")}
         </button>
       </p>
     </section>

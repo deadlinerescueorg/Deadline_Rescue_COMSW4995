@@ -8,6 +8,8 @@
  * merged draft therefore remembers `origin`: the identity of the candidate
  * it came from, before any edits.
  */
+import { formatDate } from "./i18n/format.js";
+import { t } from "./i18n/index.js";
 import { newId } from "./time.js";
 
 /** Largest batch the confirm endpoint accepts (intake `MAX_TASKS`). */
@@ -68,23 +70,17 @@ export function mergeDrafts(existing, candidates) {
  * Describe the outcome of `mergeDrafts` for the student.
  *
  * @param {{added: number, duplicates: number, overflow: number}} result
- * @param {string} found Phrase for new candidates, e.g. "ready for review".
+ * @param {string} found Phrase for new candidates, e.g. "ready for review"
+ *   (already in the current language; it follows the count).
  * @returns {string}
  */
 export function mergeSummary({ added, duplicates, overflow }, found) {
   const parts = [];
-  if (added)
-    parts.push(`${added} assignment${added === 1 ? "" : "s"} ${found}.`);
-  if (duplicates)
-    parts.push(
-      `${duplicates} already in your review list ${duplicates === 1 ? "was" : "were"} skipped.`,
-    );
-  if (overflow)
-    parts.push(
-      `Review holds at most ${MAX_REVIEW} assignments at a time, so ${overflow} ` +
-        `${overflow === 1 ? "was" : "were"} not added. Save these first, ` +
-        "then add the rest.",
-    );
+  if (added) parts.push(t("drafts.merged", { count: added, found }));
+  if (duplicates) parts.push(t("drafts.duplicates", { count: duplicates }));
+  if (overflow) {
+    parts.push(t("drafts.overflow", { count: overflow, max: MAX_REVIEW }));
+  }
   return parts.join(" ");
 }
 
@@ -126,16 +122,9 @@ export function blankDraft() {
   };
 }
 
-const FALLBACK_NOTICE =
-  "The assistant couldn't read this, so the built-in reader was used.";
-// Short, kind reasons appended to the fallback notice for fixable cases.
-const FALLBACK_REASONS = {
-  rate_limited: "The assistant is busy right now.",
-  key_rejected: "Check your key in Settings → Assistant.",
-  settings: "Check your key in Settings → Assistant.",
-};
-const FLAGS_NOTICE =
-  "Parts of this document read like instructions; they were treated as text only.";
+// Short, kind reasons appended to the fallback notice for fixable cases:
+// the catalog has a `drafts.fallback.<code>` message for each of these.
+const FALLBACK_REASONS = new Set(["rate_limited", "key_rejected", "settings"]);
 
 /**
  * Sentences that tell the student how a document was read, from the parse
@@ -149,10 +138,12 @@ export function parseNotices(headers) {
   const notices = [];
   const fallback = headers.get("X-Intake-Fallback");
   if (fallback) {
-    notices.push(FALLBACK_NOTICE);
-    if (FALLBACK_REASONS[fallback]) notices.push(FALLBACK_REASONS[fallback]);
+    notices.push(t("drafts.fallback"));
+    if (FALLBACK_REASONS.has(fallback)) {
+      notices.push(t(`drafts.fallback.${fallback}`));
+    }
   }
-  if (headers.get("X-Intake-Flags")) notices.push(FLAGS_NOTICE);
+  if (headers.get("X-Intake-Flags")) notices.push(t("drafts.flags"));
   return notices;
 }
 
@@ -194,7 +185,7 @@ export function readSuggestion(suggested) {
   const [, year, month, day, time] = found;
   const when = new Date(Date.UTC(+year, +month - 1, +day));
   if (Number.isNaN(when.getTime()) || when.getUTCDate() !== +day) return null;
-  const label = when.toLocaleDateString("en-US", {
+  const label = formatDate(when, {
     month: "short",
     day: "numeric",
     year: "numeric",

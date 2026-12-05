@@ -8,23 +8,49 @@
  * "HH:MM" times or null. `PUT /api/scheduling/constraints/rest` replaces them
  * alone, revision-checked like the limits.
  */
+import { formatList } from "./i18n/format.js";
+import { t } from "./i18n/index.js";
 import { newId, timeOfDay } from "./time.js";
 
 export const REST = "/api/scheduling/constraints/rest";
 export const MAX_MEALS = 3;
-/** The one-tap "allow this once" offered when rest is why a plan won't fit. */
+
+/**
+ * The one-tap "allow this once" label offered when rest is why a plan won't
+ * fit, in the current language. Call it when rendering.
+ *
+ * @returns {string}
+ */
+export function allowRestOnceLabel() {
+  return t("rest.allowOnce");
+}
+
+/**
+ * @deprecated English only; kept so ScheduleDraft and InfeasibleHelp keep
+ * working until they call `allowRestOnceLabel()` instead.
+ */
 export const ALLOW_REST_ONCE = "Use some rest time, just this once";
 
-/** Weekdays as the API names them, Monday first, with display names. */
+/** Weekdays as the API names them, Monday first. */
 export const WEEKDAYS = [
-  ["monday", "Mon", "Monday"],
-  ["tuesday", "Tue", "Tuesday"],
-  ["wednesday", "Wed", "Wednesday"],
-  ["thursday", "Thu", "Thursday"],
-  ["friday", "Fri", "Friday"],
-  ["saturday", "Sat", "Saturday"],
-  ["sunday", "Sun", "Sunday"],
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
 ];
+
+/** A weekday's short label ("Mon" / "Lun") for the day chips. */
+export function weekdayShort(day) {
+  return t(`rest.weekday.${day}.short`);
+}
+
+/** A weekday's full name ("Monday" / "Lunes"), read aloud by screen readers. */
+export function weekdayName(day) {
+  return t(`rest.weekday.${day}.name`);
+}
 
 /** Meal windows offered when the student adds one, in this order. */
 export const MEAL_DEFAULTS = [
@@ -42,7 +68,7 @@ function hhmm(value) {
 export function toRestForm(rest) {
   const days = Array.isArray(rest?.days_off) ? rest.days_off : [];
   return {
-    daysOff: WEEKDAYS.map(([day]) => day).filter((day) => days.includes(day)),
+    daysOff: WEEKDAYS.filter((day) => days.includes(day)),
     meals: (Array.isArray(rest?.meals) ? rest.meals : []).map((m) => ({
       key: newId(),
       start: hhmm(m?.start),
@@ -72,25 +98,27 @@ export function toRestBody(form, revision) {
  */
 export function restSummary(form) {
   const parts = [];
-  const names = WEEKDAYS.filter(([day]) => form.daysOff.includes(day)).map(
-    ([, , name]) => `${name}s`,
+  const names = WEEKDAYS.filter((day) => form.daysOff.includes(day)).map(
+    (day) => t(`rest.weekday.${day}.plural`),
   );
-  if (names.length) parts.push(`${listWords(names)} off`);
+  if (names.length)
+    parts.push(t("rest.summary.daysOff", { days: formatList(names) }));
   if (form.meals.length) {
-    const meals = form.meals.map(
-      (m) => `${timeOfDay(m.start)}–${timeOfDay(m.end)}`,
+    const meals = form.meals.map((m) =>
+      t("rest.summary.mealRange", {
+        start: timeOfDay(m.start),
+        end: timeOfDay(m.end),
+      }),
     );
-    parts.push(`meals at ${listWords(meals)}`);
+    parts.push(t("rest.summary.meals", { times: formatList(meals) }));
   }
-  if (form.before) parts.push(`nothing before ${timeOfDay(form.before)}`);
-  if (form.after) parts.push(`nothing after ${timeOfDay(form.after)}`);
-  return parts.length ? `${capitalize(listWords(parts))}.` : null;
-}
-
-/** Join items as "a", "a and b" or "a, b, and c". */
-function listWords(items) {
-  if (items.length <= 2) return items.join(" and ");
-  return `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
+  if (form.before)
+    parts.push(t("rest.summary.before", { time: timeOfDay(form.before) }));
+  if (form.after)
+    parts.push(t("rest.summary.after", { time: timeOfDay(form.after) }));
+  return parts.length
+    ? t("rest.summary.sentence", { parts: capitalize(formatList(parts)) })
+    : null;
 }
 
 function capitalize(text) {

@@ -15,13 +15,14 @@ import {
   requestJson,
   requestNoContent,
 } from "./api.js";
+import { t, useI18n } from "./i18n/index.js";
 
 const DOCUMENTS = `${BASE}/documents`;
 
 /** "3 pages" / "1 page", with the course when known. */
 function detail(doc) {
   const pages = Number.isInteger(doc.pages) ? doc.pages : 1;
-  const parts = [`${pages} page${pages === 1 ? "" : "s"}`];
+  const parts = [t("savedDocuments.pages", { count: pages })];
   if (typeof doc.course === "string" && doc.course) parts.unshift(doc.course);
   return parts.join(" · ");
 }
@@ -38,6 +39,8 @@ function documentList(items) {
  * @param {boolean} [props.disabled] Lock deletion while the page is busy.
  */
 export default function SavedDocuments({ disabled = false }) {
+  // Subscribes to language changes; `detail` above calls the module-level `t`.
+  useI18n();
   const titleId = useId();
   const [state, setState] = useState("loading"); // loading | ready | hidden | failed
   const [documents, setDocuments] = useState([]);
@@ -67,28 +70,25 @@ export default function SavedDocuments({ disabled = false }) {
   }, []);
 
   async function remove(doc) {
-    const ok = window.confirm(
-      `Delete the saved text of “${doc.name}”? Your assignments stay, but the ` +
-        "assistant can no longer quote this document.",
-    );
+    const ok = window.confirm(t("savedDocuments.confirm", { name: doc.name }));
     if (!ok) return;
     setWorking(true);
     setError("");
-    setStatus("Working…");
+    setStatus(t("savedDocuments.working"));
     try {
       await requestNoContent(`${DOCUMENTS}/${encodeURIComponent(doc.id)}`, {
         method: "DELETE",
         headers: CSRF_HEADERS,
       });
       setDocuments((current) => current.filter((d) => d.id !== doc.id));
-      setStatus(`Deleted the saved text of “${doc.name}”.`);
+      setStatus(t("savedDocuments.deleted", { name: doc.name }));
     } catch (e) {
       if (e?.status === 404) {
         setDocuments((current) => current.filter((d) => d.id !== doc.id));
-        setStatus(`“${doc.name}” was already deleted.`);
+        setStatus(t("savedDocuments.alreadyDeleted", { name: doc.name }));
       } else {
         setStatus("");
-        setError(e?.message || "Something went wrong. Try again.");
+        setError(e?.message || t("savedDocuments.failedGeneric"));
       }
     } finally {
       setWorking(false);
@@ -98,20 +98,18 @@ export default function SavedDocuments({ disabled = false }) {
   if (state === "hidden") return null;
   return (
     <section aria-labelledby={titleId} className="panel saved-documents">
-      <h2 id={titleId}>Saved documents</h2>
-      <p className="hint">
-        When you save assignments from a PDF or pasted text, its text is kept
-        here so the assistant can answer questions with quotes. Delete a
-        document any time; your assignments stay.
-      </p>
-      {state === "loading" && <p className="hint">Checking…</p>}
+      <h2 id={titleId}>{t("savedDocuments.title")}</h2>
+      <p className="hint">{t("savedDocuments.hint")}</p>
+      {state === "loading" && (
+        <p className="hint">{t("savedDocuments.checking")}</p>
+      )}
       {state === "failed" && (
         <p role="alert" className="error">
           {error}
         </p>
       )}
       {state === "ready" && documents.length === 0 && (
-        <p className="hint">Nothing saved yet.</p>
+        <p className="hint">{t("savedDocuments.empty")}</p>
       )}
       {documents.length > 0 && (
         <ul className="saved-list">
@@ -125,10 +123,10 @@ export default function SavedDocuments({ disabled = false }) {
                 type="button"
                 className="link"
                 disabled={disabled || working}
-                aria-label={`Delete document ${doc.name}`}
+                aria-label={t("savedDocuments.deleteLabel", { name: doc.name })}
                 onClick={() => remove(doc)}
               >
-                Delete document
+                {t("savedDocuments.delete")}
               </button>
             </li>
           ))}

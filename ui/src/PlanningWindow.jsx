@@ -12,6 +12,7 @@
  * its window change underneath it.
  */
 import { memo, useId, useState } from "react";
+import { useI18n } from "./i18n/index.js";
 import { zoneCity, zoneName } from "./plan.js";
 import {
   isListedZone,
@@ -58,6 +59,7 @@ export default function PlanningWindow({
   onStartDate,
   disabled = false,
 }) {
+  const { t, lang } = useI18n();
   const listId = useId();
   const errorId = useId();
   const [text, setText] = useState(timeZone);
@@ -100,10 +102,10 @@ export default function PlanningWindow({
   const range = windowRange(startDate);
   return (
     <fieldset className="planning-window" disabled={disabled}>
-      <legend>When and where you plan</legend>
+      <legend>{t("planningWindow.legend")}</legend>
       <div className="fields">
         <label>
-          Time zone
+          {t("planningWindow.timeZone")}
           <input
             required
             value={text}
@@ -117,7 +119,7 @@ export default function PlanningWindow({
           />
         </label>
         <label>
-          Plans start on
+          {t("planningWindow.startsOn")}
           <input
             required
             type="date"
@@ -127,18 +129,17 @@ export default function PlanningWindow({
           />
         </label>
       </div>
-      {suggest && <ZoneOptions id={listId} />}
+      {/* Keyed by language: the zone names in the labels are translated. */}
+      {suggest && <ZoneOptions key={lang} id={listId} />}
       {invalid && (
         <p id={errorId} className="error">
-          “{text}” is not a time zone this browser knows. Pick one from the
-          list, for example America/New_York. Still planning in{" "}
-          {zoneName(timeZone)}.
+          {t("planningWindow.invalid", { text, zone: zoneName(timeZone) })}
         </p>
       )}
       <p className="hint">
         {range
-          ? `${zoneName(timeZone)}. Each plan covers two weeks: ${range}.`
-          : "Choose the first day to plan."}
+          ? t("planningWindow.range", { zone: zoneName(timeZone), range })
+          : t("planningWindow.chooseDay")}
       </p>
     </fieldset>
   );

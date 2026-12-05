@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import AgentChat from "./AgentChat.jsx";
 import App from "./App.jsx";
 import AssistantSettings from "./AssistantSettings.jsx";
+import { requestLanguage } from "./i18n/language.js";
 import { loadModelKey, STORAGE_KEY } from "./modelKey.js";
 
 const SENTINEL = "SENTINEL-ui-key-0000";
@@ -148,6 +149,7 @@ describe("Settings → Assistant", () => {
       "X-Model-Provider": "gemini",
       "X-Model-Name": "gemini-3-flash-preview",
       "X-Model-Key": SENTINEL,
+      "X-Chat-Language": requestLanguage(),
     });
     expect(markupWithoutKeyInput()).not.toContain(SENTINEL);
   });
@@ -253,7 +255,7 @@ describe("assistant chat key", () => {
       "X-Model-Provider": "openrouter",
       "X-Model-Name": "qwen/qwen3-coder:free",
       "X-Model-Key": SENTINEL,
-      "X-Chat-Language": navigator.language,
+      "X-Chat-Language": requestLanguage(),
     });
     await userEvent.click(
       screen.getByRole("button", { name: "Open Settings" }),

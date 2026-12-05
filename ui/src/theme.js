@@ -10,22 +10,37 @@
  * `public/theme-init.js` applies the saved choice before first paint and must
  * accept the same ids as `MODES` and `PALETTES` (theme.test.js checks it).
  */
+import { t } from "./i18n/index.js";
 
 export const THEME_KEY = "deadline-rescue:theme";
 
+/**
+ * One choice in a list: a stable `id` and a `label` in the current language.
+ * `label` is a getter, so it is translated each time it is read, never once
+ * at import.
+ */
+function choice(id, labelKey) {
+  return {
+    id,
+    get label() {
+      return t(labelKey);
+    },
+  };
+}
+
 /** Light/dark modes, in the order Settings shows them. */
 export const MODES = [
-  { id: "system", label: "Match system" },
-  { id: "light", label: "Light" },
-  { id: "dark", label: "Dark" },
+  choice("system", "appearance.mode.system"),
+  choice("light", "appearance.mode.light"),
+  choice("dark", "appearance.mode.dark"),
 ];
 
 /** Colour palettes, in the order Settings shows them; Green is the default. */
 export const PALETTES = [
-  { id: "green", label: "Green" },
-  { id: "blue", label: "Blue" },
-  { id: "purple", label: "Purple" },
-  { id: "pink", label: "Pink" },
+  choice("green", "appearance.palette.green"),
+  choice("blue", "appearance.palette.blue"),
+  choice("purple", "appearance.palette.purple"),
+  choice("pink", "appearance.palette.pink"),
 ];
 
 /** @typedef {{mode: string, palette: string}} Theme */

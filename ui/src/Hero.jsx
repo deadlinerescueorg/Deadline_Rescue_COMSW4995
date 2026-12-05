@@ -7,6 +7,7 @@
  * "Let's get you a plan." on an empty workspace to "You're on track." once
  * a plan is approved. When a plan exists it also names the next session.
  */
+import { useI18n } from "./i18n/index.js";
 import {
   cleanTitle,
   clockRange,
@@ -42,6 +43,7 @@ export default function Hero({
   canPlan,
   addVisible = false,
 }) {
+  const { t, tRich } = useI18n();
   const now = new Date();
   const { title, detail, action } = summary({
     ready,
@@ -56,7 +58,7 @@ export default function Hero({
     phase === "approved" || phase === "draft" || phase === "triage"
       ? nextBlock(planState.sessions, now)
       : null;
-  const nextTask = next && tasks.find((t) => t.id === next.task_id);
+  const nextTask = next && tasks.find((task) => task.id === next.task_id);
   const color = next ? (colorSlots(tasks).get(next.task_id) ?? 0) : 0;
   return (
     <div className="hero">
@@ -74,10 +76,15 @@ export default function Hero({
             aria-hidden="true"
           />
           <span>
-            Next:{" "}
-            <strong>{cleanTitle(nextTask?.title) || "Study session"}</strong>,{" "}
-            {relativeDay(next.start, timeZone, now)}{" "}
-            {clockRange(next.start, next.end, timeZone)}
+            {tRich("hero.next", {
+              title: (
+                <strong>
+                  {cleanTitle(nextTask?.title) || t("hero.studySession")}
+                </strong>
+              ),
+              day: relativeDay(next.start, timeZone, now),
+              time: clockRange(next.start, next.end, timeZone),
+            })}
           </span>
         </p>
       )}
@@ -90,17 +97,17 @@ export default function Hero({
               disabled={!canPlan}
               onClick={onPlan}
             >
-              {phase === "stale" ? "Replan" : "Make my plan"}
+              {phase === "stale" ? t("hero.replan") : t("hero.makePlan")}
             </button>
           )}
           {action === "add" && !addVisible && (
             <button type="button" className="primary-large" onClick={onAdd}>
-              Add an assignment
+              {t("hero.addAssignment")}
             </button>
           )}
           {action === "review" && (
             <button type="button" className="primary-large" onClick={onReview}>
-              Check the details
+              {t("hero.checkDetails")}
             </button>
           )}
         </div>

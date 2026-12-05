@@ -1,0 +1,55 @@
+/** Spanish text for the "Check details" review list (`ReviewDrafts.jsx`). */
+export default {
+  "reviewDrafts.full":
+    "La revisión admite como máximo {max} tareas a la vez. Guarda estas antes de agregar más.",
+  "reviewDrafts.heading": "Tarea {number}",
+  "reviewDrafts.fromFile": "de {source}",
+  "reviewDrafts.fromPage": "de {source}, página {page}",
+  "reviewDrafts.discard": "Descartar",
+  "reviewDrafts.discardLabel": "Descartar la tarea {number}",
+  "reviewDrafts.titleLabel": "Título de la tarea",
+  "reviewDrafts.course": "Clase",
+  "reviewDrafts.due": "Entrega",
+  "reviewDrafts.dueUnclear":
+    "El texto no lo decía con claridad. ¿Cuándo es la entrega?",
+  "reviewDrafts.useDate": "Usar esta fecha ({date})",
+  "reviewDrafts.noTime": "No se indicó la hora, así que empieza a las {time}.",
+  "reviewDrafts.timeNeeded": "Tiempo necesario (horas)",
+  "reviewDrafts.roughGuess": "Una idea aproximada está bien.",
+  "reviewDrafts.quickLabel": "Estimaciones rápidas para la tarea {number}",
+  "reviewDrafts.quickGuess": "Cálculo rápido:",
+  "reviewDrafts.hours": { one: "{count} hora", other: "{count} horas" },
+  "reviewDrafts.priority": "Prioridad",
+  "reviewDrafts.priority.low": "Baja",
+  "reviewDrafts.priority.normal": "Normal",
+  "reviewDrafts.priority.high": "Alta",
+  "reviewDrafts.priorityName.low": "baja",
+  "reviewDrafts.priorityName.normal": "normal",
+  "reviewDrafts.priorityName.high": "alta",
+  "reviewDrafts.suggested":
+    "Sugerencia: prioridad {priority} — “{quote}” ({where})",
+  "reviewDrafts.usePriority": "Usar prioridad {priority}",
+  "reviewDrafts.usePriorityLabel":
+    "Usar prioridad {priority} para la tarea {number}",
+  "reviewDrafts.whereFile": "{source}, página {page}",
+  "reviewDrafts.wherePasted": "texto pegado",
+  "reviewDrafts.basis": "{category}: {percent} % de la calificación.",
+  "reviewDrafts.basisShared":
+    "{category}: {percent} % de la calificación, repartido entre {items} tareas ({each} % cada una).",
+  "reviewDrafts.examOrQuiz": "Examen o prueba",
+  "reviewDrafts.looksLikeExam": "Parece un examen (“{word}”)",
+  "reviewDrafts.markExamLabel": "Marcar la tarea {number} como examen",
+  "reviewDrafts.markExam": "Marcar como examen",
+  "reviewDrafts.reader.assistant": "Leído por el asistente",
+  "reviewDrafts.reader.built-in": "Leído por el lector integrado",
+  "reviewDrafts.whereFrom": "Ver de dónde salió esto",
+  "reviewDrafts.fromDocument": "Del documento",
+  "reviewDrafts.save": {
+    one: "Guardar {count} tarea",
+    other: "Guardar {count} tareas",
+  },
+  "reviewDrafts.addByHand": "Agregar una a mano",
+  "reviewDrafts.incomplete":
+    "Primero completa cada fecha de entrega y el tiempo necesario; luego haz la vista previa.",
+  "reviewDrafts.previewContext": "tareas nuevas",
+};

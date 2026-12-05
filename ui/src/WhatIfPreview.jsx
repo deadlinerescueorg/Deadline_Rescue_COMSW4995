@@ -16,6 +16,7 @@
  */
 import { useEffect, useId, useRef, useState } from "react";
 import { json, requestJson } from "./api.js";
+import { useI18n } from "./i18n/index.js";
 
 export const WHAT_IF = "/api/scheduling/what-if";
 
@@ -45,10 +46,11 @@ export default function WhatIfPreview({
   onSave,
   disabled = false,
   resetKey = "",
-  label = "Preview how this changes my week",
+  label,
   context = "",
   onConflict,
 }) {
+  const { t } = useI18n();
   const headingId = useId();
   const [state, setState] = useState(IDLE);
   const button = useRef(null);
@@ -114,7 +116,7 @@ export default function WhatIfPreview({
         disabled={disabled || state.phase === "loading"}
         onClick={preview}
       >
-        {label}
+        {label ?? t("whatIf.preview")}
         {context && (
           <>
             {" "}
@@ -123,7 +125,7 @@ export default function WhatIfPreview({
         )}
       </button>
       <p className="notice" role="status">
-        {state.phase === "loading" ? "Working out your week…" : ""}
+        {state.phase === "loading" ? t("whatIf.working") : ""}
       </p>
       {state.phase === "error" && (
         <p className="error" role="alert">
@@ -136,12 +138,12 @@ export default function WhatIfPreview({
           aria-labelledby={headingId}
         >
           <h3 id={headingId} tabIndex={-1} ref={heading}>
-            What this would do
+            {t("whatIf.heading")}
           </h3>
           <p className="whatif__summary">{result.summary}</p>
           {lines.length > 0 && (
             <details>
-              <summary>See the details</summary>
+              <summary>{t("whatIf.details")}</summary>
               <ul className="whatif__lines">
                 {lines.map((line, i) => (
                   <li key={`${i}-${line}`}>{line}</li>
@@ -149,10 +151,10 @@ export default function WhatIfPreview({
               </ul>
             </details>
           )}
-          <p className="hint">Nothing is saved until you choose.</p>
+          <p className="hint">{t("whatIf.nothingSaved")}</p>
           <div className="actions">
             <button type="button" disabled={disabled} onClick={save}>
-              Save this change
+              {t("whatIf.save")}
             </button>
             <button
               type="button"
@@ -160,7 +162,7 @@ export default function WhatIfPreview({
               disabled={disabled}
               onClick={discard}
             >
-              Never mind
+              {t("whatIf.neverMind")}
             </button>
           </div>
         </section>

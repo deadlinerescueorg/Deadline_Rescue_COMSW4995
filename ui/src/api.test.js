@@ -1,7 +1,10 @@
+// @vitest-environment jsdom
 /** Unit tests for the intake API client. */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { saveLanguagePreference } from "./i18n/language.js";
 import {
   CSRF_HEADERS,
+  LANGUAGE_HEADER,
   api,
   isMissingRoute,
   json,
@@ -10,6 +13,9 @@ import {
   requestJsonWithHeaders,
   requestNoContent,
 } from "./api.js";
+
+/** The language header every request carries by default. */
+const LANGUAGE = { [LANGUAGE_HEADER]: "en-US" };
 
 /** Stub `fetch` to answer with `body` (a string is sent verbatim). */
 function respond(status, body, contentType = "application/json") {
@@ -28,7 +34,9 @@ describe("api", () => {
   it("returns the parsed body and prefixes the base path", async () => {
     const fetchMock = respond(200, { tasks: [], busy: [] });
     await expect(api("/workspace")).resolves.toEqual({ tasks: [], busy: [] });
-    expect(fetchMock).toHaveBeenCalledWith("/api/intake/workspace", undefined);
+    expect(fetchMock).toHaveBeenCalledWith("/api/intake/workspace", {
+      headers: LANGUAGE,
+    });
   });
 
   it("surfaces the server's detail message", async () => {
@@ -128,7 +136,7 @@ describe("requestNoContent", () => {
     ).resolves.toBeUndefined();
     expect(fetchMock).toHaveBeenCalledWith("/api/intake/tasks/a", {
       method: "DELETE",
-      headers: CSRF_HEADERS,
+      headers: { ...CSRF_HEADERS, ...LANGUAGE },
     });
   });
 
@@ -162,6 +170,7 @@ describe("CSRF header", () => {
       headers: {
         "Content-Type": "application/json",
         "X-Requested-With": "deadline-rescue",
+        ...LANGUAGE,
       },
       body: '{"a":1}',
     });
@@ -172,7 +181,7 @@ describe("CSRF header", () => {
     expect(fetchMock.mock.lastCall[1]).toEqual({
       method: "POST",
       body,
-      headers: CSRF_HEADERS,
+      headers: { ...CSRF_HEADERS, ...LANGUAGE },
     });
   });
 
@@ -180,7 +189,10 @@ describe("CSRF header", () => {
     const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
     await requestNoContent("/api/intake/workspace", { method: "delete" });
-    expect(fetchMock.mock.lastCall[1].headers).toEqual(CSRF_HEADERS);
+    expect(fetchMock.mock.lastCall[1].headers).toEqual({
+      ...CSRF_HEADERS,
+      ...LANGUAGE,
+    });
     await requestNoContent("/api/scheduling/versions/v1/approve", {
       method: "POST",
       headers: new Headers({ Accept: "application/json" }),
@@ -188,6 +200,7 @@ describe("CSRF header", () => {
     expect(fetchMock.mock.lastCall[1].headers).toEqual({
       accept: "application/json",
       ...CSRF_HEADERS,
+      ...LANGUAGE,
     });
   });
 
@@ -196,9 +209,77 @@ describe("CSRF header", () => {
     await api("/workspace");
     await api("/workspace", { method: "GET" });
     expect(fetchMock.mock.calls.map((call) => call[1])).toEqual([
-      undefined,
-      { method: "GET" },
+      { headers: LANGUAGE },
+      { method: "GET", headers: LANGUAGE },
     ]);
+  });
+});
+
+describe("language header", () => {
+  afterEach(() => saveLanguagePreference("auto"));
+
+  it("rides on every request, reads and writes alike", async () => {
+    const fetchMock = respond(200, { ok: true });
+    await api("/workspace");
+    await api("/confirm", json({}));
+    await requestJsonWithHeaders("/x");
+    for (const call of fetchMock.mock.calls) {
+      expect(call[1].headers[LANGUAGE_HEADER]).toBe("en-US");
+    }
+    const noContent = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", noContent);
+    await requestNoContent("/x", { method: "DELETE" });
+    expect(noContent.mock.lastCall[1].headers[LANGUAGE_HEADER]).toBe("en-US");
+  });
+
+  it("sends an explicit choice, even over a Spanish browser", async () => {
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["es-MX"]);
+    const fetchMock = respond(200, { ok: true });
+    await api("/workspace");
+    expect(fetchMock.mock.lastCall[1].headers[LANGUAGE_HEADER]).toBe("es-MX");
+    saveLanguagePreference("en");
+    await api("/workspace");
+    expect(fetchMock.mock.lastCall[1].headers[LANGUAGE_HEADER]).toBe("en");
+    saveLanguagePreference("es");
+    await api("/workspace", { headers: { [LANGUAGE_HEADER]: "stale" } });
+    expect(fetchMock.mock.lastCall[1].headers[LANGUAGE_HEADER]).toBe("es");
+    vi.restoreAllMocks();
+  });
+});
+
+describe("error text in Spanish", () => {
+  afterEach(() => saveLanguagePreference("auto"));
+
+  it("builds validation, size and rate-limit messages in Spanish", async () => {
+    saveLanguagePreference("es");
+    respond(422, {
+      detail: [{ loc: ["body", "tasks", 1, "due"], msg: "Bad date" }],
+    });
+    await expect(api("/confirm")).rejects.toThrow(
+      "Fecha de entrega (tarea 2): Bad date.",
+    );
+    respond(413, {});
+    await expect(api("/x")).rejects.toThrow(
+      "El archivo es demasiado grande para subirlo.",
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response("{}", { status: 429, headers: { "Retry-After": "7" } }),
+      ),
+    );
+    await expect(api("/x")).rejects.toThrow(
+      "Hay demasiadas solicitudes. Inténtalo de nuevo en 7 segundos.",
+    );
+    respond(500, {});
+    await expect(api("/x")).rejects.toThrow(
+      "El servidor no pudo completar la solicitud.",
+    );
+    respond(200, "<html>", "text/html");
+    await expect(requestCalendar("/c.ics")).rejects.toThrow(
+      "El servidor no devolvió un archivo de calendario.",
+    );
   });
 });
 

@@ -7,6 +7,7 @@
  * problem so a form can focus the field that needs attention.
  */
 
+import { t } from "./i18n/index.js";
 import { requestLanguage } from "./i18n/language.js";
 import { noteResponse } from "./offline.js";
 
@@ -26,34 +27,13 @@ export const CSRF_HEADERS = Object.freeze({
 // Methods that only read; every other method gets `CSRF_HEADERS`.
 const SAFE_METHODS = new Set(["GET", "HEAD"]);
 
-const SERVER_ERROR =
-  "The server could not complete the request. Please try again.";
+// Student-facing text lives in the `api.*` catalog keys (i18n/en/api.js) and
+// is looked up when an error is built, so it follows the chosen language.
+const serverError = () => t("api.serverError");
 
-// Student-facing names for request fields that FastAPI reports in `loc`.
-const FIELD_NAMES = {
-  title: "Assignment",
-  course: "Course",
-  due: "Due date",
-  minutes: "Time needed",
-  priority: "Priority",
-  source: "Source",
-  page: "Page",
-  excerpt: "Excerpt",
-  timezone: "Time zone",
-  text: "Assignment instructions",
-  file: "File",
-  start: "Start",
-  end: "End",
-  label: "Label",
-  entry_id: "Work entry",
-  daily_max_minutes: "Daily study limit",
-  study_start: "Study hours start",
-  study_end: "Study hours end",
-  start_date: "First day",
-  message: "Message",
-};
-// Collections whose items are numbered for the student ("task 2").
-const ITEM_NAMES = { tasks: "task", blocked: "blocked period" };
+// Collections whose items are numbered for the student ("task 2"); each has
+// an `api.item.<collection>` key.
+const ITEM_COLLECTIONS = new Set(["tasks", "blocked"]);
 
 /**
  * Request headers that carry the student's own model key to the agent.
@@ -99,7 +79,7 @@ export function api(path, options) {
 export async function requestJson(path, options) {
   const res = await checkedResponse(path, options);
   const body = await responseJson(res);
-  if (body === null) throw Error(SERVER_ERROR);
+  if (body === null) throw Error(serverError());
   return body;
 }
 
@@ -115,7 +95,7 @@ export async function requestJson(path, options) {
 export async function requestJsonWithHeaders(path, options) {
   const res = await checkedResponse(path, options);
   const body = await responseJson(res);
-  if (body === null) throw Error(SERVER_ERROR);
+  if (body === null) throw Error(serverError());
   return { body, headers: res.headers };
 }
 
@@ -141,7 +121,7 @@ export async function requestCalendar(path, options) {
   const res = await checkedResponse(path, options);
   const contentType = res.headers.get("Content-Type")?.split(";")[0];
   if (contentType?.trim().toLowerCase() !== "text/calendar") {
-    throw Error("The server did not return a calendar file.");
+    throw Error(t("api.noCalendar"));
   }
   return res.blob();
 }
@@ -230,25 +210,37 @@ function fieldLabel(loc) {
   const items = [];
   path.forEach((part, index) => {
     if (typeof part === "number") {
-      const item = ITEM_NAMES[path[index - 1]] ?? "item";
-      items.push(`${item} ${part + 1}`);
-    } else if (!ITEM_NAMES[part]) {
-      field = FIELD_NAMES[part] ?? part.replaceAll("_", " ");
+      const collection = path[index - 1];
+      const item = t(
+        `api.item.${ITEM_COLLECTIONS.has(collection) ? collection : "other"}`,
+      );
+      items.push(t("api.itemNumber", { item, number: part + 1 }));
+    } else if (!ITEM_COLLECTIONS.has(part)) {
+      field = fieldName(part);
     }
   });
   if (!field && items.length) {
     const [first, ...rest] = items;
     return [first[0].toUpperCase() + first.slice(1), ...rest].join(", ");
   }
-  return items.length ? `${field} (${items.join(", ")})` : field;
+  return items.length
+    ? t("api.fieldWithItems", { field, items: items.join(", ") })
+    : field;
+}
+
+/** Student-facing name of a request field; unknown ones read as plain words. */
+function fieldName(part) {
+  const key = `api.field.${part}`;
+  const name = t(key);
+  return name === key ? part.replaceAll("_", " ") : name;
 }
 
 /** Turn one validation problem into "Field (task 2): message". */
 function describeProblem({ loc, msg }) {
   // Pydantic prefixes custom validator messages with "Value error, ".
-  const text = msg.replace(/^Value error, /, "") || "Invalid value";
+  const text = msg.replace(/^Value error, /, "") || t("api.invalidValue");
   const where = fieldLabel(loc);
-  return where ? `${where}: ${text}` : text;
+  return where ? t("api.problem", { where, text }) : text;
 }
 
 /** Choose a student-facing message for a failed response. */
@@ -258,19 +250,19 @@ function failure(status, body, headers) {
   if (status === 422 && problems.length) {
     const shown = problems.slice(0, 3).map(describeProblem);
     if (problems.length > shown.length)
-      shown.push(`and ${problems.length - shown.length} more`);
+      shown.push(t("api.andMore", { count: problems.length - shown.length }));
     const text = shown.join("; ");
     return /[.!?]$/.test(text) ? text : `${text}.`;
   }
-  if (status === 413) return "The file is too large to upload.";
+  if (status === 413) return t("api.tooLarge");
   if (status === 429) {
     const wait = Number(headers?.get("Retry-After"));
     return wait > 0
-      ? `Too many requests. Try again in ${wait} seconds.`
-      : "Too many requests. Try again shortly.";
+      ? t("api.rateLimitedWait", { seconds: wait })
+      : t("api.rateLimited");
   }
-  if (status >= 500) return SERVER_ERROR;
-  return "Check the required fields and try again.";
+  if (status >= 500) return serverError();
+  return t("api.checkFields");
 }
 
 /**

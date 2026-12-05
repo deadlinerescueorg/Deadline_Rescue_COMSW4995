@@ -18,6 +18,7 @@
  */
 import { useEffect, useId, useRef, useState } from "react";
 import { json, requestJson } from "./api.js";
+import { useI18n } from "./i18n/index.js";
 import {
   MAX_MEALS,
   MEAL_DEFAULTS,
@@ -26,6 +27,8 @@ import {
   restSummary,
   toRestBody,
   toRestForm,
+  weekdayName,
+  weekdayShort,
 } from "./rest.js";
 import SectionStatus from "./SectionStatus.jsx";
 import WhatIfPreview from "./WhatIfPreview.jsx";
@@ -33,10 +36,6 @@ import { newId } from "./time.js";
 
 const DEFAULT_AFTER = "22:00";
 const DEFAULT_BEFORE = "08:00";
-
-/** Shown after a save lost a race with another tab; the editor is reloaded. */
-const CHANGED_ELSEWHERE =
-  "Your rest settings changed in another tab — here’s the latest. Check them and save again if you still want to.";
 
 /**
  * @param {object} props
@@ -70,6 +69,7 @@ export default function RestSettings({
   timeZone,
   onReplan,
 }) {
+  const { t } = useI18n();
   const ids = useId();
   const titleId = `${ids}-title`;
   const heading = useRef(null);
@@ -90,9 +90,7 @@ export default function RestSettings({
   function toggleDay(day, on) {
     setForm((f) => ({
       ...f,
-      daysOff: WEEKDAYS.map(([d]) => d).filter((d) =>
-        d === day ? on : f.daysOff.includes(d),
-      ),
+      daysOff: WEEKDAYS.filter((d) => (d === day ? on : f.daysOff.includes(d))),
     }));
   }
 
@@ -127,12 +125,12 @@ export default function RestSettings({
           const latest = await requestJson("/api/scheduling/constraints");
           setForm(toRestForm(latest?.rest));
           onReloaded(latest);
-          throw new Error(CHANGED_ELSEWHERE, { cause: e });
+          throw new Error(t("rest.changedElsewhere"), { cause: e });
         }
         setForm(toRestForm(record?.rest ?? body));
         await onSaved(record);
-        if (replan && onReplan?.()) return "Rest saved. Rechecking your plan.";
-        return "Rest saved. Your next plan keeps this time free.";
+        if (replan && onReplan?.()) return t("rest.savedReplan");
+        return t("rest.saved");
       },
       (error) => {
         if (!error) return heading.current;
@@ -155,12 +153,9 @@ export default function RestSettings({
   return (
     <section aria-labelledby={titleId} className="panel rest-settings">
       <h2 id={titleId} ref={heading} tabIndex={-1}>
-        Rest
+        {t("rest.title")}
       </h2>
-      <p className="hint">
-        Time your plans always keep free, so you can rest without falling
-        behind. Times are your local time.
-      </p>
+      <p className="hint">{t("rest.hint")}</p>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -168,11 +163,11 @@ export default function RestSettings({
         }}
       >
         <fieldset disabled={disabled}>
-          <legend className="visually-hidden">Rest</legend>
+          <legend className="visually-hidden">{t("rest.title")}</legend>
           <fieldset className="days-off">
-            <legend>Days off</legend>
+            <legend>{t("rest.daysOff")}</legend>
             <div className="day-toggles">
-              {WEEKDAYS.map(([day, short, name]) => (
+              {WEEKDAYS.map((day) => (
                 <label key={day} className="day-toggle">
                   <input
                     type="checkbox"
@@ -184,24 +179,24 @@ export default function RestSettings({
                     }
                     onChange={(e) => toggleDay(day, e.target.checked)}
                   />
-                  <span aria-hidden="true">{short}</span>
-                  <span className="visually-hidden">{name}</span>
+                  <span aria-hidden="true">{weekdayShort(day)}</span>
+                  <span className="visually-hidden">{weekdayName(day)}</span>
                 </label>
               ))}
             </div>
           </fieldset>
           <fieldset className="meals">
-            <legend>Meal times</legend>
+            <legend>{t("rest.mealTimes")}</legend>
             {form.meals.length === 0 && (
-              <p className="hint">
-                None yet. Add lunch or dinner and plans will leave it free.
-              </p>
+              <p className="hint">{t("rest.mealsNone")}</p>
             )}
             {form.meals.map((m, i) => (
               <div key={m.key} className="meal-row">
                 <label htmlFor={fieldId(`meal-${m.key}-start`)}>
-                  Meal {i + 1}{" "}
-                  <span className="visually-hidden">starts at</span>
+                  {t("rest.meal", { n: i + 1 })}{" "}
+                  <span className="visually-hidden">
+                    {t("rest.mealStartsAt")}
+                  </span>
                 </label>
                 <input
                   id={fieldId(`meal-${m.key}-start`)}
@@ -211,10 +206,10 @@ export default function RestSettings({
                   value={m.start}
                   onChange={(e) => updateMeal(m.key, { start: e.target.value })}
                 />
-                <span aria-hidden="true">to</span>
+                <span aria-hidden="true">{t("rest.mealTo")}</span>
                 <input
                   id={fieldId(`meal-${m.key}-end`)}
-                  aria-label={`Meal ${i + 1} ends at`}
+                  aria-label={t("rest.mealEndsAt", { n: i + 1 })}
                   type="time"
                   step={1800}
                   required
@@ -228,18 +223,18 @@ export default function RestSettings({
                     update({ meals: form.meals.filter((v) => v.key !== m.key) })
                   }
                 >
-                  Remove meal {i + 1}
+                  {t("rest.removeMeal", { n: i + 1 })}
                 </button>
               </div>
             ))}
             {form.meals.length < MAX_MEALS && (
               <button type="button" className="secondary" onClick={addMeal}>
-                Add a meal time
+                {t("rest.addMeal")}
               </button>
             )}
           </fieldset>
           <fieldset className="study-times">
-            <legend>Study times</legend>
+            <legend>{t("rest.studyTimes")}</legend>
             <div className="time-rule">
               <label className="check">
                 <input
@@ -249,12 +244,12 @@ export default function RestSettings({
                     update({ after: e.target.checked ? DEFAULT_AFTER : "" })
                   }
                 />
-                No study after
+                {t("rest.noStudyAfter")}
               </label>
               {form.after && (
                 <>
                   <label htmlFor={fieldId("after")} className="visually-hidden">
-                    Latest study time
+                    {t("rest.latestStudy")}
                   </label>
                   <input
                     id={fieldId("after")}
@@ -276,7 +271,7 @@ export default function RestSettings({
                     update({ before: e.target.checked ? DEFAULT_BEFORE : "" })
                   }
                 />
-                No study before
+                {t("rest.noStudyBefore")}
               </label>
               {form.before && (
                 <>
@@ -284,7 +279,7 @@ export default function RestSettings({
                     htmlFor={fieldId("before")}
                     className="visually-hidden"
                   >
-                    Earliest study time
+                    {t("rest.earliestStudy")}
                   </label>
                   <input
                     id={fieldId("before")}
@@ -298,11 +293,9 @@ export default function RestSettings({
               )}
             </div>
           </fieldset>
-          <p className="hint">
-            {summary ?? "No rest rules yet. Plans can use any free time."}
-          </p>
+          <p className="hint">{summary ?? t("rest.noRules")}</p>
           <div className="row">
-            <button>Save rest</button>
+            <button>{t("rest.save")}</button>
           </div>
           <WhatIfPreview
             build={() => ({ rest: toRestBody(form, revision) })}
@@ -310,7 +303,7 @@ export default function RestSettings({
             startDate={startDate}
             timeZone={timeZone}
             disabled={disabled}
-            context="rest"
+            context={t("rest.previewContext")}
             onConflict={async () => {
               const latest = await requestJson("/api/scheduling/constraints");
               setForm(toRestForm(latest?.rest));

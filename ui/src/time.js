@@ -6,12 +6,14 @@
  * app re-renders on every keystroke in a form.
  */
 
+import { dateTimeFormat, uses24HourClock } from "./i18n/format.js";
+import { resolveLanguage } from "./i18n/language.js";
+
 /** Days in the planning window the scheduler and calendar import use. */
 export const WINDOW_DAYS = 14;
 
 let zoneList;
 let zoneSet;
-const displayFormats = new Map();
 const partFormats = new Map();
 
 /**
@@ -69,9 +71,10 @@ export function deviceTimeZone() {
 }
 
 /**
- * Format an instant as a medium date and short time in `zone`.
+ * Format an instant as a medium date and short time in `zone`, in the
+ * current language.
  *
- * Formatters are cached per zone. Unparsable values or unknown zones fall
+ * Formatters are cached per language and zone. Unparsable values or unknown zones fall
  * back to the raw value instead of throwing during render.
  *
  * @param {string} value ISO 8601 instant.
@@ -80,16 +83,12 @@ export function deviceTimeZone() {
  */
 export function formatInstant(value, zone) {
   try {
-    let format = displayFormats.get(zone);
-    if (!format) {
-      format = new Intl.DateTimeFormat(undefined, {
-        timeZone: zone,
-        dateStyle: "medium",
-        timeStyle: "short",
-      });
-      displayFormats.set(zone, format);
-    }
-    return format.format(new Date(value));
+    // `dateTimeFormat` caches per language, so no cache is kept here.
+    return dateTimeFormat({
+      timeZone: zone,
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(new Date(value));
   } catch {
     return value;
   }
@@ -104,13 +103,15 @@ export function formatInstant(value, zone) {
  */
 export function formatClock(instant, zone) {
   try {
-    return instant.toLocaleTimeString(undefined, {
+    return dateTimeFormat({
       timeZone: zone,
       hour: "numeric",
       minute: "2-digit",
-    });
+    }).format(instant);
   } catch {
-    return instant.toLocaleTimeString();
+    return dateTimeFormat({ hour: "numeric", minute: "2-digit" }).format(
+      instant,
+    );
   }
 }
 
@@ -127,6 +128,8 @@ export function timeOfDay(value) {
   const hour = Number(match[1]);
   const minute = match[2];
   if (hour > 24) return value;
+  // 24-hour languages show "9:00" / "21:30" rather than AM/PM.
+  if (uses24HourClock(resolveLanguage())) return `${hour % 24}:${minute}`;
   const clock = hour % 12 || 12;
   const suffix = hour % 24 < 12 ? "AM" : "PM";
   return `${clock}${minute === "00" ? "" : `:${minute}`} ${suffix}`;
@@ -232,12 +235,14 @@ export function isoToZonedLocal(iso, zone) {
   return `${f.year}-${pad2(f.month)}-${pad2(f.day)}T${pad2(f.hour)}:${pad2(f.minute)}`;
 }
 
-const rangeFormat = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-  timeZone: "UTC",
-});
+/** Date-range formatter in the current language (cached by `dateTimeFormat`). */
+const rangeFormat = () =>
+  dateTimeFormat({
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
 
 /**
  * Describe the planning window that starts on `startDate`, e.g.
@@ -251,7 +256,7 @@ export function windowRange(startDate) {
   if (Number.isNaN(first.getTime())) return "";
   const last = new Date(first);
   last.setUTCDate(last.getUTCDate() + WINDOW_DAYS - 1);
-  return rangeFormat.formatRange(first, last);
+  return rangeFormat().formatRange(first, last);
 }
 
 /**

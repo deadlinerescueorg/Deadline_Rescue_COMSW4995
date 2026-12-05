@@ -37,7 +37,7 @@ import {
   startTimer,
 } from "./focusTimer.js";
 import InfeasibleHelp from "./InfeasibleHelp.jsx";
-import { ALLOW_REST_ONCE } from "./rest.js";
+import { t, useI18n } from "./i18n/index.js";
 import {
   awaitingCheckIn,
   checkInKey,
@@ -54,21 +54,15 @@ import WeeklySchedule from "./WeeklySchedule.jsx";
 
 const NO_CHECKINS = Object.freeze({});
 const NO_LIST = Object.freeze([]);
-const FAILED_DRAFT = "Could not make a plan. Try again.";
-const PROGRESS = {
-  generate: "Making your plan…",
-  replan: "Updating your plan…",
-  approve: "Approving your plan…",
-  download: "Preparing the calendar file…",
-};
-const OUTCOMES = new Map([
-  ["infeasible", "The work doesn’t fit in these two weeks as things stand."],
-  [
-    "unresolved",
-    "Planning took too long to finish. Try again, or loosen a limit in Settings.",
-  ],
-  ["invalid_plan", "The plan didn’t pass its final check. Try again."],
-]);
+/** Outcomes of a planning request that have their own message. */
+const KNOWN_OUTCOMES = new Set(["infeasible", "unresolved", "invalid_plan"]);
+
+/** The calm sentence for a planning outcome (a generic one when unknown). */
+function outcomeText(status) {
+  return KNOWN_OUTCOMES.has(status)
+    ? t(`scheduleDraft.outcome.${status}`)
+    : t("scheduleDraft.failedDraft");
+}
 
 /** A failed draft carries the server's explanation of why it cannot fit. */
 class DraftFailure extends Error {
@@ -92,16 +86,15 @@ class DraftFailure extends Error {
  */
 function approvalSummary(sessions, timeZone, excluded, triage = false) {
   const minutes = plannedMinutes(sessions);
-  if (!minutes) return "Plan approved.";
-  const days = studyDays(sessions, timeZone);
-  let covered = " Every deadline in these two weeks is covered.";
-  if (triage) covered = " The most important work comes first.";
-  else if (excluded > 0) covered = "";
-  return `Plan approved: ${durationWords(minutes)} over ${days} day${days === 1 ? "" : "s"}.${covered}`;
+  if (!minutes) return t("scheduleDraft.approved.plain");
+  let variant = "covered";
+  if (triage) variant = "triage";
+  else if (excluded > 0) variant = "partial";
+  return t(`scheduleDraft.approved.${variant}`, {
+    duration: durationWords(minutes),
+    count: studyDays(sessions, timeZone),
+  });
 }
-
-const STALE_PROGRESS =
-  "Saved, but the progress bars may be out of date. Reload to refresh them.";
 
 /**
  * The calm line after a timed check-in: what was logged and, for work done,
@@ -114,15 +107,24 @@ const STALE_PROGRESS =
 function focusResultText(receipt, length) {
   const logged = receipt.logged_minutes;
   const actual = receipt.actual_minutes;
-  if (receipt.outcome === "missed") return "No problem, it happens.";
-  const opener = receipt.outcome === "done" ? "Nice." : "Thanks.";
+  if (receipt.outcome === "missed") return t("scheduleDraft.focus.missed");
+  const opener =
+    receipt.outcome === "done"
+      ? t("scheduleDraft.focus.nice")
+      : t("scheduleDraft.focus.thanks");
   const parts = [opener];
-  if (logged) parts.push(`${durationWords(logged)} logged.`);
-  if (actual) parts.push(`You focused for ${durationWords(actual)}.`);
-  if (receipt.outcome === "done" && actual > length) {
+  if (logged) {
     parts.push(
-      "Taking longer than planned is normal; your pace learns from it.",
+      t("scheduleDraft.focus.logged", { duration: durationWords(logged) }),
     );
+  }
+  if (actual) {
+    parts.push(
+      t("scheduleDraft.focus.focused", { duration: durationWords(actual) }),
+    );
+  }
+  if (receipt.outcome === "done" && actual > length) {
+    parts.push(t("scheduleDraft.focus.longer"));
   }
   return parts.join(" ");
 }
@@ -181,6 +183,7 @@ export default function ScheduleDraft({
   onTriage = () => {},
   onOpenRest,
 }) {
+  const { t } = useI18n();
   // The parent remounts this component (via its key) when the assistant
   // produces a new draft, so the initial value is the only one needed.
   const [draft, setDraft] = useState(initialDraft);
@@ -259,7 +262,7 @@ export default function ScheduleDraft({
   const focusStatus = useRef(null);
   const returnFocus = useRef(false);
   useChime(timer, chime, setTimer);
-  const titles = new Map((calendarTasks ?? []).map((t) => [t.id, t.title]));
+  const titles = new Map((calendarTasks ?? []).map((c) => [c.id, c.title]));
 
   // Leaving the focus view: keep keyboard users on the plan.
   useEffect(() => {
@@ -278,7 +281,9 @@ export default function ScheduleDraft({
         {
           version,
           block,
-          title: cleanTitle(titles.get(block.task_id)) || "Study session",
+          title:
+            cleanTitle(titles.get(block.task_id)) ||
+            t("scheduleDraft.studySession"),
         },
         Date.now(),
       ),
@@ -337,7 +342,7 @@ export default function ScheduleDraft({
     } catch {
       setFocusResult((current) => ({
         ...current,
-        text: `${current.text} ${STALE_PROGRESS}`,
+        text: `${current.text} ${t("scheduleDraft.staleProgress")}`,
       }));
     }
   }
@@ -408,7 +413,7 @@ export default function ScheduleDraft({
       if (!controller.signal.aborted) {
         setError({
           action,
-          message: error.message || "The request failed. Try again.",
+          message: error.message || t("scheduleDraft.requestFailed"),
           explanation: error.explanation ?? null,
           status: error.status ?? null,
           atRisk: error.atRisk ?? [],
@@ -452,7 +457,7 @@ export default function ScheduleDraft({
           status !== "triage"
         ) {
           throw new DraftFailure(
-            OUTCOMES.get(status) ?? FAILED_DRAFT,
+            outcomeText(status),
             typeof preview?.explanation === "string"
               ? preview.explanation
               : null,
@@ -490,7 +495,7 @@ export default function ScheduleDraft({
         requestJson(`${versionPath}/approve`, { method: "POST", signal }),
       (receipt) => {
         if (receipt?.version_id !== version || !receipt.approved_at) {
-          throw Error("The server did not confirm approval for this version.");
+          throw Error(t("scheduleDraft.approvalUnconfirmed"));
         }
         focusAfterApproval.current = true;
         setApprovedVersion(version);
@@ -515,20 +520,20 @@ export default function ScheduleDraft({
         isTriage,
       )
     : draft?.restored
-      ? "Your last draft, waiting for approval."
+      ? t("scheduleDraft.status.restored")
       : isTriage
-        ? "Here’s the best plan that fits. Look it over, then approve it."
-        : "Draft ready. Look it over, then approve it.";
-  if (stale) draftStatus = "Approved earlier, but your details changed since.";
-  if (unfit) draftStatus = "This approved plan no longer fits; replan.";
+        ? t("scheduleDraft.status.triage")
+        : t("scheduleDraft.status.draft");
+  if (stale) draftStatus = t("scheduleDraft.status.stale");
+  if (unfit) draftStatus = t("scheduleDraft.status.unfit");
   if (
     [pending, error?.action].some(
       (action) => action === "generate" || action === "replan",
     )
   ) {
     draftStatus = approved
-      ? "Showing the previous approved plan."
-      : "Showing the previous draft.";
+      ? t("scheduleDraft.status.previousApproved")
+      : t("scheduleDraft.status.previousDraft");
   }
   // A triage plan states its trade-off up front; later lines (what moved)
   // stay folded away like any other explanation.
@@ -554,7 +559,7 @@ export default function ScheduleDraft({
       <div className="actions">
         {versionPath && !approved && !stale && (
           <button type="button" disabled={locked} onClick={approve}>
-            Approve this plan
+            {t("scheduleDraft.approve")}
           </button>
         )}
         {canDownload && (
@@ -564,7 +569,7 @@ export default function ScheduleDraft({
             disabled={locked}
             onClick={download}
           >
-            Download calendar (.ics)
+            {t("scheduleDraft.download")}
           </button>
         )}
         {previousVersion && (!plan || stale || approved) && (
@@ -574,7 +579,7 @@ export default function ScheduleDraft({
             disabled={planningDisabled}
             onClick={() => schedule("replan")}
           >
-            Replan, keeping what I can
+            {t("scheduleDraft.replan")}
           </button>
         )}
         <button
@@ -584,15 +589,19 @@ export default function ScheduleDraft({
           onClick={() => schedule("generate")}
         >
           {plan
-            ? "Make a new draft"
+            ? t("scheduleDraft.makeNew")
             : previousVersion
-              ? "Start fresh"
-              : "Make my plan"}
+              ? t("scheduleDraft.startFresh")
+              : t("scheduleDraft.makePlan")}
         </button>
       </div>
       {/* Always mounted so screen readers announce every change. */}
       <p role="status" ref={statusLine} tabIndex={-1} className="status-line">
-        {pending ? PROGRESS[pending] : plan ? draftStatus : ""}
+        {pending
+          ? t(`scheduleDraft.progress.${pending}`)
+          : plan
+            ? draftStatus
+            : ""}
       </p>
       {error && (
         <div
@@ -625,8 +634,7 @@ export default function ScheduleDraft({
       {isTriage && (
         <div className="triage-summary">
           <p className="explanation">
-            {triageLine.trim() ||
-              "Here’s the best plan that fits. Some work gets less time."}
+            {triageLine.trim() || t("scheduleDraft.triage.fallback")}
           </p>
           <div className="actions">
             {draft?.rest_conflict === true && (
@@ -635,7 +643,7 @@ export default function ScheduleDraft({
                 disabled={planningDisabled}
                 onClick={allowRestOnce}
               >
-                {ALLOW_REST_ONCE}
+                {t("rest.allowOnce")}
               </button>
             )}
             <button
@@ -644,43 +652,36 @@ export default function ScheduleDraft({
               disabled={planningDisabled}
               onClick={makeAgain}
             >
-              Make the best plan again
+              {t("scheduleDraft.triage.again")}
             </button>
             {draft?.rest_conflict === true && onOpenRest && (
               <button type="button" className="link" onClick={onOpenRest}>
-                Change my rest rules
+                {t("scheduleDraft.triage.changeRest")}
               </button>
             )}
           </div>
         </div>
       )}
       {restOnce && draft && !approved && (
-        <p className="hint rest-once">
-          This plan uses some of your rest time, just this once. Your rest rules
-          still apply to every plan after it.
-        </p>
+        <p className="hint rest-once">{t("scheduleDraft.restOnceHint")}</p>
       )}
       {explanation && (
         <details className="what-moved">
-          <summary>About this plan</summary>
+          <summary>{t("scheduleDraft.aboutPlan")}</summary>
           <p className="explanation">{explanation}</p>
         </details>
       )}
       {stale && (
         <p className="attention">
           {unfit
-            ? "This approved plan no longer fits. Replan to fit your details."
-            : "Your details changed since you approved this plan. Replan to fit them."}
+            ? t("scheduleDraft.staleUnfit")
+            : t("scheduleDraft.staleChanged")}
         </p>
       )}
-      {plan && !hasSessions && (
-        <p>No study sessions left in these two weeks.</p>
-      )}
+      {plan && !hasSessions && <p>{t("scheduleDraft.noSessions")}</p>}
       {excluded > 0 && (
         <p className="hint">
-          {excluded === 1
-            ? "1 assignment falls outside these two weeks, so it isn’t in this plan."
-            : `${excluded} assignments fall outside these two weeks, so they aren’t in this plan.`}
+          {t("scheduleDraft.excluded", { count: excluded })}
         </p>
       )}
       {/* Always mounted while a plan shows, so results are announced. */}
@@ -694,13 +695,13 @@ export default function ScheduleDraft({
           >
             {timer && !focusOpen
               ? timer.finishedAt === null
-                ? `Your session on ${timer.title} is still running.`
-                : `Your session on ${timer.title} is waiting for a check-in.`
+                ? t("scheduleDraft.focus.running", { title: timer.title })
+                : t("scheduleDraft.focus.waiting", { title: timer.title })
               : focusResult.text}
           </p>
           {timer && !focusOpen && (
             <button type="button" onClick={showFocus}>
-              Return to your session
+              {t("scheduleDraft.focus.return")}
             </button>
           )}
           {!timer && focusResult.offer && (
@@ -712,7 +713,7 @@ export default function ScheduleDraft({
                 schedule("replan");
               }}
             >
-              Fit the rest into my week
+              {t("scheduleDraft.focus.fitRest")}
             </button>
           )}
         </div>
