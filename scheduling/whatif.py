@@ -66,13 +66,20 @@ def _and(parts: Sequence[str]) -> str:
     return f"{', '.join(parts[:-1])}, and {parts[-1]}"
 
 
-def _when(value: datetime, timezone: str) -> str:
-    """Format an instant as the student's local ``Fri 3 PM`` or ``Fri 3:30 PM``."""
+def _when(value: datetime, timezone: str, *, dated: bool = False) -> str:
+    """Format an instant as the student's local ``Fri 3 PM`` or ``Fri 3:30 PM``.
+
+    ``dated`` adds the date (``Fri, Nov 27, 3 PM``), for a move whose two ends
+    would otherwise read alike on different weeks.
+    """
     local = value.astimezone(ZoneInfo(timezone))
     clock = f"{local.hour % HALF_DAY or HALF_DAY}"
     if local.minute:
         clock += f":{local.minute:02d}"
-    return f"{local:%a} {clock} {'AM' if local.hour < HALF_DAY else 'PM'}"
+    clock += " AM" if local.hour < HALF_DAY else " PM"
+    if dated:
+        return f"{local:%a}, {local:%b} {local.day}, {clock}"
+    return f"{local:%a} {clock}"
 
 
 def _sessions(count: int) -> str:
@@ -102,10 +109,13 @@ def change_clauses(
     moves = grouped_moves(changes.moved)
     for group in moves[:MAX_NAMED_MOVES]:
         title = titles.get(group[0].current.task_id, "a study session")
-        before = group[0].previous.start
-        after = group[0].current.start
+        before = group[0].previous.start.astimezone(ZoneInfo(timezone))
+        after = group[0].current.start.astimezone(ZoneInfo(timezone))
+        # The same weekday on another date would read as no move at all.
+        dated = before.weekday() == after.weekday() and before.date() != after.date()
         clauses.append(
-            f"move {title} from {_when(before, timezone)} to {_when(after, timezone)}"
+            f"move {title} from {_when(before, timezone, dated=dated)} "
+            f"to {_when(after, timezone, dated=dated)}"
         )
     if len(moves) > MAX_NAMED_MOVES:
         rest = len(moves) - MAX_NAMED_MOVES
@@ -140,7 +150,9 @@ class WhatIfFacts:
     solver produced no plan, or there is no approved plan). Without a baseline
     (``has_baseline`` false) there is nothing to diff, so the plan is described
     by its size instead. ``baseline_was_short`` says the approved plan already
-    left work out, so "still on time" would be untrue.
+    left work out, so "still on time" would be untrue. ``excluded`` holds the
+    ids of unfinished assignments due before the planning window starts: they
+    are not in the plan, so the summary names them.
     """
 
     status: WhatIfStatus
@@ -151,6 +163,7 @@ class WhatIfFacts:
     sessions: Sequence[Session] = ()
     has_baseline: bool = True
     baseline_was_short: bool = False
+    excluded: Sequence[str] = ()
 
 
 def what_if_summary(facts: WhatIfFacts) -> str:
@@ -177,11 +190,27 @@ def what_if_summary(facts: WhatIfFacts) -> str:
             else "This would not change your plan."
         )
     if facts.status == "fits":
-        fit = (
-            "Everything would fit."
+        everything = "Everything in this plan" if facts.excluded else "Everything"
+        ending = (
+            f"{everything} would fit."
             if facts.baseline_was_short or not facts.has_baseline
-            else "Everything is still on time."
+            else f"{everything} is still on time."
         )
-        return f"{lead} {fit}"
-    given = _and([shortfall_clause(item, facts.titles) for item in facts.shortfalls])
-    return f"{lead} Something would have to give: {given}."
+    else:
+        given = _and(
+            [shortfall_clause(item, facts.titles) for item in facts.shortfalls]
+        )
+        ending = f"Something would have to give: {given}."
+    return " ".join([lead, ending, *_left_out(facts)])
+
+
+def _left_out(facts: WhatIfFacts) -> list[str]:
+    """Say which unfinished work is due before the window, so is not in the plan."""
+    names = [facts.titles.get(task_id, "an assignment") for task_id in facts.excluded]
+    if not names:
+        return []
+    verb = "is" if len(names) == 1 else "are"
+    return [
+        f"{_and(names)} {verb} due before your planning window starts, so "
+        f"{'it is' if len(names) == 1 else 'they are'} not in this plan."
+    ]

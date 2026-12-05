@@ -222,9 +222,11 @@ limits or rest rules, select **Preview how this changes my week**. You get a
 calm description of what would change ("This would add 2 sessions on Thu and
 move Lab 4 from Fri 3 PM to Sat 10 AM. Everything is still on time."), or, if
 the work would not all fit, "Something would have to give: ..." with exactly
-what would be cut. Nothing is saved by a preview. **Save this change** makes
+what would be cut. (If the solver can't finish in time, the preview says so
+instead of guessing.) Nothing is saved by a preview. **Save this change** makes
 the real save (which still refuses a change made elsewhere since you looked)
-and rechecks your plan; **Never mind** throws the preview away. Details:
+and, when you already have a plan, rechecks it; with no plan yet you make one
+as usual. **Never mind** throws the preview away. Details:
 [docs/scheduling.md](docs/scheduling.md#what-if-preview).
 
 ### Progress and replanning

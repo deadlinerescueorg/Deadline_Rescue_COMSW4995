@@ -63,14 +63,22 @@ const asked = (mock) =>
 
 const PREVIEW = { name: /^Preview how this changes my week/ };
 
-function Panel({ onSave = () => {}, build, resetKey = "a" }) {
+function Panel({
+  onSave = () => {},
+  build,
+  resetKey = "a",
+  startDate = "2026-11-25",
+  timeZone = "America/New_York",
+  onConflict,
+}) {
   return (
     <WhatIfPreview
       build={build ?? (() => ({ limits: { daily_max_minutes: 120 } }))}
-      startDate="2026-11-25"
-      timeZone="America/New_York"
+      startDate={startDate}
+      timeZone={timeZone}
       resetKey={resetKey}
       onSave={onSave}
+      onConflict={onConflict}
     />
   );
 }
@@ -161,6 +169,48 @@ describe("WhatIfPreview", () => {
     await screen.findByRole("region");
     rerender(<Panel resetKey="b" />);
     expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("drops a preview when the planning window changes", async () => {
+    serve(() => reply(200, FITS));
+    const user = userEvent.setup();
+    const { rerender } = render(<Panel />);
+    await user.click(screen.getByRole("button", PREVIEW));
+    await screen.findByRole("region");
+    rerender(<Panel timeZone="Europe/Berlin" />);
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("drops a preview when the first planning day changes", async () => {
+    serve(() => reply(200, FITS));
+    const user = userEvent.setup();
+    const { rerender } = render(<Panel />);
+    await user.click(screen.getByRole("button", PREVIEW));
+    await screen.findByRole("region");
+    rerender(<Panel startDate="2026-11-30" />);
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("tells the host when the inputs changed since the student looked (409)", async () => {
+    serve(() => reply(409, { detail: "Your limits changed in another tab." }));
+    const onConflict = vi.fn();
+    const user = userEvent.setup();
+    render(<Panel onConflict={onConflict} />);
+    await user.click(screen.getByRole("button", PREVIEW));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "changed in another tab",
+    );
+    await waitFor(() => expect(onConflict).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not call that a conflict for other failures", async () => {
+    serve(() => reply(422, { detail: "Choose a later date." }));
+    const onConflict = vi.fn();
+    const user = userEvent.setup();
+    render(<Panel onConflict={onConflict} />);
+    await user.click(screen.getByRole("button", PREVIEW));
+    await screen.findByRole("alert");
+    expect(onConflict).not.toHaveBeenCalled();
   });
 
   it("shows the server's calm message and offers no save when the preview fails", async () => {
@@ -350,6 +400,51 @@ describe("where the preview is offered", () => {
       await screen.findByText("Rest saved. Rechecking your plan."),
     ).toBeTruthy();
     expect(saves(mock, REST)).toHaveLength(1);
+  });
+
+  it("reloads the latest rest rules when a preview finds another tab saved first", async () => {
+    let loads = 0;
+    serve(
+      () =>
+        reply(409, {
+          detail:
+            "Your rest settings changed in another tab. Here are the latest.",
+        }),
+      {
+        [`GET ${CONSTRAINTS}`]: () => {
+          loads += 1;
+          return reply(
+            200,
+            loads === 1
+              ? RECORD
+              : {
+                  ...RECORD,
+                  rest: { ...RECORD.rest, days_off: ["friday"] },
+                  revision: 4,
+                },
+          );
+        },
+      },
+    );
+    const user = userEvent.setup();
+    render(<Limits />);
+    await user.click(await screen.findByRole("checkbox", { name: "Monday" }));
+    await user.click(
+      screen.getByRole("button", {
+        name: "Preview how this changes my week (rest)",
+      }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "changed in another tab",
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Friday" }).checked).toBe(
+        true,
+      ),
+    );
+    expect(screen.getByRole("checkbox", { name: "Monday" }).checked).toBe(
+      false,
+    );
   });
 
   it("previews new assignments only once they are complete", async () => {

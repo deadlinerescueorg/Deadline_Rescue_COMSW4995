@@ -791,6 +791,10 @@ def rest_after(body: RestRecord, current: StudentConstraints) -> StudentConstrai
     return current.model_copy(update={"rest": rest})
 
 
+# Most estimates changed at once: a pace apply and its what-if preview.
+MAX_EDITS = 200
+
+
 class TaskEdit(BaseModel):
     """A new estimate and/or deadline for one saved assignment (a what-if edit).
 
@@ -837,8 +841,10 @@ class WhatIfRequest(BaseModel):
     start_date: date
     timezone: Short
     tasks: list[Task] | None = Field(default=None, min_length=1, max_length=MAX_TASKS)
+    # As many as a pace apply takes: overdue work does not count toward the
+    # task limit, so more than MAX_TASKS can have suggestions at once.
     edits: list[TaskEdit] | None = Field(
-        default=None, min_length=1, max_length=MAX_TASKS
+        default=None, min_length=1, max_length=MAX_EDITS
     )
     limits: ConstraintsRecord | None = None
     rest: RestRecord | None = None
@@ -876,7 +882,9 @@ class WhatIfPreview:
     is none (``has_baseline`` is false) or the solver gave no plan.
     ``summary`` is the calm sentence to show; ``explanation`` is the longer
     deterministic text of a preview or replan (every moved, added or removed
-    session, why work is left out), or None.
+    session, why work is left out), or None. ``excluded_task_ids`` names
+    unfinished assignments due before the planning window starts: they are
+    not in the plan, and the summary says so.
     """
 
     status: WhatIfStatus
@@ -888,6 +896,7 @@ class WhatIfPreview:
     shortfalls: tuple[TaskShortfall, ...]
     changes: PlanDiff | None
     explanation: str | None
+    excluded_task_ids: tuple[str, ...] = ()
 
 
 # What-if previews solve without saving, so nothing else limits how often one
@@ -1023,9 +1032,27 @@ def what_if(
             outcome = _solve_what_if(adapted.request, previous)
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
+        # Explaining an infeasible result can itself run a short solve, so it
+        # happens while the slot is still held.
+        return _what_if_response(adapted, proposed.inputs, outcome, baseline)
+
+
+def _what_if_response(
+    adapted: IntakeScheduleRequest,
+    inputs: PlanningInputs,
+    outcome: ReplanResult,
+    baseline: StoredPlanVersion | None,
+) -> WhatIfPreview:
+    """Describe a solved what-if: status, summary, diff and explanation.
+
+    Unfinished work due before the planning window is not in the plan, so it is
+    named instead of being implied to be on time.
+    """
     result = outcome.schedule
-    titles = {task["id"]: task["title"] for task in proposed.inputs["tasks"]}
+    names = {task["id"]: task["title"] for task in inputs["tasks"]}
     waiting = [task_id for task_id, _ in adapted.waiting]
+    open_work = {task["id"] for task in inputs["tasks"] if task["minutes"] > 0}
+    excluded = tuple(i for i in adapted.excluded_task_ids if i in open_work)
     status = what_if_status(result.status)
     changes = outcome.changes if baseline is not None else None
     summary = what_if_summary(
@@ -1033,11 +1060,12 @@ def what_if(
             status,
             changes,
             adapted.request.timezone,
-            titles,
+            names,
             result.shortfalls,
             result.sessions,
             has_baseline=baseline is not None,
             baseline_was_short=baseline is not None and baseline.triage,
+            excluded=excluded,
         )
     )
     return WhatIfPreview(
@@ -1049,7 +1077,8 @@ def what_if(
         result.sessions,
         result.shortfalls,
         changes,
-        _explanation(adapted.request, result, changes, titles, waiting),
+        _explanation(adapted.request, result, changes, names, waiting),
+        excluded,
     )
 
 
@@ -1608,7 +1637,7 @@ class PaceApply(BaseModel):
     """The suggestions to accept (``POST /pace/apply``)."""
 
     model_config = ConfigDict(extra="forbid")
-    tasks: list[PaceApplyItem] = Field(min_length=1, max_length=200)
+    tasks: list[PaceApplyItem] = Field(min_length=1, max_length=MAX_EDITS)
 
 
 @router.get("/pace")

@@ -65,6 +65,8 @@ function saveDismissed(keys) {
  * @param {string} [props.startDate] First planning day; with it, the card
  *   offers "Preview how this changes my week" for using every shown estimate.
  * @param {string} [props.timeZone] Planning zone, for that preview.
+ * @param {() => Promise<void>|void} [props.onStale] Reloads the work (and so
+ *   the suggestions) when the preview finds a task changed since it was shown.
  */
 export default function PaceSuggestions({
   suggestions,
@@ -73,6 +75,7 @@ export default function PaceSuggestions({
   feedback,
   startDate,
   timeZone,
+  onStale,
 }) {
   const headingId = useId();
   const [dismissed, setDismissed] = useState(loadDismissed);
@@ -201,11 +204,12 @@ export default function PaceSuggestions({
               revision: s.revision,
             })),
           })}
-          resetKey={shown.map(keyOf).join("|")}
+          resetKey={shown.map((s) => `${keyOf(s)}@${s.revision}`).join("|")}
           startDate={startDate}
           timeZone={timeZone}
           disabled={disabled}
           context="new estimates"
+          onConflict={onStale}
           onSave={() => apply(shown)}
         />
       )}

@@ -1181,6 +1181,7 @@ export default function App() {
                     onApply={applyPace}
                     startDate={start}
                     timeZone={tz}
+                    onStale={refresh}
                     feedback={feedback}
                   />
                   <Checklist

@@ -32,6 +32,9 @@ const IDLE = { phase: "idle" };
  * @param {boolean} [props.disabled] Lock the buttons (page busy).
  * @param {string} [props.resetKey] Changes whenever the proposed change does.
  * @param {string} [props.label] The preview button's text.
+ * @param {(error: Error) => Promise<void>|void} [props.onConflict] Called when
+ *   the preview is refused with 409 (the inputs changed since the student
+ *   looked), so the host can reload them as a refused save would.
  * @param {string} [props.context] What is being previewed, read aloud after
  *   the label so several previews on one page can be told apart.
  */
@@ -44,6 +47,7 @@ export default function WhatIfPreview({
   resetKey = "",
   label = "Preview how this changes my week",
   context = "",
+  onConflict,
 }) {
   const headingId = useId();
   const [state, setState] = useState(IDLE);
@@ -52,7 +56,9 @@ export default function WhatIfPreview({
   // Counts previews and discards, so a late answer to a discarded one is ignored.
   const ticket = useRef(0);
 
-  const shown = state.phase === "shown" && state.key === resetKey;
+  // A preview is only good for the change and planning window it was made for.
+  const identity = JSON.stringify([startDate, timeZone, resetKey]);
+  const shown = state.phase === "shown" && state.key === identity;
   useEffect(() => {
     if (shown) heading.current?.focus();
   }, [shown]);
@@ -73,10 +79,15 @@ export default function WhatIfPreview({
         json({ start_date: startDate, timezone: timeZone, ...change }),
       );
       if (mine === ticket.current)
-        setState({ phase: "shown", result, key: resetKey });
+        setState({ phase: "shown", result, key: identity });
     } catch (e) {
-      if (mine === ticket.current)
-        setState({ phase: "error", message: e.message });
+      if (mine !== ticket.current) return;
+      setState({ phase: "error", message: e.message });
+      // The inputs changed elsewhere (409): let the form reload the latest
+      // ones, as it does when a save is refused, so a retry can succeed.
+      // A failed reload leaves the message above, which is already honest.
+      if (e?.status === 409)
+        await Promise.resolve(onConflict?.(e)).catch(() => undefined);
     }
   }
 

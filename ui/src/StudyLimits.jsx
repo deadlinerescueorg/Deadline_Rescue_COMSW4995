@@ -370,6 +370,7 @@ export default function StudyLimits({
               timeZone={timeZone}
               disabled={disabled}
               context="study limits"
+              onConflict={async () => reload(await requestJson(CONSTRAINTS))}
               onSave={() => save({ replan: true })}
             />
           </fieldset>

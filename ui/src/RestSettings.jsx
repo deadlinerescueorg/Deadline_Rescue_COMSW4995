@@ -311,6 +311,11 @@ export default function RestSettings({
             timeZone={timeZone}
             disabled={disabled}
             context="rest"
+            onConflict={async () => {
+              const latest = await requestJson("/api/scheduling/constraints");
+              setForm(toRestForm(latest?.rest));
+              onReloaded(latest);
+            }}
             onSave={() => save({ replan: true })}
           />
         </fieldset>

@@ -68,6 +68,44 @@ class WhatIfCopyTests(unittest.TestCase):
         self.assertIn("move 2 other sessions", text)
         self.assertIn("drop 1 session on Mon", text)
 
+    def test_a_move_to_the_same_weekday_of_another_week_names_the_dates(self) -> None:
+        """Fri 3 PM to Fri 3 PM would read as no move, so dates are added."""
+        changes = PlanDiff(
+            moved=(MovedSession(block(LAB, 27, 15), block(LAB, 29, 15)),)
+        )
+        same_day = PlanDiff(
+            moved=(
+                MovedSession(
+                    block(LAB, 27, 15),
+                    Session(
+                        LAB,
+                        block(LAB, 27, 15).start + timedelta(days=7),
+                        block(LAB, 27, 15).end + timedelta(days=7),
+                    ),
+                ),
+            )
+        )
+        text = what_if_summary(WhatIfFacts("fits", same_day, ZONE, TITLES))
+        self.assertIn("move Lab 4 from Fri, Nov 27, 3 PM to Fri, Dec 4, 3 PM", text)
+        plain = what_if_summary(WhatIfFacts("fits", changes, ZONE, TITLES))
+        self.assertIn("from Fri 3 PM to Sun 3 PM", plain)
+
+    def test_work_left_out_of_the_window_is_named(self) -> None:
+        """Unfinished work due before the window is not claimed to be on time."""
+        one = WhatIfFacts("fits", PlanDiff(), ZONE, TITLES, excluded=(LAB,))
+        self.assertEqual(
+            what_if_summary(one),
+            "This would not change your plan. Everything in this plan is still "
+            "on time. Lab 4 is due before your planning window starts, so it is "
+            "not in this plan.",
+        )
+        two = WhatIfFacts("fits", PlanDiff(), ZONE, TITLES, excluded=(LAB, QUIZ))
+        self.assertIn(
+            "Lab 4 and Quiz are due before your planning window starts, so they "
+            "are not in this plan.",
+            what_if_summary(two),
+        )
+
     def test_nothing_changing_is_said_plainly(self) -> None:
         """An empty diff is "no change", not silence."""
         text = what_if_summary(WhatIfFacts("fits", PlanDiff(), ZONE, TITLES))

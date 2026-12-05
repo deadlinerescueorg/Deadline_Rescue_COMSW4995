@@ -246,6 +246,34 @@ class WhatIfPlanTests(WhatIfTestCase):
         self.assertEqual(body["changes"], {"moved": [], "added": [], "removed": []})
         self.assertTrue(body["summary"].startswith("This would not change your plan."))
 
+    def test_work_due_before_the_window_is_named_not_called_on_time(self) -> None:
+        """Moving a deadline before the window leaves it out, and the page says so."""
+        body = self.what_if(edits=[{"id": LAB, "due": "2026-11-24T17:00:00"}]).json()
+        self.assertEqual(body["excluded_task_ids"], [LAB])
+        self.assertIn(
+            "Lab 4 is due before your planning window starts, so it is not in "
+            "this plan.",
+            body["summary"],
+        )
+        self.assertIn("Everything in this plan", body["summary"])
+        self.assertNotIn(LAB, {s["task_id"] for s in body["sessions"]})
+
+    def test_a_pace_sized_batch_of_edits_is_accepted(self) -> None:
+        """Overdue work is not limited to 30 tasks, so neither are edits."""
+        ids = [f"00000000-0000-4000-8000-{n:012d}" for n in range(31)]
+        for chunk in (ids[:30], ids[30:]):
+            self.confirm(
+                [
+                    assignment(i, f"Old {i[-3:]}", "2026-11-01T17:00:00", 60)
+                    for i in chunk
+                ]
+            ).raise_for_status()
+        revisions = {i: self.saved(i)["revision"] for i in ids}
+        response = self.what_if(
+            edits=[{"id": i, "minutes": 90, "revision": revisions[i]} for i in ids]
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+
     def test_work_that_cannot_fit_is_triage_with_honest_shortfalls(self) -> None:
         """Something would have to give, and the page says exactly what."""
         body = self.what_if(
