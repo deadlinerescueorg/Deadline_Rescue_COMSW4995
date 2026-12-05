@@ -158,8 +158,8 @@ WEIGHT_HEADER = re.compile(
 )
 # A table header cell that names the kind of work in each row.
 ASSESSMENT_HEADER = re.compile(
-    r"(?:assessments?|components?|categor(?:y|ies)|items?|assignments?|work"
-    r"|deliverables?|graded\s{1,3}(?:work|items?)|activit(?:y|ies)"
+    r"(?:assessments?|components?|category|categories|items?|assignments?|work"
+    r"|deliverables?|graded\s{1,3}(?:work|items?)|activity|activities"
     r"|(?:course\s{1,3})?work\s{1,3}type|evaluations?)",
     re.IGNORECASE,
 )
