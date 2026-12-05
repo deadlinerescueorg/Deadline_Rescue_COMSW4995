@@ -16,6 +16,8 @@ flowchart LR
         UI["Plan week grid, review drafts,<br/>chat, settings, check-ins"]
         Themes["Mode and palette themes<br/>(theme.js)"]
         Key["Student's own key<br/>(modelKey.js)"]
+        Loops["Student loops: focus timer,<br/>weekly recap, what-if preview"]
+        Shell["Installable PWA, offline today<br/>(sw.js)"]
     end
 
     subgraph Server["uvicorn agent.api:app, one workspace owner"]
@@ -49,10 +51,20 @@ flowchart LR
 
     subgraph Plan["Planning (scheduling/)"]
         direction LR
+        Rules["Planner rules: rest (hard),<br/>exam spacing (soft), head starts"] --> S
         S["Min-cost flow or CP-SAT<br/>solver.py"] --> Val["Independent validator<br/>validation.py"]
         Val --> Gate["Approval gate<br/>approve_version"]
     end
     Sched --> Plan
+
+    subgraph Loops2["Student-facing loops (scheduling/)"]
+        direction LR
+        Timer["Timer minutes<br/>checkins.py"] --> Pace["Pace suggestions<br/>pace.py"]
+        Recap["Weekly recap<br/>recap.py"]
+        WhatIf["What-if preview<br/>whatif.py, never writes"]
+    end
+    Sched --> Loops2
+    Loops -. "check-in, /recap, /what-if" .-> Sched
 
     subgraph QA["Syllabus Q&A"]
         direction LR
@@ -60,8 +72,13 @@ flowchart LR
     end
     Agent --> QA
 
-    Gate --> Ics["Calendar export<br/>.ics (export.py)"]
-    Gate --> Feed["Secret-URL feed<br/>/api/scheduling/feed/token.ics"]
+    subgraph Deliver["Delivery"]
+        direction LR
+        Ics["Calendar export<br/>.ics (export.py)"]
+        Feed["Secret-URL feed<br/>/api/scheduling/feed/token.ics"]
+        Alarm["Reminders: VALARM<br/>(reminders.py)"]
+    end
+    Gate --> Deliver
     Feed --> CalApp["Student's calendar app"]
 
     subgraph Eval["Evaluation harnesses (evaluation/)"]
@@ -69,16 +86,18 @@ flowchart LR
         E2["scheduling"]
         E3["agent adversarial"]
         E4["retrieval"]
-        E5["real-model runs"]
+        E5["real-model and live<br/>Gemini runs"]
     end
     Eval -. "drive the same code,<br/>scripted or real model" .-> Server
     UI -- HTTPS --> Agent
 ```
 
-The browser has light, dark and four palette themes. On main it has no focus
-timer and no installable shell, so the diagram does not show them. The calendar
-feed is a polled subscription, not a push stream. The `real-model` folder holds
-dated records of live runs; there is no `evaluation/agent/live`.
+The browser has light and dark modes with four palettes. The calendar feed is a
+polled subscription, not a push stream; `ui/public/sw.js` caches the app shell
+and today's plan so both open offline. Chat and the built-in syllabus reader
+work in English and Spanish (`agent/messages.py`, `intake/language.py`). The
+`real-model` folder and `evaluation/agent/live` hold dated records of runs
+against real models; CI compares only the scripted `results.json`.
 
 ## One chat turn
 
@@ -138,6 +157,26 @@ sequenceDiagram
 - **Bring your own key.** The key travels in `X-Model-*` headers for one request
   and is never stored. Providers come from an allowlist in `agent/providers.py`.
   Guards against server cost and key leakage (design.md, BYOK threat model).
+- **Rest rules are hard rules.** Days off, meal times and stop times are never
+  free blocks (`ScheduleRequest.free_block_starts` in `scheduling/models.py`), and
+  `scheduling/validation.py` checks them too. Only an explicit "just this once"
+  adds rest time back, at a cost above any other block. Guards against a plan
+  that silently eats time the student protected.
+- **Exam spacing is soft and ranks below deadline safety.** `scheduling/spacing.py`
+  spreads review over several days, but its cost sits under retention in
+  `solver.py` and never changes which plans are valid. Guards against spacing
+  pushing work past a deadline.
+- **What-if never writes.** `POST /what-if` in `scheduling/api.py` solves a
+  proposed change and describes it (`scheduling/whatif.py` is pure), holding a
+  per-owner slot. Only the separate save writes, and it keeps the revision
+  check. Guards against a preview changing real data.
+- **Timer minutes never inflate progress.** The focus timer's `actual_minutes`
+  is stored with the check-in, apart from `logged_minutes`, which is capped at
+  the estimate (`log_work_capped` in `intake/api.py`). The real time only feeds pace suggestions.
+  Guards against a long session hiding unfinished work.
+- **A date alone is an error, not midnight.** The `DateTime` type in
+  `agent/tools.py` rejects `YYYY-MM-DD` and tells the model to ask for the
+  time. Guards against a silently wrong deadline from a proposal.
 - **Citations are verified.** `cite_quotes` drops any quote not found verbatim in
   the stored document, and a turn that searched documents but verified no quote
   gets a fixed "couldn't find it" reply. Guards against made-up syllabus answers.
@@ -157,5 +196,12 @@ sequenceDiagram
 | `intake/lexical.py`, `intake/library.py` | FTS5 retrieval over saved documents | `evaluation/retrieval`, `intake/tests/test_library.py` |
 | `scheduling/solver.py` | Flow and CP-SAT planning | `scheduling/tests/test_solver.py`, `evaluation/scheduling` |
 | `scheduling/validation.py` | Independent plan checker | `scheduling/tests/test_schedule_validation.py` |
-| `scheduling/export.py`, `scheduling/feed.py` | `.ics` export and subscription feed | `scheduling/tests/test_export.py`, `scheduling/tests/test_calendar_feed.py` |
-| `ui/src` | React UI, themes, key handling | `ui/src/*.test.jsx`, `ui/e2e` |
+| `scheduling/constraints.py`, `scheduling/spacing.py` | Rest settings (hard), exam spacing (soft) | `scheduling/tests/test_rest.py`, `scheduling/tests/test_exam_spacing.py`, `evaluation/scheduling` |
+| `scheduling/whatif.py` | Side-effect-free preview copy | `scheduling/tests/test_what_if_api.py`, `scheduling/tests/test_what_if_copy.py` |
+| `scheduling/checkins.py`, `scheduling/pace.py` | Check-ins, timer minutes, pace suggestions | `scheduling/tests/test_checkins.py`, `scheduling/tests/test_pace.py` |
+| `scheduling/recap.py`, `scheduling/recap_copy.py` | Weekly recap | `scheduling/tests/test_recap.py` |
+| `scheduling/export.py`, `scheduling/feed.py`, `scheduling/reminders.py` | `.ics` export, subscription feed, VALARM reminders | `scheduling/tests/test_export.py`, `scheduling/tests/test_calendar_feed.py` |
+| `agent/messages.py`, `intake/language.py`, `intake/weights.py` | Spanish replies, Spanish syllabi, grade weights | `agent/tests/test_messages.py`, `intake/tests` |
+| `evaluation/agent/live.py` | Live Gemini run through the full app | `agent/tests/test_live_evaluation.py` |
+| `ui/src` | React UI, themes, focus timer, recap, what-if, key handling | `ui/src/*.test.jsx`, `ui/e2e` |
+| `ui/public/sw.js`, `ui/public/manifest.webmanifest` | Installable PWA, offline today | `ui/src/serviceWorker.test.js`, `ui/src/offline.test.js`, `ui/e2e/offline.spec.js` |

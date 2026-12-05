@@ -298,7 +298,9 @@ The assistant turns plain-language updates into tool calls against the same
 workspace. Changes to confirmed records are proposals that you apply, and the
 assistant cannot approve a plan or export without your approval. See the
 [agent handoff](docs/agent.md) for the decision flow, tools, guardrails and
-routes.
+routes. It answers in the language you write in (English or Spanish). Under
+**Settings → Appearance** you choose light or dark and one of four colour
+palettes.
 
 ### Environment variables
 
@@ -437,6 +439,9 @@ python -m scripts.aggregate_runs agent evaluation/agent/real-model/*-run*.json  
 python -m scripts.record_transcript                                    # transcript in evaluation/transcripts/
 # Gemini, with one of several keys in .env (GEMINI_API_KEY_1 ... _6):
 python -m evaluation.agent --model --provider gemini --api-key-env GEMINI_API_KEY_3
+# Live Gemini run through the full app; dated records in evaluation/agent/live/:
+python -m evaluation.agent.live --provider gemini --model gemini-3-flash-preview --runs 3 \
+  --output evaluation/agent/live/gemini-3-flash-preview-YYYY-MM-DD.json
 ```
 
 ## Documentation
