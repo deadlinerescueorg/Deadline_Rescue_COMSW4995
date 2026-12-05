@@ -360,6 +360,65 @@ class RestShortfallTests(unittest.TestCase):
         self.assertIn("Sunday", line)
         self.assertFalse(rest_conflict(request, result))
 
+    def test_no_offer_when_rest_time_cannot_help(self) -> None:
+        """A deadline short before any rest time gets no "just this once"."""
+        request = ScheduleRequest(
+            start_date=date(2026, 12, 5),
+            timezone=ZONE,
+            now=local(5, 9),
+            tasks=(
+                # Four hours before noon, from 9 AM: short with or without rest.
+                Task("essay", local(5, 12), 240),
+                Task("lab", local(8, 17), 60),
+            ),
+            rest=RestRules(days_off=(SUNDAY,)),
+        )
+        result = solve_schedule(request)
+        self.assertIs(result.status, SolveStatus.INFEASIBLE)
+        self.assertFalse(rest_conflict(request, result))
+        text = explain_infeasible(request, TITLES)
+        self.assertNotIn("just this once", text)
+        self.assertNotIn("rest", text)
+        triage = solve_schedule(request, triage=True)
+        self.assertFalse(rest_conflict(request, triage))
+        self.assertNotIn(
+            "just this once", explain_triage(request, triage.shortfalls, TITLES)
+        )
+
+    def test_allowed_once_replan_does_not_keep_old_rest_blocks(self) -> None:
+        """Old blocks now in a meal move out when other time is free."""
+        lunch = RestRules(meals=(MealWindow(time(12), time(13)),))
+        request = replace(weekend(minutes=120, rest=lunch), daily_max_minutes=None)
+        half = BLOCK
+        previous = tuple(
+            Session("essay", local(5, 12) + i * half, local(5, 12) + (i + 1) * half)
+            for i in range(4)
+        )
+        allowed = replace(request, rest_allowed_once=True)
+        outcome = replan_schedule(allowed, previous_sessions=previous)
+        sessions = outcome.schedule.sessions
+        self.assertEqual(validate_schedule(request, sessions), ())
+        self.assertEqual(
+            explain_rest(allowed, sessions),
+            ["This plan didn't need any of your rest time after all."],
+        )
+
+    def test_borrowed_rest_is_counted_minute_by_minute(self) -> None:
+        """A session only partly in rest time reports just that part."""
+        rules = RestRules(days_off=(SUNDAY,), meals=(MealWindow(time(12), time(13)),))
+        allowed = replace(weekend(rest=rules), rest_allowed_once=True)
+        lunch = Session("essay", local(5, 11), local(5, 13))
+        (line,) = explain_rest(allowed, (lunch,))
+        self.assertIn("1 hour of your rest time (12:00-1:00 PM for meals)", line)
+        late = Session("essay", local(5, 23, 45), local(6, 0, 15))
+        (line,) = explain_rest(allowed, (late,))
+        self.assertIn("15 minutes of your rest time (Sunday, your day off)", line)
+        monday = Session("essay", local(7, 9), local(7, 9, 30))
+        (moved,) = explain_changes(
+            PlanDiff(moved=(MovedSession(late, monday),)), weekend(rest=rules), TITLES
+        )
+        self.assertIn("Sunday is your day off, so this moved", moved)
+
     def test_triage_with_days_off_reports_the_shortfall_honestly(self) -> None:
         """Triage keeps Sunday free and names rest time as the reason."""
         request = weekend(minutes=600)

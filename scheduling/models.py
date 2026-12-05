@@ -339,7 +339,14 @@ class RestRules:
     def rule_during(
         self, start: datetime, end: datetime, zone: ZoneInfo
     ) -> RestRule | None:
-        """Name the first rule any moment of the UTC interval falls under.
+        """Name the first rule any moment of the UTC interval falls under."""
+        found = self.first_rest(start, end, zone)
+        return None if found is None else found[0]
+
+    def first_rest(
+        self, start: datetime, end: datetime, zone: ZoneInfo
+    ) -> tuple[RestRule, datetime] | None:
+        """Return the first rest moment of a UTC interval (local) and its rule.
 
         Every rule boundary is on a whole local minute and modern UTC offsets
         are whole minutes, so checking ``start`` and each whole minute after
@@ -356,11 +363,13 @@ class RestRules:
             and first.utcoffset() == last.utcoffset()
             and _on_the_half_hour(first.time())
         ):
-            return self.rule_at(first)
+            rule = self.rule_at(first)
+            return None if rule is None else (rule, first)
         moment = start
         while moment < end:
-            if (rule := self.rule_at(moment.astimezone(zone))) is not None:
-                return rule
+            local = moment.astimezone(zone)
+            if (rule := self.rule_at(local)) is not None:
+                return rule, local
             moment = moment.replace(second=0, microsecond=0) + MINUTE
         return None
 

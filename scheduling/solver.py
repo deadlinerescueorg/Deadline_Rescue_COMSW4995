@@ -850,10 +850,24 @@ class _Objective:
         Previous head-start blocks are not retained: retention outweighs all
         quality, so keeping one could push new deadline work into the night
         or past six hours. Head starts are placed afresh by cost, and only
-        ties between equally good plans go to their previous blocks.
+        ties between equally good plans go to their previous blocks. For the
+        same reason previous blocks in rest time are neither retained nor
+        tie-broken when rest is allowed once.
         """
         targets = request.head_start_targets()
-        future = normalize_future_sessions(previous, request.now)
+        # Rest time allowed once is a last resort: a previous block there is
+        # not retained (retention outweighs _REST_COST), so it moves out
+        # whenever other time is free.
+        rested = (
+            {start for start, _ in request.rest_block_starts()}
+            if request.rest_allowed_once
+            else set()
+        )
+        future = {
+            session
+            for session in normalize_future_sessions(previous, request.now)
+            if session.start not in rested
+        }
         preferred = frozenset(
             (session.task_id, session.start)
             for session in future

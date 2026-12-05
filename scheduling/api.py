@@ -143,9 +143,9 @@ class SchedulePreview:
     deadline, so the UI can start the extension email on the worst one.
 
     ``rest_conflict`` is true when the work does not all fit (``infeasible``
-    or ``triage``) and the student's rest rules keep time free that could
-    help, so the UI can offer "allow this once" and a way to the Rest
-    settings. Plans with rest rules also say what rest they kept, or what
+    or ``triage``) and allowing rest time once would help, by the capacity
+    count (see ``explain.rest_conflict``), so the UI can offer "allow this
+    once" and a way to the Rest settings. Plans with rest rules also say what rest they kept, or what
     rest time an allowed-once plan used.
     """
 
@@ -573,10 +573,11 @@ def replan_request(
 
     The request uses current confirmed work, busy times, logged work and
     prerequisite links (stage order), and keeps the baseline's completed
-    sessions. Declared constraints replace the baseline's daily limit, study
-    windows and rest rules once a workspace has saved them; otherwise the
-    baseline's apply. A baseline that was allowed rest time once does not
-    pass that on: only this request's ``allow_rest_once`` does. Raises
+    sessions. Declared constraints replace the baseline's daily limit and
+    study windows once a workspace has saved them; otherwise the baseline's
+    apply. Rest rules only ever come from saved constraints, so they are
+    always the current ones, and a baseline that was allowed rest time once
+    does not pass that on: only this request's ``allow_rest_once`` does. Raises
     HTTPException 404 for an unknown version, 409 for calendars that need a
     reimport or a baseline that no longer fits the request, and 422 for bad
     input.
@@ -600,7 +601,6 @@ def replan_request(
                 if constraints is None
                 else constraints.daily_max_minutes
             ),
-            rest=old_request.rest if constraints is None else request.rest,
             completed_sessions=old_request.completed_sessions,
         )
     except ValueError as error:

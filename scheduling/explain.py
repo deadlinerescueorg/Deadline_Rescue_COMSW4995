@@ -9,13 +9,14 @@ reuses them through ``agent.explain``.
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, time, timedelta
+from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
 from .checkins import session_blocks
 from .models import (
     BLOCK,
     BLOCK_MINUTES,
+    MINUTE,
     Importance,
     MealWindow,
     RestRule,
@@ -184,76 +185,73 @@ def _rest_kept(request: ScheduleRequest) -> bool:
     return not request.rest.is_empty and not request.rest_allowed_once
 
 
-def _rest_gain(request: ScheduleRequest, first: Shortfall) -> int:
-    """Minutes more a deadline would have if rest time were allowed once.
+def _opened(request: ScheduleRequest) -> list[Shortfall] | None:
+    """Capacity shortfalls if rest time were allowed once, or None.
 
-    Zero when no rest rule is kept. Counted like ``capacity_shortfalls``
-    (daily limits included), so it is what "allow this once" adds.
+    None when no rest rule is kept (nothing to open). Counted like
+    ``capacity_shortfalls``, daily limits included.
     """
     if not _rest_kept(request):
+        return None
+    return capacity_shortfalls(replace(request, rest_allowed_once=True))
+
+
+def _rest_gain(item: Shortfall, opened: Sequence[Shortfall] | None) -> int:
+    """Minutes more a short deadline would have with rest allowed once."""
+    if opened is None:
         return 0
-    opened = replace(request, rest_allowed_once=True)
     available = next(
-        (
-            item.available_minutes
-            for item in capacity_shortfalls(opened)
-            if item.due == first.due
-        ),
+        (other.available_minutes for other in opened if other.due == item.due),
         # No longer short at that deadline: everything it needs is free.
-        first.required_minutes,
+        item.required_minutes,
     )
-    return max(0, available - first.available_minutes)
+    return max(0, available - item.available_minutes)
 
 
 def rest_conflict(request: ScheduleRequest, result: SolveResult) -> bool:
-    """Report whether rest rules hold back time that could help an unfit plan.
+    """Report whether allowing rest time once would help an unfit plan.
 
-    True for an infeasible or triage outcome when rest rules are kept and
-    rest time (free of busy time, inside the window and study hours) lies
-    before the latest deadline of work that must fit, so "allow this once"
-    or a change to the rest rules can make room.
+    Only capacity certificates count, so the offer is never empty: an
+    infeasible request qualifies when its rest rules make some deadline
+    over capacity and no deadline is over capacity with rest allowed once;
+    a triage plan qualifies when rest allowed once adds free time before a
+    deadline that is over capacity. Without a certificate (prerequisites,
+    say) it is False, because rest time might not help.
     """
     if result.status not in (SolveStatus.INFEASIBLE, SolveStatus.TRIAGE):
         return False
-    if not _rest_kept(request):
+    opened = _opened(request)
+    shortfalls = capacity_shortfalls(request) if opened is not None else []
+    if not shortfalls or opened is None:
         return False
-    paced = request.head_start_targets()
-    latest = max(
-        (
-            task.due
-            for task in request.tasks
-            if task.required_blocks and task.id not in paced
-        ),
-        default=None,
-    )
-    return latest is not None and any(
-        start + BLOCK <= latest for start, _ in request.rest_block_starts()
-    )
+    if result.status is SolveStatus.INFEASIBLE:
+        return not opened
+    return any(_rest_gain(item, opened) for item in shortfalls)
+
+
+def _combined_rules(request: ScheduleRequest) -> str:
+    """Name the rules that combine to limit a plan, rest time when it binds."""
+    if _rest_kept(request) and request.rest_block_starts():
+        return "ordering, daily limits, rest time and busy times"
+    return "ordering, daily limits and busy times"
 
 
 def explain_infeasible(request: ScheduleRequest, titles: Mapping[str, str]) -> str:
     """Explain a proven infeasible request in terms of capacity, when possible.
 
-    When rest rules are what keeps the time short, the message says so,
-    names the rules, and says how much rest time would make it fit.
+    When rest rules are what keeps the time short (no deadline would be
+    over capacity with rest allowed once), the message says so, names the
+    rules, says how much rest time the first short deadline needs, and
+    offers "just this once" or the Rest settings. When rest is only part of
+    the shortage it says how much time the rules keep free, and promises
+    nothing.
     """
     shortfalls = capacity_shortfalls(request)
-    rest = _rest_kept(request)
     if not shortfalls:
-        rules = (
-            "ordering, daily limits, rest time and busy times"
-            if rest
-            else "ordering, daily limits and busy times"
-        )
-        helps = (
-            "Freeing time, moving a deadline or letting this plan use some rest "
-            "time just this once would help."
-            if rest
-            else "Freeing time or moving a deadline would help."
-        )
         return (
             "Every deadline has enough free time on its own, but the tasks cannot "
-            f"all fit together once {rules} are combined. {helps}"
+            f"all fit together once {_combined_rules(request)} are combined. "
+            "Freeing time or moving a deadline would help."
         )
     first = shortfalls[0]
     names = ", ".join(
@@ -265,22 +263,23 @@ def explain_infeasible(request: ScheduleRequest, titles: Mapping[str, str]) -> s
         f"{duration_words(first.required_minutes)}, but only "
         f"{duration_words(first.available_minutes)} of study time"
     )
-    gain = _rest_gain(request, first)
-    if gain >= missing:
+    opened = _opened(request)
+    if opened is not None and not opened:
         return (
             f"{lead} is free before then once your rest is kept "
-            f"({rest_summary(request.rest)}). About {duration_words(missing)} of "
-            "rest time would make it fit. You can let this plan use it just this "
-            "once, or change your rest rules in Settings."
+            f"({rest_summary(request.rest)}). Using about "
+            f"{duration_words(missing)} of rest time before then would cover it. "
+            "You can let this plan use rest time just this once, or change your "
+            "rest rules in Settings."
         )
     text = (
         f"{lead} remain before then. About {duration_words(missing)} more would "
         "need to be freed, or a deadline, estimate or daily limit changed."
     )
-    if gain:
+    if gain := _rest_gain(first, opened):
         text += (
-            f" Letting this plan use rest time just this once would add "
-            f"{duration_words(gain)} of that."
+            f" Your rest rules ({rest_summary(request.rest)}) also keep "
+            f"{duration_words(gain)} free before then."
         )
     return text
 
@@ -363,13 +362,16 @@ def explain_triage(
     ]
     details = _series(parts)
     capacity = capacity_shortfalls(request)
-    rest = _rest_kept(request)
     helped = False
     if capacity:
         first = capacity[0]
-        helped = _rest_gain(request, first) > 0
+        opened = _opened(request)
+        # The same test as ``rest_conflict``, so the offer and the button agree.
+        helped = any(_rest_gain(item, opened) for item in capacity)
         kept = (
-            f" once your rest is kept ({rest_summary(request.rest)})" if helped else ""
+            f" once your rest is kept ({rest_summary(request.rest)})"
+            if _rest_gain(first, opened)
+            else ""
         )
         reason = (
             f"the work due by {local_label(first.due, request.timezone)} needs "
@@ -379,9 +381,13 @@ def explain_triage(
         )
     else:
         # No capacity certificate: name the binding rules without claiming
-        # that no better plan exists (a timed-out search may return a hint).
-        helped = rest and bool(request.rest_block_starts())
-        rules = "busy times, rest time" if rest else "busy times"
+        # that no better plan exists (a timed-out search may return a hint),
+        # or that rest time would help.
+        rules = (
+            "busy times, rest time"
+            if _rest_kept(request) and request.rest_block_starts()
+            else "busy times"
+        )
         reason = (
             "no single deadline is over capacity, but the deadlines, daily "
             f"limit, {rules} and task order together limit this plan."
@@ -479,11 +485,13 @@ def _move_reason(previous: Session, request: ScheduleRequest) -> _MoveReason:
     if _overlaps_busy(previous, request):
         return _MoveReason(0, "its old time now overlaps busy or blocked time")
     if not request.rest_allowed_once and (
-        rule := request.rest.rule_during(
+        found := request.rest.first_rest(
             previous.start, previous.end, ZoneInfo(request.timezone)
         )
     ):
-        local = previous.start.astimezone(ZoneInfo(request.timezone))
+        # Named from the first rest minute itself, so a block that runs into
+        # a day off or a meal names that day or meal.
+        rule, local = found
         return _MoveReason(1, rest_reason(request.rest, rule, local), rest=True)
     if _outside_study_hours(previous, request):
         return _MoveReason(2, "its old time is now outside your study hours")
@@ -592,14 +600,18 @@ def explain_rest(request: ScheduleRequest, sessions: Sequence[Session]) -> list[
     zone = ZoneInfo(request.timezone)
     minutes = 0
     places: list[str] = []
+    # Count and name rest time minute by minute, so a session that is only
+    # partly rest time, or runs into a day off, is reported exactly.
     for session in sorted(sessions, key=lambda s: s.start):
-        rule = rest.rule_during(session.start, session.end, zone)
-        if rule is None:
-            continue
-        minutes += (session.end - session.start) // timedelta(minutes=1)
-        place = _rest_place(rest, rule, session.start.astimezone(zone))
-        if place not in places:
-            places.append(place)
+        moment = session.start
+        while moment < session.end:
+            local = moment.astimezone(zone)
+            if (rule := rest.rule_at(local)) is not None:
+                minutes += 1
+                place = _rest_place(rest, rule, local)
+                if place not in places:
+                    places.append(place)
+            moment = moment.replace(second=0, microsecond=0) + MINUTE
     if not minutes:
         return ["This plan didn't need any of your rest time after all."]
     return [
