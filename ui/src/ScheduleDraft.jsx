@@ -43,6 +43,7 @@ import {
 import TodaySessions from "./TodaySessions.jsx";
 import { primeChime, useChime, useStoredTimer } from "./useFocusTimer.js";
 import useNow from "./useNow.js";
+import WeeklyRecap from "./WeeklyRecap.jsx";
 import WeeklySchedule from "./WeeklySchedule.jsx";
 
 const NO_CHECKINS = Object.freeze({});
@@ -709,6 +710,7 @@ export default function ScheduleDraft({
           onSaved={focusSaved}
         />
       )}
+      {plan && <WeeklyRecap />}
       {plan && (
         <WeeklySchedule
           startDate={plan.start_date}

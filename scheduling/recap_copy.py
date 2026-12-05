@@ -89,9 +89,15 @@ def slipped_note(missed: int) -> str | None:
 
 
 def compose(
-    stats: WeekStats, comparison: Comparison | None, light_day: date | None
+    stats: WeekStats,
+    comparison: Comparison | None,
+    light_day: date | None,
+    label: str = "This week",
 ) -> RecapText:
-    """Write the recap sentences from the week's counts."""
+    """Write the recap sentences from the week's counts.
+
+    ``label`` names the week in the first sentence ("This week", "Last week").
+    """
     minutes, days, finished = stats.minutes, stats.days, stats.finished
     kept, partly, planned = stats.done, stats.partly, stats.planned
     deadlines_met, missed = stats.deadlines_met, stats.missed
@@ -103,7 +109,7 @@ def compose(
             "note": None,
             "suggestion": _suggestion(light_day),
         }
-    message = f"This week you studied {duration(minutes)} across {plural(days, 'day')}"
+    message = f"{label} you studied {duration(minutes)} across {plural(days, 'day')}"
     if finished:
         message += f" and finished {plural(finished, 'assignment')}"
     message += ". That's real progress."

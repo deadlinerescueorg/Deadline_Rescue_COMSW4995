@@ -334,10 +334,16 @@ def build_recap(
     facts = WeekFacts(work, checkins, tasks, planned, now)
     this = compute_week(monday, zone, facts)
     last = compute_week(monday - timedelta(days=7), zone, facts)
-    next_start = monday + timedelta(days=7)
-    light = lighter_day(next_start, zone, planned)
+    current = monday_of(now.astimezone(zone).date())
+    # A hint about next week only suits the week that is under way.
+    light = (
+        lighter_day(monday + timedelta(days=7), zone, planned)
+        if monday == current
+        else None
+    )
+    label = {0: "This week", -7: "Last week"}.get((monday - current).days, "That week")
     comparison = compare(this.minutes, last.minutes)
-    text = compose(this, comparison, light)
+    text = compose(this, comparison, light, label)
     return {
         "week_start": monday.isoformat(),
         "week_end": (monday + timedelta(days=6)).isoformat(),

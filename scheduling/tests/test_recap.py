@@ -480,6 +480,15 @@ class RecapApiTests(unittest.TestCase):
         self.log(self.owner, "c", "", 300, at(2))
         self.assertIsNone(self.recap()["comparison"])
 
+    def test_previous_week_is_labelled_last_week(self) -> None:
+        """Asking for last week words it as last week, without a hint."""
+        self.log(self.owner, "a", "", 30, at(1))
+        body = self.recap(week="2026-11-30")
+        self.assertTrue(
+            str(body["message"]).startswith("Last week you studied 30 minutes")
+        )
+        self.assertIsNone(body["suggestion"])
+
     def test_unknown_zone_is_refused(self) -> None:
         """A bad ``tz`` is a 422, not a crash."""
         response = self.client.get("/api/scheduling/recap", params={"tz": "Mars/Base"})
