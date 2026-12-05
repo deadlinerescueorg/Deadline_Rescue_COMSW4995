@@ -36,7 +36,7 @@ async function overloadThatDoesNotFit(page) {
   ).toBeVisible();
   await expect(
     page.getByText(
-      /needs \d+ minutes, but only \d+ minutes of study time remain before then/,
+      /needs \d+ hours?( \d+ minutes?)?, but only \d+ hours?( \d+ minutes?)? of study time remain before then/,
     ),
   ).toBeVisible();
 }

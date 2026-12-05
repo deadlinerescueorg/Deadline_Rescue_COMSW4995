@@ -258,7 +258,7 @@ class AgentApiTests(AgentHarness):
         self.assertEqual(result["outcome"], "plan")
         self.assertEqual(result["plan"]["result"]["status"], "infeasible")
         self.assertIsNone(result["plan"]["version_id"])
-        self.assertIn("needs 600 minutes", result["explanation"])
+        self.assertIn("needs 10 hours", result["explanation"])
 
     def test_unresolved_is_never_reported_as_infeasible(self) -> None:
         """A solver timeout is described as unresolved with nothing changed."""
@@ -1866,7 +1866,7 @@ class HeadStartExplanationTests(AgentHarness):
         self.assertEqual(result["outcome"], "plan")
         (report,) = model.tool_results()
         self.assertIn("A head start on", report)
-        self.assertIn("Thesis draft, due Wed Dec 30", report)
+        self.assertIn("Thesis draft, due Wed, Dec 30", report)
         self.assertIn('"head_start_due": "', report)
         self.assertIn("2026-12-30 10:30 EST", report)
         # The near assignment's sessions carry no head-start due date.

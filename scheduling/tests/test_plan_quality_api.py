@@ -130,8 +130,8 @@ class PlanQualityApiTests(unittest.TestCase):
         self.assertEqual(body["result"]["status"], "infeasible")
         explanation = str(body["explanation"])
         self.assertIn("Lab report", explanation)
-        self.assertIn("needs 120 minutes", explanation)
-        self.assertIn("only 60 minutes", explanation)
+        self.assertIn("needs 2 hours", explanation)
+        self.assertIn("only 1 hour", explanation)
         self.assertEqual(body["at_risk"], [TASK_ID])
 
     def test_infeasible_preview_ranks_at_risk_by_missing_time_then_deadline(
@@ -199,7 +199,7 @@ class PlanQualityApiTests(unittest.TestCase):
             len(changes["moved"]) + len(changes["added"]) + len(changes["removed"]),
         )
         self.assertEqual(len(lines), 1)
-        self.assertIn("Lab report: moved from Wed Nov 25 09:00", lines[0])
+        self.assertIn("Lab report: moved from Wed, Nov 25, 9:00", lines[0])
         self.assertIn("busy or blocked time", lines[0])
 
     def test_replan_without_changes_has_no_explanation(self) -> None:
@@ -221,7 +221,7 @@ class PlanQualityApiTests(unittest.TestCase):
             f"/api/scheduling/versions/{version}/replan", json=PREVIEW
         ).json()
         self.assertEqual(body["result"]["status"], "infeasible")
-        self.assertIn("needs 90 minutes", body["explanation"])
+        self.assertIn("needs 1 hour 30 minutes", body["explanation"])
 
     def test_study_hours_round_trip_and_bound_every_session(self) -> None:
         """Declared local study hours become hard windows the validator checks."""

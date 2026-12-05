@@ -162,8 +162,8 @@ class PreviewApiTests(unittest.TestCase):
         self.assertEqual([item["task_id"] for item in sessions], [OUTSIDE_ID] * 2)
         self.assertEqual(
             preview["explanation"],
-            "A head start on Lab report, due Wed Dec 23: 1 h of its 1 h 30 min "
-            "in these two weeks, its fair share of the time until then.",
+            "A head start on Lab report, due Wed, Dec 23: 1 hour of its 1 hour "
+            "30 minutes in these two weeks, its fair share of the time until then.",
         )
 
     def test_preview_is_isolated_between_browser_workspaces(self) -> None:
