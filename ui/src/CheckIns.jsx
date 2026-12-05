@@ -19,7 +19,7 @@
  */
 import { useEffect, useId, useRef, useState } from "react";
 import { json, requestJson } from "./api.js";
-import { matchesSession, prefill } from "./focusTimer.js";
+import { isLongRun, matchesSession, prefill } from "./focusTimer.js";
 import {
   awaitingCheckIn,
   checkInKey,
@@ -55,6 +55,11 @@ function timedMinutes(timer, version, block, outcome) {
   if (outcome === "missed" || !matchesSession(timer, version, block))
     return null;
   return prefill(timer, Date.now()).actual;
+}
+
+/** Whether this row's session is timed and the timer ran far past the plan. */
+function longRunFor(timer, version, block) {
+  return matchesSession(timer, version, block) && isLongRun(timer, Date.now());
 }
 
 /** Progress offered for "Partly" on the timed session, as input text. */
@@ -94,6 +99,8 @@ function resultText(receipt) {
  * @param {(block: object) => void} [props.onStart] Start timing a session;
  *   without it no "Start session" button is shown.
  * @param {() => void} [props.onReturn] Reopen the timed session.
+ * @param {() => void} [props.onReview] Open the focus view's check-in for a
+ *   timed session that ran far past the plan, instead of saving from here.
  */
 export default function CheckIns({
   version,
@@ -108,6 +115,7 @@ export default function CheckIns({
   timer = null,
   onStart,
   onReturn = () => {},
+  onReview,
 }) {
   const headingId = useId();
   const status = useRef(null);
@@ -129,6 +137,12 @@ export default function CheckIns({
 
   async function submit(block, outcome, minutes) {
     if (saving) return;
+    // A timer that ran far past the plan may have been left running: let
+    // the focus view ask for the real minutes before anything is saved.
+    if (outcome !== "missed" && onReview && longRunFor(timer, version, block)) {
+      onReview();
+      return;
+    }
     setSaving(true);
     setError("");
     const body = { task_id: block.task_id, start: block.start, outcome };

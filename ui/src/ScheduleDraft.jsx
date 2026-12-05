@@ -23,6 +23,7 @@ import CheckIns from "./CheckIns.jsx";
 import { json, requestCalendar, requestJson, saveCalendar } from "./api.js";
 import FocusSession from "./FocusSession.jsx";
 import {
+  finishTimer,
   loadChime,
   loadTimer,
   matchesSession,
@@ -281,6 +282,11 @@ export default function ScheduleDraft({
     if (timer) setTimer({ ...timer, hidden: false });
   }
 
+  /** Stop a timer that ran far past the plan and ask about it in the view. */
+  function reviewFocus() {
+    if (timer) setTimer({ ...finishTimer(timer, Date.now()), hidden: false });
+  }
+
   /** Forget the timer (recorded or discarded) and leave the focus view. */
   function endFocus() {
     returnFocus.current = true;
@@ -296,7 +302,10 @@ export default function ScheduleDraft({
   /** A check-in from the focus view was stored: close it and report it. */
   async function focusSaved(receipt) {
     const timed = timer;
-    endFocus();
+    // Clear only the timer this check-in belongs to: while the answer was
+    // in flight, another tab may have started a newer one.
+    const stored = loadTimer();
+    if (!stored || stored.startedAt === timed.startedAt) endFocus();
     const length = Math.round(
       (Date.parse(timed.end) - Date.parse(timed.start)) / 60_000,
     );
@@ -685,6 +694,7 @@ export default function ScheduleDraft({
           timer={timer}
           onStart={startFocus}
           onReturn={showFocus}
+          onReview={reviewFocus}
         />
       )}
       {focusOpen && (

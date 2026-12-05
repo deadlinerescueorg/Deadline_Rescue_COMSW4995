@@ -189,12 +189,45 @@ describe("FocusSession check-in", () => {
     expect(sent(fetchMock).actual_minutes).toBe(45);
   });
 
-  it("keeps Tab inside the view, even after focus fell to the page", async () => {
-    setup(timed(10));
+  it("keeps Tab inside the view when focus is on the page behind", async () => {
+    render(
+      <>
+        <FocusSession
+          timer={timed(10)}
+          timeZone={timeZone}
+          chime={false}
+          onChime={vi.fn()}
+          onChange={vi.fn()}
+          onHide={vi.fn()}
+          onDiscard={vi.fn()}
+          onSaved={vi.fn()}
+        />
+        <button type="button">Behind the view</button>
+        {/* Without the trap, Tab would move here, outside the view. */}
+        <button type="button">Further behind</button>
+      </>,
+    );
     const dialog = screen.getByRole("dialog");
-    document.body.focus();
+    screen.getByRole("button", { name: "Behind the view" }).focus();
     await userEvent.tab();
     expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("wraps Tab past a folded correction while an answer saves", async () => {
+    // The answer never comes back, so every answer button stays disabled.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => {})),
+    );
+    setup(timed(50, true));
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    const back = screen.getByRole("button", { name: "Back to my plan" });
+    const summary = screen.getByText("Timer not quite right?");
+    summary.focus();
+    await userEvent.tab();
+    expect(document.activeElement).toBe(back);
+    await userEvent.tab({ shift: true });
+    expect(document.activeElement).toBe(summary);
   });
 
   it("Missed sends no real minutes", async () => {
@@ -241,5 +274,30 @@ describe("CheckIns with a timed session", () => {
     ).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: /^Done/ }));
     expect(sent(fetchMock).actual_minutes).toBe(50);
+  });
+
+  it("asks in the focus view when the timer ran far past the plan", async () => {
+    const fetchMock = serve({ outcome: "done", logged_minutes: 60 });
+    const onReview = vi.fn();
+    render(
+      <CheckIns
+        version="v1"
+        tasks={[{ id: "lab", title: "Lab report" }]}
+        sessions={[block]}
+        checkIns={[]}
+        timeZone={timeZone}
+        now={new Date("2026-11-26T20:00:00Z")}
+        onReplan={vi.fn()}
+        timer={timed(180)}
+        onStart={vi.fn()}
+        onReview={onReview}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: /^Done/ }));
+    expect(onReview).toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    // Missed needs no minutes, so it still saves at once.
+    await userEvent.click(screen.getByRole("button", { name: /^Missed/ }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

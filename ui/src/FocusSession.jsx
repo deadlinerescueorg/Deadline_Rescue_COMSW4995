@@ -23,8 +23,8 @@ import {
   clockText,
   elapsedMs,
   finishTimer,
+  isLongRun,
   isPaused,
-  LONG_RUN_FACTOR,
   MAX_ACTUAL_MINUTES,
   pauseTimer,
   plannedMs,
@@ -110,11 +110,16 @@ export default function FocusSession({
         return;
       }
       if (event.key !== "Tab") return;
+      // Only controls that can take focus now: not disabled, and not
+      // inside a closed <details> (its summary still counts).
       const items = [
         ...dialog.querySelectorAll(
           "button:not([disabled]), input:not([disabled]), summary",
         ),
-      ];
+      ].filter((item) => {
+        const fold = item.closest("details");
+        return !fold || fold.open || item.tagName === "SUMMARY";
+      });
       if (!items.length) return;
       const first = items[0];
       const last = items.at(-1);
@@ -201,8 +206,7 @@ export default function FocusSession({
     lead = "That’s the planned time. Finish whenever you’re ready.";
   if (paused) lead = "Paused. Take the time you need.";
   const share = planned ? Math.min(1, elapsed / planned) : 1;
-  const longRun =
-    finished && planned > 0 && elapsed > LONG_RUN_FACTOR * planned;
+  const longRun = finished && isLongRun(timer, now);
   const realInput = (
     <label>
       Minutes you really spent

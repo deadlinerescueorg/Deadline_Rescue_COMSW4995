@@ -117,18 +117,24 @@ export function useChime(timer, enabled, setTimer) {
     if (!timer || timer.finishedAt !== null || timer.chimed || isPaused(timer))
       return undefined;
     const ring = (late) => {
-      // Another tab with the same timer may have rung a moment ago.
+      // Another tab may have rung, paused or replaced this timer meanwhile:
+      // mark the stored copy so its newer pauses survive, and leave a
+      // different timer alone. Without storage, mark the one in memory.
       const stored = loadTimer();
-      const rung = stored?.startedAt === timer.startedAt && stored.chimed;
+      if (stored && stored.startedAt !== timer.startedAt) return;
+      const rung = Boolean(stored?.chimed);
       if (enabled && !rung && late < LATE_CHIME_MS) playChime();
-      setTimer({ ...timer, chimed: true });
+      setTimer({ ...(stored ?? timer), chimed: true });
     };
     const left = plannedMs(timer) - elapsedMs(timer, Date.now());
     if (left <= 0) {
       ring(-left);
       return undefined;
     }
-    const id = setTimeout(() => ring(0), left);
+    // Lateness is measured when the timeout runs: a sleeping laptop can
+    // wake long after the planned end, and then it should stay quiet.
+    const due = Date.now() + left;
+    const id = setTimeout(() => ring(Math.max(0, Date.now() - due)), left);
     return () => clearTimeout(id);
   }, [timer, enabled, setTimer]);
 }

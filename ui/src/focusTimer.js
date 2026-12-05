@@ -33,6 +33,19 @@ export const EARLY_START_MS = 15 * MS_PER_MINUTE;
 export const LONG_RUN_FACTOR = 2;
 
 /**
+ * Whether the timer reads far more than the plan (more than
+ * `LONG_RUN_FACTOR` times its length), so it may have been left running.
+ *
+ * @param {FocusTimer} timer
+ * @param {number} now
+ * @returns {boolean}
+ */
+export function isLongRun(timer, now) {
+  const planned = plannedMs(timer);
+  return planned > 0 && elapsedMs(timer, now) > LONG_RUN_FACTOR * planned;
+}
+
+/**
  * Whether `block` can be started (and so checked in) at `now`.
  *
  * @param {{start: string}} block
